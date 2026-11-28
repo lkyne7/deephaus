@@ -1068,3 +1068,21 @@ Release source: `b87b02e` on `main`. Contents: #106. Phone only: no web, API, mi
 **Validation:** Phone typecheck and phone tests 181/181 on the branch rebased onto `db41428`; `pnpm install --frozen-lockfile`. Debug StoreKit simulator build and an unsigned Release Staging device build. Hosted staging, RevenueCat Test Store, staging test account: four prices load, a cancelled purchase shows no error, a simulated Plus purchase reached the server through the webhook and showed Plus with 3,000 credits after relaunch, Restore returned without an error. The test account now has a simulated Plus subscription. Not run: Apple's purchase sheet, a real restore, Customer Center (Manage subscription hangs when there is no management link, an older bug fixed separately in #105), Android, a signed build.
 
 **Phone:** no TestFlight build yet; testers get this only from the next build. No production iPhone app exists yet.
+
+
+## Web release — November 28, 2026: Home deck list alignment and shared date format
+
+Release source: `976c836` on `main`. Contents: #107. Web only: no API, migration, PowerSync, environment, worker or phone change. Since `72ff338`, the only other change in the web snapshot is `pnpm-lock.yaml` from #106 (the mobile importer only).
+- Home "Pick up where you left off": the due counts get a fixed-width column so their dots line up, and the date column is wide enough for the longest date.
+- Last-studied dates follow the Decks page rule ("1d ago", then "Nov 9", then "Nov 9, 2025" in an earlier year) through a shared `shortReviewedDate` in `lib/decks/deck-list.ts`, instead of overflowing as `11/09/2026`.
+
+**Validation:** Web typecheck; `lib/decks` tests 16/16. Dev site against staging with the test account: the list lines up under "All decks". To check a past-year date, one row's text was swapped for "Nov 9, 2025" in the browser; it fits the column exactly.
+
+**Staging:** `dpl_H6rpm7CMKebGcRqeeaQ5M8oUYKkt`, release ID `976c836`. Scripts carry the release ID. `/api/health` reports the database ok and both workers down, which is normal for staging. The signed-in pages were not opened on hosted staging (Turnstile sign-in).
+
+**Web/API:** `dpl_32e7pqM79K4JE3UhxRGZJzZqNQjo`, release ID `976c836`, offline media disabled, promoted to https://www.deephaus.ai on November 28.
+- `/` and `/login` 200; scripts carry the release ID.
+- `/api/health` ok, database and both workers ok.
+- Request logs for the first minutes: 86 entries on the new deployment: 85 × 200, one 307; no 5xx. The signed-in pages were not opened on production.
+
+Rollback reference: web `dpl_4W1nWkkP3kRpRDmgU3fUDYSmbpDb` (source `72ff338`). No database change, so rolling back the web needs nothing else.
