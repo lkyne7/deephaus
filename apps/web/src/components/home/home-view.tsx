@@ -15,7 +15,7 @@ import { useDashboardStats } from "@/lib/client-cache/hooks/use-dashboard-stats"
 import { useReviewHeatmap } from "@/lib/client-cache/hooks/use-review-heatmap";
 import { cacheKeys } from "@/lib/client-cache/keys";
 import { useAppShellUser } from "@/lib/client-cache/user-context";
-import { formatRelative } from "@/lib/fsrs/dashboard-decks";
+import { shortReviewedDate } from "@/lib/decks/deck-list";
 import { toIsoDateKey } from "@/lib/fsrs/date-utils";
 import {
   estimateStudyDuration,
@@ -361,7 +361,7 @@ function DeckList({
             {showDue ? (
               <span className="dh-count dh-count--due dh-home-list__due">{deck.due} due</span>
             ) : null}
-            <span className="dh-home-list__when">{formatRelative(deck.last_reviewed)}</span>
+            <span className="dh-home-list__when">{deck.last_reviewed ? shortReviewedDate(deck.last_reviewed) : null}</span>
           </Link>
         ))}
       </div>
