@@ -10,7 +10,9 @@ import {
 import {
   DEFAULT_DESIRED_RETENTION,
   DEFAULT_NEW_CARDS_PER_DAY,
+  buildOcclusionCardFront,
   parseGenerationSettings,
+  type ImageOcclusionData,
 } from "@deephaus/shared";
 import {
   convertToFsrs7Memory,
@@ -28,6 +30,12 @@ export interface AnkiImportResult {
   mediaImported: number;
   mediaSkipped: number;
   fsrsPresetsApplied: number;
+  /** Anki Image Occlusion notes imported as image-occlusion cards. */
+  occlusionCardsImported: number;
+  /** Image Occlusion notes left out because their image (or every shape) could not be imported. */
+  occlusionCardsSkipped: number;
+  /** Occlusion shapes left out because their group is above C9. */
+  occlusionShapesSkipped: number;
 }
 
 /** Reads one media file's bytes by Anki filename, or null when unavailable. */
@@ -104,6 +112,7 @@ function referencedMedia(decks: ImportedDeck[]): Set<string> {
       for (const name of extractMediaFilenames(card.front, card.back, card.clozeText, card.extra)) {
         refs.add(name);
       }
+      if (card.occlusion) refs.add(card.occlusion.imageFilename);
     }
   }
   return refs;
@@ -178,13 +187,46 @@ function deckSettings(deck: ImportedDeck, importScheduling: boolean) {
 
 interface CardInsert {
   job_id: string;
-  type: "basic" | "cloze";
+  type: "basic" | "cloze" | "image-occlusion";
   front: string | null;
   back: string | null;
   cloze_text: string | null;
   extra: string | null;
+  occlusion_data?: ImageOcclusionData;
   tags: string[];
   sort_order: number;
+}
+
+/**
+ * The database row for one imported card. An image-occlusion card's front is
+ * its header plus the hosted image, and its masks point at that image.
+ */
+export function cardInsertRow(
+  card: ImportedCard,
+  jobId: string,
+  mediaMap: Map<string, string>,
+): CardInsert {
+  const row: CardInsert = {
+    job_id: jobId,
+    type: card.type,
+    front: rewriteCardField(card.front, mediaMap),
+    back: rewriteCardField(card.back, mediaMap),
+    cloze_text: rewriteCardField(card.clozeText, mediaMap),
+    extra: rewriteCardField(card.extra, mediaMap),
+    tags: card.tags,
+    sort_order: card.sortOrder,
+  };
+  const imageUrl = card.occlusion ? mediaMap.get(card.occlusion.imageFilename) : undefined;
+  if (card.occlusion && imageUrl) {
+    row.front = buildOcclusionCardFront(imageUrl, row.front);
+    row.occlusion_data = { imageUrl, rects: card.occlusion.rects, mode: card.occlusion.mode };
+  }
+  return row;
+}
+
+/** Occlusion cards need their image hosted; without it there is nothing to mask. */
+function isImportable(card: ImportedCard, mediaMap: Map<string, string>): boolean {
+  return !card.occlusion || mediaMap.has(card.occlusion.imageFilename);
 }
 
 function rewriteCardField(value: string | null, mediaMap: Map<string, string>): string | null {
@@ -208,6 +250,7 @@ async function createDeck(
   scheduled: number;
   suspended: number;
   reviewLogs: number;
+  occlusionCards: number;
 }> {
   const { data: project, error: projectError } = await supabase
     .from("projects")
@@ -245,18 +288,11 @@ async function createDeck(
   let scheduled = 0;
   let suspended = 0;
   let reviewLogs = 0;
+  let occlusionCards = 0;
 
   for (const batch of chunk(deck.cards, CARD_INSERT_CHUNK)) {
-    const rows: CardInsert[] = batch.map((card) => ({
-      job_id: job.id,
-      type: card.type,
-      front: rewriteCardField(card.front, mediaMap),
-      back: rewriteCardField(card.back, mediaMap),
-      cloze_text: rewriteCardField(card.clozeText, mediaMap),
-      extra: rewriteCardField(card.extra, mediaMap),
-      tags: card.tags,
-      sort_order: card.sortOrder,
-    }));
+    const rows: CardInsert[] = batch.map((card) => cardInsertRow(card, job.id, mediaMap));
+    occlusionCards += rows.filter((row) => row.occlusion_data).length;
 
     const { data: inserted, error: cardsError } = await supabase
       .from("cards")
@@ -289,7 +325,7 @@ async function createDeck(
     reviewLogs += logRows.length;
   }
 
-  return { id: project.id, name: deck.name, cardCount, scheduled, suspended, reviewLogs };
+  return { id: project.id, name: deck.name, cardCount, scheduled, suspended, reviewLogs, occlusionCards };
 }
 
 /** Imported review history, one `review_logs` row per past grade. */
@@ -429,9 +465,15 @@ export async function importAnkiPackage(
   const importScheduling = options.importScheduling ?? true;
   const fsrs7Weights = importScheduling ? await loadFsrs7Weights(supabase, userId) : undefined;
 
-  const targetDecks = options.deckNameOverride?.trim()
+  const mergedDecks = options.deckNameOverride?.trim()
     ? [mergeDecks(parsed, options.deckNameOverride.trim())]
     : parsed.decks;
+  let occlusionCardsSkipped = parsed.stats.occlusionNotesSkipped ?? 0;
+  const targetDecks = mergedDecks.map((deck) => {
+    const cards = deck.cards.filter((card) => isImportable(card, mediaMap));
+    occlusionCardsSkipped += deck.cards.length - cards.length;
+    return { ...deck, cards };
+  });
 
   const totalCards = targetDecks.reduce((sum, deck) => sum + deck.cards.length, 0) || 1;
   let insertedCards = 0;
@@ -445,6 +487,9 @@ export async function importAnkiPackage(
     mediaImported,
     mediaSkipped,
     fsrsPresetsApplied: 0,
+    occlusionCardsImported: 0,
+    occlusionCardsSkipped,
+    occlusionShapesSkipped: parsed.stats.occlusionShapesSkipped ?? 0,
   };
 
   await options.onProgress?.(MEDIA_PROGRESS_END, "decks");
@@ -474,6 +519,7 @@ export async function importAnkiPackage(
     result.scheduledImported += created.scheduled;
     result.suspendedImported += created.suspended;
     result.reviewLogsImported += created.reviewLogs;
+    result.occlusionCardsImported += created.occlusionCards;
     if (importScheduling && deck.preset?.fsrsParams) result.fsrsPresetsApplied += 1;
   }
 

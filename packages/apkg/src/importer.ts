@@ -2,13 +2,15 @@ import JSZip from "jszip";
 import { decompress as zstdDecompress } from "fzstd";
 import type { Database, SqlValue } from "sql.js";
 import { getSql } from "./sql.js";
-import { ankiFieldToText } from "./anki-html.js";
+import { occlusionFromAnkiCloze, type OcclusionMode, type OcclusionRect } from "@deephaus/shared";
+import { ankiFieldToText, extractMediaFilenames } from "./anki-html.js";
 import { ankiCardToFsrs, type FsrsReviewFields } from "./anki-scheduling.js";
 import { ankiRevlogToFsrsLogs, type AnkiRevlogRow, type FsrsReviewLogFields } from "./anki-revlog.js";
 import {
   extractDeckConfigId,
   extractDeckPreset,
   parseMediaEntries,
+  scanProtoFields,
   type AnkiDeckPreset,
 } from "./anki-protobuf.js";
 
@@ -23,12 +25,23 @@ export interface ImportedReviewHistory {
   logs: FsrsReviewLogFields[];
 }
 
+/** The masks of an Anki Image Occlusion note, with its image still a package filename. */
+export interface ImportedOcclusion {
+  imageFilename: string;
+  rects: OcclusionRect[];
+  mode: OcclusionMode;
+}
+
 export interface ImportedCard {
-  type: "basic" | "cloze";
+  type: "basic" | "cloze" | "image-occlusion";
+  /** For image occlusion: the Header field (the image itself is in `occlusion`). */
   front: string | null;
+  /** For image occlusion: the Back Extra field. */
   back: string | null;
   clozeText: string | null;
   extra: string | null;
+  /** Set only on image-occlusion cards. */
+  occlusion?: ImportedOcclusion;
   tags: string[];
   sortOrder: number;
   reviews: ImportedReview[];
@@ -55,6 +68,12 @@ export interface ParsedApkg {
     reviewLogCount: number;
     mediaCount: number;
     fsrsPresetCount: number;
+    /** Image Occlusion notes imported as image-occlusion cards. */
+    occlusionNoteCount: number;
+    /** Image Occlusion notes left out for lack of an image or any usable shape. */
+    occlusionNotesSkipped: number;
+    /** Occlusion shapes left out because their group is above C9. */
+    occlusionShapesSkipped: number;
   };
 }
 
@@ -79,6 +98,15 @@ const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
 const IMAGE_EXT = /\.(jpe?g|png|gif|webp|svg|bmp|tiff?|avif)$/i;
 const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|wav|webm|flac)$/i;
 const CLOZE_MARKER = /\{\{c\d+::/;
+const OCCLUSION_SHAPE = /\{\{c(\d+)::image-occlusion:(?:rect|ellipse|polygon)\b/g;
+/** DeepHaus stores cloze groups 1–9 (review RPCs reject higher ords). */
+const MAX_IMPORT_CLOZE_ORD = 9;
+/** Anki's `StockNotetype.OriginalStockKind.IMAGE_OCCLUSION`. */
+const STOCK_KIND_IMAGE_OCCLUSION = 6;
+/** Field number of `original_stock_kind` in Anki's `Notetype.Config`. */
+const NOTETYPE_CONFIG_STOCK_KIND_FIELD = 9;
+/** Anki's stock Image Occlusion fields, in their default order. */
+const IO_FIELDS = ["Occlusion", "Image", "Header", "Back Extra", "Comments"] as const;
 const FIELD_SEPARATOR = "\u001f";
 
 function isZstd(bytes: Uint8Array): boolean {
@@ -217,14 +245,57 @@ function normalizeTag(tag: string): string {
 }
 
 interface NoteRow {
+  mid: string;
   fields: string[];
   tags: string[];
 }
 
+/** What the importer needs to know about a note type. */
+interface NotetypeMeta {
+  /** Anki's original stock kind (6 = Image Occlusion), when recorded. */
+  stockKind?: number;
+  /** Field names in field order. */
+  fieldNames: string[];
+}
+
+function readNotetypes(db: Database, newSchema: boolean, col: Record<string, SqlValue>): Map<string, NotetypeMeta> {
+  const types = new Map<string, NotetypeMeta>();
+  if (newSchema && tableExists(db, "notetypes")) {
+    for (const row of queryRows(db, "select id, config from notetypes")) {
+      const config = asBytes(row.config);
+      const stock = config
+        ? scanProtoFields(config).find((f) => f.field === NOTETYPE_CONFIG_STOCK_KIND_FIELD && f.wire === 0)
+        : undefined;
+      types.set(asString(row.id), { stockKind: stock?.value, fieldNames: [] });
+    }
+    for (const row of queryRows(db, "select ntid, ord, name from fields order by ntid, ord")) {
+      types.get(asString(row.ntid))?.fieldNames.push(asString(row.name));
+    }
+    return types;
+  }
+  // Legacy: note types live as JSON on the col row.
+  try {
+    const json = JSON.parse(asString(col.models)) as Record<
+      string,
+      { originalStockKind?: number; flds?: Array<{ name?: string; ord?: number }> }
+    >;
+    for (const [id, model] of Object.entries(json)) {
+      const fieldNames = [...(model.flds ?? [])]
+        .sort((a, b) => (a.ord ?? 0) - (b.ord ?? 0))
+        .map((f) => f.name ?? "");
+      types.set(id, { stockKind: model.originalStockKind, fieldNames });
+    }
+  } catch {
+    // ignore
+  }
+  return types;
+}
+
 function readNotes(db: Database): Map<string, NoteRow> {
   const notes = new Map<string, NoteRow>();
-  for (const row of queryRows(db, "select id, flds, tags from notes")) {
+  for (const row of queryRows(db, "select id, mid, flds, tags from notes")) {
     notes.set(asString(row.id), {
+      mid: asString(row.mid),
       fields: asString(row.flds).split(FIELD_SEPARATOR),
       tags: parseTags(asString(row.tags)).map(normalizeTag).filter(Boolean),
     });
@@ -392,6 +463,60 @@ function scheduleAndHistory(
   return { fields, logs };
 }
 
+interface OcclusionNote {
+  occlusion: ImportedOcclusion | null;
+  header: string;
+  backExtra: string;
+  /** Shapes in groups above C9, which DeepHaus cannot store. */
+  skippedShapes: number;
+}
+
+function hasOcclusionShapes(raw: string): boolean {
+  return /\{\{c\d+::image-occlusion:/.test(raw);
+}
+
+/**
+ * Read a note as an Anki Image Occlusion note: one whose note type has Anki's
+ * image-occlusion stock kind, or whose Occlusion field holds
+ * `{{cN::image-occlusion:…}}` shapes. Returns null for any other note.
+ * `occlusion` is null when the note has no image or no usable shapes.
+ */
+function readOcclusionNote(note: NoteRow, notetype: NotetypeMeta | undefined): OcclusionNote | null {
+  const names = (notetype?.fieldNames ?? []).map((n) => n.trim().toLowerCase());
+  const fieldIndex = (name: (typeof IO_FIELDS)[number]) => {
+    const i = names.indexOf(name.toLowerCase());
+    return i >= 0 ? i : IO_FIELDS.indexOf(name);
+  };
+
+  let occlusionIndex = fieldIndex("Occlusion");
+  if (!hasOcclusionShapes(note.fields[occlusionIndex] ?? "")) {
+    occlusionIndex = note.fields.findIndex(hasOcclusionShapes);
+  }
+  const isStock = notetype?.stockKind === STOCK_KIND_IMAGE_OCCLUSION;
+  if (occlusionIndex < 0 && !isStock) return null;
+
+  const text = (index: number) => (index === occlusionIndex ? "" : ankiFieldToText(note.fields[index] ?? ""));
+  const header = text(fieldIndex("Header"));
+  const backExtra = text(fieldIndex("Back Extra"));
+  if (occlusionIndex < 0) return { occlusion: null, header, backExtra, skippedShapes: 0 };
+
+  const raw = note.fields[occlusionIndex] ?? "";
+  const skippedShapes = [...raw.matchAll(OCCLUSION_SHAPE)].filter(
+    (m) => Number(m[1]) > MAX_IMPORT_CLOZE_ORD,
+  ).length;
+  const { rects, mode } = occlusionFromAnkiCloze(raw);
+
+  // The Image field, or failing that the first image in any other field.
+  const imageIndex = fieldIndex("Image");
+  const isImage = (name: string) => !AUDIO_EXT.test(name);
+  const imageFilename =
+    extractMediaFilenames(text(imageIndex)).find(isImage) ??
+    extractMediaFilenames(...note.fields.map((_, i) => (i === imageIndex ? "" : text(i)))).find(isImage);
+
+  const occlusion = imageFilename && rects.length > 0 ? { imageFilename, rects, mode } : null;
+  return { occlusion, header, backExtra, skippedShapes };
+}
+
 /** Decks + stats produced from a decompressed `collection.anki2*` SQLite blob. */
 export type ParsedCollection = {
   decks: ImportedDeck[];
@@ -419,6 +544,7 @@ export async function parseApkgCollectionBytes(
     const deckMeta = readDecks(db, newSchema, col);
     const presets = readPresets(db, newSchema, options.fsrsParamCount);
     const notes = readNotes(db);
+    const notetypes = readNotetypes(db, newSchema, col);
     const cards = readCards(db);
     const revlog = options.includeHistory === false ? new Map<number, AnkiRevlogRow[]>() : readRevlog(db);
 
@@ -438,6 +564,9 @@ export async function parseApkgCollectionBytes(
     let scheduledCount = 0;
     let suspendedCount = 0;
     let reviewLogCount = 0;
+    let occlusionNoteCount = 0;
+    let occlusionShapesSkipped = 0;
+    let occlusionNotesSkipped = 0;
 
     const pushCard = (deckId: string, card: ImportedCard) => {
       const list = deckCards.get(deckId);
@@ -450,6 +579,52 @@ export async function parseApkgCollectionBytes(
       if (!note) continue;
       noteCount += 1;
       const sorted = [...noteCardRows].sort((a, b) => a.ord - b.ord || a.id - b.id);
+
+      // Anki Image Occlusion notes become image-occlusion cards, one study
+      // card per group like a cloze (Anki card ord N is group N + 1).
+      const io = readOcclusionNote(note, notetypes.get(note.mid));
+      if (io) {
+        occlusionShapesSkipped += io.skippedShapes;
+        if (!io.occlusion) {
+          occlusionNotesSkipped += 1;
+          continue;
+        }
+        const groups = new Set(io.occlusion.rects.map((r) => r.ord));
+        const reviews: ImportedReview[] = [];
+        const history: ImportedReviewHistory[] = [];
+        const seenOrd = new Set<number>();
+        for (const c of sorted) {
+          const clozeOrd = c.ord + 1;
+          if (!groups.has(clozeOrd) || seenOrd.has(clozeOrd)) continue;
+          seenOrd.add(clozeOrd);
+          const { fields, logs } = scheduleAndHistory(c, crtSeconds, now, revlog);
+          if (fields) {
+            reviews.push({ clozeOrd, fields });
+            scheduledCount += 1;
+            if (fields.suspended) suspendedCount += 1;
+          }
+          if (logs.length > 0) {
+            history.push({ clozeOrd, logs });
+            reviewLogCount += logs.length;
+          }
+        }
+
+        pushCard(sorted[0].did, {
+          type: "image-occlusion",
+          front: io.header || null,
+          back: io.backExtra || null,
+          clozeText: null,
+          extra: null,
+          occlusion: io.occlusion,
+          tags: note.tags,
+          sortOrder: sorted[0].id,
+          reviews,
+          history,
+        });
+        cardCount += 1;
+        occlusionNoteCount += 1;
+        continue;
+      }
 
       // Down-convert every field once (HTML -> text, images preserved, cloze
       // markers survive). Detect cloze on the converted text so any note type
@@ -576,6 +751,9 @@ export async function parseApkgCollectionBytes(
         suspendedCount,
         reviewLogCount,
         fsrsPresetCount,
+        occlusionNoteCount,
+        occlusionNotesSkipped,
+        occlusionShapesSkipped,
       },
     };
   } finally {

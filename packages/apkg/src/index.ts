@@ -32,6 +32,7 @@ export type {
   ApkgZipInput,
   ImportedDeck,
   ImportedCard,
+  ImportedOcclusion,
   ImportedReview,
   ImportedReviewHistory,
 } from "./importer.js";
