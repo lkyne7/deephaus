@@ -2,7 +2,7 @@ import Link from "next/link";
 import { OfflineReconnect } from "@/components/offline-reconnect";
 
 export const metadata = {
-  title: "Offline — DeepHaus",
+  title: "Offline — Dekki",
 };
 
 /**

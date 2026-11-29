@@ -30,7 +30,7 @@ if (mode === 'metro' || mode === 'metro-storekit') {
   const directory = path.join(tmpdir(), 'deephaus-staging-config');
   mkdirSync(directory, {recursive: true});
   const source = JSON.parse(run('plutil', ['-convert', 'json', '-o', '-', 'ios/DeepHaus/Info.plist'], { stdio: 'pipe', encoding: 'utf8' }));
-  source.CFBundleDisplayName = 'DeepHaus Staging';
+  source.CFBundleDisplayName = 'Dekki Staging';
   source.CFBundleURLTypes = [{ CFBundleURLSchemes: ['deephaus-staging', 'com.deephaus.app.staging'] }];
   const plist = path.join(directory, 'Info.plist');
   const encoded = run('plutil', ['-convert', 'xml1', '-o', '-', '--', '-'], { input: JSON.stringify(source), stdio: 'pipe', encoding: 'utf8' });

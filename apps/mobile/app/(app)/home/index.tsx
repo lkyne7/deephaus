@@ -557,7 +557,7 @@ export default function HomeScreen() {
                   <BrandMark size={34} />
                   <Text style={styles.hero}>What are we studying today?</Text>
                   <Text style={styles.intro}>
-                    Give DeepHaus a topic, your notes, a link or a file, and it makes the
+                    Give Dekki a topic, your notes, a link or a file, and it makes the
                     flashcards.
                   </Text>
                 </View>

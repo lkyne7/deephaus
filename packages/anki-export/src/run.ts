@@ -112,7 +112,7 @@ export async function runAnkiExportJob(
       cards,
       progress,
       outputPath,
-      description: "Exported from DeepHaus",
+      description: "Exported from Dekki",
       onProgress: ({ phase, done, total }) => {
         const frac = total > 0 ? done / total : 1;
         return phase === "media"

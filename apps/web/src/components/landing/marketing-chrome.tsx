@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { User } from "@supabase/supabase-js";
-import { BrandMark } from "@/components/brand-mark";
+import { BrandLockup } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-provider";
 import { DOWNLOAD_PAGE, INTEGRATIONS_PAGE, IOS_APP } from "@/lib/apps";
 import { MarketingMenu, type MenuLink } from "./marketing-menu";
@@ -21,9 +21,8 @@ export function MarketingNav({ user, current }: { user: User | null; current: Cu
   return (
     <nav className="lp-nav">
       <div className="lp-nav-inner">
-        <Link href="/" className="lp-nav-brand dh-eq dh-eq-hover">
-          <BrandMark size={28} />
-          <span className="dh-wordmark">DeepHaus</span>
+        <Link href="/" className="lp-nav-brand dk-mark-hover">
+          <BrandLockup markSize={28} />
         </Link>
         <div className="lp-nav-links">
           {links.map((link) => (
@@ -62,8 +61,7 @@ export function MarketingFooter({ user }: { user: User | null }) {
         <div className="lp-footer-grid">
           <div className="lp-footer-brand">
             <span className="lp-footer-brand-row">
-              <BrandMark size={26} />
-              <span className="dh-wordmark">DeepHaus</span>
+              <BrandLockup markSize={26} />
             </span>
             <p className="lp-footer-blurb">
               AI-powered flashcards with adaptive spaced repetition. Study on the web, your computer or your phone,
@@ -92,7 +90,7 @@ export function MarketingFooter({ user }: { user: User | null }) {
             <h2 className="lp-footer-col-title">{user ? "Account" : "Get started"}</h2>
             {user ? (
               <>
-                <Link href="/dashboard" className="lp-footer-link">Open DeepHaus</Link>
+                <Link href="/dashboard" className="lp-footer-link">Open Dekki</Link>
                 <Link href="/create" className="lp-footer-link">Make a deck</Link>
               </>
             ) : (

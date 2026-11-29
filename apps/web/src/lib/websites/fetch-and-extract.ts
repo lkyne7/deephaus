@@ -168,7 +168,7 @@ async function fetchHtml(initialUrl: URL): Promise<{ html: string; finalUrl: URL
           signal: controller.signal,
           headers: {
             Accept: "text/html,application/xhtml+xml",
-            "User-Agent": "DeepHausSourceImporter/1.0 (+https://www.deephaus.ai)",
+            "User-Agent": "DekkiSourceImporter/1.0 (+https://www.deephaus.ai)",
           },
         });
 

@@ -139,7 +139,7 @@ export function ComposerSourceDialog({ mode, returnTo, onClose, onAttach }: Prop
               aria-label="Website URL"
             />
             <span style={s.hint}>
-              DeepHaus imports the main readable content from this page. Sign-in-only pages and
+              Dekki imports the main readable content from this page. Sign-in-only pages and
               whole-site crawling aren&apos;t supported.
             </span>
           </div>

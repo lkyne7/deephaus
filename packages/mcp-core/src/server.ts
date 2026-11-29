@@ -22,7 +22,7 @@ function jsonResult(data: unknown) {
 function toolError(error: unknown) {
   if (error instanceof ApiError) {
     return {
-      content: [{ type: "text" as const, text: `DeepHaus API error (${error.status}): ${error.message}` }],
+      content: [{ type: "text" as const, text: `Dekki API error (${error.status}): ${error.message}` }],
       isError: true as const,
     };
   }
@@ -69,7 +69,7 @@ export function registerDeepHausTools(server: McpServer, getApi: GetApi) {
     "list_decks",
     {
       title: "List decks",
-      description: "List DeepHaus decks with due and new card counts.",
+      description: "List Dekki decks with due and new card counts.",
       inputSchema: {},
       annotations: { title: "List decks", readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
     },
@@ -144,7 +144,7 @@ export function registerDeepHausTools(server: McpServer, getApi: GetApi) {
     "create_deck",
     {
       title: "Create deck",
-      description: "Create a new DeepHaus deck/project for cards generated from conversation content.",
+      description: "Create a new Dekki deck/project for cards generated from conversation content.",
       inputSchema: {
         name: z.string().min(1).max(120).describe("Project name"),
         deck_name: z.string().min(1).max(120).optional().describe("Display name in study UI"),
@@ -421,7 +421,7 @@ export function registerDeepHausPrompts(server: McpServer) {
   server.registerPrompt(
     "deephaus_study_session",
     {
-      title: "DeepHaus study session",
+      title: "Dekki study session",
       description: "Protocol for running an FSRS-7 review session inside the chat.",
       argsSchema: {
         deck_id: z

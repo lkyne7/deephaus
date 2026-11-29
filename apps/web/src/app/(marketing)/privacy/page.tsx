@@ -1,12 +1,12 @@
 import { PublicInfoPage } from "@/components/public-info-page";
 
-export const metadata = { alternates: { canonical: "/privacy" }, title: "Privacy Policy | DeepHaus" };
+export const metadata = { alternates: { canonical: "/privacy" }, title: "Privacy Policy | Dekki" };
 
 const sections = [
   {
     "heading": "Who we are",
     "paragraphs": [
-      "Dekki Inc operates DeepHaus, a flashcard and spaced-repetition learning service, including its website, mobile applications, and connected AI tools. This policy explains how we handle personal information through those services. Contact us about privacy at **info@dekki.ai**."
+      "Dekki Inc operates Dekki, a flashcard and spaced-repetition learning service, including its website, mobile applications, and connected AI tools. This policy explains how we handle personal information through those services. Contact us about privacy at **info@dekki.ai**."
     ]
   },
   {
@@ -25,18 +25,18 @@ const sections = [
   {
     "heading": "AI features and connected assistants",
     "paragraphs": [
-      "When you request an AI feature in DeepHaus, relevant content and instructions may be sent to the providers used to perform that feature, such as Anthropic and OpenAI for language processing, OpenAI for transcription, ElevenLabs for text-to-speech, and Mistral for document extraction. Avoid submitting content you are not authorized to share. AI-generated material may be inaccurate.",
-      "If you use the DeepHaus desktop app to generate cards with your own Claude or ChatGPT plan, the content you generate from is sent from your computer to Anthropic or OpenAI through their software, under your account with that provider. Their terms, privacy policy, and your settings with them govern that content, including whether it may be used to train models. DeepHaus does not receive or store your sign-in for those accounts.",
-      "When you connect DeepHaus to ChatGPT, Claude, Cursor, or another MCP client, you authorize that host to access your DeepHaus account within the approved scopes:",
+      "When you request an AI feature in Dekki, relevant content and instructions may be sent to the providers used to perform that feature, such as Anthropic and OpenAI for language processing, OpenAI for transcription, ElevenLabs for text-to-speech, and Mistral for document extraction. Avoid submitting content you are not authorized to share. AI-generated material may be inaccurate.",
+      "If you use the Dekki desktop app to generate cards with your own Claude or ChatGPT plan, the content you generate from is sent from your computer to Anthropic or OpenAI through their software, under your account with that provider. Their terms, privacy policy, and your settings with them govern that content, including whether it may be used to train models. Dekki does not receive or store your sign-in for those accounts.",
+      "When you connect Dekki to ChatGPT, Claude, Cursor, or another MCP client, you authorize that host to access your Dekki account within the approved scopes:",
       "- **Study access** reads decks, cards, and learning statistics and can record review grades that change your study schedule. - **Write access** creates, edits, renames, or deletes supported learning content.",
-      "The host receives the results of its authorized tool calls. DeepHaus receives the content and parameters the host submits to those tools, such as cards you ask it to save. Connecting does not itself give DeepHaus access to your entire chat history. A host may include conversation content in a tool request you authorize. The host's own terms and privacy policy govern its handling of information.",
-      "You can revoke a connection in DeepHaus's MCP connections settings. Revocation stops subsequent authorized access but does not remove data already held by a host. Contact that host or use its controls to manage those copies."
+      "The host receives the results of its authorized tool calls. Dekki receives the content and parameters the host submits to those tools, such as cards you ask it to save. Connecting does not itself give Dekki access to your entire chat history. A host may include conversation content in a tool request you authorize. The host's own terms and privacy policy govern its handling of information.",
+      "You can revoke a connection in Dekki's MCP connections settings. Revocation stops subsequent authorized access but does not remove data already held by a host. Contact that host or use its controls to manage those copies."
     ]
   },
   {
     "heading": "When information is shared",
     "paragraphs": [
-      "Information is processed by service providers that help us host, secure, deliver, and support DeepHaus. Depending on the features used, these include Supabase for authentication, database and storage; Vercel and Render for hosting and processing; PowerSync for synchronization; Anthropic, OpenAI, ElevenLabs and Mistral for requested AI features; Cloudflare Turnstile for bot protection at sign-in; RevenueCat, Stripe, and applicable app stores for subscriptions; Resend for email; and PostHog for analytics and diagnostics.",
+      "Information is processed by service providers that help us host, secure, deliver, and support Dekki. Depending on the features used, these include Supabase for authentication, database and storage; Vercel and Render for hosting and processing; PowerSync for synchronization; Anthropic, OpenAI, ElevenLabs and Mistral for requested AI features; Cloudflare Turnstile for bot protection at sign-in; RevenueCat, Stripe, and applicable app stores for subscriptions; Resend for email; and PostHog for analytics and diagnostics.",
       "We also share information with integrations you choose to connect and make content available to others when you explicitly publish or share it. Information may be disclosed where legally required, to protect rights and security, or in connection with a business transaction subject to applicable protections."
     ]
   },
@@ -44,7 +44,7 @@ const sections = [
     "heading": "Storage, retention, and deletion",
     "paragraphs": [
       "We retain account and learning information to provide the service while your account remains active. You can delete supported content and request account deletion through the service or contact info@dekki.ai. Deletion may require processing time and verification of your identity. Some records may be retained where needed for legal, billing, fraud-prevention, or dispute-resolution purposes. Backup and operational copies may persist until removed under the applicable retention schedule.",
-      "Downloaded or cached study material can remain on your devices. Copies already exported, shared, or received by another service are managed separately from your DeepHaus account. Uninstalling an application does not by itself delete a cloud account or cancel an app-store subscription.",
+      "Downloaded or cached study material can remain on your devices. Copies already exported, shared, or received by another service are managed separately from your Dekki account. Uninstalling an application does not by itself delete a cloud account or cancel an app-store subscription.",
       "Our providers may process information outside your province, state, or country, including in the United States. Contact us for information about the transfer arrangements and protections that apply to your account."
     ]
   },
@@ -59,7 +59,7 @@ const sections = [
   {
     "heading": "Children",
     "paragraphs": [
-      "DeepHaus accounts are intended for users aged 13 and older, subject to the additional eligibility requirements in our Terms and applicable local law. We do not currently offer accounts for children under 13. If you believe a child has provided personal information without an appropriate basis, contact info@dekki.ai so we can investigate and take appropriate action."
+      "Dekki accounts are intended for users aged 13 and older, subject to the additional eligibility requirements in our Terms and applicable local law. We do not currently offer accounts for children under 13. If you believe a child has provided personal information without an appropriate basis, contact info@dekki.ai so we can investigate and take appropriate action."
     ]
   },
   {

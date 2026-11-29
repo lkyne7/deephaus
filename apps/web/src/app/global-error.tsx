@@ -20,7 +20,7 @@ export default function GlobalError({
   return (
     <html lang="en">
       <body style={{ fontFamily: "system-ui, sans-serif", padding: 32 }}>
-        <h1>DeepHaus could not load</h1>
+        <h1>Dekki could not load</h1>
         <p>Your locally saved work is still on this device. Try again in a moment.</p>
         <button onClick={reset}>Try again</button>
       </body>

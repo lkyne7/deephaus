@@ -1,5 +1,5 @@
 /* =====================================================================
-   DeepHaus — design tokens (warm paper, one accent, serif for reading)
+   Dekki — design tokens (warm paper, one accent, serif for reading)
    ---------------------------------------------------------------------
    Two themes share the same primitive ramp and semantic surface tokens.
    Components reference the *semantic* tokens (--bg-surface, --fg-primary,
@@ -261,7 +261,6 @@
   --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-serif: "Newsreader", "Iowan Old Style", Georgia, serif;
   --font-card: var(--font-serif);
-  --font-brand: "Quicksand", var(--font-sans);
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
@@ -2427,40 +2426,58 @@ input[type="radio"] {
    ===================================================================== */
 
 /* =====================================================================
-   DeepHaus brand system — wordmark + equalizer motion (from the logo kit)
+   Dekki brand system — card mark, logotype and motion (from the logo kit)
    ===================================================================== */
 
-/* Wordmark: Quicksand 700 with a text-stroke that thickens stems so the
-   type weight matches the tile bars at any size. Inherits font-size. */
-.dh-wordmark {
-  font-family: var(--font-brand);
-  font-weight: 700;
-  letter-spacing: -0.003em;
-  -webkit-text-stroke: 0.033em currentColor;
-  line-height: 1;
+/* Card mark (BrandMark). Every card turns around the base of the stack, so the
+   back cards fan out like a hand of cards. Rest state is the static logo. */
+.dk-mark .dk-card {
+  transform-box: view-box;
+  transform-origin: 17px 25px;
+  transition: transform var(--motion-slow) var(--motion-ease-out);
 }
+.dk-mark .dk-card-bar { transform-box: fill-box; transform-origin: left center; }
 
-/* Equalizer bars (rects inside the BrandMark SVG). Each bar has its own
-   pattern (A–D) and tempo. Activate by putting `.dh-eq` on the SVG or any
-   ancestor; add `.dh-eq-hover` to a lockup to only run while hovered —
-   on mouse-out the animation is removed (not paused), so the bars revert
-   to the static mark instead of freezing mid-frame. */
-.dh-bar {
-  transform-box: fill-box;
-  transform-origin: center;
+/* Hover: put `.dk-mark-hover` on the link or heading around the mark. */
+.dk-mark-hover:hover .dk-mark .dk-card-back,
+.dk-mark-hover:focus-visible .dk-mark .dk-card-back { transform: rotate(-8deg) translateX(-0.4px); }
+.dk-mark-hover:hover .dk-mark .dk-card-mid,
+.dk-mark-hover:focus-visible .dk-mark .dk-card-mid { transform: rotate(-4deg); }
+.dk-mark-hover:hover .dk-mark .dk-card-front,
+.dk-mark-hover:focus-visible .dk-mark .dk-card-front { transform: translateY(-0.8px) rotate(2.5deg); }
+
+/* Intro: the cards are dealt in back to front, then the line is written. */
+.dk-mark--intro .dk-card-back  { animation: dk-deal-back 0.48s var(--motion-ease-out) both; }
+.dk-mark--intro .dk-card-mid   { animation: dk-deal-mid 0.48s var(--motion-ease-out) 0.08s both; }
+.dk-mark--intro .dk-card-front { animation: dk-deal-front 0.5s var(--motion-ease-out) 0.16s both; }
+.dk-mark--intro .dk-card-bar   { animation: dk-write-in 0.32s var(--motion-ease-out) 0.46s both; }
+/* Each card turns opaque early in its move so cards never show through each other. */
+@keyframes dk-deal-back  { from { opacity: 0; transform: rotate(18deg) translate(3px, 1px); } 35% { opacity: 1; } }
+@keyframes dk-deal-mid   { from { opacity: 0; transform: rotate(11deg) translate(2px, 1px); } 35% { opacity: 1; } }
+@keyframes dk-deal-front { from { opacity: 0; transform: translateY(-4px) scale(0.9); } 35% { opacity: 1; } }
+@keyframes dk-write-in   { from { transform: scaleX(0); } }
+
+/* Working: the front card's line is written in, then the stack riffles as if
+   the finished card is filed. Starts and ends on the static logo, so stopping
+   (or reduced motion) never leaves it mid-pose. */
+.dk-mark--working .dk-card-bar   { animation: dk-write 1.6s var(--motion-ease) infinite; }
+.dk-mark--working .dk-card-back  { animation: dk-riffle-back 1.6s var(--motion-ease) infinite; }
+.dk-mark--working .dk-card-mid   { animation: dk-riffle-mid 1.6s var(--motion-ease) infinite; }
+.dk-mark--working .dk-card-front { animation: dk-riffle-front 1.6s var(--motion-ease) infinite; }
+@keyframes dk-write {
+  0%, 100% { transform: scaleX(1); opacity: 1; }
+  8% { transform: scaleX(0); opacity: 0.3; }
+  42% { transform: scaleX(1); opacity: 1; }
 }
-.dh-eq .dh-bar-1 { animation: dhEqA 0.84s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
-.dh-eq .dh-bar-2 { animation: dhEqB 1.12s cubic-bezier(0.45, 0, 0.55, 1) infinite -0.15s; }
-.dh-eq .dh-bar-3 { animation: dhEqC 0.68s cubic-bezier(0.45, 0, 0.55, 1) infinite -0.3s; }
-.dh-eq .dh-bar-4 { animation: dhEqD 0.96s cubic-bezier(0.45, 0, 0.55, 1) infinite -0.45s; }
-.dh-eq-hover:not(:hover) .dh-bar { animation: none; }
-@keyframes dhEqA { 0%, 100% { transform: scaleY(0.45); } 25% { transform: scaleY(1); } 50% { transform: scaleY(0.55); } 70% { transform: scaleY(0.85); } }
-@keyframes dhEqB { 0%, 100% { transform: scaleY(0.9); } 20% { transform: scaleY(0.4); } 45% { transform: scaleY(1); } 75% { transform: scaleY(0.5); } }
-@keyframes dhEqC { 0%, 100% { transform: scaleY(0.6); } 30% { transform: scaleY(0.95); } 55% { transform: scaleY(0.35); } 80% { transform: scaleY(1); } }
-@keyframes dhEqD { 0%, 100% { transform: scaleY(0.5); } 15% { transform: scaleY(0.75); } 40% { transform: scaleY(1); } 65% { transform: scaleY(0.4); } 85% { transform: scaleY(0.8); } }
+@keyframes dk-riffle-back  { 0%, 46%, 82%, 100% { transform: none; } 62% { transform: rotate(-9deg) translateX(-0.5px); } }
+@keyframes dk-riffle-mid   { 0%, 50%, 86%, 100% { transform: none; } 66% { transform: rotate(-4.5deg); } }
+@keyframes dk-riffle-front { 0%, 54%, 90%, 100% { transform: none; } 70% { transform: translateY(-1px) rotate(2deg); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .dh-eq .dh-bar { animation: none; }
+  .dk-mark .dk-card,
+  .dk-mark .dk-card-bar { animation: none !important; transition: none !important; }
+  .dk-mark-hover:hover .dk-mark .dk-card,
+  .dk-mark-hover:focus-visible .dk-mark .dk-card { transform: none; }
 }
 
 /* =====================================================================

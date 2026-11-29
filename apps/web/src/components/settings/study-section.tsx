@@ -212,7 +212,7 @@ export function StudySection({ study, onStudyUpdated }: Props) {
         <p className="dhs-help">
           {optimizerReady
             ? `${study.usableItems.toLocaleString()} of your ${study.fsrsLogCount.toLocaleString()} reviews are repeats the scheduler can learn from, enough to fit FSRS-7 to your memory.`
-            : `Needs ${usableRemaining.toLocaleString()} more ${usableRemaining === 1 ? "review" : "reviews"} before DeepHaus can fit FSRS-7 to your memory. Each review after a card's first one counts, and ${study.fsrsLogCount.toLocaleString()} are logged so far.`}
+            : `Needs ${usableRemaining.toLocaleString()} more ${usableRemaining === 1 ? "review" : "reviews"} before Dekki can fit FSRS-7 to your memory. Each review after a card's first one counts, and ${study.fsrsLogCount.toLocaleString()} are logged so far.`}
         </p>
         {study.lastOptimizedAt ? (
           <p className="dhs-help">Last optimized {formatDate(study.lastOptimizedAt)}</p>
