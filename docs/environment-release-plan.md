@@ -1116,3 +1116,30 @@ Release source: `5239035` on `main`. Contents: #109 (`5cf2ab3` image occlusion r
 **Phone:** `apps/mobile` changes (occlusion editor and renderer, and the import summary line) need a TestFlight build.
 
 Rollback reference: web `dpl_32e7pqM79K4JE3UhxRGZJzZqNQjo` (source `976c836`). No database change, so rolling back the web needs nothing else.
+
+
+## Web release — November 29, 2026: Dekki name and logo
+
+Release source: `ce04336` on `main`. Contents: #110. No API behaviour, migration, PowerSync, environment or worker change. Since `5239035`, the only other commits on `main` are release records.
+- User-facing "DeepHaus" text on web and phone now says Dekki: titles and metadata, the web manifest, onboarding, settings, legal pages, emails, notifications, MCP tool text and `.well-known` names, and the Anki export description. Identifiers, `X-DeepHaus-*` export headers and desktop download file names are unchanged.
+- New logo: the Dekki card mark (front-card line centred) with the name in outlined Quicksand 700 (heavier stroke, round i dot) through `BrandLockup`. Hover fan, deal-in on sign-in and a write-and-riffle loop while AI works.
+- Regenerated favicon, PWA icons, `brand/dekki-mark.svg` and the share banner `brand/dekki-banner.png`.
+
+**Validation:** Web and mobile typecheck. Web tests 717/717, mobile 181/181, launch tests 339/339 (vitest) after merging `main`. Dev site checked in light and dark; phone checked on the simulator (sidebar wordmark, working loop, home-screen icon).
+
+**Staging:** `dpl_2cXdTYmmsHQsXvJSaFDiFQ3zFFEu`, release ID `ce04336`.
+- Title "Dekki — Learn More, Study Less"; manifest and `/.well-known/mcp.json` name Dekki; no "DeepHaus" in the landing HTML.
+- `brand/dekki-mark.svg`, `brand/dekki-banner.png`, `icon-512.png`, `favicon.png` 200. Scripts carry the release ID.
+- Signed in with a session cookie (avoids the Turnstile sign-in): the dashboard sidebar shows the lock-up at the designed proportions (24 px mark, 15.6 px name, centres aligned), no page errors. Landing nav and `/login` show the lock-up.
+- `/api/health` 503 with workers down, which is normal for staging.
+
+**Web/API:** `dpl_6kFhSRrxKPr6xWQJ5u1v9y91uq2d`, release ID `ce04336`, offline media disabled, promoted to https://www.deephaus.ai on November 29.
+- Same title, manifest, MCP metadata and asset checks as staging, all 200; scripts carry the release ID.
+- `/api/health` ok, database and both workers ok.
+- Request logs for the first minutes: 87 × 200 on the new deployment; no 5xx. Landing and `/login` screenshots show the lock-up, no page errors. Signed-in pages were not opened on production.
+
+**Phone:** the phone rename, wordmark, app icon (cards only) and the "Dekki Staging" display name in `native.mjs` / `prepare-testflight.mjs` need a TestFlight build.
+
+**Desktop:** `apps/desktop/build/icon.png` is the cards icon; it ships with the next desktop build. The desktop product name is still DeepHaus.
+
+Rollback reference: web `dpl_2uKkAY1vgsePsNrLSZDUAV7jJQfH` (source `5239035`). No database change, so rolling back the web needs nothing else.
