@@ -52,7 +52,7 @@ function useExamHref(): string {
 
 function Greeting({ children }: { children: ReactNode }) {
   return (
-    <h1 className="dh-home__greet dh-eq dh-eq-hover">
+    <h1 className="dh-home__greet dk-mark-hover">
       <BrandMark size={40} title={null} className="dh-greet-mark" />
       {children}
     </h1>

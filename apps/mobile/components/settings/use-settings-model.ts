@@ -408,7 +408,7 @@ export function useSettingsModel() {
   }, []);
 
   const email = user?.email ?? "";
-  const name = profile?.full_name || user?.user_metadata?.full_name || email.split("@")[0] || "DeepHaus user";
+  const name = profile?.full_name || user?.user_metadata?.full_name || email.split("@")[0] || "Dekki user";
   const nameParts = String(name).trim().split(/\s+/).filter(Boolean);
   const initials =
     (nameParts.length > 1

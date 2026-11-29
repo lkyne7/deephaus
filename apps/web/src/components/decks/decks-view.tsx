@@ -523,7 +523,7 @@ export function DeckLibrary({
             <FadeIn>
               <div className="dh-empty">
                 <h2>You haven&apos;t created any decks</h2>
-                <p>Paste any resource and let DeepHaus turn it into flashcards.</p>
+                <p>Paste any resource and let Dekki turn it into flashcards.</p>
                 <Link href="/create" className="btn btn-primary">
                   <i className="ri-add-line" aria-hidden />
                   New deck

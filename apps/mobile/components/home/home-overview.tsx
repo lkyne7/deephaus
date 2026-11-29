@@ -55,7 +55,7 @@ function formatLoadError(err: unknown): string {
   if (status != null) {
     return "Could not load your stats.";
   }
-  return "You're offline or DeepHaus can't be reached. Pull to refresh when you're back online.";
+  return "You're offline or Dekki can't be reached. Pull to refresh when you're back online.";
 }
 
 /** Loads Home's numbers on mount and whenever the screen regains focus. */

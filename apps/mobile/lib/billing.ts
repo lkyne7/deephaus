@@ -64,7 +64,7 @@ export function getBillingAvailability(): BillingAvailability {
   if (Constants.appOwnership === "expo") {
     return {
       available: false,
-      reason: "Subscriptions require a DeepHaus development or store build, not Expo Go.",
+      reason: "Subscriptions require a Dekki development or store build, not Expo Go.",
     };
   }
   if (!platformApiKey()) {

@@ -5,7 +5,7 @@ export function GET(req: Request) {
   const origin = appOrigin(req);
   return Response.json(
     {
-      name: "DeepHaus",
+      name: "Dekki",
       description:
         "Spaced-repetition flashcards: create decks and cards, browse your collection, run FSRS study reviews, and check learning stats.",
       icon: `${origin}/icon-512.png`,

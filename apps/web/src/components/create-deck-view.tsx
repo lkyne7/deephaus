@@ -2609,7 +2609,7 @@ export function CreateDeckView({
       ) : showStart ? (
         <div className="dhc-start">
           <div className="dhc-start__inner">
-            <h1 className="dhc-start__greeting dh-eq dh-eq-hover">
+            <h1 className="dhc-start__greeting dk-mark-hover">
               <BrandMark size={40} title={null} className="dh-greet-mark" />
               {greetingName
                 ? `What are we studying, ${greetingName}?`

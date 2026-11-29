@@ -258,8 +258,8 @@ export function McpTokensPanel() {
         Add to Cursor
       </a>
       <p className="dhs-help">
-        In ChatGPT or Claude, add DeepHaus as a custom connector with this URL. In Cursor, use the
-        button above or paste the URL into MCP settings. Your client opens a DeepHaus sign-in page to
+        In ChatGPT or Claude, add Dekki as a custom connector with this URL. In Cursor, use the
+        button above or paste the URL into MCP settings. Your client opens a Dekki sign-in page to
         authorize access, so there are no tokens to copy.
       </p>
 

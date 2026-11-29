@@ -58,7 +58,7 @@ function SplashView({ onLogin, onSignup }: { onLogin: () => void; onSignup: () =
   return (
     <SafeAreaView style={styles.splashRoot}>
       <View style={styles.splashHero}>
-        <BrandMark size={88} />
+        <BrandMark size={88} motion="intro" />
         <Text style={styles.splashTitle}>Learn more,{"\n"}study less.</Text>
         <Text style={styles.splashCopy}>
           AI-powered flashcards that adapt to how you remember.
@@ -334,7 +334,7 @@ function AuthForm({
             style={styles.backBtn}
           />
           <View style={styles.authBrand}>
-            <BrandMark size={44} />
+            <BrandMark size={44} motion="intro" />
           </View>
           <View style={styles.authHeader}>
             <Text style={styles.authTitle}>{isLogin ? "Welcome back" : "Create account"}</Text>

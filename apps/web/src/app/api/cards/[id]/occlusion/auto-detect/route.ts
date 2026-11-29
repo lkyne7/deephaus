@@ -74,7 +74,7 @@ export const POST = withApiTiming(async function POST(
   // The server fetches this URL, so only allow images uploaded to our own card-media bucket.
   if (!isCardMediaUrlOnOrigin(imageUrl, process.env.NEXT_PUBLIC_SUPABASE_URL)) {
     return NextResponse.json(
-      { error: "Automatic occlusion only works on images uploaded to DeepHaus." },
+      { error: "Automatic occlusion only works on images uploaded to Dekki." },
       { status: 400 },
     );
   }

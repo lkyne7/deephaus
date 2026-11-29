@@ -1,6 +1,6 @@
 import "@/components/auth/auth.css";
 import { redirect } from "next/navigation";
-import { BrandMark } from "@/components/brand-mark";
+import { BrandLockup } from "@/components/brand-mark";
 import { getEffectivePlan } from "@/lib/billing/access";
 import { validateAuthorizeRequest, type AuthorizeParams } from "@/lib/oauth/authorize";
 import { createClient } from "@/lib/supabase/server";
@@ -48,8 +48,7 @@ export default async function OAuthAuthorizePage({
     return (
       <main className="dh-consent">
         <div className="dh-consent__brand">
-          <BrandMark size={26} />
-          <span className="dh-wordmark">DeepHaus</span>
+          <BrandLockup markSize={26} />
         </div>
         <div className="dh-surface dh-surface--raised dh-consent__card">
           <h1>Connection failed</h1>
@@ -93,8 +92,7 @@ export default async function OAuthAuthorizePage({
   return (
     <main className="dh-consent">
       <div className="dh-consent__brand">
-        <BrandMark size={26} />
-        <span className="dh-wordmark">DeepHaus</span>
+        <BrandLockup markSize={26} />
       </div>
       <div className="dh-surface dh-surface--raised dh-consent__card">
         <div className="dh-consent__client">
@@ -156,7 +154,7 @@ export default async function OAuthAuthorizePage({
         </div>
 
         <p className="dh-consent__foot">
-          Approving lets {client.clientName} act on your DeepHaus account until you revoke access in
+          Approving lets {client.clientName} act on your Dekki account until you revoke access in
           Settings → Connections.
         </p>
       </div>

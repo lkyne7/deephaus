@@ -7,7 +7,7 @@ import { captchaReturnUrl, isCaptchaReturnUrl } from "@/lib/captcha-return";
 
 export function CaptchaHandoff({ returnTo }: { returnTo: string }) {
   const [error, setError] = useState<string | null>(
-    isCaptchaReturnUrl(returnTo) ? null : "Open this page from the DeepHaus app.",
+    isCaptchaReturnUrl(returnTo) ? null : "Open this page from the Dekki app.",
   );
 
   if (!turnstileEnabled) {

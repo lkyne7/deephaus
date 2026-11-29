@@ -68,7 +68,7 @@ export function ConsentBanner() {
           Analytics cookies
         </p>
         <p className="dh-cookie-banner__body">
-          With your OK, DeepHaus uses analytics cookies and session replay (with all text hidden) to see
+          With your OK, Dekki uses analytics cookies and session replay (with all text hidden) to see
           where the app gets in the way. Declining keeps analytics anonymous and stored only in memory.{" "}
           <Link href="/privacy">Privacy Policy</Link>
         </p>

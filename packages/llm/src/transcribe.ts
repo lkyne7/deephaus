@@ -44,7 +44,7 @@ export async function transcribeMedia(
 
 /** Words a voice prompt may lean on, so names like DeepHaus and Anki come back spelled right. */
 const DICTATION_PROMPT =
-  "A student is dictating instructions for making flashcards in DeepHaus, for example: Make 20 Anki cards on the Krebs cycle.";
+  "A student is dictating instructions for making flashcards in Dekki, for example: Make 20 Anki cards on the Krebs cycle.";
 
 /**
  * Transcribe a short spoken prompt to plain text: no timestamps, no minimum

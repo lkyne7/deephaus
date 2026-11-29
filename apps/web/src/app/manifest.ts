@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "DeepHaus",
-    short_name: "DeepHaus",
+    name: "Dekki",
+    short_name: "Dekki",
     description:
       "Create and study flashcards in less time using AI-Powered Spaced Repetition that adapts to your learning.",
     start_url: "/dashboard",

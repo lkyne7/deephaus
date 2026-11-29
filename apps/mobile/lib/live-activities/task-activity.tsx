@@ -51,7 +51,7 @@ function TaskLayout(props: TaskActivityProps, env: LiveActivityEnvironment): Liv
   const now = Date.now();
   const timed = running && props.etaAt != null && props.etaAt > now + 5_000;
   const stale = env.isStale === true && running;
-  const phase = stale ? "Open DeepHaus to refresh" : props.phase;
+  const phase = stale ? "Open Dekki to refresh" : props.phase;
   const percentLabel = `${Math.round(props.progress)}%`;
 
   const icon = (size: number, box = 44) => (

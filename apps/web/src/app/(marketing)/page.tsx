@@ -33,7 +33,7 @@ export default async function LandingPage() {
                 Your notes already know <em className="lp-headline-accent">what to ask you.</em>
               </h1>
               <p className="lp-hero-sub">
-                Paste notes, a PDF or a lecture transcript. DeepHaus turns it into a deck and schedules every review,
+                Paste notes, a PDF or a lecture transcript. Dekki turns it into a deck and schedules every review,
                 so the right card shows up at the right moment.
               </p>
               <div className="lp-hero-ctas">
@@ -66,7 +66,7 @@ export default async function LandingPage() {
         </div>
       </section>
 
-      <section className="lp-container lp-pillars" aria-label="What DeepHaus does">
+      <section className="lp-container lp-pillars" aria-label="What Dekki does">
         {pillars.map((pillar) => (
           <div key={pillar.title}>
             <h3 className="lp-pillar-title">{pillar.title}</h3>
@@ -164,7 +164,7 @@ export default async function LandingPage() {
               <span className="lp-bento-icon"><i className="ri-calendar-event-line" aria-hidden /></span>
               <h3 className="lp-bento-title">A plan for exam day</h3>
               <p className="lp-bento-text">
-                Add an exam with its date and the cards it covers. DeepHaus shows how much you would recall today,
+                Add an exam with its date and the cards it covers. Dekki shows how much you would recall today,
                 what you are on track for, and what to study each day until then.
               </p>
               <div className="lp-bento-visual">
@@ -195,7 +195,7 @@ export default async function LandingPage() {
               <span className="lp-bento-icon"><i className="ri-download-2-line" aria-hidden /></span>
               <h3 className="lp-bento-title">Your deck is never locked in</h3>
               <p className="lp-bento-text">
-                Study in DeepHaus on web, desktop and iPhone, or export a real <code>.apkg</code> file any time and keep going
+                Study in Dekki on web, desktop and iPhone, or export a real <code>.apkg</code> file any time and keep going
                 in Anki desktop or AnkiMobile. Existing Anki decks and Quizlet sets import right in.
               </p>
               <div className="lp-bento-visual">
@@ -329,7 +329,7 @@ const steps = [
   {
     icon: "ri-clipboard-line",
     title: "Paste your material",
-    body: "Notes, a PDF chapter, a transcript, a Notion page, or just name a topic and let DeepHaus draft from scratch.",
+    body: "Notes, a PDF chapter, a transcript, a Notion page, or just name a topic and let Dekki draft from scratch.",
   },
   {
     icon: "ri-sparkling-2-line",
@@ -368,7 +368,7 @@ const faqs = [
   },
   {
     q: "Do I have to give up Anki?",
-    a: "No. DeepHaus speaks Anki natively. Study here on web, desktop and iPhone, or export any deck as a .apkg file and continue in Anki desktop or AnkiMobile. Your cards are never locked in.",
+    a: "No. Dekki speaks Anki natively. Study here on web, desktop and iPhone, or export any deck as a .apkg file and continue in Anki desktop or AnkiMobile. Your cards are never locked in.",
   },
   {
     q: "How does the scheduling actually work?",
@@ -376,7 +376,7 @@ const faqs = [
   },
   {
     q: "What if my exam is next week?",
-    a: "Add the exam with its date and the decks it covers. DeepHaus works out what to study each day and how long it takes, and brings reviews closer together as the date nears. They count as ordinary reviews, so your long-term schedule carries on afterwards.",
+    a: "Add the exam with its date and the decks it covers. Dekki works out what to study each day and how long it takes, and brings reviews closer together as the date nears. They count as ordinary reviews, so your long-term schedule carries on afterwards.",
   },
   {
     q: "Can I edit what the AI writes?",
@@ -390,11 +390,11 @@ const faqs = [
   },
   {
     q: "Can I use my own Claude or ChatGPT plan?",
-    a: "Yes, in the desktop app. If you already have Claude Code or Codex installed and signed in, DeepHaus can generate cards through it instead of spending AI credits. On the web and phone, generation uses your monthly credits.",
+    a: "Yes, in the desktop app. If you already have Claude Code or Codex installed and signed in, Dekki can generate cards through it instead of spending AI credits. On the web and phone, generation uses your monthly credits.",
   },
   {
     q: "Does it work with my AI assistant?",
-    a: "On Pro, you can connect DeepHaus to ChatGPT, Claude or Cursor to save cards from a conversation and get quizzed on what's due. See the integrations page for setup.",
+    a: "On Pro, you can connect Dekki to ChatGPT, Claude or Cursor to save cards from a conversation and get quizzed on what's due. See the integrations page for setup.",
   },
   {
     q: "How much does it cost?",

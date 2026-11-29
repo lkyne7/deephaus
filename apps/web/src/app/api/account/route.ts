@@ -30,7 +30,7 @@ export async function DELETE(request: Request) {
     return NextResponse.json(
       {
         error:
-          "Deleting DeepHaus does not cancel an App Store, Google Play, or Stripe subscription. Cancel it in the store or billing portal first, or confirm that you understand it may keep renewing.",
+          "Deleting Dekki does not cancel an App Store, Google Play, or Stripe subscription. Cancel it in the store or billing portal first, or confirm that you understand it may keep renewing.",
         code: "ACTIVE_SUBSCRIPTION_RENEWS",
       },
       { status: 409 },

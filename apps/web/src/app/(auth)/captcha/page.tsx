@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { CaptchaHandoff } from "@/components/auth/captcha-handoff";
 import { CaptchaEmbed } from "@/components/auth/captcha-embed";
 
-export const metadata: Metadata = { title: "Security check · DeepHaus", robots: { index: false } };
+export const metadata: Metadata = { title: "Security check · Dekki", robots: { index: false } };
 
 /**
  * The phone app loads this page in a hidden in-app web view (`?embed=1`) to
