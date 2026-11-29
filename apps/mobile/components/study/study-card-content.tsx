@@ -54,7 +54,8 @@ export function StudyCardContent({
           activeOrd={activeCloze}
           revealed={revealed}
           studyView
-          imageHeight={240 * fontScale}
+          imageHeight={320}
+          fontScale={fontScale}
         />
         {revealed && (card.back || card.extra) ? (
           <>
