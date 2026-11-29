@@ -297,6 +297,11 @@ export default function ImportDeckScreen() {
               {result.mediaImported > 0 && (
                 <Text style={styles.stat}>{result.mediaImported} images imported</Text>
               )}
+              {(result.occlusionShapesSkipped ?? 0) > 0 && (
+                <Text style={styles.stat}>
+                  {result.occlusionShapesSkipped} occlusion masks above group 9 left out
+                </Text>
+              )}
               {result.fsrsPresetsApplied > 0 && (
                 <Text style={styles.stat}>
                   {result.fsrsPresetsApplied} FSRS preset(s) applied at the deck level

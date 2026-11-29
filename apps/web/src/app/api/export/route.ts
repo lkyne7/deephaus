@@ -3,6 +3,7 @@ import { withApiTiming } from "@/lib/perf/with-api-timing";
 import {
   buildApkg,
   draftCardsToGenerated,
+  exportCardFields,
   type ExportCardProgress,
   type MediaFetcher,
 } from "@deephaus/apkg";
@@ -76,11 +77,7 @@ export const POST = withApiTiming(async function POST(request: Request) {
   const project = { deck_name: target.deckName };
 
   const generated = draftCardsToGenerated(cards);
-  const hasMedia = generated.some(
-    (card) => extractCardMediaUrls(...(card.type === "basic"
-      ? [card.front, card.back, card.extra]
-      : [card.clozeText, card.extra])).length > 0,
-  );
+  const hasMedia = generated.some((card) => extractCardMediaUrls(...exportCardFields(card)).length > 0);
 
   const fetchMedia: MediaFetcher | undefined = hasMedia ? fetchMediaBytes : undefined;
 

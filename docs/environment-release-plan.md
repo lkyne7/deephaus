@@ -1086,3 +1086,33 @@ Release source: `976c836` on `main`. Contents: #107. Web only: no API, migration
 - Request logs for the first minutes: 86 entries on the new deployment: 85 × 200, one 307; no 5xx. The signed-in pages were not opened on production.
 
 Rollback reference: web `dpl_4W1nWkkP3kRpRDmgU3fUDYSmbpDb` (source `72ff338`). No database change, so rolling back the web needs nothing else.
+
+
+## Web release — November 29, 2026: Image occlusion redesign and Anki Image Occlusion import
+
+Release source: `5239035` on `main`. Contents: #109 (`5cf2ab3` image occlusion redesign, `91cdeda` Anki Image Occlusion import). No migration, PowerSync or environment change: the new code reads `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, which both projects already have.
+- Image occlusion: Sonnet 5.5 mask detection with labels, the panel and focus editors, new study masks, and Anki Image Occlusion export.
+- Anki import: notes of Anki's Image Occlusion type (or with `image-occlusion:` shapes) become `image-occlusion` cards with their image, masks, Header and Back Extra. Review history maps Anki ord N to cloze_ord N+1. Masks in groups above C9 are left out and counted, and notes whose image is missing are skipped and counted. The web and phone import summaries show those counts.
+
+**Validation:** CI green on #109. Launch tests 339/339 (vitest) and 85/85 (node). Web occlusion and Anki import tests 43/43.
+- Test package made with Anki 26.9.4's own library and exported in both the current and legacy formats. It has hide-all and hide-one notes with rectangle, grouped, ellipse, polygon, C10 and text shapes, and C1/C2/C10 reviewed in Anki.
+- Imported into staging with the test account, first from the dev site and then on hosted staging. Each import gave 2 occlusion cards, the image served, 1 shape skipped, C1/C2 FSRS state and due times kept, and the C10 review dropped.
+- The study page shows the masks and the answer side reveals the group. The editor shows 4 groups.
+
+**Staging:** `dpl_9fewx5BTdF5A6gQxfCjdbiDifB5p`, release ID `5239035`.
+- Signed-in import of the Anki-made package: 201. Study page screenshots taken with a session cookie, which avoids the Turnstile sign-in.
+- One card auto-detect call (Sonnet path): 200 in about 8 s, 8 correctly labelled masks.
+- `/api/health`: database ok, Anki worker down, which is normal for staging.
+- Test decks remain in the staging test account.
+
+**Web/API:** `dpl_2uKkAY1vgsePsNrLSZDUAV7jJQfH`, release ID `5239035`, offline media disabled, promoted to https://www.deephaus.ai on November 29.
+- `/`, `/login` and `/pricing` 200; `/decks` 307 signed out; unauthenticated `POST /api/import/anki` 401.
+- Scripts carry the release ID.
+- `/api/health` ok, database and both workers ok.
+- Request logs: 77 entries on the new deployment, 75 × 200 plus the 401 and 307 probes; no 5xx. Signed-in pages were not opened on production.
+
+**Workers:** the Render Anki worker (`srv-d8i35pnlk1mc73fnuqig`) imports packages over 4 MB through `@deephaus/anki-import`. It was deployed from the dashboard (Manual Deploy → Deploy latest commit, `dep-dc653uei0phs73frcf6g`, source `cc55049`, previously `6d51a58`) on November 29 around 16:26 UTC. It went Live in 1m 9s, logged that it connected to production Supabase and is polling every 5 s, and `/api/health` reports both workers ok. The extraction worker is unaffected and was not redeployed.
+
+**Phone:** `apps/mobile` changes (occlusion editor and renderer, and the import summary line) need a TestFlight build.
+
+Rollback reference: web `dpl_32e7pqM79K4JE3UhxRGZJzZqNQjo` (source `976c836`). No database change, so rolling back the web needs nothing else.
