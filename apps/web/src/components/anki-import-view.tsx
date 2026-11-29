@@ -158,6 +158,15 @@ export function AnkiImportPanel({ onBack, backLabel = "Cancel" }: PanelProps) {
               <li>{result.reviewLogsImported} past reviews imported</li>
             ) : null}
             {result.mediaImported > 0 ? <li>{result.mediaImported} images imported</li> : null}
+            {(result.occlusionCardsImported ?? 0) > 0 ? (
+              <li>{result.occlusionCardsImported} image occlusion cards imported</li>
+            ) : null}
+            {(result.occlusionCardsSkipped ?? 0) > 0 ? (
+              <li>{result.occlusionCardsSkipped} image occlusion notes skipped (image missing)</li>
+            ) : null}
+            {(result.occlusionShapesSkipped ?? 0) > 0 ? (
+              <li>{result.occlusionShapesSkipped} occlusion masks above group 9 left out</li>
+            ) : null}
             {result.fsrsPresetsApplied > 0 ? (
               <li>{result.fsrsPresetsApplied} FSRS preset(s) applied at the deck level</li>
             ) : null}

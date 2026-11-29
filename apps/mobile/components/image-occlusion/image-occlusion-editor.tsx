@@ -67,11 +67,11 @@ function LabelDetails({
   onRemove: () => void;
 }) {
   const ord = occlusionRectOrd(rect);
-  const [hintDraft, setHintDraft] = useState(rect.label ?? "");
+  const [hintDraft, setHintDraft] = useState(rect.hint ?? "");
 
   useEffect(() => {
-    setHintDraft(rect.label ?? "");
-  }, [rect.id, rect.label]);
+    setHintDraft(rect.hint ?? "");
+  }, [rect.id, rect.hint]);
 
   return (
     <View style={styles.details}>
@@ -79,7 +79,7 @@ function LabelDetails({
         style={styles.hintInput}
         value={hintDraft}
         editable={!disabled}
-        placeholder="Hint shown when studying"
+        placeholder="Hint shown on the mask (optional)"
         placeholderTextColor={colors.fgPlaceholder}
         selectionColor={colors.accent}
         accessibilityLabel="Hint"
@@ -366,7 +366,9 @@ export function ImageOcclusionEditor({
         </Text>
         <View style={styles.group}>
           {data.rects.map((rect, index) => {
-            const hint = rect.label?.trim();
+            // The label is the answer under the box; only the hint is shown while studying.
+            const answer = rect.label?.trim();
+            const hint = rect.hint?.trim();
             const selected = rect.id === selectedId;
             return (
               <View
@@ -377,15 +379,15 @@ export function ImageOcclusionEditor({
                   onPress={() => setSelectedId(selected ? null : rect.id)}
                   accessibilityRole="button"
                   accessibilityState={{ selected, expanded: selected }}
-                  accessibilityLabel={`Label ${index + 1}, number ${occlusionRectOrd(rect)}${hint ? `, hint ${hint}` : ""}`}
+                  accessibilityLabel={`${answer || `Label ${index + 1}`}, number ${occlusionRectOrd(rect)}${hint ? `, hint ${hint}` : ""}`}
                   style={styles.row}
                 >
                   <View style={styles.badge}>
                     <Text style={styles.badgeText}>{occlusionRectOrd(rect)}</Text>
                   </View>
-                  <Text style={styles.rowTitle}>Label {index + 1}</Text>
+                  <Text style={styles.rowTitle} numberOfLines={1}>{answer || `Label ${index + 1}`}</Text>
                   <Text style={styles.rowHint} numberOfLines={1}>
-                    {selected ? "" : (hint || "Add a hint")}
+                    {selected ? "" : hint ? `Hint: ${hint}` : "Add a hint"}
                   </Text>
                 </Pressable>
                 {selected ? (
@@ -395,7 +397,7 @@ export function ImageOcclusionEditor({
                     colors={colors}
                     styles={styles}
                     onOrdChange={(nextOrd) => patchRect(rect.id, { ord: nextOrd })}
-                    onHintCommit={(label) => patchRect(rect.id, { label: label || undefined })}
+                    onHintCommit={(hint) => patchRect(rect.id, { hint: hint || undefined })}
                     onRemove={() => removeRect(rect.id)}
                   />
                 ) : null}

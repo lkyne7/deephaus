@@ -10,7 +10,8 @@ import {
 } from "@deephaus/shared";
 import { requireUser } from "@/lib/auth";
 import { requirePlan } from "@/lib/billing/access";
-import { detectOcclusionRectsByOcr } from "@/lib/occlusion/ocr";
+import { aiCreditsExhaustedResponse, isAiCreditsExhaustedError } from "@/lib/credits/service";
+import { detectOcclusionForUser } from "@/lib/occlusion/detect-for-user";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { sourceDocumentHasImageUrl } from "@/lib/sources/source-document-images";
 import { createClient } from "@/lib/supabase/server";
@@ -195,7 +196,7 @@ export const POST = withApiTiming(async function POST(
   }
 
   try {
-    // Do not follow redirects: OCR may fetch only the exact URL authorized above.
+    // Do not follow redirects: detection may fetch only the exact URL authorized above.
     const dispatcher = createSafeImageDispatcher();
     let image: Buffer;
     try {
@@ -207,10 +208,16 @@ export const POST = withApiTiming(async function POST(
     } finally {
       await dispatcher.close();
     }
-    const rects = assignOcclusionOrdinals(await detectOcclusionRectsByOcr(image));
+    const detection = await detectOcclusionForUser(image, {
+      userId: user!.id,
+      idempotencyHeader: request.headers.get("idempotency-key"),
+      metadata: { source_id: id },
+    });
+    const rects = assignOcclusionOrdinals(detection.rects);
     const occlusion_data: ImageOcclusionData = { imageUrl, rects };
-    return NextResponse.json({ occlusion_data, added: rects.length });
+    return NextResponse.json({ occlusion_data, added: rects.length, engine: detection.engine });
   } catch (error) {
+    if (isAiCreditsExhaustedError(error)) return aiCreditsExhaustedResponse(error);
     if (error instanceof ImageResponseError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }

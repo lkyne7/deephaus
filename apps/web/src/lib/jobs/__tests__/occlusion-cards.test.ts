@@ -10,9 +10,8 @@ const { detectByOcr, detectByVision } = vi.hoisted(() => ({
 vi.mock("@/lib/occlusion/ocr", () => ({
   detectOcclusionRectsByOcr: detectByOcr,
 }));
-vi.mock("@deephaus/llm", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  detectOcclusionRects: detectByVision,
+vi.mock("@/lib/occlusion/detect", () => ({
+  detectOcclusionRegions: detectByVision,
 }));
 
 describe("automatic image-occlusion cards", () => {
@@ -73,9 +72,8 @@ describe("automatic image-occlusion cards", () => {
     expect(detectByVision).not.toHaveBeenCalled();
   });
 
-  it("uses vision when local OCR finds no labels", async () => {
-    detectByOcr.mockResolvedValue([]);
-    detectByVision.mockResolvedValue([
+  it("uses the occlusion model when keys are set", async () => {
+    detectByVision.mockResolvedValue({ engine: "model", tokenUsage: 10, rects: [
       {
         id: "region-vision",
         x: 0.1,
@@ -85,7 +83,7 @@ describe("automatic image-occlusion cards", () => {
         label: "Axon",
         enabled: true,
       },
-    ]);
+    ] });
     const supabase = {
       storage: {
         from: vi.fn(() => ({
@@ -112,11 +110,12 @@ describe("automatic image-occlusion cards", () => {
         },
       ],
       0,
-      { vision: { apiKey: "test-key", model: "vision-test" } },
+      { keys: { anthropicApiKey: "test-key" } },
     );
 
     expect(result.stats.visionCards).toBe(1);
     expect(result.rows).toHaveLength(1);
     expect(detectByVision).toHaveBeenCalledOnce();
+    expect(detectByOcr).not.toHaveBeenCalled();
   });
 });

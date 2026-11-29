@@ -3,13 +3,17 @@
 import {
   buildOcclusionCardFront,
   imageUrlFromCardFields,
+  occlusionHeaderFromFront,
   parseImageOcclusionData,
   type ImageOcclusionData,
 } from "@deephaus/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ImageOcclusionEditor } from "@/components/image-occlusion/image-occlusion-editor";
+import { OcclusionFocusEditor } from "@/components/image-occlusion/occlusion-focus-editor";
+import { OcclusionPanelEditor } from "@/components/image-occlusion/occlusion-panel-editor";
+import { useOcclusionEditor } from "@/components/image-occlusion/use-occlusion-editor";
 import { apiFetch } from "@/lib/api/fetch";
 import { occlusionDataEqual } from "@/lib/occlusion/sync-occlusion-data";
+import "./image-occlusion.css";
 
 type Props = {
   cardId: string;
@@ -26,10 +30,6 @@ type Props = {
 };
 
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
-
-function headerFromFront(front: string | null | undefined): string {
-  return (front ?? "").replace(/!\[[^\]]*\]\([^)]+\)/g, "").trim();
-}
 
 function occlusionDataFromProps(
   occlusionData: unknown,
@@ -66,6 +66,11 @@ function imageFileFromDataTransfer(data: DataTransfer | null | undefined): File 
   return null;
 }
 
+/**
+ * An image-occlusion card's fields, edited in place (Cards panel, card
+ * overlay, study Edit). The expand button opens the same boxes in the focus
+ * editor; both share one undo history, and edits save as they happen.
+ */
 export function ImageOcclusionCardSection({
   cardId,
   front,
@@ -82,33 +87,34 @@ export function ImageOcclusionCardSection({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const dropzoneRef = useRef<HTMLDivElement>(null);
 
   const [data, setData] = useState<ImageOcclusionData | null>(() =>
     occlusionDataFromProps(occlusionData, imageUrl),
   );
-  const [autoDetecting, setAutoDetecting] = useState(false);
-  const [autoDetectError, setAutoDetectError] = useState<string | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [detectError, setDetectError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [header, setHeader] = useState(() => headerFromFront(front));
+  const [header, setHeader] = useState(() => occlusionHeaderFromFront(front));
+  const [backExtra, setBackExtra] = useState(() => back ?? "");
+  const [expanded, setExpanded] = useState(false);
 
   const lastEmittedRef = useRef<string | null>(null);
   const userEditRef = useRef(false);
   const cardIdRef = useRef(cardId);
 
   const emit = useCallback(
-    (next: ImageOcclusionData, nextHeader = header) => {
+    (next: ImageOcclusionData, nextHeader = header, nextBack = backExtra) => {
       lastEmittedRef.current = JSON.stringify(next);
       onChangeRef.current({
         type: "image-occlusion",
         front: buildOcclusionCardFront(next.imageUrl, nextHeader),
-        back: back ?? null,
+        back: nextBack.trim() ? nextBack : null,
         occlusion_data: next,
       });
     },
-    [back, header],
+    [header, backExtra],
   );
 
   useEffect(() => {
@@ -118,9 +124,11 @@ export function ImageOcclusionCardSection({
       userEditRef.current = false;
       const nextData = occlusionDataFromProps(occlusionData, imageUrl);
       setData(nextData);
-      setHeader(headerFromFront(front));
-      setAutoDetectError(null);
+      setHeader(occlusionHeaderFromFront(front));
+      setBackExtra(back ?? "");
+      setDetectError(null);
       setUploadError(null);
+      setExpanded(false);
       lastEmittedRef.current = nextData ? JSON.stringify(nextData) : null;
       return;
     }
@@ -131,14 +139,16 @@ export function ImageOcclusionCardSection({
     if (nextData) {
       lastEmittedRef.current = JSON.stringify(nextData);
     }
-    const nextHeader = headerFromFront(front);
+    const nextHeader = occlusionHeaderFromFront(front);
     setHeader((prev) => (prev === nextHeader ? prev : nextHeader));
-  }, [cardId, occlusionData, imageUrl, front]);
+  }, [cardId, occlusionData, imageUrl, front, back]);
 
   const handleEditorChange = useCallback((next: ImageOcclusionData) => {
     userEditRef.current = true;
     setData(next);
   }, []);
+
+  const editor = useOcclusionEditor(data, handleEditorChange);
 
   useEffect(() => {
     if (!data || !userEditRef.current) return;
@@ -158,14 +168,14 @@ export function ImageOcclusionCardSection({
 
   const applyUploadedImage = useCallback(
     (url: string) => {
-      const next: ImageOcclusionData = { imageUrl: url, rects: [] };
+      const next: ImageOcclusionData = { imageUrl: url, rects: [], ...(data?.mode ? { mode: data.mode } : {}) };
       userEditRef.current = false;
       setData(next);
       setUploadError(null);
-      setAutoDetectError(null);
+      setDetectError(null);
       emit(next);
     },
-    [emit],
+    [data?.mode, emit],
   );
 
   const uploadImageFile = useCallback(
@@ -224,9 +234,9 @@ export function ImageOcclusionCardSection({
     return () => window.removeEventListener("paste", onPaste);
   }, [data, disabled, uploadImageFile]);
 
-  async function runAutoDetect() {
-    setAutoDetecting(true);
-    setAutoDetectError(null);
+  async function runDetect() {
+    setDetecting(true);
+    setDetectError(null);
     try {
       const res = await apiFetch(`/api/cards/${cardId}/occlusion/auto-detect`, {
         method: "POST",
@@ -235,23 +245,25 @@ export function ImageOcclusionCardSection({
       });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        const message =
+        setDetectError(
           typeof body?.error === "string"
             ? body.error
             : res.status === 401
               ? "Your session expired. Refresh the page and sign in again."
-              : "Auto-detect failed";
-        setAutoDetectError(message);
+              : "Detect labels failed.",
+        );
         return;
       }
-      const body = (await res.json()) as { occlusion_data: ImageOcclusionData };
+      const body = (await res.json()) as { occlusion_data: ImageOcclusionData; added?: number; engine?: "model" | "ocr" };
+      // The route has already saved the result; record it here without re-saving.
       userEditRef.current = false;
-      setData(body.occlusion_data);
+      lastEmittedRef.current = JSON.stringify(body.occlusion_data);
+      editor.applyDetection(body.occlusion_data, body.added ?? body.occlusion_data.rects.length, body.engine);
       emit(body.occlusion_data);
     } catch {
-      setAutoDetectError("Auto-detect failed. Check your connection and try again.");
+      setDetectError("Detect labels failed. Check your connection and try again.");
     } finally {
-      setAutoDetecting(false);
+      setDetecting(false);
     }
   }
 
@@ -272,19 +284,14 @@ export function ImageOcclusionCardSection({
 
   if (!imageUrl || !data) {
     return (
-      <div style={s.emptyRoot}>
+      <div className="io-section">
         {fileInput}
         <div
-          ref={dropzoneRef}
           role="button"
           tabIndex={disabled ? -1 : 0}
           aria-disabled={disabled || uploading}
           aria-label="Upload an image for occlusion"
-          style={{
-            ...s.dropzone,
-            ...(dragOver ? s.dropzoneActive : {}),
-            ...(disabled || uploading ? s.dropzoneDisabled : {}),
-          }}
+          className={`io-drop${dragOver ? " is-over" : ""}${disabled || uploading ? " is-disabled" : ""}`}
           onClick={() => {
             if (!disabled && !uploading) fileInputRef.current?.click();
           }}
@@ -315,21 +322,12 @@ export function ImageOcclusionCardSection({
             if (image) void uploadImageFile(image);
           }}
         >
-          <i
-            className={uploading ? "ri-loader-4-line icon-spin" : "ri-image-add-line"}
-            style={s.dropzoneIcon}
-            aria-hidden
-          />
-          <span style={s.dropzoneTitle}>
-            {uploading ? "Uploading image…" : "Upload an image"}
-          </span>
-          <span style={s.dropzoneHint}>
-            Click to choose a file, paste a screenshot, or drag and drop
-          </span>
-          <span style={s.dropzoneHint}>JPEG, PNG, WebP, or GIF · up to 5 MB</span>
+          <i className={uploading ? "ri-loader-4-line icon-spin" : "ri-image-add-line"} aria-hidden />
+          <span className="io-drop__title">{uploading ? "Uploading picture…" : "Add a diagram or picture"}</span>
+          <span className="io-drop__hint">Choose a file, paste a screenshot or drop it here · JPEG, PNG, WebP or GIF up to 5 MB</span>
         </div>
         {uploadError ? (
-          <p role="alert" style={s.error}>
+          <p role="alert" className="io-section__error">
             {uploadError}
           </p>
         ) : null}
@@ -337,115 +335,85 @@ export function ImageOcclusionCardSection({
     );
   }
 
+  const busy = disabled || uploading;
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+    <div className="io-section">
       {fileInput}
-      <div style={s.titleRow}>
-        <label style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1 }}>
-          <span className="field-label">Card title (optional)</span>
-          <input
-            className="input"
-            value={header ?? ""}
-            disabled={disabled || uploading}
-            placeholder="Shown above the image"
-            onChange={(e) => {
-              const nextHeader = e.target.value;
-              setHeader(nextHeader);
-              emit(data, nextHeader);
-            }}
-          />
-        </label>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          style={s.changeImageBtn}
-          disabled={disabled || uploading}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          {uploading ? (
-            <i className="ri-loader-4-line icon-spin" aria-hidden />
-          ) : (
-            <i className="ri-image-edit-line" aria-hidden />
-          )}
-          Change image
+      <OcclusionPanelEditor
+        editor={editor}
+        disabled={busy}
+        detecting={detecting}
+        onDetect={() => void runDetect()}
+        onExpand={() => setExpanded(true)}
+      />
+      {detectError ? (
+        <p role="alert" className="io-section__error">
+          {detectError}
+        </p>
+      ) : null}
+      <div className="io-section__meta">
+        <span>
+          <strong>
+            {editor.groups.length} card{editor.groups.length === 1 ? "" : "s"}
+          </strong>
+          {" · "}
+          {data.mode === "hide-one" ? "Hide one, guess one" : "Hide all, guess one"}
+        </span>
+        <button type="button" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+          {uploading ? "Uploading…" : "Change picture"}
         </button>
       </div>
-      <ImageOcclusionEditor
-        data={data}
-        disabled={disabled || uploading}
-        autoDetecting={autoDetecting}
-        onAutoDetect={runAutoDetect}
-        onChange={handleEditorChange}
-      />
+      <label className="io-section__field">
+        <span className="field-label">Title</span>
+        <input
+          className="input"
+          value={header}
+          disabled={busy}
+          placeholder="Shown above the picture (optional)"
+          onChange={(event) => {
+            setHeader(event.target.value);
+            emit(data, event.target.value);
+          }}
+        />
+      </label>
+      <label className="io-section__field">
+        <span className="field-label">Back extra</span>
+        <textarea
+          className="input"
+          rows={2}
+          value={backExtra}
+          disabled={busy}
+          placeholder="Shown with the answer (optional)"
+          onChange={(event) => {
+            setBackExtra(event.target.value);
+            emit(data, header, event.target.value);
+          }}
+        />
+      </label>
       {uploadError ? (
-        <p role="alert" style={s.error}>
+        <p role="alert" className="io-section__error">
           {uploadError}
         </p>
       ) : null}
-      {autoDetectError ? (
-        <p role="alert" style={s.error}>
-          {autoDetectError}
-        </p>
+      {expanded ? (
+        <OcclusionFocusEditor
+          editor={editor}
+          title={header}
+          subtitle="Image occlusion · saves as you go"
+          onTitleChange={(title) => {
+            setHeader(title);
+            emit(data, title);
+          }}
+          onClose={() => setExpanded(false)}
+          onDetect={() => void runDetect()}
+          detecting={detecting}
+          disabled={busy}
+          primaryLabel="Done"
+          onPrimary={() => setExpanded(false)}
+          error={detectError}
+        />
       ) : null}
     </div>
   );
 }
-
-const s: Record<string, React.CSSProperties> = {
-  emptyRoot: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 10,
-  },
-  dropzone: {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    width: "100%",
-    minHeight: 160,
-    padding: "28px 16px",
-    border: "1px dashed var(--border-1)",
-    borderRadius: 10,
-    background: "var(--paper-soft)",
-    cursor: "pointer",
-    textAlign: "center",
-    outline: "none",
-    boxSizing: "border-box",
-  },
-  dropzoneActive: {
-    borderColor: "var(--brand-500)",
-    background: "color-mix(in srgb, var(--brand-100) 55%, var(--paper-soft))",
-  },
-  dropzoneDisabled: {
-    opacity: 0.55,
-    cursor: "not-allowed",
-  },
-  dropzoneIcon: {
-    fontSize: 28,
-    color: "var(--ink-400)",
-  },
-  dropzoneTitle: {
-    color: "var(--ink-700)",
-    font: "600 14px/20px var(--font-sans)",
-  },
-  dropzoneHint: {
-    font: "400 12px/18px var(--font-sans)",
-    color: "var(--fg-4)",
-  },
-  titleRow: {
-    display: "flex",
-    alignItems: "flex-end",
-    gap: 10,
-  },
-  changeImageBtn: {
-    flexShrink: 0,
-    marginBottom: 1,
-  },
-  error: {
-    margin: 0,
-    font: "400 13px/18px var(--font-sans)",
-    color: "var(--danger, #c0392b)",
-  },
-};

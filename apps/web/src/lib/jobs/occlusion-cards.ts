@@ -6,7 +6,8 @@ import {
   type ImageOcclusionData,
   type OcclusionRect,
 } from "@deephaus/shared";
-import { detectOcclusionRects } from "@deephaus/llm";
+import type { GenerationKeys } from "@deephaus/llm";
+import { detectOcclusionRegions } from "@/lib/occlusion/detect";
 import { detectOcclusionRectsByOcr } from "@/lib/occlusion/ocr";
 import type { ExtractedImage } from "@/lib/sources/extract-images";
 
@@ -32,9 +33,9 @@ export type OcclusionCardRow = {
 export type OcclusionBuildStats = {
   /** Images handed to detection. */
   scanned: number;
-  /** Cards whose regions came from on-device OCR. */
+  /** Cards whose regions came from OCR heuristics alone. */
   ocrCards: number;
-  /** Cards whose regions came from the vision fallback. */
+  /** Cards whose regions the occlusion model picked. */
   visionCards: number;
 };
 
@@ -44,8 +45,8 @@ export type OcclusionBuildResult = {
 };
 
 export type OcclusionBuildOptions = {
-  /** When set, low/no-OCR images fall back to a vision model for detection. */
-  vision?: { apiKey: string; model?: string };
+  /** When set, the occlusion model picks the labels (OCR heuristics otherwise). */
+  keys?: GenerationKeys;
   onProgress?: (completed: number, total: number) => void;
 };
 
@@ -56,10 +57,6 @@ function extensionForMime(mime: string): string {
   if (mime === "image/gif") return "gif";
   if (mime === "image/webp") return "webp";
   return "png";
-}
-
-function toDataUrl(image: ExtractedImage): string {
-  return `data:${image.mime};base64,${image.bytes.toString("base64")}`;
 }
 
 async function uploadImage(
@@ -85,40 +82,30 @@ async function uploadImage(
 }
 
 /**
- * Detect occlusion regions for one image: on-device OCR first (free, pixel
- * accurate), then a vision model fallback when OCR finds nothing and vision is
- * configured. Returns the regions plus which engine produced them.
+ * Detect occlusion regions for one image: OCR words picked by the occlusion
+ * model when keys are set, OCR heuristics otherwise (or if the model fails).
  */
 async function detectRegions(
   image: ExtractedImage,
-  vision: OcclusionBuildOptions["vision"],
+  keys: GenerationKeys | undefined,
 ): Promise<{ rects: OcclusionRect[]; source: "ocr" | "vision" | "none" }> {
   try {
-    const ocrRects = await detectOcclusionRectsByOcr(image.bytes);
-    if (ocrRects.length > 0) return { rects: ocrRects, source: "ocr" };
-  } catch (err) {
-    console.warn("[occlusion-cards] OCR failed for image:", err);
-  }
-
-  if (vision?.apiKey) {
-    try {
-      const visionRects = await detectOcclusionRects(toDataUrl(image), {
-        apiKey: vision.apiKey,
-        model: vision.model,
-      });
-      if (visionRects.length > 0) return { rects: visionRects, source: "vision" };
-    } catch (err) {
-      console.warn("[occlusion-cards] vision fallback failed for image:", err);
+    if (keys?.anthropicApiKey || keys?.openaiApiKey) {
+      const detection = await detectOcclusionRegions(image.bytes, { keys });
+      if (detection.rects.length === 0) return { rects: [], source: "none" };
+      return { rects: detection.rects, source: detection.engine === "model" ? "vision" : "ocr" };
     }
+    const ocrRects = await detectOcclusionRectsByOcr(image.bytes);
+    return { rects: ocrRects, source: ocrRects.length > 0 ? "ocr" : "none" };
+  } catch (err) {
+    console.warn("[occlusion-cards] detection failed for image:", err);
+    return { rects: [], source: "none" };
   }
-
-  return { rects: [], source: "none" };
 }
 
 /**
- * Turn extracted document images into image-occlusion card rows. Detection runs
- * with on-device OCR (no extra API cost), falling back to a vision model when
- * OCR finds nothing. Images that yield no label regions are skipped. Best-effort:
+ * Turn extracted document images into image-occlusion card rows. Images that
+ * yield no label regions are skipped. Best-effort:
  * any per-image failure is swallowed so text-card generation is never blocked.
  */
 export async function buildOcclusionCardsFromImages(
@@ -136,7 +123,7 @@ export async function buildOcclusionCardsFromImages(
   for (let i = 0; i < images.length; i += 1) {
     const image = images[i];
     try {
-      const { rects: detected, source } = await detectRegions(image, options?.vision);
+      const { rects: detected, source } = await detectRegions(image, options?.keys);
       const rects = assignOcclusionOrdinals(detected);
       if (rects.length === 0) continue;
 

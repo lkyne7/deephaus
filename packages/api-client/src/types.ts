@@ -405,6 +405,10 @@ export type AnkiImportResponse = {
   mediaImported: number;
   mediaSkipped: number;
   fsrsPresetsApplied: number;
+  /** Absent from servers that predate image-occlusion import. */
+  occlusionCardsImported?: number;
+  occlusionCardsSkipped?: number;
+  occlusionShapesSkipped?: number;
   source: {
     deckCount: number;
     noteCount: number;

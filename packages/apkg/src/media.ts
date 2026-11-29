@@ -1,8 +1,9 @@
 import {
   extractAllCardMediaUrls,
   rewriteCardMediaForAnki,
-  type GeneratedCard,
 } from "@deephaus/shared";
+import type { ExportCard } from "./builder.js";
+import { isImageOcclusionExportCard } from "./image-occlusion.js";
 
 export type MediaFetcher = (url: string) => Promise<Uint8Array | null>;
 
@@ -11,7 +12,8 @@ export type PreparedMedia = {
   data: Uint8Array;
 };
 
-function cardFields(card: GeneratedCard): Array<string | null | undefined> {
+export function exportCardFields(card: ExportCard): Array<string | null | undefined> {
+  if (isImageOcclusionExportCard(card)) return [card.image, card.header, card.backExtra];
   if (card.type === "basic") return [card.front, card.back, card.extra];
   return [card.clozeText, card.extra];
 }
@@ -90,9 +92,17 @@ function buildMediaFilename(url: string, index: number, bytes: Uint8Array): stri
 }
 
 function transformCardMedia(
-  card: GeneratedCard,
+  card: ExportCard,
   urlToFilename: ReadonlyMap<string, string>,
-): GeneratedCard {
+): ExportCard {
+  if (isImageOcclusionExportCard(card)) {
+    return {
+      ...card,
+      image: rewriteCardMediaForAnki(card.image, urlToFilename) ?? "",
+      header: rewriteCardMediaForAnki(card.header, urlToFilename),
+      backExtra: rewriteCardMediaForAnki(card.backExtra, urlToFilename),
+    };
+  }
   if (card.type === "basic") {
     return {
       ...card,
@@ -110,10 +120,10 @@ function transformCardMedia(
 }
 
 export async function prepareCardsForApkgExport(
-  cards: GeneratedCard[],
+  cards: ExportCard[],
   fetchMedia?: MediaFetcher,
 ): Promise<{
-  cards: GeneratedCard[];
+  cards: ExportCard[];
   media: PreparedMedia[];
   mediaBundled: number;
   mediaSkipped: number;
@@ -124,7 +134,7 @@ export async function prepareCardsForApkgExport(
 
   const allUrls = new Set<string>();
   for (const card of cards) {
-    for (const url of extractAllCardMediaUrls(...cardFields(card))) {
+    for (const url of extractAllCardMediaUrls(...exportCardFields(card))) {
       allUrls.add(url);
     }
   }
