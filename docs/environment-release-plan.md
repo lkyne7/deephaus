@@ -1111,7 +1111,7 @@ Release source: `5239035` on `main`. Contents: #109 (`5cf2ab3` image occlusion r
 - `/api/health` ok, database and both workers ok.
 - Request logs: 77 entries on the new deployment, 75 × 200 plus the 401 and 307 probes; no 5xx. Signed-in pages were not opened on production.
 
-**Workers:** the Render Anki worker (`srv-d8i35pnlk1mc73fnuqig`) imports packages over 4 MB through `@deephaus/anki-import`. Until it is redeployed, those large imports still turn Image Occlusion notes into the old broken cloze cards. The extraction worker is unaffected.
+**Workers:** the Render Anki worker (`srv-d8i35pnlk1mc73fnuqig`) imports packages over 4 MB through `@deephaus/anki-import`. It was deployed from the dashboard (Manual Deploy → Deploy latest commit, `dep-dc653uei0phs73frcf6g`, source `cc55049`, previously `6d51a58`) on November 29 around 16:26 UTC. It went Live in 1m 9s, logged that it connected to production Supabase and is polling every 5 s, and `/api/health` reports both workers ok. The extraction worker is unaffected and was not redeployed.
 
 **Phone:** `apps/mobile` changes (occlusion editor and renderer, and the import summary line) need a TestFlight build.
 
