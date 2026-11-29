@@ -2,6 +2,7 @@ import { useMediaUri } from "@/lib/media-storage";
 import {
   cardMediaDisplayUrlSized,
   enabledOcclusionRects,
+  occlusionMode,
   occlusionRectOrd,
   type ImageOcclusionData,
   type OcclusionRect,
@@ -37,10 +38,12 @@ export function OcclusionRenderer({
   const imageUri=useMediaUri(data?.imageUrl??"",cardMediaDisplayUrlSized(data?.imageUrl??"",studyView?"study":"preview"));
 
   const hideOrd = activeOrd != null && activeOrd > 0 ? activeOrd : null;
+  const mode = data ? occlusionMode(data) : "hide-all";
   const hintRects = useMemo(() => {
     if (revealed || hideOrd == null) return [];
     return rects.filter(
-      (rect) => occlusionRectOrd(rect) === hideOrd && rect.label?.trim(),
+      // Only a hint is drawn on the mask; the label is the answer.
+      (rect) => occlusionRectOrd(rect) === hideOrd && rect.hint?.trim(),
     );
   }, [rects, hideOrd, revealed]);
 
@@ -71,21 +74,27 @@ export function OcclusionRenderer({
           {rects.map((rect) => {
             const ord = occlusionRectOrd(rect);
             const palette = clozePaletteForOrd(ord, colorScheme);
-            const isTarget = hideOrd === ord && !revealed;
-            return (
-              <Rect
-                key={rect.id}
-                x={rect.x * layout.width}
-                y={rect.y * layout.height}
-                width={rect.width * layout.width}
-                height={rect.height * layout.height}
-                rx={6}
-                fill={isTarget ? colors.actionPrimaryBg : palette.bg}
-                stroke={isTarget ? colors.actionPrimaryBg : palette.border}
-                strokeWidth={isTarget ? 2 : 2}
-                fillOpacity={isTarget ? 1 : 0.85}
-              />
-            );
+            const isAsked = hideOrd === ord;
+            const box = {
+              x: rect.x * layout.width,
+              y: rect.y * layout.height,
+              width: rect.width * layout.width,
+              height: rect.height * layout.height,
+            };
+            if (hideOrd == null) {
+              return <Rect key={rect.id} {...box} rx={6} fill={palette.bg} stroke={palette.border} strokeWidth={2} fillOpacity={0.85} />;
+            }
+            if (isAsked) {
+              // Asked: solid accent until revealed, then an outline around the answer.
+              return revealed ? (
+                <Rect key={rect.id} {...box} rx={6} fill="none" stroke={colors.accent} strokeWidth={2.5} />
+              ) : (
+                <Rect key={rect.id} {...box} rx={6} fill={colors.accent} stroke={colors.accent} strokeWidth={2} />
+              );
+            }
+            // Hide all, guess one keeps the other labels covered; hide one leaves them readable.
+            if (mode === "hide-one") return null;
+            return <Rect key={rect.id} {...box} rx={6} fill={colors.gray200} stroke={colors.lineStrong} strokeWidth={1} />;
           })}
         </Svg>
       ) : null}
@@ -95,7 +104,7 @@ export function OcclusionRenderer({
             <HintOverlay
               key={rect.id}
               rect={rect}
-              label={rect.label!.trim()}
+              label={rect.hint!.trim()}
               layout={layout}
               labelStyle={styles.hintLabel}
             />

@@ -99,6 +99,16 @@ export interface JsonRequest {
   schema: Record<string, unknown>;
   /** Sent to OpenAI models that run without a reasoning effort. */
   temperature?: number;
+  /** Images sent ahead of the user text, for vision requests. */
+  images?: JsonRequestImage[];
+  /** Output cap; defaults to 32,000 on Claude. */
+  maxTokens?: number;
+}
+
+export interface JsonRequestImage {
+  mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+  /** Base64 without a data: prefix. */
+  data: string;
 }
 
 export interface JsonResponse {
@@ -141,7 +151,18 @@ async function requestOpenAI(model: GenerationModel, apiKey: string, request: Js
     },
     messages: [
       { role: "system", content: request.system },
-      { role: "user", content: request.user },
+      {
+        role: "user",
+        content: request.images?.length
+          ? [
+              ...request.images.map((image) => ({
+                type: "image_url" as const,
+                image_url: { url: `data:${image.mediaType};base64,${image.data}`, detail: "high" as const },
+              })),
+              { type: "text" as const, text: request.user },
+            ]
+          : request.user,
+      },
     ],
   });
   return {
@@ -156,10 +177,23 @@ async function requestAnthropic(model: GenerationModel, apiKey: string, request:
   const response = await client.beta.messages
     .stream({
       model: model.model,
-      max_tokens: 32000,
+      max_tokens: request.maxTokens ?? 32000,
       // The rules prompt repeats on every chunk of a run, so cache it.
       system: [{ type: "text", text: request.system, cache_control: { type: "ephemeral" } }],
-      messages: [{ role: "user", content: request.user }],
+      messages: [
+        {
+          role: "user",
+          content: request.images?.length
+            ? [
+                ...request.images.map((image) => ({
+                  type: "image" as const,
+                  source: { type: "base64" as const, media_type: image.mediaType, data: image.data },
+                })),
+                { type: "text" as const, text: request.user },
+              ]
+            : request.user,
+        },
+      ],
       output_config: {
         format: { type: "json_schema", schema: toAnthropicSchema(request.schema) as Record<string, unknown> },
         ...(model.effort ? { effort: model.effort as Anthropic.Beta.BetaOutputConfig["effort"] } : {}),

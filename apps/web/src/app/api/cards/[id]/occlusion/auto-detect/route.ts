@@ -9,11 +9,12 @@ import {
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
 import { requirePlan } from "@/lib/billing/access";
-import { detectOcclusionRectsByOcr } from "@/lib/occlusion/ocr";
+import { aiCreditsExhaustedResponse, isAiCreditsExhaustedError } from "@/lib/credits/service";
+import { detectOcclusionForUser } from "@/lib/occlusion/detect-for-user";
 import { reconcileOcclusionStudyReviews } from "@/lib/occlusion/reconcile-reviews";
 import { createClient } from "@/lib/supabase/server";
 
-// OCR (tesseract.js) needs the Node runtime and a little headroom to run.
+// OCR (tesseract.js) needs the Node runtime; OCR plus the model takes 5–10 s.
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
@@ -98,14 +99,19 @@ export const POST = withApiTiming(async function POST(
   }
 
   try {
-
-    const detected = await detectOcclusionRectsByOcr(imageBuffer);
-    const rects = assignOcclusionOrdinals(detected);
+    const detection = await detectOcclusionForUser(imageBuffer, {
+      userId: user!.id,
+      idempotencyHeader: request.headers.get("idempotency-key"),
+      metadata: { card_id: id },
+    });
+    const rects = assignOcclusionOrdinals(detection.rects);
     // Auto-occlude returns a fresh detected set (replacing prior auto results),
-    // but never wipes existing regions if OCR comes back empty.
+    // but never wipes existing regions if detection comes back empty.
+    const mode = draftParsed?.mode ?? existing?.mode;
     const occlusion_data: ImageOcclusionData = {
       imageUrl,
-      rects: rects.length > 0 ? rects : (existing?.rects ?? []),
+      rects: rects.length > 0 ? rects : (draftParsed?.rects ?? existing?.rects ?? []),
+      ...(mode ? { mode } : {}),
     };
 
     const { data: updated, error: updateError } = await supabase
@@ -134,8 +140,10 @@ export const POST = withApiTiming(async function POST(
       occlusion_data: updated?.occlusion_data ?? occlusion_data,
       type: updated?.type ?? "image-occlusion",
       added: rects.length,
+      engine: detection.engine,
     });
   } catch (err) {
+    if (isAiCreditsExhaustedError(err)) return aiCreditsExhaustedResponse(err);
     const message = err instanceof Error ? err.message : "Auto-detect failed";
     console.error("[occlusion/auto-detect] failed:", message);
     return NextResponse.json({ error: message }, { status: 500 });
