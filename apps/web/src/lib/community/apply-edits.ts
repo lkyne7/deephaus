@@ -4,10 +4,12 @@ import { chunk, fetchAllRows } from "./db";
 import { resolveFlags } from "./flags";
 import {
   applyCardDiff,
+  bumpPublicationVersion,
   loadPublishedCards,
   recordChange,
-  writePublication,
+  withDeckWriteLock,
   type CardDiff,
+  type DeckWriteLockOptions,
   type ProjectCard,
   type PublishChanges,
   type PublishedCard,
@@ -111,8 +113,19 @@ async function ownerJobForNewCards(service: SupabaseClient, projectId: string): 
  * yet. Otherwise the owner's next publish would undo the change. The deck's
  * version goes up once every card is written, then the change is logged.
  * Followers' copies are not touched here: call `syncFollowersOfPublication`.
+ *
+ * The whole change holds the deck's write lock, so a publish or another
+ * accepted change waits for this one and then reads what it wrote.
  */
-export async function applyDeckEdits(service: SupabaseClient, input: ApplyEditsInput): Promise<ApplyEditsResult> {
+export async function applyDeckEdits(
+  service: SupabaseClient,
+  input: ApplyEditsInput,
+  lock: DeckWriteLockOptions = {},
+): Promise<ApplyEditsResult> {
+  return withDeckWriteLock(service, input.publicationId, () => applyEditsLocked(service, input), lock);
+}
+
+async function applyEditsLocked(service: SupabaseClient, input: ApplyEditsInput): Promise<ApplyEditsResult> {
   const { data: publication, error } = await service
     .from("deck_publications")
     .select("*")
@@ -194,15 +207,11 @@ export async function applyDeckEdits(service: SupabaseClient, input: ApplyEditsI
   }
 
   const now = new Date().toISOString();
-  const updated = await writePublication(
-    (row) => service.from("deck_publications").update(row).eq("id", input.publicationId).select("*").single(),
-    {
-      version: (publication.version as number) + 1,
-      card_count: published.length + changes.added - changes.removed,
-      updated_at: now,
-      content_updated_at: now,
-    },
-  );
+  const updated = await bumpPublicationVersion(service, input.publicationId, publication.version as number, {
+    card_count: published.length + changes.added - changes.removed,
+    updated_at: now,
+    content_updated_at: now,
+  });
 
   const changeId = await recordChange(
     service,

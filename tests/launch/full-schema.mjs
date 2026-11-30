@@ -7,7 +7,9 @@ import { readdir, readFile } from 'node:fs/promises';
 // migration executes verbatim, including functions, policies and triggers.
 // Existing tests also model projects with Supabase's legacy automatic grants.
 // Permission regressions must opt out so only application migrations grant access.
-export async function fullSchema({ legacyDefaultGrants = true } = {}) {
+// supabaseFunctionGrants mirrors Supabase granting execute on every new public
+// function to anon and authenticated, which a migration must revoke itself.
+export async function fullSchema({ legacyDefaultGrants = true, supabaseFunctionGrants = false } = {}) {
   const db = new PGlite({ extensions: { pgcrypto, vector } });
   try {
     await db.exec(`
@@ -17,6 +19,9 @@ export async function fullSchema({ legacyDefaultGrants = true } = {}) {
       ${legacyDefaultGrants ? `
         alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
         alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+      ` : ''}
+      ${supabaseFunctionGrants ? `
+        alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
       ` : ''}
       set search_path=public,extensions;
       create table auth.users(id uuid primary key, email text, raw_user_meta_data jsonb default '{}', created_at timestamptz default now());
