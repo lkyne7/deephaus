@@ -119,6 +119,7 @@ export const GET = withApiTiming(async function GET(
     deck: { id: project.id, name: project.deck_name || project.name, settings },
     cards: payload,
     day_start_hour: global.dayStartHour,
+    timezone: global.timezone,
     learn_ahead: session.usedLearnAhead,
     counts: {
       due: session.due.length,

@@ -1,3 +1,5 @@
+import { startOfNextStudyDay } from "./day-start.js";
+
 export type SessionQueueCounts = { due: number; learning: number; new: number };
 
 function isLearningState(state: number) {
@@ -30,19 +32,20 @@ export function removeCardFromCounts<T extends SessionQueueCounts>(
   return { ...counts, due: Math.max(0, counts.due - 1) };
 }
 
-/** Due before the next day-rollover boundary (Anki's "next day starts at"). */
-function isStillDueToday(
+/**
+ * Due before the next day-rollover boundary (Anki's "next day starts at"),
+ * read in the user's saved timezone (the runtime's when none is saved).
+ */
+export function isStillDueToday(
   dueIso: string,
   asOfMs: number,
   dayStartHour: number,
+  timeZone?: string | null,
 ): boolean {
   const dueMs = new Date(dueIso).getTime();
   if (!Number.isFinite(dueMs)) return false;
   if (dueMs <= asOfMs) return true;
-  const boundary = new Date(asOfMs);
-  boundary.setHours(dayStartHour, 0, 0, 0);
-  if (boundary.getTime() <= asOfMs) boundary.setDate(boundary.getDate() + 1);
-  return dueMs < boundary.getTime();
+  return dueMs < startOfNextStudyDay(new Date(asOfMs), dayStartHour, timeZone).getTime();
 }
 
 function addDueCardToCounts<T extends SessionQueueCounts>(
@@ -51,8 +54,9 @@ function addDueCardToCounts<T extends SessionQueueCounts>(
   dueIso: string,
   asOfMs: number,
   dayStartHour: number,
+  timeZone?: string | null,
 ): T {
-  if (!isStillDueToday(dueIso, asOfMs, dayStartHour)) return counts;
+  if (!isStillDueToday(dueIso, asOfMs, dayStartHour, timeZone)) return counts;
   if (state === 0) {
     return { ...counts, new: counts.new + 1 };
   }
@@ -72,6 +76,7 @@ export function applyReviewToCounts<T extends SessionQueueCounts>(
   after: { state: number; due: string } | null,
   dayStartHour: number,
   asOfMs = Date.now(),
+  timeZone?: string | null,
 ): T {
   if (!after) return removeCardFromCounts(counts, cardCountBucket(before));
   return addDueCardToCounts(
@@ -80,6 +85,7 @@ export function applyReviewToCounts<T extends SessionQueueCounts>(
     after.due,
     asOfMs,
     dayStartHour,
+    timeZone,
   );
 }
 
@@ -90,9 +96,10 @@ export function revertReviewFromCounts<T extends SessionQueueCounts>(
   after: { state: number; due: string } | null,
   dayStartHour: number,
   asOfMs = Date.now(),
+  timeZone?: string | null,
 ): T {
   let next = counts;
-  if (after && isStillDueToday(after.due, asOfMs, dayStartHour)) {
+  if (after && isStillDueToday(after.due, asOfMs, dayStartHour, timeZone)) {
     if (after.state === 0) {
       next = { ...next, new: Math.max(0, next.new - 1) };
     } else if (isLearningState(after.state)) {

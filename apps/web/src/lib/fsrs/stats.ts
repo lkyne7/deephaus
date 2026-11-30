@@ -1,10 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isAuthNetworkError } from "@/lib/auth-errors";
-import { toDayKey, toIsoDateKey } from "@/lib/fsrs/date-utils";
+import { toIsoDateKey } from "@/lib/fsrs/date-utils";
 import { settingsFromRecord, resolveEffectiveDeckSettings, loadDeckSettings } from "@/lib/fsrs/settings";
-import { loadGlobalStudySettings, loadStudyDayStartIso } from "@/lib/fsrs/user-study-settings";
+import {
+  loadGlobalStudySettings,
+  loadStudyDayStartIso,
+  type GlobalStudySettings,
+} from "@/lib/fsrs/user-study-settings";
 import { startOfStudyDayIso } from "@/lib/study/day-start";
-import { deckDayCounts } from "@deephaus/scheduling";
+import { deckDayCounts, studyDayKey, studyStreak } from "@deephaus/scheduling";
 import { fetchStudyDeckSummaries } from "@/lib/study/deck-summaries";
 import {
   countDueStudyCards,
@@ -40,10 +44,16 @@ function startOfDay(): Date {
   return d;
 }
 
+/**
+ * The user's study days since `since` as `YYYY-MM-DD` keys. The RPC groups
+ * reviews by the saved timezone and rollover hour; the fallback does the same
+ * here.
+ */
 async function fetchStudyDayKeys(
   supabase: SupabaseClient,
   userId: string,
   since: Date,
+  global: Pick<GlobalStudySettings, "dayStartHour" | "timezone">,
 ): Promise<string[]> {
   const { data, error } = await supabase.rpc("get_user_study_days", {
     p_user_id: userId,
@@ -51,10 +61,7 @@ async function fetchStudyDayKeys(
   });
 
   if (!error && data) {
-    return (data as Array<{ day: string }>).map((row) => {
-      const day = String(row.day).slice(0, 10);
-      return `${day}T12:00:00.000Z`;
-    });
+    return (data as Array<{ day: string }>).map((row) => String(row.day).slice(0, 10));
   }
 
   const { data: logs } = await supabase
@@ -66,7 +73,9 @@ async function fetchStudyDayKeys(
     .order("review", { ascending: false })
     .limit(2000);
 
-  return ((logs ?? []) as { review: string }[]).map((l) => l.review);
+  return ((logs ?? []) as { review: string }[]).map((l) =>
+    studyDayKey(new Date(l.review), global.dayStartHour, global.timezone),
+  );
 }
 
 /**
@@ -179,7 +188,9 @@ export async function getDashboardOverviewStats(
   userId: string,
   metricsBundle?: DashboardMetricsBundle,
 ): Promise<DashboardOverviewStats> {
-  const startOfDayIso = await loadStudyDayStartIso(supabase, userId);
+  const now = new Date();
+  const global = await loadGlobalStudySettings(supabase, userId);
+  const startOfDayIso = startOfStudyDayIso(now, global.dayStartHour, global.timezone);
   const since30d = new Date();
   since30d.setDate(since30d.getDate() - 30);
   const since200d = new Date();
@@ -212,7 +223,7 @@ export async function getDashboardOverviewStats(
     .eq("user_id", userId)
       .gte("review", since30d.toISOString())
       .gte("rating", 2),
-    fetchStudyDayKeys(supabase, userId, since200d),
+    fetchStudyDayKeys(supabase, userId, since200d, global),
   ]);
 
   let retentionPct: number | null = null;
@@ -220,7 +231,7 @@ export async function getDashboardOverviewStats(
     retentionPct = (recentPassed ?? 0) / recentTotal;
   }
 
-  const streak = computeStreak(studyDays);
+  const streak = studyStreak(studyDays, studyDayKey(now, global.dayStartHour, global.timezone));
   const { dueNow, newTodayRemaining } = totalsFromPerDeck(metrics.perDeck);
 
   return {
@@ -255,7 +266,8 @@ async function getDashboardStatsConsolidated(
   userId: string,
 ): Promise<DashboardStats | null> {
   const now = new Date();
-  const startOfDayIso = await loadStudyDayStartIso(supabase, userId, now);
+  const global = await loadGlobalStudySettings(supabase, userId);
+  const startOfDayIso = startOfStudyDayIso(now, global.dayStartHour, global.timezone);
   const since30d = new Date(now);
   since30d.setDate(since30d.getDate() - 30);
   const since200d = new Date(now);
@@ -304,8 +316,11 @@ async function getDashboardStatsConsolidated(
   const { dueNow, newTodayRemaining } = totalsFromPerDeck(perDeck);
 
   const retentionPct = m.recent_total > 0 ? m.recent_passed / m.recent_total : null;
-  const streak = computeStreak(
-    (m.study_days ?? []).map((day) => `${String(day).slice(0, 10)}T12:00:00.000Z`),
+  // Study days come back in the user's own days (saved timezone and rollover
+  // hour), so "today" has to be read the same way.
+  const streak = studyStreak(
+    (m.study_days ?? []).map((day) => String(day)),
+    studyDayKey(now, global.dayStartHour, global.timezone),
   );
 
   const [totalReviewLogs, { data: fsrsParamsRow }] = await Promise.all([
@@ -363,24 +378,6 @@ export async function getDashboardStats(
     last_optimized_at: (fsrsParamsRow as { fsrs7_optimized_at?: string } | null)?.fsrs7_optimized_at ?? null,
     fsrs_log_count: totalReviewLogs,
   };
-}
-
-function computeStreak(reviewTimes: string[]): number {
-  if (reviewTimes.length === 0) return 0;
-  const dayKeys = new Set<string>();
-  for (const t of reviewTimes) dayKeys.add(toDayKey(new Date(t)));
-  let streak = 0;
-  let cursor = new Date();
-  cursor.setHours(0, 0, 0, 0);
-  if (!dayKeys.has(toDayKey(cursor))) {
-    cursor.setDate(cursor.getDate() - 1);
-    if (!dayKeys.has(toDayKey(cursor))) return 0;
-  }
-  while (dayKeys.has(toDayKey(cursor))) {
-    streak += 1;
-    cursor.setDate(cursor.getDate() - 1);
-  }
-  return streak;
 }
 
 const HEATMAP_CARD_CHUNK = 200;

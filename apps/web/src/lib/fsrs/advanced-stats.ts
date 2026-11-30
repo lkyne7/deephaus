@@ -6,7 +6,9 @@ import {
   fetchReviewsForCardIds,
   loadDeckCardIndex,
 } from "@/lib/fsrs/card-counts";
-import { toIsoDateKey, toDayKey } from "@/lib/fsrs/date-utils";
+import { toIsoDateKey } from "@/lib/fsrs/date-utils";
+import { loadGlobalStudySettings } from "@/lib/fsrs/user-study-settings";
+import { studyDayKey, studyStreak } from "@deephaus/scheduling";
 
 /**
  * Advanced statistics powering the Insights page.
@@ -211,22 +213,16 @@ async function fetchLogsSince(
   return rows;
 }
 
-function computeStreak(reviewTimes: string[]): number {
-  if (reviewTimes.length === 0) return 0;
-  const dayKeys = new Set<string>();
-  for (const t of reviewTimes) dayKeys.add(toDayKey(new Date(t)));
-  let streak = 0;
-  const cursor = new Date();
-  cursor.setHours(0, 0, 0, 0);
-  if (!dayKeys.has(toDayKey(cursor))) {
-    cursor.setDate(cursor.getDate() - 1);
-    if (!dayKeys.has(toDayKey(cursor))) return 0;
-  }
-  while (dayKeys.has(toDayKey(cursor))) {
-    streak += 1;
-    cursor.setDate(cursor.getDate() - 1);
-  }
-  return streak;
+/** Streak in the user's own study days, as the dashboard counts it. */
+function computeStreak(
+  reviewTimes: string[],
+  global: { dayStartHour: number; timezone: string | null },
+): number {
+  const dayKey = (at: Date) => studyDayKey(at, global.dayStartHour, global.timezone);
+  return studyStreak(
+    reviewTimes.map((t) => dayKey(new Date(t))),
+    dayKey(new Date()),
+  );
 }
 
 export async function getAdvancedStats(
@@ -277,7 +273,7 @@ export async function getAdvancedStats(
   const sinceRetention = startOfDay(-(windows.retention - 1));
   const since200 = startOfDay(-STREAK_WINDOW_DAYS).toISOString();
 
-  const [reviewByCard, totalReviewsRes, streakRes, recentLogs, cardCountByDeck] =
+  const [reviewByCard, totalReviewsRes, streakRes, recentLogs, cardCountByDeck, global] =
     await Promise.all([
       fetchReviewsForCardIds(supabase, userId, cardIds),
       (() => {
@@ -302,6 +298,7 @@ export async function getAdvancedStats(
       })(),
       fetchLogsSince(supabase, userId, sinceLogs, scopeCardIds),
       deckId ? Promise.resolve(new Map<string, number>()) : fetchCardCountsByDeck(supabase, deckIds),
+      loadGlobalStudySettings(supabase, userId),
     ]);
 
   // --- Card-state derived metrics (maturity, state breakdown, interval) ---
@@ -462,6 +459,7 @@ export async function getAdvancedStats(
 
   const streak = computeStreak(
     ((streakRes.data ?? []) as { review: string }[]).map((l) => l.review),
+    global,
   );
 
   return {

@@ -3,9 +3,10 @@ import type { StudyFinishResponse } from "@deephaus/shared";
 import {
   buildStudyFinishDecks,
   deckDayCounts,
-  startOfStudyDay,
   startOfStudyDayIso,
   studyDayBounds,
+  studyDayKey,
+  studyStreak,
 } from "@deephaus/scheduling";
 import {
   getLocalDeckSummaries,
@@ -132,56 +133,16 @@ export interface LocalDashboardStats {
   fsrs_log_count: number;
 }
 
-function calendarDayKey(date: Date, timeZone?: string | null): string {
-  if (!timeZone) {
-    return [
-      date.getFullYear(),
-      String(date.getMonth() + 1).padStart(2, "0"),
-      String(date.getDate()).padStart(2, "0"),
-    ].join("-");
-  }
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${value.year}-${value.month}-${value.day}`;
-}
-
-function studyDayKey(date: Date, dayStartHour: number, timeZone?: string | null): string {
-  return calendarDayKey(startOfStudyDay(date, dayStartHour, timeZone), timeZone);
-}
-
-function previousDayKey(key: string): string {
-  const [year, month, day] = key.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  date.setUTCDate(date.getUTCDate() - 1);
-  return date.toISOString().slice(0, 10);
-}
-
 function computeStreak(
   reviewTimes: string[],
   dayStartHour: number,
   timeZone?: string | null,
 ): number {
-  if (reviewTimes.length === 0) return 0;
-  const dayKeys = new Set<string>();
-  for (const t of reviewTimes) {
-    dayKeys.add(studyDayKey(new Date(t), dayStartHour, timeZone));
-  }
-  let streak = 0;
-  let cursor = studyDayKey(new Date(), dayStartHour, timeZone);
-  if (!dayKeys.has(cursor)) {
-    cursor = previousDayKey(cursor);
-    if (!dayKeys.has(cursor)) return 0;
-  }
-  while (dayKeys.has(cursor)) {
-    streak += 1;
-    cursor = previousDayKey(cursor);
-  }
-  return streak;
+  const dayKey = (at: Date) => studyDayKey(at, dayStartHour, timeZone);
+  return studyStreak(
+    reviewTimes.map((t) => dayKey(new Date(t))),
+    dayKey(new Date()),
+  );
 }
 
 /** Local replica of GET /api/stats/dashboard (community flags excluded). */

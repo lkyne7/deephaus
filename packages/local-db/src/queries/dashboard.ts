@@ -246,21 +246,6 @@ export async function getLocalReviewCountsByDay(
   }));
 }
 
-/** Distinct study days (for streaks) — local equivalent of get_user_study_days. */
-export async function getLocalStudyDays(
-  db: AbstractPowerSyncDatabase,
-  sinceIso: string,
-): Promise<string[]> {
-  const rows = await db.getAll<{ day: string }>(
-    `SELECT DISTINCT date(review) AS day
-     FROM review_logs
-     WHERE COALESCE(undone,0)=0 AND review >= ?
-     ORDER BY day DESC`,
-    [sinceIso],
-  );
-  return rows.map((row) => row.day);
-}
-
 export interface LocalTodayStats {
   reviews_today: number;
   new_today: number;

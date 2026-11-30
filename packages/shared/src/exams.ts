@@ -285,6 +285,8 @@ export type ExamQueueResponse = {
   cards: ExamQueueCard[];
   counts: { due: number; new: number; learning: number; total: number };
   day_start_hour: number;
+  /** IANA timezone the rollover hour is read in (missing from older servers). */
+  timezone?: string | null;
   learn_ahead: boolean;
   exam: ExamSummaryDto;
   /** Ready cards left out because today's time cap is spent. */

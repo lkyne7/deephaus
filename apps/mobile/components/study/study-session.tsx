@@ -212,6 +212,7 @@ export function StudySession({
   // "left" for the bar.
   const [page, setPage] = useState({ start: 0, ready: 0 });
   const [dayStartHour, setDayStartHour] = useState(DEFAULT_DAY_START_HOUR);
+  const [dayTimeZone, setDayTimeZone] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<HistoryEntry[]>([]);
   const [redoStack, setRedoStack] = useState<HistoryEntry[]>([]);
   // Per-grade counts and start time feed the end screen and the Live Activity.
@@ -483,6 +484,7 @@ export function StudySession({
       setQueue(cards);
       setPage({ start: 0, ready: shown ? readyOnPage(shown) : 0 });
       setDayStartHour(shown?.day_start_hour ?? DEFAULT_DAY_START_HOUR);
+      setDayTimeZone(shown?.timezone ?? null);
       setIndex(0);
       setRevealed(false);
       setUndoStack([]);
@@ -674,6 +676,8 @@ export function StudySession({
             { is_new: gradedCard.is_new, state: gradedCard.state },
             nextStateFields(nextState),
             dayStartHour,
+            undefined,
+            dayTimeZone,
           ),
         );
         setUndoStack((stack) => [
@@ -737,7 +741,7 @@ export function StudySession({
     setStats((s) => ({ ...s, [entry.grade]: Math.max(0, s[entry.grade] - 1) }));
     const before = { is_new: entry.card.is_new, state: entry.card.state };
     const after = nextStateFields(entry.nextState);
-    updateCounts(entry.card.source_id, (c) => revertReviewFromCounts(c, before, after, dayStartHour));
+    updateCounts(entry.card.source_id, (c) => revertReviewFromCounts(c, before, after, dayStartHour, undefined, dayTimeZone));
     answeredRef.current.delete(entry.card.queue_key);
     studySitting.remove(entry.answer.id);
     setIndex(entry.cardIndex);
@@ -763,7 +767,7 @@ export function StudySession({
         setRedoStack((stack) => stack.slice(0, -1));
         setStats((s) => ({ ...s, [entry.grade]: s[entry.grade] + 1 }));
         updateCounts(entry.card.source_id, (c) =>
-          applyReviewToCounts(c, before, after, dayStartHour),
+          applyReviewToCounts(c, before, after, dayStartHour, undefined, dayTimeZone),
         );
         answeredRef.current.set(entry.card.queue_key, entry.card.reps);
         studySitting.add({ ...entry.answer, at: Date.now() });
@@ -786,7 +790,7 @@ export function StudySession({
     setStats((s) => ({ ...s, [entry.grade]: s[entry.grade] + 1 }));
     const before = { is_new: entry.card.is_new, state: entry.card.state };
     const after = nextStateFields(entry.nextState);
-    updateCounts(entry.card.source_id, (c) => applyReviewToCounts(c, before, after, dayStartHour));
+    updateCounts(entry.card.source_id, (c) => applyReviewToCounts(c, before, after, dayStartHour, undefined, dayTimeZone));
     answeredRef.current.set(entry.card.queue_key, entry.card.reps);
     studySitting.add({ ...entry.answer, at: Date.now() });
     setRevealed(false);
@@ -822,7 +826,7 @@ export function StudySession({
         setUndoStack((stack) => stack.slice(0, -1));
         setStats((s) => ({ ...s, [entry.grade]: Math.max(0, s[entry.grade] - 1) }));
         updateCounts(entry.card.source_id, (c) =>
-          revertReviewFromCounts(c, before, after, dayStartHour),
+          revertReviewFromCounts(c, before, after, dayStartHour, undefined, dayTimeZone),
         );
         answeredRef.current.delete(entry.card.queue_key);
         studySitting.remove(entry.answer.id);
