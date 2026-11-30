@@ -1,0 +1,30 @@
+import { creditsForCards, QUALITY_LEVEL_CREDITS_PER_CARD, type QualityLevel } from "@deephaus/shared";
+
+/** Credits held while a card-assistant message runs; the charge never exceeds it. */
+export const AGENT_TURN_CREDIT_HOLD = 3;
+
+/**
+ * One credit per message, plus one for every 10 cards it tagged, deleted, or
+ * changed with text the person gave, capped at the hold. Cards the card writer
+ * writes or rewrites, and generation runs, are charged on their own.
+ */
+export function agentTurnCredits(changedCards: number): number {
+  return Math.min(AGENT_TURN_CREDIT_HOLD, 1 + Math.ceil(Math.max(0, changedCards) / 10));
+}
+
+/**
+ * Rewriting a card costs this share of writing a new one: the writer reads the
+ * card and returns a few changed fields, and most rewrites are small.
+ */
+export const REWRITE_RATE_FACTOR = 0.5;
+
+/** Credits for cards the card writer writes, at the quality level's per-card rate. */
+export function writeCredits(cards: number, level: QualityLevel): number {
+  return creditsForCards(cards, level);
+}
+
+/** Credits for cards the card writer rewrites. */
+export function rewriteCredits(cards: number, level: QualityLevel): number {
+  if (cards <= 0) return 0;
+  return Math.ceil(cards * QUALITY_LEVEL_CREDITS_PER_CARD[level] * REWRITE_RATE_FACTOR);
+}

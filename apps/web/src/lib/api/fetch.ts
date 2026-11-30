@@ -11,13 +11,7 @@ import { createClient } from "@/lib/supabase/client";
  * continue to queue through PowerSync. Offline reads, or reads whose network
  * request actually fails, fall back to the local replica.
  */
-export async function apiFetch(
-  input: string,
-  init?: RequestInit,
-): Promise<Response> {
-  const local = await tryLocalApi(input, init);
-  if (local) return local;
-
+async function withAuth(init?: RequestInit): Promise<Headers> {
   const headers = new Headers(init?.headers);
   try {
     const supabase = createClient();
@@ -30,6 +24,17 @@ export async function apiFetch(
   } catch {
     // Session lookup is best-effort; cookies may still authenticate the request.
   }
+  return headers;
+}
+
+export async function apiFetch(
+  input: string,
+  init?: RequestInit,
+): Promise<Response> {
+  const local = await tryLocalApi(input, init);
+  if (local) return local;
+
+  const headers = await withAuth(init);
   try {
     const sentAt = Date.now();
     const response = await fetchWithDeadline(input, {
@@ -56,4 +61,15 @@ export async function apiFetch(
     if (fallback) return fallback;
     throw error;
   }
+}
+
+/**
+ * A streamed response from an app API route, read as it arrives. `apiFetch`
+ * buffers the whole body under a 30-second deadline, which would hold back a
+ * stream's events until the end and cut off anything longer. Online only; the
+ * caller's `signal` is the way to stop it.
+ */
+export async function apiStream(input: string, init?: RequestInit): Promise<Response> {
+  const headers = await withAuth(init);
+  return fetch(input, { ...init, cache: "no-store", credentials: "include", headers });
 }
