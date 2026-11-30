@@ -238,22 +238,136 @@ export async function recordChange(
   return (change as { id: string }).id;
 }
 
-/** Write a publication row, retrying without the listing columns if they aren't there yet. */
-export async function writePublication(
-  run: (values: Record<string, unknown>) => PromiseLike<{
-    data: unknown;
-    error: { message: string; code?: string } | null;
-  }>,
-  values: Record<string, unknown>,
-): Promise<DeckPublication> {
+type PublicationWrite = (values: Record<string, unknown>) => PromiseLike<{
+  data: unknown;
+  error: { message: string; code?: string } | null;
+}>;
+
+/** Write a publication row, retrying without the listing columns if they aren't there yet. Null when no row matched. */
+async function tryWritePublication(run: PublicationWrite, values: Record<string, unknown>): Promise<DeckPublication | null> {
   let { data, error } = await run(values);
   if (error && isMissingSchema(error)) {
     const core = { ...values };
     for (const column of LISTING_COLUMNS) delete core[column];
     ({ data, error } = await run(core));
   }
-  if (error || !data) throw new Error(error?.message ?? "Publish failed");
-  return data as DeckPublication;
+  if (error) throw new Error(error.message);
+  return (data as DeckPublication | null) ?? null;
+}
+
+/** Write a publication row, retrying without the listing columns if they aren't there yet. */
+export async function writePublication(run: PublicationWrite, values: Record<string, unknown>): Promise<DeckPublication> {
+  const data = await tryWritePublication(run, values);
+  if (!data) throw new Error("Publish failed");
+  return data;
+}
+
+/**
+ * Bump a deck's version after its cards are written, from the version the
+ * change read. The write only lands if the version is still that one; if
+ * another change bumped it meanwhile, this one takes the next number, so each
+ * change gets its own version, followers see both, and each logs its own
+ * history row. With the write lock held this never retries; it is the safety
+ * net for a deck whose lock lapsed or a database without the lock migration.
+ */
+export async function bumpPublicationVersion(
+  supabase: SupabaseClient,
+  publicationId: string,
+  readVersion: number,
+  values: Record<string, unknown>,
+): Promise<DeckPublication> {
+  let version = readVersion;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const updated = await tryWritePublication(
+      (row) =>
+        supabase
+          .from("deck_publications")
+          .update(row)
+          .eq("id", publicationId)
+          .eq("version", version)
+          .select("*")
+          .maybeSingle(),
+      { ...values, version: version + 1 },
+    );
+    if (updated) return updated;
+
+    const { data: current, error } = await supabase
+      .from("deck_publications")
+      .select("version")
+      .eq("id", publicationId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!current) throw new Error("Deck not found");
+    console.warn("[community] another change bumped the deck's version meanwhile", {
+      publicationId,
+      read: version,
+      now: current.version,
+    });
+    version = current.version as number;
+  }
+  throw new Error("This deck is changing too fast to save. Try again in a moment.");
+}
+
+/** A claim lapses after this long, longer than a request may run, so a writer that died frees the deck. */
+const WRITE_LOCK_TTL_SECONDS = 360;
+
+export const DECK_BUSY_MESSAGE = "Someone else is changing this deck right now. Try again in a minute.";
+
+export type DeckWriteLockOptions = {
+  /** How long to wait for another change to finish before giving up. */
+  waitMs?: number;
+  /** How often to try again while waiting. */
+  pollMs?: number;
+};
+
+/**
+ * Run one change to a shared deck with the deck to itself: claim it, run,
+ * release. A second change waits for the first to finish, then reads the deck
+ * fresh, so neither writes over the other's cards or takes its version. If the
+ * lock migration isn't applied yet, the change runs unlocked and the version
+ * compare-and-set in `bumpPublicationVersion` keeps the versions apart.
+ */
+export async function withDeckWriteLock<T>(
+  supabase: SupabaseClient,
+  publicationId: string,
+  run: () => Promise<T>,
+  opts: DeckWriteLockOptions = {},
+): Promise<T> {
+  const token = crypto.randomUUID();
+  const deadline = Date.now() + (opts.waitMs ?? 20_000);
+  let locked = false;
+  for (;;) {
+    const { data, error } = await supabase.rpc("claim_deck_write", {
+      p_publication_id: publicationId,
+      p_token: token,
+      p_ttl_seconds: WRITE_LOCK_TTL_SECONDS,
+    });
+    if (error) {
+      if (isMissingSchema(error)) break;
+      throw new Error(error.message);
+    }
+    // Null: no such deck, or not one this caller may change. The change's own reads say which.
+    if (data !== false) {
+      locked = data === true;
+      break;
+    }
+    if (Date.now() >= deadline) throw new Error(DECK_BUSY_MESSAGE);
+    await new Promise((resolve) => setTimeout(resolve, opts.pollMs ?? 250));
+  }
+
+  try {
+    return await run();
+  } finally {
+    if (locked) {
+      try {
+        const { error } = await supabase.rpc("release_deck_write", { p_publication_id: publicationId, p_token: token });
+        if (error) console.warn("[community] could not release a deck's write lock", error.message);
+      } catch (error) {
+        // The claim lapses on its own.
+        console.warn("[community] could not release a deck's write lock", error);
+      }
+    }
+  }
 }
 
 function listingValues(opts: PublishOptions): Record<string, unknown> {
@@ -269,12 +383,17 @@ function listingValues(opts: PublishOptions): Record<string, unknown> {
  * place, so each keeps its identity, and only the cards that changed get a
  * new revision. The version goes up only when a card changed, and only after
  * every card is written, so a learner's update never reads a half-written deck.
+ *
+ * A republish holds the deck's write lock from reading the author's cards to
+ * logging the change, so it can't interleave with an accepted suggestion or
+ * a revert, which also change the author's cards.
  */
 export async function publishProject(
   supabase: SupabaseClient,
   userId: string,
   projectId: string,
   opts: PublishOptions = {},
+  lock: DeckWriteLockOptions = {},
 ): Promise<PublishResult> {
   const { data: project, error: projectError } = await supabase
     .from("projects")
@@ -295,9 +414,27 @@ export async function publishProject(
     throw new Error("Decks added from Community can't be published");
   }
 
+  const { data: listed } = await supabase
+    .from("deck_publications")
+    .select("id")
+    .eq("source_project_id", projectId)
+    .maybeSingle();
+  if (!listed) return publishCards(supabase, userId, project, opts);
+  return withDeckWriteLock(supabase, listed.id as string, () => publishCards(supabase, userId, project, opts), lock);
+}
+
+/** The body of a publish: read the author's cards and the listing, write what changed, log it. */
+async function publishCards(
+  supabase: SupabaseClient,
+  userId: string,
+  project: { id: string; deck_name: string | null; name: string },
+  opts: PublishOptions,
+): Promise<PublishResult> {
+  const projectId = project.id;
   let cards = await loadProjectCards(supabase, projectId);
   if (cards.length === 0) throw new Error("Publish a deck with at least one card");
 
+  // Read inside the lock: a change that finished while this one waited has moved the version on.
   const { data: existing } = await supabase
     .from("deck_publications")
     .select("*")
@@ -351,16 +488,12 @@ export async function publishProject(
   await applyCardDiff(supabase, publication.id, diff);
 
   if (existing) {
-    publication = await writePublication(
-      (row) => supabase.from("deck_publications").update(row).eq("id", publication.id).select("*").single(),
-      {
-        ...listingValues(opts),
-        version: existing.version + 1,
-        card_count: cards.length,
-        updated_at: now,
-        content_updated_at: now,
-      },
-    );
+    publication = await bumpPublicationVersion(supabase, publication.id, existing.version as number, {
+      ...listingValues(opts),
+      card_count: cards.length,
+      updated_at: now,
+      content_updated_at: now,
+    });
   }
 
   await recordChange(supabase, publication.id, publication.version, userId, summary, diff);

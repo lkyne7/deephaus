@@ -43,6 +43,8 @@ export type FakeOptions = {
   missingTables?: string[];
   /** Columns that don't exist yet, per table. */
   missingColumns?: Record<string, string[]>;
+  /** Database functions that don't exist yet. */
+  missingFunctions?: string[];
   /**
    * Runs before each request is answered, named like "update deck_publications"
    * or "rpc get_publication_authors", so a test can act between two of a caller's requests.
@@ -258,6 +260,24 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
         .filter((profile) => ids.includes(profile.user_id as string))
         .map((profile) => ({ user_id: profile.user_id, username: profile.username }));
       return { data, error: null };
+    }
+    // A deck's write lock, as in 20261205120000_shared_deck_write_lock.sql.
+    if (name === "claim_deck_write" && !options.missingFunctions?.includes(name)) {
+      const deck = (tables.deck_publications ?? []).find((row) => row.id === args.p_publication_id);
+      if (!deck) return { data: null, error: null };
+      const lapsed =
+        typeof deck.write_locked_at === "number" &&
+        deck.write_locked_at < Date.now() - (args.p_ttl_seconds as number) * 1000;
+      if (deck.write_lock == null || deck.write_lock === args.p_token || lapsed) {
+        Object.assign(deck, { write_lock: args.p_token, write_locked_at: Date.now() });
+        return { data: true, error: null };
+      }
+      return { data: false, error: null };
+    }
+    if (name === "release_deck_write" && !options.missingFunctions?.includes(name)) {
+      const deck = (tables.deck_publications ?? []).find((row) => row.id === args.p_publication_id);
+      if (deck && deck.write_lock === args.p_token) Object.assign(deck, { write_lock: null, write_locked_at: null });
+      return { data: null, error: null };
     }
     return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${name}` } };
   };
