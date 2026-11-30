@@ -544,6 +544,10 @@ export type ApplyExplainSuggestionResponse = {
 export type AutoDetectOcclusionResponse = {
   occlusion_data: ImageOcclusionData;
   type: "image-occlusion";
+  /** Labels the detector found (0 keeps the existing masks). */
+  added?: number;
+  /** "model" when the AI picked labels, "ocr" when plain text detection ran. */
+  engine?: "model" | "ocr";
 };
 
 export type FsrsOptimizeResponse = Record<string, unknown>;
