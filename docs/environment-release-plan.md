@@ -1358,3 +1358,30 @@ Release source: `ec16845` on `main` (#116, merged on top of `ac95c33`, so it car
 **Phone:** no TestFlight build and no device run of the phone fixes; Luke's iPhone has the shared decks session's local build of `ac95c33`, without #116.
 
 Rollback reference: web `dpl_HSmEV7cgyG8eLWp2PVwo5GuE8DJT` (source `ac95c33`). Nothing in the database changed, so rolling back the web needs nothing else; the workers can stay on `ec16845`.
+
+## Web release — November 30, 2026: study streak in the user's own days
+
+Release source: `6380383` on `main` (#120, merged on top of `ec16845`, the bug audit release). Contents: #120 only; #119 and #122, merged to `main` after it, are not included. One migration, applied before the web. No PowerSync, environment or worker change.
+- The study streak counts the user's own days (saved timezone and "next day starts at" hour) instead of UTC calendar dates. A New York student who studied Monday 6 pm and Tuesday 9 pm (02:00 UTC Wednesday) no longer loses the streak. The dashboard, Insights and the phone's offline dashboard share `studyDayKey` / `studyStreak` from `@deephaus/scheduling`.
+- `startOfStudyDay` uses the offset in force at the rollover instant, so a 0 or 1 am rollover on a daylight-saving change day lands on the right hour.
+- Remaining-count updates during study (`isStillDueToday`) read the rollover in the saved timezone; deck and exam queues send `timezone` next to `day_start_hour`.
+
+**Migration:** `20261205120000_study_days_in_user_timezone.sql`, applied with the Supabase migration tool. It replaces `get_dashboard_metrics` and `get_user_study_days` (same signatures) and adds `known_time_zone_or_utc`, `user_study_day_rule` and `study_day_of`. This corrects the bug audit record above: the migration was not applied when that record was written, and is now on both projects.
+- Staging: ledger `20261130193105 study_days_in_user_timezone`. Before applying, both replaced functions matched the repo's previous versions; afterwards all five bodies match the file. The one staging user with a saved timezone (America/Toronto) had evening sessions on 5 and 7 Nov that UTC grouping put on 6 and 8 Nov.
+- Production: ledger `20261130193416 study_days_in_user_timezone`, applied about 19:34 UTC, before this web release (between them, production web counted from UTC midnight against local days). Same before and after checks; `get_dashboard_metrics` runs in about 42 ms warm.
+
+**Validation:** PR CI `checks` passed. Locally: web, local-db and scheduling typecheck; scheduling tests including the new `day-start.test.ts` (UTC-crossing evening session, both 2026 US change days, a Sydney change day); `test:launch` (377); the migration run against PGlite. Phone typecheck failed only on #117's routes through a stale local `.expo/types/router.d.ts`, as in the record above.
+
+**Staging:** `dpl_9H5cDs2HyKcJXnDYVszqsTSy3VSY`, release ID `6380383`.
+- Scripts carry the release ID. `/api/health` reports the database ok (the Anki worker is down, as usual on staging).
+- Signed-in API check with the staging test account (bearer token): `/api/stats/dashboard` 200 with streak 6, Insights (`/api/stats/advanced`) 200 with the same streak, and `/api/decks/{id}/review` 200 with the new `timezone` field.
+
+**Web/API:** `dpl_BWqUnjDnD6sRP4ZwQ4CU3hGYr2mt`, release ID `6380383`, offline media disabled, promoted to https://www.deephaus.ai on November 30.
+- Scripts carry the release ID.
+- `/api/health` is ok, with the database and both workers ok.
+- `/login` returns 200 and `/api/stats/dashboard` returns 401 signed out.
+- Runtime logs right after promotion returned only a few records and no errors. Signed-in pages were not opened on production.
+
+**Phone:** no TestFlight build. The phone's streak comes from the web API, so it is fixed now; the offline dashboard and the `timezone`-aware remaining counts need the next phone build. Desktop: no change.
+
+Rollback reference: web `dpl_12K2BFT2S8zW7pfCiCBPjaxeHuFn` (source `ec16845`). The migration keeps the old signatures, so the rolled-back web keeps working against it; its streak would compare local study days with a UTC "today" until the web is redeployed.
