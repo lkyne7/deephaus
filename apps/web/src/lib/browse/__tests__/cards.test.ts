@@ -116,17 +116,25 @@ describe("loadBrowseCards scoped to a source or generation runs", () => {
       { id: "job-a", source_id: "src-1" },
       { id: "job-b", source_id: "src-2" },
       { id: "job-other", source_id: "src-other-deck" },
+      { id: "job-stranger", source_id: "src-stranger" },
     ],
     sources: [
       { id: "src-1", project_id: "deck" },
       { id: "src-2", project_id: "deck" },
       { id: "src-other-deck", project_id: "other" },
+      { id: "src-stranger", project_id: "stranger-deck" },
+    ],
+    projects: [
+      { id: "deck", user_id: "user" },
+      { id: "other", user_id: "user" },
+      { id: "stranger-deck", user_id: "someone-else" },
     ],
     cards: [
       { id: "c1", job_id: "job-a", type: "basic" },
       { id: "c2", job_id: "job-a", type: "basic" },
       { id: "c3", job_id: "job-b", type: "basic" },
       { id: "c4", job_id: "job-other", type: "basic" },
+      { id: "c5", job_id: "job-stranger", type: "basic" },
     ],
     card_reviews: [{ card_id: "c2", user_id: "user", suspended: true }],
   };
@@ -165,6 +173,34 @@ describe("loadBrowseCards scoped to a source or generation runs", () => {
     });
 
     expect(result.cards.map((card) => card.id)).toEqual(["c3"]);
+  });
+
+  it("never returns another user's cards for their source or run ids", async () => {
+    // A personal access token gets a service-role client, so RLS can't help here.
+    const { client } = tablesClient(tables);
+    const bySource = await loadBrowseCards(client, "user", { sourceId: "src-stranger" });
+    const byRun = await loadBrowseCards(client, "user", { jobIds: ["job-stranger", "job-b"] });
+
+    expect(bySource).toMatchObject({ cards: [], total: 0 });
+    expect(byRun.cards.map((card) => card.id)).toEqual(["c3"]);
+  });
+
+  it("returns the user's own source without a deck filter", async () => {
+    const { client } = tablesClient(tables);
+    const result = await loadBrowseCards(client, "user", { sourceId: "src-other-deck" });
+
+    expect(result.cards.map((card) => card.id)).toEqual(["c4"]);
+  });
+
+  it("adds each card's last-saved time when asked", async () => {
+    const { client, rpc } = tablesClient({
+      ...tables,
+      cards: tables.cards.map((card) => ({ ...card, updated_at: `${card.id}-time` })),
+    });
+    rpc.mockResolvedValue({ data: [{ id: "c3", type: "basic", total_count: 1 }], error: null });
+    const result = await loadBrowseCards(client, "user", { updatedAt: true });
+
+    expect(result.cards[0].updated_at).toBe("c3-time");
   });
 
   it("adds origins to an ordinary page when asked", async () => {

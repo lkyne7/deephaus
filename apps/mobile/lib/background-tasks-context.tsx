@@ -5,7 +5,6 @@ import * as Sharing from "expo-sharing";
 import * as Linking from "expo-linking";
 import type { GenerationJob, GenerationSettings } from "@deephaus/shared";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as FileSystem from "expo-file-system";
 // The resumable download task with progress callbacks lives in the legacy API.
 import * as LegacyFileSystem from "expo-file-system/legacy";
 import {
@@ -624,7 +623,7 @@ function AccountBackgroundTasks({
       void (async () => {
         try {
           const info =
-            fileSize == null ? await FileSystem.getInfoAsync(uri) : null;
+            fileSize == null ? await LegacyFileSystem.getInfoAsync(uri) : null;
           const size =
             fileSize ??
             (info?.exists && typeof info.size === "number" ? info.size : 0);
@@ -854,20 +853,33 @@ function AccountBackgroundTasks({
           }
           if (job.status === "ready") {
             stopPolling(taskId);
-            const download = await api.getAnkiExportDownload(jobId);
-            const target = `${LegacyFileSystem.cacheDirectory}${download.filename}`;
-            updateTask(taskId, { phase: "downloading", progress: 90, exportSize: download.size ?? undefined });
-            const task = LegacyFileSystem.createDownloadResumable(download.url, target, {}, (p) => {
-              if (p.totalBytesExpectedToWrite > 0) {
-                updateTask(taskId, {
-                  phase: "downloading",
-                  progress: 90 + Math.round((p.totalBytesWritten / p.totalBytesExpectedToWrite) * 9),
-                });
+            // Polling has stopped, so nothing retries a failed download: fail
+            // the task (which also ends its Live Activity) instead of leaving
+            // it stuck at "Downloading".
+            let download: Awaited<ReturnType<typeof api.getAnkiExportDownload>>;
+            let result: Awaited<ReturnType<LegacyFileSystem.DownloadResumable["downloadAsync"]>>;
+            try {
+              download = await api.getAnkiExportDownload(jobId);
+              const target = `${LegacyFileSystem.cacheDirectory}${download.filename}`;
+              updateTask(taskId, { phase: "downloading", progress: 90, exportSize: download.size ?? undefined });
+              const task = LegacyFileSystem.createDownloadResumable(download.url, target, {}, (p) => {
+                if (p.totalBytesExpectedToWrite > 0) {
+                  updateTask(taskId, {
+                    phase: "downloading",
+                    progress: 90 + Math.round((p.totalBytesWritten / p.totalBytesExpectedToWrite) * 9),
+                  });
+                }
+              });
+              result = await task.downloadAsync();
+              if (!result || result.status < 200 || result.status >= 300) {
+                throw new Error("Download failed");
               }
-            });
-            const result = await task.downloadAsync();
-            if (!result || result.status < 200 || result.status >= 300) {
-              throw new Error("Download failed");
+            } catch {
+              updateTask(taskId, {
+                status: "failed",
+                error: "Could not download the export. Check your connection and try again.",
+              });
+              return;
             }
             updateTask(taskId, {
               status: "ready",
@@ -972,7 +984,7 @@ function AccountBackgroundTasks({
       void (async () => {
         try {
           const info =
-            opts?.fileSize == null ? await FileSystem.getInfoAsync(uri) : null;
+            opts?.fileSize == null ? await LegacyFileSystem.getInfoAsync(uri) : null;
           const size =
             opts?.fileSize ??
             (info?.exists && typeof info.size === "number" ? info.size : 0);

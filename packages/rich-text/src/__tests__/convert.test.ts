@@ -11,6 +11,22 @@ import {
 } from "../index.js";
 
 describe("rich-text conversions", () => {
+  it.each([
+    ["List<String> is generic", "List<String> is generic"],
+    ["a <b>tag</b> typed as text", "a <b>tag</b> typed as text"],
+    ["x &lt; y written out", "x &lt; y written out"],
+  ])("keeps typed angle brackets and entities through saves: %s", (_label, typed) => {
+    // What the editor holds after a user types `typed` into a paragraph.
+    let json = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: typed }] }] };
+    for (let save = 0; save < 3; save++) json = markdownToRichTextJson(richTextToMarkdown(json)) as typeof json;
+    expect(richTextToPlainText(json)).toBe(typed);
+  });
+
+  it("leaves comparisons, ampersands and code spans as typed", () => {
+    expect(richTextToMarkdown(markdownToRichTextJson("if a < b and AT&T"))).toContain("if a < b and AT&T");
+    expect(richTextToMarkdown(markdownToRichTextJson("`List<T>`"))).toContain("`List<T>`");
+  });
+
   it("round-trips cloze markdown", () => {
     const source = "The {{c1::mitochondria}} is the {{c2::powerhouse::organelle}} of the cell.";
     const json = markdownToRichTextJson(source);

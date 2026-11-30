@@ -27,6 +27,8 @@ export type BrowseCardRow = {
   /** The generation run that wrote the card; filled in with `origin`. */
   job_id?: string | null;
   created_at?: string | null;
+  /** When the card was last saved; filled in when asked for with `updatedAt`. */
+  updated_at?: string | null;
 };
 
 export type BrowseFilters = {
@@ -87,17 +89,22 @@ type BrowseQuery = {
 };
 
 const SCOPED_CARD_COLUMNS =
-  "id, job_id, type, front, back, cloze_text, extra, tags, sort_order, user_edited, source_ref, source_quote, occlusion_data, created_at";
+  "id, job_id, type, front, back, cloze_text, extra, tags, sort_order, user_edited, source_ref, source_quote, occlusion_data, created_at, updated_at";
 
 /** Characters that would break a PostgREST `or=(…)` filter or an ilike pattern. */
-function filterSafeSearch(search: string | null | undefined): string | null {
+export function filterSafeSearch(search: string | null | undefined): string | null {
   const term = (search ?? "").replace(/[,()%*\\]/g, " ").trim();
   return term ? term : null;
 }
 
-/** Generation runs in scope (by source and/or run id, within the deck), keyed to their source. */
+/**
+ * Generation runs in scope (by source and/or run id, within the deck), keyed to
+ * their source. Only runs from the user's own decks count: a personal access
+ * token gets a service-role client, so RLS does not scope these tables.
+ */
 async function scopedJobs(
   supabase: SupabaseClient,
+  userId: string,
   query: BrowseQuery,
 ): Promise<Map<string, string>> {
   let jobsQuery = supabase.from("generation_jobs").select("id, source_id");
@@ -106,24 +113,32 @@ async function scopedJobs(
   const { data: jobs, error } = await jobsQuery;
   if (error) throw new Error(error.message);
   const rows = (jobs ?? []) as Array<{ id: string; source_id: string }>;
-  if (!query.deckId || rows.length === 0) {
-    return new Map(rows.map((job) => [job.id, job.source_id]));
-  }
-  const { data: deckSources, error: sourcesError } = await supabase
+  if (rows.length === 0) return new Map();
+  let sourcesQuery = supabase
     .from("sources")
-    .select("id")
-    .eq("project_id", query.deckId)
+    .select("id, project_id")
     .in("id", [...new Set(rows.map((job) => job.source_id))]);
+  if (query.deckId) sourcesQuery = sourcesQuery.eq("project_id", query.deckId);
+  const { data: sourceRows, error: sourcesError } = await sourcesQuery;
   if (sourcesError) throw new Error(sourcesError.message);
-  const inDeck = new Set(((deckSources ?? []) as Array<{ id: string }>).map((s) => s.id));
-  return new Map(rows.filter((job) => inDeck.has(job.source_id)).map((job) => [job.id, job.source_id]));
+  const sources = (sourceRows ?? []) as Array<{ id: string; project_id: string }>;
+  if (sources.length === 0) return new Map();
+  const { data: ownedRows, error: ownedError } = await supabase
+    .from("projects")
+    .select("id")
+    .eq("user_id", userId)
+    .in("id", [...new Set(sources.map((source) => source.project_id))]);
+  if (ownedError) throw new Error(ownedError.message);
+  const owned = new Set(((ownedRows ?? []) as Array<{ id: string }>).map((p) => p.id));
+  const inScope = new Set(sources.filter((s) => owned.has(s.project_id)).map((s) => s.id));
+  return new Map(rows.filter((job) => inScope.has(job.source_id)).map((job) => [job.id, job.source_id]));
 }
 
 /**
  * Cards from one source or a set of generation runs, in deck order (or by age,
  * when asked for "newest" or "oldest"). browse_cards
- * can't filter by either, so this path queries the tables directly (RLS scopes
- * them to the user) and always fills in each card's origin.
+ * can't filter by either, so this path queries the tables directly (scoped to
+ * the user's decks in scopedJobs) and always fills in each card's origin.
  */
 async function fetchScopedPage(
   supabase: SupabaseClient,
@@ -132,7 +147,7 @@ async function fetchScopedPage(
   limit: number,
   offset: number,
 ): Promise<{ cards: BrowseCardRow[]; total: number }> {
-  const jobs = await scopedJobs(supabase, query);
+  const jobs = await scopedJobs(supabase, userId, query);
   if (jobs.size === 0) return { cards: [], total: 0 };
 
   let cardsQuery = supabase
@@ -181,6 +196,21 @@ async function fetchScopedPage(
     })),
     total: count ?? rows.length,
   };
+}
+
+/** Fill in each card's last-saved time (browse_cards doesn't return it). */
+async function addUpdatedAt(supabase: SupabaseClient, cards: BrowseCardRow[]): Promise<void> {
+  if (cards.length === 0) return;
+  const { data, error } = await supabase
+    .from("cards")
+    .select("id, updated_at")
+    .in(
+      "id",
+      cards.map((card) => card.id),
+    );
+  if (error) throw new Error(error.message);
+  const byId = new Map(((data ?? []) as Array<{ id: string; updated_at: string | null }>).map((row) => [row.id, row.updated_at]));
+  for (const card of cards) card.updated_at = byId.get(card.id) ?? null;
 }
 
 /** Fill in each card's generation run, source and creation time. */
@@ -276,6 +306,8 @@ export async function loadBrowseCards(
     offset?: number;
     /** Also return each card's source, generation run and creation time. */
     origin?: boolean;
+    /** Also return each card's last-saved time (an editor checks device drafts against it). */
+    updatedAt?: boolean;
   },
 ): Promise<BrowseResult> {
   const limit = opts.limit ?? 50;
@@ -288,6 +320,7 @@ export async function loadBrowseCards(
       ? await fetchBrowsePageByState(supabase, userId, opts, opts.state, limit, offset)
       : await fetchBrowsePage(supabase, userId, opts, limit, offset);
   if (opts.origin && !scoped) await addCardOrigins(supabase, cards);
+  if (opts.updatedAt && !scoped) await addUpdatedAt(supabase, cards);
 
   // The browse_cards RPC predates occlusion_data in its return type. Until the
   // migration adding it lands, hydrate regions for occlusion cards directly so

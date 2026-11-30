@@ -223,6 +223,8 @@ export function StudyMoreMenu({
   onTextScaleChange,
   audioAutoplay,
   onAudioAutoplayChange,
+  onFlag,
+  onDiscuss,
 }: {
   onSuspend: () => void;
   suspendDisabled: boolean;
@@ -230,11 +232,44 @@ export function StudyMoreMenu({
   onTextScaleChange: (index: number) => void;
   audioAutoplay: boolean;
   onAudioAutoplayChange: (enabled: boolean) => void;
+  /** For a card from a shared deck: tell its maintainers something is wrong. */
+  onFlag?: () => void;
+  /** For a card from a shared deck: open its discussion. */
+  onDiscuss?: () => void;
 }) {
   return (
     <StudyPopMenu label="Session options">
       {(close) => (
         <>
+          {onFlag ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="dh-menu-row"
+              onClick={() => {
+                close();
+                onFlag();
+              }}
+            >
+              <i className="ri-flag-line" aria-hidden />
+              Flag this card
+            </button>
+          ) : null}
+          {onDiscuss ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="dh-menu-row"
+              onClick={() => {
+                close();
+                onDiscuss();
+              }}
+            >
+              <i className="ri-chat-3-line" aria-hidden />
+              Discuss this card
+            </button>
+          ) : null}
+          {onFlag || onDiscuss ? <div className="dh-menu-sep" /> : null}
           <button
             type="button"
             role="menuitem"

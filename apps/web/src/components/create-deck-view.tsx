@@ -403,6 +403,12 @@ export function CreateDeckView({
   const [assistantUndoing, setAssistantUndoing] = useState(false);
   /** Mirrors projectId synchronously so a deck reload can tell "same deck" from "switched". */
   const projectIdRef = useRef<string | null>(null);
+  /** Bumped by each full card-list load, so an older one (earlier search, other deck) is dropped. */
+  const cardLoadSeqRef = useRef(0);
+  /** The card assistant's reply in flight, aborted when the conversation is reset. */
+  const agentTurnRef = useRef<AbortController | null>(null);
+  /** A send in progress, including creating the deck, so a second Enter doesn't repeat it. */
+  const sendingRef = useRef(false);
   /** Per-card one-click AI actions in flight (tile lightbulb / refresh buttons). */
   const [cardActionBusy, setCardActionBusy] = useState<Map<string, CardAiAction>>(() => new Map());
   /** Last one-click rewrite (mnemonic / regenerate), kept briefly so it can be undone from the tile. */
@@ -688,6 +694,9 @@ export function CreateDeckView({
         setAttachments([]);
       }
       setAssistantCardId(null);
+      // The old deck's reply stops here rather than landing in the next deck.
+      agentTurnRef.current?.abort();
+      agentTurnRef.current = null;
       setEditRunning(false);
       setPulseIds(new Set());
       setNarrowPane("left");
@@ -703,6 +712,9 @@ export function CreateDeckView({
         typeof options === "boolean" ? { append: options } : options;
       const append = Boolean(opts.append);
       const soft = Boolean(opts.soft) && !append;
+      // A later page belongs to the load it continues; a full load replaces any before it.
+      const seq = append ? cardLoadSeqRef.current : ++cardLoadSeqRef.current;
+      const stale = () => projectIdRef.current !== deckId || cardLoadSeqRef.current !== seq;
 
       if (append) {
         if (loadingMoreCardsRef.current) return [] as CreateListCard[];
@@ -739,6 +751,8 @@ export function CreateDeckView({
           credentials: "include",
         });
         const data = await readJson<{ cards: BrowseCardRow[]; total: number }>(res);
+        // Another deck opened, or a newer search or filter, while this was loading.
+        if (stale()) return [] as CreateListCard[];
         const hidden = hiddenCardIdsRef.current;
         const nextCards = data.cards.map(browseRowToDraft).filter((card) => !hidden.has(card.id));
         if (append) {
@@ -762,7 +776,7 @@ export function CreateDeckView({
         }
         return nextCards;
       } catch (err) {
-        if (!append) {
+        if (!append && !stale()) {
           setError(friendlyError(err, "Could not load deck cards"));
           if (!soft) {
             setCards([]);
@@ -788,6 +802,8 @@ export function CreateDeckView({
     async (deckId: string, opts?: { selectSourceId?: string | null }) => {
       try {
         const next = await fetchDeckSources(deckId);
+        // Another deck opened while this was loading.
+        if (projectIdRef.current !== deckId) return [] as DeckSource[];
         setSources(next);
         const preferred = opts?.selectSourceId ?? pendingSourceSelectRef.current;
         pendingSourceSelectRef.current = null;
@@ -803,7 +819,7 @@ export function CreateDeckView({
         if (resolved) void prefetchSourceDocument(resolved);
         return next;
       } catch {
-        setSources([]);
+        if (projectIdRef.current === deckId) setSources([]);
         return [] as DeckSource[];
       }
     },
@@ -899,6 +915,8 @@ export function CreateDeckView({
             deck_name?: string | null;
             name?: string | null;
           }>(projRes);
+          // Another deck opened while this was loading: its settings aren't this deck's.
+          if (projectIdRef.current !== deckId) return;
           setDeckName(project.deck_name ?? project.name ?? "");
           const saved = choiceFromSettings(project.settings, DEFAULT_FOCUS_PRESET);
           // Choices made on the deck page win over the deck's saved settings, once.
@@ -1820,6 +1838,11 @@ export function CreateDeckView({
       ]);
       setEditRunning(true);
       setError(null);
+      agentTurnRef.current?.abort();
+      const turn = new AbortController();
+      agentTurnRef.current = turn;
+      // Switching decks or starting over aborts the turn; nothing after that is this view's.
+      const stale = () => turn.signal.aborted || projectIdRef.current !== deckId;
 
       const before = new Map<string, AssistantSnapshot>();
       const created: string[] = [];
@@ -1830,6 +1853,7 @@ export function CreateDeckView({
 
       try {
         await streamAgentTurn(deckId, { message, history, view, qualityLevel }, (event) => {
+          if (stale()) return;
           switch (event.type) {
             case "step":
               patchAgentMessage(replyId, (m) => ({ ...m, steps: [...m.steps, event.label] }));
@@ -1911,10 +1935,13 @@ export function CreateDeckView({
             case "done":
               break;
           }
-        });
+        }, turn.signal);
       } catch (err) {
         failure = friendlyError(err, "The assistant couldn't be reached. Please try again.");
       }
+      if (agentTurnRef.current === turn) agentTurnRef.current = null;
+      // The view has moved on (and may be running a newer turn): leave it alone.
+      if (stale()) return;
 
       const canUndo = before.size > 0 || created.length > 0;
       agentUndoRef.current = canUndo ? { messageId: replyId, before, created } : null;
@@ -2665,7 +2692,17 @@ export function CreateDeckView({
   }
 
   async function handleSend() {
-    if (working || deckLoading) return;
+    if (working || deckLoading || sendingRef.current) return;
+    // `working` only turns on once a run starts; creating the deck comes first.
+    sendingRef.current = true;
+    try {
+      await sendMessage();
+    } finally {
+      sendingRef.current = false;
+    }
+  }
+
+  async function sendMessage() {
     setError(null);
     const message = draft.get().trim();
     // A message too long to be an instruction is study material in its own right.
@@ -2760,7 +2797,13 @@ export function CreateDeckView({
     stopping,
     returnTo: projectId ? `/create?deck=${projectId}` : "/create",
     onSend: () => void handleSend(),
-    onAddSourcesOnly: () => void sendSources(attachments, draft.get().trim(), false),
+    onAddSourcesOnly: () => {
+      if (sendingRef.current) return;
+      sendingRef.current = true;
+      void sendSources(attachments, draft.get().trim(), false).finally(() => {
+        sendingRef.current = false;
+      });
+    },
     onImport: openDeckImport,
   };
 

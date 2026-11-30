@@ -83,7 +83,13 @@ export default async function OAuthAuthorizePage({
     redirect(`/login?next=${encodeURIComponent(`/oauth/authorize?${qs.toString()}`)}`);
   }
 
-  const { client, scopes } = validation.request;
+  const { client, scopes, redirectUri } = validation.request;
+  // Anyone can register a client and pick its name and logo, so show where
+  // approval actually sends the account's access.
+  const redirectTarget = new URL(redirectUri);
+  const redirectHost = /^(127\.0\.0\.1|localhost|\[::1\])$/.test(redirectTarget.hostname)
+    ? "an app on this computer"
+    : redirectTarget.host || redirectTarget.protocol.replace(/:$/, "");
   const plan = await getEffectivePlan(user.id);
   const hiddenParams = Object.entries(params).filter(
     (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0,
@@ -108,6 +114,10 @@ export default async function OAuthAuthorizePage({
             <h1>{client.clientName} wants to connect</h1>
             <p className="dh-consent__muted">
               Signed in as <strong>{user.email}</strong>
+            </p>
+            <p className="dh-consent__muted">
+              Access goes to <strong>{redirectHost}</strong>. Only approve if you started this
+              connection and trust that site.
             </p>
           </div>
         </div>

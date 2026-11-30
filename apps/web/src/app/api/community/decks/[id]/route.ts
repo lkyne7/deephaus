@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { canReadDeck } from "@/lib/community/sharing";
 import { loadPublisherNames } from "@/lib/community/authors";
 import { loadPublicationFacts, loadPublicationPreview } from "@/lib/community/subscribe";
 
@@ -23,9 +24,13 @@ export const GET = withApiTiming(async function GET(request: Request, context: R
   const url = new URL(request.url);
   const offset = Number(url.searchParams.get("offset") ?? 0) || 0;
   const limit = Number(url.searchParams.get("limit") ?? 0) || undefined;
+  // An unlisted deck opens for someone who has its link (`?key=`).
+  const key = url.searchParams.get("key");
+  const service = key ? createServiceClient() : null;
+  const reader = service && (await canReadDeck(service, id, user!.id, key)) ? service : supabase;
 
   try {
-    const preview = await loadPublicationPreview(supabase, id, { offset, limit });
+    const preview = await loadPublicationPreview(reader, id, { offset, limit });
     const [{ data: subscription }, { data: rating }, facts, authors] = await Promise.all([
       supabase
         .from("deck_subscriptions")
@@ -39,7 +44,7 @@ export const GET = withApiTiming(async function GET(request: Request, context: R
         .eq("publication_id", id)
         .eq("user_id", user!.id)
         .maybeSingle(),
-      offset === 0 ? loadPublicationFacts(supabase, id) : Promise.resolve(null),
+      offset === 0 ? loadPublicationFacts(reader, id) : Promise.resolve(null),
       loadPublisherNames([preview.publication.publisher_id as string]),
     ]);
 

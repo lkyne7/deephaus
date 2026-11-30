@@ -52,6 +52,8 @@ import {
   type ScreenHeaderAction,
   type ScreenHeaderMenu,
 } from "@/components/ui/screen-header";
+import { FlagSheet } from "@/components/shared-deck/flag-sheet";
+import { offerSuggestion, useCardShare } from "@/lib/shared-decks";
 import { deckDisplayName, formatDeckName } from "@/lib/deck-name";
 import { examReasonLabel, isCramWindow } from "@/lib/exams";
 import { haptics } from "@/lib/haptics";
@@ -282,6 +284,9 @@ export function StudySession({
   const reviewedSoFar = stats.again + stats.hard + stats.good + stats.easy;
   const stoppedAtGoal = goalCards != null && reviewedSoFar >= goalCards && queue[index] != null;
   const current = stoppedAtGoal ? null : (queue[index] ?? null);
+  const [flagOpen, setFlagOpen] = useState(false);
+  const suggestAfterSave = useRef(false);
+  const cardShare = useCardShare(current?.id ?? null);
   const fontScale = FONT_SCALES[fontIndex];
   const counts = useMemo(() => sumQueueCounts(countsBySource, NO_SESSION_COUNTS), [countsBySource]);
   const mediaDeferred = sumValues(mediaDeferredBySource);
@@ -891,6 +896,9 @@ export function StudySession({
     const lastOnPage = suspendedIndex >= queue.length - 1;
     try {
       await offlineData.suspendCard(suspendedCard.id, true);
+      // Redo entries point at queue positions from here on, and the top one is
+      // the card just suspended: redoing it would grade the next card instead.
+      setRedoStack([]);
       setRevealed(false);
       updateCounts(suspendedCard.source_id, (c) =>
         removeCardFromCounts(c, cardCountBucket(suspendedCard)),
@@ -1143,6 +1151,28 @@ export function StudySession({
                   },
                 ],
               },
+              ...(cardShare?.publicationId
+                ? [
+                    {
+                      title: "Shared deck",
+                      items: [
+                        {
+                          label: "Suggest a fix",
+                          sfIcon: "square.and.pencil" as const,
+                          onPress: () => {
+                            suggestAfterSave.current = true;
+                            setPanelMode("edit");
+                          },
+                        },
+                        {
+                          label: "Flag this card",
+                          sfIcon: "flag" as const,
+                          onPress: () => setFlagOpen(true),
+                        },
+                      ],
+                    },
+                  ]
+                : []),
               ...deckMenu,
             ],
           },
@@ -1236,11 +1266,21 @@ export function StudySession({
       {panelMode === "edit" ? (
         <StudyCardPanel
           card={current}
-          onClose={() => setPanelMode(null)}
+          onClose={() => {
+            suggestAfterSave.current = false;
+            setPanelMode(null);
+          }}
           onSaved={(updated) => {
             updateCurrentCard(updated);
+            if (suggestAfterSave.current && cardShare?.publicationId && cardShare.sourceCardId) {
+              suggestAfterSave.current = false;
+              offerSuggestion(cardShare.publicationId, cardShare.sourceCardId);
+            }
           }}
         />
+      ) : null}
+      {current && cardShare?.publicationId ? (
+        <FlagSheet cardId={current.id} visible={flagOpen} onClose={() => setFlagOpen(false)} />
       ) : null}
       {kind === "deck" ? deckActions.sheets : null}
     </View>

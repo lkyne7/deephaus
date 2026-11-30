@@ -8,6 +8,7 @@ import { DeckForecastMini, DeckForecastPane } from "@/components/deck-page/deck-
 import { DeckPaneHead } from "@/components/deck-page/deck-pane-head";
 import { DeckSettingsPanel } from "@/components/deck-page/deck-settings-panel";
 import { DeckSharingPanel } from "@/components/deck-page/deck-sharing-panel";
+import { DeckChangesLine } from "@/components/shared-deck/deck-changes-line";
 import { DeckSubscriptionSync } from "@/components/deck-subscription-sync";
 import { CardContentRenderer } from "@/components/rich-text/card-content-renderer";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
@@ -259,6 +260,9 @@ export function DeckSummaryPanel({
                 .filter(Boolean)
                 .join(" · ")}
             </p>
+            {live && (row.isPublished || row.isCommunity) ? (
+              <DeckChangesLine deckId={row.id} deckTitle={row.title} />
+            ) : null}
           </div>
 
           {generating ? (

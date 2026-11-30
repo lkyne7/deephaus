@@ -19,6 +19,11 @@ export async function processJob(
   supabase: SupabaseClient,
   job: AnkiImportJobRow,
 ): Promise<void> {
+  // Job rows are client-writable, and this worker reads storage with the
+  // service role, so only a package under the job owner's own folder is read.
+  if (!job.storage_path.startsWith(`${job.user_id}/`) || job.storage_path.includes("..")) {
+    throw new Error("Invalid import path.");
+  }
   await updateJob(supabase, job.id, { phase: "downloading", progress: 3 });
   const { path, cleanup } = await downloadToTempFile(supabase, job.storage_path);
 

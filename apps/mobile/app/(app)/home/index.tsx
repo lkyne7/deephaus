@@ -63,6 +63,7 @@ import { offlineData } from "@/lib/offline-data";
 import { recentDecks } from "@/lib/recent-decks";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
+import { badgeLabel, useUnreadCount } from "@/lib/shared-decks";
 import { useOnline } from "@/lib/use-online";
 
 type PickedFile = { uri: string; name: string; size?: number; mimeType?: string };
@@ -123,6 +124,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const online = useOnline();
   const home = useHomeStats();
+  const { unread } = useUnreadCount();
   const params = useLocalSearchParams<{
     task?: string;
     fresh?: string;
@@ -509,6 +511,14 @@ export default function HomeScreen() {
         title={Platform.OS === "ios" ? "" : "Home"}
         // Search lives here only; the sidebar keeps just New cards.
         actions={[
+          {
+            id: "inbox",
+            icon: "bell",
+            sfIcon: "bell",
+            label: "Inbox",
+            badge: badgeLabel(unread),
+            onPress: () => router.push("/home/inbox"),
+          },
           {
             icon: "search",
             sfIcon: "magnifyingglass",

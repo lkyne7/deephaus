@@ -259,6 +259,7 @@ export async function countLocalNewReviewsToday(
      JOIN cards c ON c.id = rl.card_id
      ${DECK_JOIN}
      WHERE s.project_id = ?
+       AND COALESCE(rl.undone,0)=0
        AND rl.state = 0
        AND rl.review >= ?`,
     [deckId, startOfDayIso],

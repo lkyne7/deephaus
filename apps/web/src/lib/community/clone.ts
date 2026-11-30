@@ -1,24 +1,16 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { cardFields, hasPersonalEdits, mergeCard, sameCard } from "./card-fields";
 import { chunk, fetchAllRows, isMissingSchema } from "./db";
 import { PUBLICATION_CARD_COLUMNS, type PublicationCardContent } from "./types";
 
 /** A published card as a learner's copy receives it. */
-export type IncomingCard = PublicationCardContent & { source_card_id?: string | null };
+export type IncomingCard = PublicationCardContent & {
+  source_card_id?: string | null;
+  /** The published card's revision; absent before the shared-deck migration. */
+  revision?: number | null;
+};
 
 type CardInsert = PublicationCardContent & { id: string; job_id: string };
-
-function cardFields(card: PublicationCardContent): PublicationCardContent {
-  return {
-    type: card.type,
-    front: card.front,
-    back: card.back,
-    cloze_text: card.cloze_text,
-    extra: card.extra,
-    occlusion_data: card.occlusion_data ?? null,
-    tags: card.tags ?? [],
-    sort_order: card.sort_order,
-  };
-}
 
 function cardInsert(jobId: string, card: PublicationCardContent): CardInsert {
   // The id is chosen here so each new card can be linked to its published card.
@@ -30,13 +22,28 @@ function contentKey(card: Pick<PublicationCardContent, "type" | "front" | "back"
   return JSON.stringify([card.type, card.front ?? "", card.back ?? "", card.cloze_text ?? "", card.extra ?? ""]);
 }
 
-function sameCard(a: PublicationCardContent, b: PublicationCardContent): boolean {
-  return (
-    contentKey(a) === contentKey(b) &&
-    a.sort_order === b.sort_order &&
-    JSON.stringify(a.tags ?? []) === JSON.stringify(b.tags ?? []) &&
-    JSON.stringify(a.occlusion_data ?? null) === JSON.stringify(b.occlusion_data ?? null)
-  );
+/**
+ * Which local card came from which published card. `local_card_id` is null
+ * once the learner deleted their card, so updates leave it deleted. `base` is
+ * what the published card said when this card was last synced.
+ */
+export type CardLink = {
+  source_card_id: string;
+  local_card_id: string | null;
+  base?: PublicationCardContent | null;
+  base_revision?: number | null;
+  personal_fields?: string[];
+};
+
+/** A link for a card that now says exactly what the published card says. */
+function linkTo(card: IncomingCard, localCardId: string, personal: string[] = []): CardLink {
+  return {
+    source_card_id: card.source_card_id!,
+    local_card_id: localCardId,
+    base: cardFields(card),
+    base_revision: card.revision ?? null,
+    personal_fields: personal,
+  };
 }
 
 export async function createProjectFromCards(
@@ -91,7 +98,7 @@ export async function createProjectFromCards(
   const links: CardLink[] = [];
   const rows = cards.map((card) => {
     const row = cardInsert(job.id, card);
-    if (card.source_card_id) links.push({ source_card_id: card.source_card_id, local_card_id: row.id });
+    if (card.source_card_id) links.push(linkTo(card, row.id));
     return row;
   });
   for (const batch of chunk(rows, 500)) {
@@ -102,7 +109,13 @@ export async function createProjectFromCards(
   return { projectId: project.id, jobId: job.id, links };
 }
 
-export type CardLink = { source_card_id: string; local_card_id: string };
+const LINK_EXTRA_COLUMNS = ["base", "base_revision", "personal_fields"] as const;
+
+/** True when a write failed because one of these columns isn't in the table yet. */
+function missingColumn(error: { message?: string; code?: string }, columns: readonly string[]): boolean {
+  if (error.code === "42703") return true;
+  return columns.some((column) => (error.message ?? "").includes(`'${column}'`));
+}
 
 /** Remember which local card came from which published card. Skipped until the table exists. */
 export async function saveCardLinks(
@@ -110,13 +123,22 @@ export async function saveCardLinks(
   subscriptionId: string,
   links: CardLink[],
 ): Promise<void> {
+  let withBase = true;
+  const rowsFor = (batch: CardLink[]) =>
+    batch.map((link) => {
+      const row: Record<string, unknown> = { subscription_id: subscriptionId, ...link };
+      if (!withBase) for (const column of LINK_EXTRA_COLUMNS) delete row[column];
+      return row;
+    });
   for (const batch of chunk(links, 500)) {
-    const { error } = await supabase
-      .from("deck_subscription_cards")
-      .upsert(
-        batch.map((link) => ({ subscription_id: subscriptionId, ...link })),
-        { onConflict: "subscription_id,source_card_id" },
-      );
+    const write = () =>
+      supabase.from("deck_subscription_cards").upsert(rowsFor(batch), { onConflict: "subscription_id,source_card_id" });
+    let { error } = await write();
+    if (error && withBase && isMissingSchema(error) && missingColumn(error, LINK_EXTRA_COLUMNS)) {
+      // The links table is there but the shared-deck columns aren't yet.
+      withBase = false;
+      ({ error } = await write());
+    }
     if (error) {
       if (isMissingSchema(error)) return;
       throw new Error(error.message);
@@ -125,34 +147,53 @@ export async function saveCardLinks(
 }
 
 async function loadCardLinks(supabase: SupabaseClient, subscriptionId: string): Promise<CardLink[]> {
-  try {
-    return await fetchAllRows<CardLink>((from, to) =>
+  const read = (columns: string) =>
+    fetchAllRows<CardLink>((from, to) =>
       supabase
         .from("deck_subscription_cards")
-        .select("source_card_id, local_card_id")
+        .select(columns)
         .eq("subscription_id", subscriptionId)
         .order("source_card_id", { ascending: true })
-        .range(from, to),
+        .range(from, to) as unknown as PromiseLike<{ data: CardLink[] | null; error: { message: string } | null }>,
     );
+  try {
+    return await read(`source_card_id, local_card_id, ${LINK_EXTRA_COLUMNS.join(", ")}`);
   } catch {
-    // The table arrives with a migration; until then every update matches by content.
-    return [];
+    try {
+      // Before the shared-deck migration: links have no base.
+      return await read("source_card_id, local_card_id");
+    } catch {
+      // Before the listing migration: no links at all, so every update matches by content.
+      return [];
+    }
   }
 }
 
 type LocalCard = PublicationCardContent & { id: string; job_id: string };
 
-export type SyncResult = { kept: number; updated: number; added: number; removed: number };
+export type SyncResult = {
+  kept: number;
+  updated: number;
+  added: number;
+  removed: number;
+  /** Cards that keep at least one field of the learner's own. */
+  personal: number;
+  /** Published cards the learner deleted from their copy, left deleted. */
+  dismissed: number;
+};
 
 /**
- * Bring a learner's copy up to date with a new version of the published deck,
- * without throwing their progress away.
+ * Bring a learner's copy up to date with the published deck without throwing
+ * their progress or their own edits away.
  *
  * Review history hangs off the card row, so a card that is still in the deck
- * must keep its row. Each published card is paired with a local one: by the
- * saved link when there is one, otherwise with a local card that says the same
- * thing. A paired card is updated in place. Published cards with no pair are
- * added, and local cards whose published card is gone are removed.
+ * keeps its row. Each published card is paired with a local one: by the saved
+ * link when there is one, otherwise with a local card that says the same thing.
+ * A paired card is merged field by field (see `mergeCard`): fields the learner
+ * edited stay theirs, the rest take the deck's new words. Published cards with
+ * no pair are added, unless the learner deleted that card. A local card whose
+ * published card is gone is removed, unless the learner had edited it: then it
+ * stays as their own card, no longer linked.
  *
  * Cards the learner added themselves are never linked, so they are left alone,
  * except in a copy made before links existed: there the deck's first job holds
@@ -191,11 +232,11 @@ export async function syncProjectCards(
       { id: row.id as string, job_id: row.job_id as string, ...cardFields(row as unknown as PublicationCardContent) },
     ]),
   );
-  const localBySource = new Map(
-    links.filter((link) => localById.has(link.local_card_id)).map((link) => [link.source_card_id, link.local_card_id]),
+  const linkBySource = new Map(links.map((link) => [link.source_card_id, link]));
+  const linkedLocalIds = new Set(
+    links.map((link) => link.local_card_id).filter((id): id is string => !!id && localById.has(id)),
   );
-  const linkedLocalIds = new Set(localBySource.values());
-  const hadLinks = localBySource.size > 0;
+  const hadLinks = links.length > 0;
 
   // Unlinked cards in the import job, by what they say, for content matching.
   const byContent = new Map<string, string[]>();
@@ -209,31 +250,64 @@ export async function syncProjectCards(
   const updates: Array<{ id: string; card: PublicationCardContent }> = [];
   const inserts: CardInsert[] = [];
   const newLinks: CardLink[] = [];
-  let kept = 0;
+  const result: SyncResult = { kept: 0, updated: 0, added: 0, removed: 0, personal: 0, dismissed: 0 };
+  const incomingSources = new Set<string>();
 
   for (const card of incoming) {
-    const linkedId = card.source_card_id ? localBySource.get(card.source_card_id) : undefined;
-    const matchedId = linkedId ?? byContent.get(contentKey(card))?.shift();
+    const sourceId = card.source_card_id ?? null;
+    if (sourceId) incomingSources.add(sourceId);
+    const link = sourceId ? linkBySource.get(sourceId) : undefined;
 
+    if (link && !(link.local_card_id && localById.has(link.local_card_id))) {
+      // The learner deleted this card from their copy; leave it deleted.
+      result.dismissed += 1;
+      continue;
+    }
+
+    if (link?.local_card_id) {
+      const mine = localById.get(link.local_card_id)!;
+      paired.add(mine.id);
+      const merged = mergeCard(mine, link.base, card);
+      if (merged.changed) updates.push({ id: mine.id, card: merged.fields });
+      else result.kept += 1;
+      if (merged.personal.length > 0) result.personal += 1;
+      newLinks.push(linkTo(card, mine.id, merged.personal));
+      continue;
+    }
+
+    const matchedId = byContent.get(contentKey(card))?.shift();
     if (matchedId) {
       paired.add(matchedId);
-      if (sameCard(localById.get(matchedId)!, card)) kept += 1;
-      else updates.push({ id: matchedId, card });
-      if (!linkedId && card.source_card_id) {
-        newLinks.push({ source_card_id: card.source_card_id, local_card_id: matchedId });
-      }
+      if (sameCard(localById.get(matchedId)!, card)) result.kept += 1;
+      else updates.push({ id: matchedId, card: cardFields(card) });
+      if (sourceId) newLinks.push(linkTo(card, matchedId));
       continue;
     }
 
     const row = cardInsert(importJobId, card);
     inserts.push(row);
-    if (card.source_card_id) newLinks.push({ source_card_id: card.source_card_id, local_card_id: row.id });
+    if (sourceId) newLinks.push(linkTo(card, row.id));
   }
 
-  const stale = [...localById.values()]
-    .filter((card) => !paired.has(card.id))
-    .filter((card) => linkedLocalIds.has(card.id) || (!hadLinks && card.job_id === importJobId))
-    .map((card) => card.id);
+  // Linked cards whose published card is gone, and legacy import-job cards with no pair.
+  const removeIds: string[] = [];
+  const unlinkSources: string[] = [];
+  for (const link of links) {
+    if (incomingSources.has(link.source_card_id)) continue;
+    unlinkSources.push(link.source_card_id);
+    const mine = link.local_card_id ? localById.get(link.local_card_id) : undefined;
+    if (!mine || paired.has(mine.id)) continue;
+    // A card the learner edited stays as their own card when the deck drops it.
+    if (link.base && hasPersonalEdits(mine, link.base)) continue;
+    removeIds.push(mine.id);
+  }
+  if (!hadLinks) {
+    for (const card of localById.values()) {
+      if (card.job_id === importJobId && !paired.has(card.id) && !linkedLocalIds.has(card.id)) {
+        removeIds.push(card.id);
+      }
+    }
+  }
 
   // Add and change before removing, so a failure part-way never leaves fewer cards than before.
   for (const batch of chunk(inserts, 500)) {
@@ -245,10 +319,21 @@ export async function syncProjectCards(
     if (error) throw new Error(error.message);
   }
   await saveCardLinks(supabase, subscriptionId, newLinks);
-  for (const batch of chunk(stale, 200)) {
+  for (const batch of chunk(unlinkSources, 200)) {
+    const { error } = await supabase
+      .from("deck_subscription_cards")
+      .delete()
+      .eq("subscription_id", subscriptionId)
+      .in("source_card_id", batch);
+    if (error && !isMissingSchema(error)) throw new Error(error.message);
+  }
+  for (const batch of chunk(removeIds, 200)) {
     const { error } = await supabase.from("cards").delete().in("id", batch);
     if (error) throw new Error(error.message);
   }
 
-  return { kept, updated: updates.length, added: inserts.length, removed: stale.length };
+  result.updated = updates.length;
+  result.added = inserts.length;
+  result.removed = removeIds.length;
+  return result;
 }

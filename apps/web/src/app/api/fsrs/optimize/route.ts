@@ -21,6 +21,7 @@ import {
   type TrainingLogRow,
 } from "@/lib/fsrs/training-items";
 import { loadGlobalStudySettings } from "@/lib/fsrs/user-study-settings";
+import { fetchTrainingLogs } from "@/lib/fsrs/optimizer-readiness";
 
 export const runtime = "nodejs";
 // Optimizer can run for tens of seconds on large histories — keep it well
@@ -28,7 +29,6 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
-const MAX_LOGS = 50_000;
 /** How often the binding checks whether training has finished. */
 const TRAINING_POLL_MS = 100;
 
@@ -48,23 +48,17 @@ export const POST = withApiTiming(async function POST() {
 
   const supabase = await createClient();
 
-  // Pull review logs in chronological order. We cap at MAX_LOGS so worst-case
-  // memory + runtime stay bounded inside the function timeout.
-  const [{ data: logs, error }, studySettings] = await Promise.all([
-    supabase
-      .from("review_logs")
-      .select("card_id, cloze_ord, rating, state, review, response_ms")
-      .eq("undone", false)
-      .eq("user_id", user!.id)
-      .order("review", { ascending: true })
-      .limit(MAX_LOGS),
+  // Pull review logs in chronological order, a page at a time, up to
+  // MAX_TRAINING_LOGS so worst-case memory + runtime stay bounded inside the
+  // function timeout.
+  const [{ rows, error }, studySettings] = await Promise.all([
+    fetchTrainingLogs(supabase, user!.id, "card_id, cloze_ord, rating, state, review, response_ms"),
     loadGlobalStudySettings(supabase, user!.id),
   ]);
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error }, { status: 500 });
   }
-  const rows = (logs ?? []) as TrainingLogRow[];
   if (rows.length < OPTIMIZER_MIN_LOGS) {
     return NextResponse.json(
       {

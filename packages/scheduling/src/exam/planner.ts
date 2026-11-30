@@ -124,6 +124,15 @@ export function nextStudyDayStartMs(state: PlannerState, dayStartMs: number): nu
   return studyDayStartMs(state, dayStartMs + 30 * HOUR_MS);
 }
 
+/**
+ * Local midnight before the next study day starts. The hours from here to
+ * the rollover belong to the next day as far as sessions go: nobody is asked
+ * to study at 1 AM, and a session that opens then counts as the next day's.
+ */
+export function studyNightStartMs(state: PlannerState, dayStartMs: number): number {
+  return nextStudyDayStartMs(state, dayStartMs) - state.dayStartHour * HOUR_MS;
+}
+
 function weekdayWeight(state: PlannerState, dayStartMs: number): number {
   const weekday = studyWeekday(
     new Date(dayStartMs + HOUR_MS),
@@ -486,4 +495,40 @@ export function reviewsDoneToday(state: PlannerState): number {
   let total = 0;
   for (const unit of state.units) total += unit.ratingsToday.length;
   return total;
+}
+
+/**
+ * Fewest ready cards that make a session worth opening at `atMs`: a tenth of
+ * the cards still short of target, at least 5 and at most 20, but never more
+ * than half of them (a small exam rarely has all its cards ready at once),
+ * and 0 when every card is at target. In the last hours before
+ * the exam (lock-in) any ready card is worth a pass. Whether cards count as
+ * ready, when the next session opens and when the plan's simulated student
+ * sits down all use it, so they agree.
+ */
+export function sessionMinimum(state: PlannerState, atMs: number): number {
+  if (state.examMs - atMs <= state.policy.lockInHours * HOUR_MS) return 1;
+  let open = 0;
+  for (const unit of state.units) {
+    if (!unit.memory || unit.recallAtExam < state.target) open++;
+  }
+  return Math.min(20, Math.max(5, Math.ceil(open * 0.1)), Math.ceil(open / 2));
+}
+
+/**
+ * Cards ready at `atMs` if they make a session worth opening, otherwise 0:
+ * at least {@link sessionMinimum} of them, or any new card to introduce
+ * (learning starts the day a card is released, not once a few pile up).
+ * "Study now", the next-session time and the plan's simulated student all
+ * go by this, so the page and the calendar agree.
+ */
+export function sessionReadyCount(
+  state: PlannerState,
+  atMs: number,
+  minimum = sessionMinimum(state, atMs),
+): number {
+  const entries = buildBatch(state, atMs, { countOnly: true }).entries;
+  if (entries.length === 0) return 0;
+  if (minimum > 0 && entries.length >= minimum) return entries.length;
+  return entries.some((entry) => entry.reason === "new") ? entries.length : 0;
 }

@@ -1,4 +1,6 @@
 "use client";
+
+import { useRouter } from "next/navigation";
 import {cardCountBucket,applyReviewToCounts,revertReviewFromCounts,removeCardFromCounts} from "@deephaus/scheduling";
 import {
   examStudyOverlap,
@@ -39,6 +41,7 @@ import {
   useStudyShortcuts,
 } from "@/components/study/use-study-session-controls";
 import { StudyFinish, type FinishExamInfo } from "@/components/study/study-finish";
+import { discussHref, FlagCardDialog, useDeckShared } from "@/components/shared-deck/study-share";
 import { timeLeftLabel } from "@/components/exams/exam-helpers";
 import { useAiContext } from "@/lib/ai-assistant/context";
 import { invalidateStudyCaches } from "@/lib/client-cache/prefetch";
@@ -393,6 +396,20 @@ export function StudyMode({
   const [error, setError] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<ReviewHistoryEntry[]>([]);
   const [redoStack, setRedoStack] = useState<ReviewHistoryEntry[]>([]);
+  /** Grades still being saved. Undo, redo and suspend wait for them. */
+  const [gradesInFlight, setGradesInFlight] = useState(0);
+  const gradesInFlightRef = useRef(0);
+  /** Set the moment an undo, redo or suspend starts, before the render that disables the dock. */
+  const submittingRef = useRef(false);
+  // Read by work that finishes after later renders: a failed save, a suspend.
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const idxRef = useRef(idx);
+  idxRef.current = idx;
+  const doneRef = useRef(done);
+  doneRef.current = done;
+  const refillingRef = useRef(refilling);
+  refillingRef.current = refilling;
   const { textScaleIndex, setTextScale, audioAutoplay, setAudioAutoplay } = useStudyPreferences();
   /** Decks subscribed from the community, kept up to date during a combined session. */
   const [communityDeckIds, setCommunityDeckIds] = useState<string[]>([]);
@@ -442,7 +459,9 @@ export function StudyMode({
         recallStart: previous?.recallStart ?? exam.snapshot.recall_now,
         recallNow: exam.snapshot.recall_now,
         skipped: page.skipped ?? 0,
-        nextAt: page.next_ready_at ?? exam.next_session_at,
+        // The exam's next session, as its page names it; the queue's next
+        // ready card is only a fallback, since one card is not a session.
+        nextAt: exam.next_session_at ?? page.next_ready_at ?? null,
       }));
     }
     setMediaDeferredByDeck((prev) => ({ ...prev, [deck]: page.offline_media_deferred ?? 0 }));
@@ -590,7 +609,8 @@ export function StudyMode({
 
   const grade = useCallback(
     async (g: Grade) => {
-      if (!card) return;
+      // Not while an undo, redo or suspend is changing the queue.
+      if (!card || submittingRef.current) return;
 
       const gradedIndex = idx;
       const gradedCard = card;
@@ -605,6 +625,11 @@ export function StudyMode({
 
       setRevealed(false);
       setStats((s) => ({ ...s, [g]: s[g] + 1 }));
+      // A new answer replaces whatever was undone. Cleared now, not when the
+      // save lands, so no redo can point past a card put back after a failure.
+      setRedoStack([]);
+      gradesInFlightRef.current += 1;
+      setGradesInFlight((n) => n + 1);
       if (prefetched) {
         setQueue((prev) => [...prev, ...sessionCards(prefetched)]);
         // A new deck's counts are fresh; this deck's were adjusted as cards were graded.
@@ -677,11 +702,20 @@ export function StudyMode({
             answer,
           },
         ]);
-        setRedoStack([]);
         if (advancingToDone) {
           // Refill from the server: remaining due cards past the session page
           // size, learning cards that came due mid-session, and (when nothing
           // else is left) learning cards pulled ahead by the learn-ahead window.
+          // An earlier card whose save failed meanwhile was put back after this
+          // one, so it is shown before the session ends.
+          const continueOrFinish = () => {
+            if (queueRef.current.length > gradedIndex + 1) {
+              setIdx(gradedIndex + 1);
+            } else {
+              setDone(true);
+              invalidateStudyCaches();
+            }
+          };
           try {
             const inFlight = new Set(savingQueueKeys.current);
             inFlight.delete(gradedCard.queue_key);
@@ -691,13 +725,11 @@ export function StudyMode({
               updateCounts(refreshed.deckId, () => normalizeQueueCounts(refreshed.queue.counts));
               setIdx(gradedIndex + 1);
             } else {
-              setDone(true);
-              invalidateStudyCaches();
+              continueOrFinish();
             }
           } catch {
             // Refill is best-effort; the review itself succeeded.
-            setDone(true);
-            invalidateStudyCaches();
+            continueOrFinish();
           } finally {
             setRefilling(false);
           }
@@ -705,22 +737,44 @@ export function StudyMode({
       } catch (err) {
         studySitting.remove(mutationId);
         setStats((s) => ({ ...s, [g]: Math.max(0, s[g] - 1) }));
-        setRefilling(false);
-        setDone(false);
-        setIdx(gradedIndex);
+        if (advancingToDone) setRefilling(false);
+        const current = idxRef.current;
+        if (current === gradedIndex) {
+          // Nothing was answered after it: show it again where it is.
+          setDone(false);
+          setIdx(gradedIndex);
+        } else {
+          // Later cards were answered while this one saved. Put only this card
+          // back, in front of the next unanswered one; the answered cards stay
+          // behind, so none of them comes round to be graded twice. The card at
+          // `current` is answered when the session ended or is checking for more.
+          const anotherRefilling = refillingRef.current;
+          const at = doneRef.current || anotherRefilling ? current + 1 : current;
+          setQueue((prev) => [...prev.slice(0, at), gradedCard, ...prev.slice(at)]);
+          // While another grade checks for more, it moves on to this card itself.
+          if (!anotherRefilling) {
+            setDone(false);
+            setIdx(at);
+          }
+        }
         setRevealed(true);
         setError(err instanceof Error ? err.message : "Failed to submit grade");
       } finally {
         savingQueueKeys.current.delete(gradedCard.queue_key);
+        gradesInFlightRef.current -= 1;
+        setGradesInFlight((n) => n - 1);
       }
     },
     [card, idx, queue.length, dayStartHour, dayTimeZone, updateCounts],
   );
 
   const undoReview = useCallback(async () => {
-    if (submitting || undoStack.length === 0) return;
+    // Not while a grade is saving: its entry isn't on the stack yet, so this
+    // would take back the card before it.
+    if (submittingRef.current || gradesInFlightRef.current > 0 || undoStack.length === 0) return;
     const entry = undoStack[undoStack.length - 1];
     pendingRefill.current = null;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -749,14 +803,16 @@ export function StudyMode({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to undo review");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [restoreReviewState, submitting, undoStack, dayStartHour, dayTimeZone, updateCounts]);
+  }, [restoreReviewState, undoStack, dayStartHour, dayTimeZone, updateCounts]);
 
   const redoReview = useCallback(async () => {
-    if (submitting || redoStack.length === 0) return;
+    if (submittingRef.current || gradesInFlightRef.current > 0 || redoStack.length === 0) return;
     const entry = redoStack[redoStack.length - 1];
     pendingRefill.current = null;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -788,17 +844,20 @@ export function StudyMode({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to redo review");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [queue.length, restoreReviewState, redoStack, submitting, dayStartHour, dayTimeZone, updateCounts]);
+  }, [queue.length, restoreReviewState, redoStack, dayStartHour, dayTimeZone, updateCounts]);
 
   const suspendCurrentCard = useCallback(async () => {
-    if (!card || submitting) return;
-    pendingRefill.current = null;
+    const suspendedCard = card;
+    const suspendedIndex = idx;
+    if (!suspendedCard || submittingRef.current || gradesInFlightRef.current > 0) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
-      const res = await apiFetch(`/api/cards/${card.id}/suspend`, {
+      const res = await apiFetch(`/api/cards/${suspendedCard.id}/suspend`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ suspended: true }),
@@ -806,23 +865,33 @@ export function StudyMode({
       if (!res.ok) {
         throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
       }
-      const suspendedIndex = idx;
-      const suspendedCard = card;
+      // A page fetched earlier may still hold the card's other clozes, which are suspended now too.
+      pendingRefill.current = null;
       setRevealed(false);
-      updateCounts(suspendedCard.source_id, (prev) =>
-        removeCardFromCounts(prev, cardCountBucket(suspendedCard)),
-      );
-      const kept = queue.filter((_, i) => i !== suspendedIndex);
-      if (suspendedIndex < kept.length) {
-        setQueue(kept);
+      // The cards after this one move up a place, so a redo would land on the wrong card.
+      setRedoStack([]);
+      // Suspending takes every cloze of the card out of study, so the ones still to come go too.
+      const keep = (c: SessionCard, i: number) => i < suspendedIndex || c.id !== suspendedCard.id;
+      // From the queue as it is now, not as it was when the suspend started.
+      const queueNow = queueRef.current;
+      for (const removed of queueNow.filter((c, i) => !keep(c, i))) {
+        updateCounts(removed.source_id, (prev) =>
+          removeCardFromCounts(prev, cardCountBucket(removed)),
+        );
+      }
+      if (suspendedIndex < queueNow.filter(keep).length) {
+        setQueue((prev) => prev.filter(keep));
         return;
       }
       // That was the page's last card: carry on with whatever is left.
       const more = await chain.current
         ?.next(new Set([...savingQueueKeys.current, suspendedCard.queue_key]))
         .catch(() => null);
-      setQueue(more ? [...kept, ...sessionCards(more)] : kept);
-      setIdx(kept.length);
+      setQueue((prev) => {
+        const kept = prev.filter(keep);
+        return more ? [...kept, ...sessionCards(more)] : kept;
+      });
+      setIdx(suspendedIndex);
       if (more) {
         updateCounts(more.deckId, () => normalizeQueueCounts(more.queue.counts));
       } else {
@@ -832,9 +901,10 @@ export function StudyMode({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to suspend card");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [card, idx, queue, submitting, updateCounts]);
+  }, [card, idx, updateCounts]);
 
   const reviewedThisSession = stats.again + stats.hard + stats.good + stats.easy;
   // One event per finished run of cards: the activation and retention metrics
@@ -899,7 +969,11 @@ export function StudyMode({
           exam={examEnd}
           backHref={backHref}
           backLabel={backLabel}
-          onUndo={undoStack.length > 0 && !submitting ? () => void undoReview() : undefined}
+          onUndo={
+            undoStack.length > 0 && !submitting && gradesInFlight === 0
+              ? () => void undoReview()
+              : undefined
+          }
           onReload={() => void loadQueue()}
         />
       </>
@@ -925,6 +999,7 @@ export function StudyMode({
         mediaDeferred={mediaDeferred}
         revealed={revealed}
         submitting={submitting}
+        gradesSaving={gradesInFlight > 0}
         counts={counts}
         sessionCompleted={sessionCompleted}
         error={error}
@@ -961,6 +1036,7 @@ function StudyCardView({
   mediaDeferred,
   revealed,
   submitting,
+  gradesSaving,
   counts,
   sessionCompleted,
   error,
@@ -983,7 +1059,10 @@ function StudyCardView({
   backLabel: string;
   mediaDeferred: number;
   revealed: boolean;
+  /** An undo, redo or suspend is in flight. */
   submitting: boolean;
+  /** A grade is still being saved: undo, redo and suspend wait for it. */
+  gradesSaving: boolean;
   counts: QueueCounts;
   /** Reviews completed this session; drives the position and progress line. */
   sessionCompleted: number;
@@ -1004,8 +1083,13 @@ function StudyCardView({
   // The panel stays open from card to card until the student closes it.
   const [panelMode, setPanelMode, panelOpenedHere] = useStudyPanel(card.queue_key);
   const [editPrefill, setEditPrefill] = useState<CardFieldFix | null>(null);
+  const [flagOpen, setFlagOpen] = useState(false);
+  const deckShared = useDeckShared(card.deck_id);
+  const router = useRouter();
+  // A fix fills the Edit panel it was opened with, once. Opened again later,
+  // the panel starts from the card as saved, keeping any wording changed since.
   useEffect(() => {
-    if (!panelMode) setEditPrefill(null);
+    if (panelMode !== "edit") setEditPrefill(null);
   }, [panelMode]);
   useEffect(() => {
     setEditPrefill(null);
@@ -1032,20 +1116,23 @@ function StudyCardView({
     },
   });
 
+  const busy = submitting || gradesSaving;
   useStudyShortcuts({
     panelMode,
     setPanelMode,
     revealed,
     onReveal: () => setRevealed(true),
     onGrade: grade,
+    // The dock is disabled while an undo, redo or suspend is in flight; so are the keys.
+    gradingBlocked: submitting,
     onUndo: () => {
-      if (canUndo && !submitting) undoReview();
+      if (canUndo && !busy) undoReview();
     },
     onRedo: () => {
-      if (canRedo && !submitting) redoReview();
+      if (canRedo && !busy) redoReview();
     },
     onSuspend: () => {
-      if (!submitting) onSuspendCard();
+      if (!busy) onSuspendCard();
     },
     textScaleIndex,
     onTextScaleChange,
@@ -1060,6 +1147,8 @@ function StudyCardView({
   const activeBucket = cardCountBucket(card);
 
   return (
+    <>
+    {flagOpen ? <FlagCardDialog cardId={card.id} onClose={() => setFlagOpen(false)} /> : null}
     <StudyFrame
       header={
         <StudyHeader
@@ -1074,11 +1163,20 @@ function StudyCardView({
           more={
             <StudyMoreMenu
               onSuspend={onSuspendCard}
-              suspendDisabled={submitting}
+              suspendDisabled={busy}
               textScaleIndex={textScaleIndex}
               onTextScaleChange={onTextScaleChange}
               audioAutoplay={audioAutoplay}
               onAudioAutoplayChange={onAudioAutoplayChange}
+              onFlag={deckShared ? () => setFlagOpen(true) : undefined}
+              onDiscuss={
+                deckShared
+                  ? async () => {
+                      const href = await discussHref(card.id, card.type === "cloze" ? card.cloze_text : card.front);
+                      if (href) router.push(href);
+                    }
+                  : undefined
+              }
             />
           }
         />
@@ -1117,7 +1215,7 @@ function StudyCardView({
             <button
               type="button"
               onClick={undoReview}
-              disabled={!canUndo || submitting}
+              disabled={!canUndo || busy}
               title="Undo (←)"
               aria-label="Undo (←)"
             >
@@ -1144,7 +1242,7 @@ function StudyCardView({
             <button
               type="button"
               onClick={redoReview}
-              disabled={!canRedo || submitting}
+              disabled={!canRedo || busy}
               title="Redo (→)"
               aria-label="Redo (→)"
             >
@@ -1174,5 +1272,6 @@ function StudyCardView({
         ) : null
       }
     />
+    </>
   );
 }

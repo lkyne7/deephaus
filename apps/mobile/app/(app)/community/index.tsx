@@ -61,10 +61,12 @@ export default function CommunityScreen() {
   const online = useOnline();
   const requestIdRef = useRef(0);
 
-  // Deep links from global search prefill the community search box.
+  // Deep links from global search prefill the community search box. iOS
+  // searches from the header bar, which can't show a prefilled query, so a
+  // query there would filter the list with nothing on screen to clear it.
   useEffect(() => {
     if (typeof params.q === "string" && params.q) {
-      setSearch(params.q);
+      if (Platform.OS !== "ios") setSearch(params.q);
       router.setParams({ q: undefined });
     }
   }, [params.q]);

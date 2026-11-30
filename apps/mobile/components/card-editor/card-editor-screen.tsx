@@ -80,6 +80,8 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
   const pathname = usePathname();
   const headerInset = useHeaderInset();
   const leavingRef = useRef(false);
+  // Set once the card is deleted, so leaving no longer waits on its edits.
+  const deletedRef = useRef(false);
   const scrollRef = useRef<ScrollView>(null);
   const scrollFrameRef = useRef<View>(null);
   const scrollOffsetRef = useRef(0);
@@ -218,7 +220,7 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
     );
   }, [card, draft, cardType, occlusionData, occlusionFront, occlusionBack]);
 
-  const { status: saveStatus, error: saveError, flush } = useAutoSaveCard({
+  const { status: saveStatus, error: saveError, flush, discard } = useAutoSaveCard({
     cardId: card?.id ?? null,
     snapshot: saveSnapshot,
     enabled: Boolean(card && draft),
@@ -242,9 +244,13 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
   usePreventRemove(
     Boolean(card && draft) && (discardBlank || unsaved),
     ({ data }) => {
+      const leave = () => navigation.dispatch(data.action);
+      if (deletedRef.current) {
+        leave();
+        return;
+      }
       if (!card || leavingRef.current) return;
       leavingRef.current = true;
-      const leave = () => navigation.dispatch(data.action);
       if (discardBlank) {
         // Wait briefly so the deck doesn't list the card on return, but never
         // hold the user here for a slow network.
@@ -258,9 +264,22 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
         .then(leave)
         .catch((error) => {
           leavingRef.current = false;
+          // A save that keeps failing (the card was deleted elsewhere, say)
+          // must not trap the user here.
           Alert.alert(
             "Could not save changes",
             error instanceof Error ? error.message : "Try again before leaving this card.",
+            [
+              { text: "Keep editing", style: "cancel" },
+              {
+                text: "Discard changes",
+                style: "destructive",
+                onPress: () => {
+                  leavingRef.current = true;
+                  void discard().then(leave);
+                },
+              },
+            ],
           );
         });
     },
@@ -324,8 +343,12 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
             void (async () => {
               setBusy(true);
               try {
-                await flush();
+                // Unsaved edits don't matter once the card is gone, and a save
+                // that fails must not block deleting it.
+                await flush().catch(() => undefined);
                 await offlineData.deleteCard(card.id);
+                deletedRef.current = true;
+                await discard();
                 setCard(null);
                 setDraft(null);
                 goBackOrReplace(fallbackHref);
@@ -414,8 +437,8 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
         {cardType === "image-occlusion" ? (
           <ImageOcclusionCardSection
             cardId={card.id}
-            front={card.front ?? ""}
-            back={card.back ?? ""}
+            front={occlusionFront ?? card.front ?? ""}
+            back={occlusionBack ?? card.back ?? ""}
             occlusionData={occlusionData}
             disabled={busy}
             onChange={(patch) => {

@@ -162,20 +162,48 @@ export function PageHeaderIconButton({
   onPress,
   disabled,
   loading,
+  badge,
 }: {
   icon: React.ComponentProps<typeof Icon>["name"];
   label: string;
   onPress: () => void;
   disabled?: boolean;
   loading?: boolean;
+  /** A short count drawn on the button's corner. */
+  badge?: string;
 }) {
-  return (
+  const button = (
     <HeaderGlassButton
       icon={icon}
-      label={label}
+      label={badge ? `${label}, ${badge}` : label}
       onPress={onPress}
       disabled={disabled}
       loading={loading}
     />
   );
+  if (!badge) return button;
+  return (
+    <View>
+      {button}
+      <View pointerEvents="none" style={badgeStyles.badge}>
+        <Text style={badgeStyles.text}>{badge}</Text>
+      </View>
+    </View>
+  );
 }
+
+const badgeStyles = StyleSheet.create({
+  badge: {
+    position: "absolute",
+    top: 2,
+    right: 0,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#C9702E",
+  },
+  text: { fontSize: 11, lineHeight: 14, fontWeight: "700", color: "#FFFFFF" },
+});

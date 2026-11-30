@@ -243,6 +243,7 @@ async function createDeck(
   importScheduling: boolean,
   fsrs7Weights: number[] | undefined,
   onCardsInserted?: (count: number) => void | Promise<void>,
+  onDeckCreated?: (projectId: string) => void,
 ): Promise<{
   id: string;
   name: string;
@@ -265,6 +266,7 @@ async function createDeck(
   if (projectError || !project) {
     throw new Error(projectError?.message ?? "Failed to create deck");
   }
+  onDeckCreated?.(project.id as string);
 
   const { data: source, error: sourceError } = await supabase
     .from("sources")
@@ -494,6 +496,11 @@ export async function importAnkiPackage(
 
   await options.onProgress?.(MEDIA_PROGRESS_END, "decks");
 
+  // A failure partway leaves earlier decks (and the half-filled current one)
+  // behind, and the user's retry would import them all again. Remove every
+  // deck this import created before reporting the failure.
+  const createdDeckIds: string[] = [];
+  try {
   for (const deck of targetDecks) {
     if (deck.cards.length === 0) continue;
     const created = await createDeck(
@@ -513,6 +520,7 @@ export async function importAnkiPackage(
           );
         }
       },
+      (projectId) => createdDeckIds.push(projectId),
     );
     result.decks.push({ id: created.id, name: created.name, cardCount: created.cardCount });
     result.cardsImported += created.cardCount;
@@ -521,6 +529,17 @@ export async function importAnkiPackage(
     result.reviewLogsImported += created.reviewLogs;
     result.occlusionCardsImported += created.occlusionCards;
     if (importScheduling && deck.preset?.fsrsParams) result.fsrsPresetsApplied += 1;
+  }
+  } catch (error) {
+    if (createdDeckIds.length) {
+      const { error: cleanupError } = await supabase
+        .from("projects")
+        .delete()
+        .eq("user_id", userId)
+        .in("id", createdDeckIds);
+      if (cleanupError) console.error("[anki-import] could not remove partial decks", cleanupError.message);
+    }
+    throw error;
   }
 
   return result;
