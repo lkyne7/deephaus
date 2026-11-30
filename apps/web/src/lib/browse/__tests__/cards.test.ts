@@ -64,3 +64,120 @@ describe("loadBrowseCards", () => {
     expect(result).toMatchObject({ cards: [], total: 0 });
   });
 });
+
+type Row = Record<string, unknown>;
+
+/**
+ * A tiny stand-in for the Supabase query builder: `from(table)` returns rows
+ * filtered by `eq`/`in`, and `range` pages them. Enough for the scoped path.
+ */
+function tablesClient(tables: Record<string, Row[]>) {
+  const rpc = vi.fn();
+  /** Every `order` call, as `table.column asc|desc`. */
+  const orders: string[] = [];
+  const from = vi.fn((table: string) => {
+    let rows = [...(tables[table] ?? [])];
+    let withCount = false;
+    const builder = {
+      select: (_cols: string, opts?: { count?: string }) => {
+        withCount = opts?.count === "exact";
+        return builder;
+      },
+      eq: (col: string, value: unknown) => {
+        rows = rows.filter((row) => row[col] === value);
+        return builder;
+      },
+      in: (col: string, values: unknown[]) => {
+        rows = rows.filter((row) => values.includes(row[col]));
+        return builder;
+      },
+      contains: () => builder,
+      or: () => builder,
+      order: (col: string, opts?: { ascending?: boolean }) => {
+        orders.push(`${table}.${col} ${opts?.ascending === false ? "desc" : "asc"}`);
+        return builder;
+      },
+      range: async (start: number, end: number) => ({
+        data: rows.slice(start, end + 1),
+        count: withCount ? rows.length : null,
+        error: null,
+      }),
+      then: (resolve: (value: { data: Row[]; error: null }) => unknown) =>
+        resolve({ data: rows, error: null }),
+    };
+    return builder;
+  });
+  return { client: { rpc, from } as unknown as SupabaseClient, rpc, from, orders };
+}
+
+describe("loadBrowseCards scoped to a source or generation runs", () => {
+  const tables = {
+    generation_jobs: [
+      { id: "job-a", source_id: "src-1" },
+      { id: "job-b", source_id: "src-2" },
+      { id: "job-other", source_id: "src-other-deck" },
+    ],
+    sources: [
+      { id: "src-1", project_id: "deck" },
+      { id: "src-2", project_id: "deck" },
+      { id: "src-other-deck", project_id: "other" },
+    ],
+    cards: [
+      { id: "c1", job_id: "job-a", type: "basic" },
+      { id: "c2", job_id: "job-a", type: "basic" },
+      { id: "c3", job_id: "job-b", type: "basic" },
+      { id: "c4", job_id: "job-other", type: "basic" },
+    ],
+    card_reviews: [{ card_id: "c2", user_id: "user", suspended: true }],
+  };
+
+  it("returns one source's cards with their origin, without the RPC", async () => {
+    const { client, rpc } = tablesClient(tables);
+    const result = await loadBrowseCards(client, "user", { deckId: "deck", sourceId: "src-1" });
+
+    expect(rpc).not.toHaveBeenCalled();
+    expect(result.total).toBe(2);
+    expect(result.cards.map((card) => [card.id, card.source_id, card.suspended])).toEqual([
+      ["c1", "src-1", false],
+      ["c2", "src-1", true],
+    ]);
+  });
+
+  it("puts the newest cards first when asked, falling back to deck order", async () => {
+    const { client, orders } = tablesClient(tables);
+    await loadBrowseCards(client, "user", { deckId: "deck", sourceId: "src-1", sort: "newest" });
+
+    expect(orders).toEqual(["cards.created_at desc", "cards.sort_order asc", "cards.id asc"]);
+  });
+
+  it("keeps deck order by default", async () => {
+    const { client, orders } = tablesClient(tables);
+    await loadBrowseCards(client, "user", { deckId: "deck", sourceId: "src-1" });
+
+    expect(orders).toEqual(["cards.sort_order asc", "cards.id asc"]);
+  });
+
+  it("keeps runs from other decks out of a job filter", async () => {
+    const { client } = tablesClient(tables);
+    const result = await loadBrowseCards(client, "user", {
+      deckId: "deck",
+      jobIds: ["job-b", "job-other"],
+    });
+
+    expect(result.cards.map((card) => card.id)).toEqual(["c3"]);
+  });
+
+  it("adds origins to an ordinary page when asked", async () => {
+    const { client, rpc } = tablesClient({
+      ...tables,
+      cards: tables.cards.map((card) => ({ ...card, created_at: "2026-11-26T00:00:00Z" })),
+    });
+    rpc.mockResolvedValue({
+      data: [{ id: "c3", type: "basic", total_count: 1 }],
+      error: null,
+    });
+    const result = await loadBrowseCards(client, "user", { deckId: "deck", origin: true });
+
+    expect(result.cards[0]).toMatchObject({ id: "c3", job_id: "job-b", source_id: "src-2" });
+  });
+});

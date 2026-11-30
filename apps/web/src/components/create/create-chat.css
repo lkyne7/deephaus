@@ -2,40 +2,6 @@
    Create page — chat-style workspace (composer, conversation, panel tabs)
    ===================================================================== */
 
-/* --- Start screen ---------------------------------------------------- */
-
-.dhc-start {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  /* Sit above center so the composer's menus have room below. */
-  padding: 22vh 32px 80px;
-  box-sizing: border-box;
-}
-
-.dhc-start__inner {
-  width: 100%;
-  max-width: 696px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.dhc-start__greeting {
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 14px;
-  margin: 0 0 6px;
-  font: 400 40px/48px var(--font-serif);
-  letter-spacing: -0.015em;
-  color: var(--fg-primary);
-  text-align: center;
-}
-
 /* --- Composer -------------------------------------------------------- */
 
 .dhc-composer-wrap {
@@ -57,6 +23,21 @@
 
   .dhc-tool--settings .dhc-tool__label,
   .dhc-tool--settings .dhc-tool__caret {
+    display: none;
+  }
+}
+
+/* With the target pill showing too, settings give up their label sooner. */
+@container dhc-composer (max-width: 460px) {
+  .dhc-composer__row--intent .dhc-tool--settings {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .dhc-composer__row--intent .dhc-tool--settings .dhc-tool__label,
+  .dhc-composer__row--intent .dhc-tool--settings .dhc-tool__caret {
     display: none;
   }
 }
@@ -109,8 +90,14 @@
   font: 400 14px/23px var(--font-sans);
 }
 
+.dhc-composer__input {
+  overflow-y: hidden;
+}
+
+/* One line, so a narrow pane clips it instead of making the box scroll. */
 .dhc-composer__input::placeholder {
   color: var(--fg-placeholder);
+  white-space: nowrap;
 }
 
 .dhc-composer__row {
@@ -235,6 +222,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* "New cards" stays whole; only the source name after it truncates. */
+.dhc-tool__label--keep {
+  flex-shrink: 0;
+}
+
+.dhc-tool__detail {
+  margin-left: -2px;
+  color: var(--fg-quaternary);
 }
 
 .dhc-send {
@@ -418,8 +415,20 @@
   min-width: 0;
 }
 
+/* Lets a pill give up width (its label truncates) instead of pushing the row wider. */
 .dhc-menu-root--shrink {
   flex-shrink: 1;
+  min-width: 0;
+}
+
+/* Settings keep their short label whole; it drops to an icon in a tight row instead. */
+.dhc-menu-root--settings {
+  flex-shrink: 0;
+}
+
+/* The target pill names a source, so it is the one that gives way first. */
+.dhc-menu-root--intent {
+  flex-shrink: 4;
 }
 
 .dhc-menu {
@@ -678,6 +687,7 @@
 }
 
 .dhc-workspace {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -688,7 +698,8 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 16px 20px;
+  padding: 12px 14px 14px;
+  background: var(--bg-canvas);
 }
 
 .dhc-chat__header {
@@ -962,16 +973,6 @@
   white-space: nowrap;
 }
 
-/* Header of the Sources view, under the panel tabs. */
-.dhc-source-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  padding: 0 16px 10px;
-  border-bottom: 1px solid var(--border-secondary);
-}
-
 .dhc-card-skeleton {
   padding: 0 8px;
 }
@@ -1003,35 +1004,11 @@
   container: dhc-shell / inline-size;
 }
 
+/* Only rendered when the page is narrow enough for one column at a time. */
 .dhc-pane-switch {
-  display: none;
-}
-
-@container dhc-shell (max-width: 720px) {
-  .dhc-pane-switch {
-    display: inline-flex;
-    align-self: flex-start;
-    flex-shrink: 0;
-    margin: 10px 0 0 16px;
-  }
-
-  .dhc-workspace {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-
-  .dhc-workspace__splitter {
-    display: none !important;
-  }
-
-  .dhc-workspace[data-pane="chat"] > .dhc-panel,
-  .dhc-workspace[data-pane="panel"] > .dhc-chat {
-    display: none !important;
-  }
-
-  .dhc-start__greeting {
-    font-size: 28px;
-    line-height: 34px;
-  }
+  align-self: flex-start;
+  flex-shrink: 0;
+  margin: 10px 0 0 16px;
 }
 
 .dhc-menu__note {
@@ -1075,4 +1052,1041 @@
 .dhc-toast__undo:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
+}
+
+/* --- Three columns: chat and sources | cards | open card or source -------- */
+
+.dhc-workspace[data-narrow="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dhc-workspace[data-narrow="true"][data-pane="left"] > :not(.dhc-chat),
+.dhc-workspace[data-narrow="true"][data-pane="cards"] > :not(.dhc-cards-col),
+.dhc-workspace[data-narrow="true"][data-pane="card"] > :not(.dhc-side-col) {
+  display: none;
+}
+
+/* Too narrow for a card column: the open card floats over the list, at the right. */
+.dhc-side-col[data-float="true"] {
+  position: absolute;
+  z-index: 8;
+  inset: 0 0 0 auto;
+  max-width: 92%;
+}
+
+.dhc-side-col[data-float="true"] .dhc-side {
+  box-shadow: var(--shadow-lg);
+}
+
+.dhc-chat__header {
+  margin-bottom: 6px;
+}
+
+.dhc-cards-col {
+  background: var(--bg-canvas);
+}
+
+.dhc-side-col {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dhc-side {
+  flex: 1;
+  min-width: 0;
+  margin: 12px;
+  container: dhc-side / inline-size;
+}
+
+.dhc-workspace[data-narrow="true"] .dhc-side {
+  margin: 8px 12px 12px;
+}
+
+.dhc-side .dh-panel__head {
+  padding-left: 10px;
+}
+
+.dhc-card-nav {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+.dhc-side .dhc-card-nav .dh-bench-iconbtn {
+  width: 26px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 16px;
+}
+
+.dhc-card-nav .dh-bench-iconbtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.dhc-side-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 40px;
+  text-align: center;
+  color: var(--fg-quaternary);
+  font: 400 14px/20px var(--font-sans);
+}
+
+.dhc-side-empty > i {
+  font-size: 30px;
+}
+
+.dhc-side-empty p {
+  margin: 0;
+  max-width: 260px;
+}
+
+.dhc-source-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* --- Card list header: All / New, search, source filter, review --------- */
+
+.dhc-list-count {
+  flex-shrink: 0;
+  padding: 0 4px 0 6px;
+  font: 400 13px/19px var(--font-sans);
+  color: var(--fg-quaternary);
+  font-variant-numeric: tabular-nums lining-nums;
+  white-space: nowrap;
+}
+
+.dhc-seg-count {
+  color: var(--fg-quaternary);
+}
+
+.dhc-new-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.dhc-search {
+  flex: 1;
+  min-width: 60px;
+  max-width: 260px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--fg-quaternary);
+  font-size: 14px;
+  cursor: text;
+}
+
+.dhc-search:focus-within {
+  box-shadow: var(--focus-ring);
+}
+
+.dhc-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--fg-primary);
+  font: 400 13px/1 var(--font-sans);
+}
+
+.dhc-search input::placeholder {
+  color: var(--fg-quaternary);
+  opacity: 1;
+}
+
+.dhc-search input::-webkit-search-cancel-button {
+  cursor: pointer;
+}
+
+.dhc-filterbar {
+  flex-shrink: 0;
+  display: flex;
+  gap: 6px;
+  padding: 0 16px 8px;
+}
+
+.dhc-fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font: 500 12.5px/1 var(--font-sans);
+}
+
+.dhc-fchip__label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dhc-fchip button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.dhc-fchip button:hover {
+  background: var(--accent-soft);
+}
+
+/* --- Compact card rows, grouped by source -------------------------------- */
+
+.dhc-rows.dh-create-cards-list {
+  gap: 0;
+  padding: 0 8px 24px 10px;
+}
+
+.dhc-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin-top: 6px;
+  padding: 0 12px;
+  font: 500 13px/18px var(--font-sans);
+  color: var(--fg-secondary);
+}
+
+.dhc-group > i {
+  color: var(--fg-quaternary);
+  font-size: 14px;
+}
+
+.dhc-group__title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dhc-group__count {
+  margin-left: auto;
+  flex-shrink: 0;
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+/* Rows reuse the Cards browser's .dh-bench-row / .dh-cards-row styles
+   (workbench.css, browse/cards.css). These add only what Create needs. */
+/* Rows off screen skip layout and paint, so long decks resize and scroll smoothly. */
+.dhc-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+
+.dhc-row.is-cursor {
+  box-shadow: inset 0 0 0 2px var(--accent-soft);
+}
+
+.dhc-rows[data-selecting] .dh-bench-row__check {
+  opacity: 1;
+}
+
+.dhc-row__empty {
+  color: var(--fg-quaternary);
+  font-style: italic;
+}
+
+.dhc-row__new {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 5px;
+  font-weight: 500;
+  color: var(--accent-ink);
+}
+
+.dhc-row__new .dhc-new-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.dhc-row__actions {
+  position: absolute;
+  right: 8px;
+  top: 6px;
+  display: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.dhc-row:hover .dhc-row__actions,
+.dhc-row:focus-within .dhc-row__actions {
+  display: inline-flex;
+}
+
+.dhc-row .dh-create-card__notice {
+  margin-top: 6px;
+}
+
+/* --- Chat: link from a finished run to its new cards --------------------- */
+
+.dhc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dhc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px 0 9px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--bg-surface);
+  box-shadow: inset 0 0 0 1px var(--border-secondary);
+  color: var(--fg-primary);
+  font: 500 13px/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.dhc-chip:hover {
+  box-shadow: inset 0 0 0 1px var(--border-primary);
+}
+
+.dhc-chip__hint {
+  color: var(--fg-quaternary);
+  font-weight: 400;
+}
+
+.dhc-side .dh-bench-panel__heading {
+  min-width: 0;
+}
+
+.dhc-side .dh-bench-panel__title,
+.dhc-side .dh-bench-panel__sub {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A narrow side panel keeps the card heading readable: Preview shows as its icon. */
+@container dhc-side (max-width: 520px) {
+  .dhc-side .card-study-preview-trigger-label {
+    gap: 0;
+    font-size: 0;
+  }
+
+  .dhc-side .card-study-preview-trigger-label > i {
+    font-size: 17px;
+  }
+}
+
+/* --- Left pane: Source | Chat, the generator docked under both ---------- */
+
+.dhc-left-tabs {
+  flex-shrink: 0;
+}
+
+.dhc-left-tabs .dhc-new-dot {
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+}
+
+.dhc-add-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font: 500 13px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dhc-add-source:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+.dhc-add-source:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Same 4px gap as the header row, so the icon buttons stack in one column. */
+.dhc-left-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+
+/* The source reads like a page sitting in the pane. */
+.dhc-left-doc {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-secondary);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+/* Source picker: a pill, like the filter chips on Decks and Cards. */
+.dhc-picker {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.dhc-picker__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px 0 11px;
+  border: 1px solid var(--border-primary);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-primary);
+  font: 400 13px/18px var(--font-sans);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease);
+}
+
+.dhc-picker__btn:hover,
+.dhc-picker__btn[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.dhc-picker__btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.dhc-picker__icon,
+.dhc-picker__caret {
+  flex-shrink: 0;
+  font-size: 15px;
+  color: var(--fg-tertiary);
+}
+
+/* A long file name stops short; the full name is in the tooltip and the menu. */
+.dhc-picker__title {
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhc-picker__count {
+  flex-shrink: 0;
+  color: var(--fg-quaternary);
+}
+
+.dhc-menu__section {
+  padding: 6px 10px 4px;
+  overflow: hidden;
+  font: 400 12px/16px var(--font-sans);
+  color: var(--fg-quaternary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One icon button for every tool in the left pane, like the panel heads. */
+.dhc-icon-btn,
+.dhc-left .dhc-chat__header .create-topbar-control--icon {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-size: 17px;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+
+.dhc-left .dhc-chat__header .create-topbar-control--icon .create-topbar-control__icon {
+  font-size: 17px;
+  color: inherit;
+}
+
+.dhc-icon-btn:hover,
+.dhc-icon-btn[aria-expanded="true"],
+.dhc-left .dhc-chat__header .create-topbar-control--icon:hover:not(:disabled),
+.dhc-left .dhc-chat__header .create-topbar-control--icon[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+.dhc-icon-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.dhc-icon-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* The deck reads as the pane's title, not as one more boxed control. */
+.dhc-left .create-deck-btn {
+  padding: 0 6px 0 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg-primary);
+}
+
+.dhc-left .create-deck-btn:hover:not(:disabled),
+.dhc-left .create-deck-btn[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.dhc-left .create-deck-btn .create-topbar-control__label--strong {
+  font: 500 14px/18px var(--font-sans);
+  color: var(--fg-primary);
+}
+
+.dhc-left .create-deck-btn .create-topbar-control__icon {
+  font-size: 16px;
+  color: var(--fg-quaternary);
+}
+
+.dhc-left .create-deck-btn .create-topbar-control__caret {
+  color: var(--fg-quaternary);
+}
+
+/* Segmented switches in the left pane match the 32px row. */
+.dhc-left .dhc-chat__header .dh-seg button,
+.dhc-left-bar .dh-seg button {
+  height: 26px;
+}
+
+/* Source | Chat and Text | Original stack at the pane's right edge: same
+   width, options split evenly, so they line up. */
+.dhc-left .dhc-chat__header .dh-seg,
+.dhc-left-bar .dh-seg {
+  flex-shrink: 0;
+  width: 136px;
+  box-sizing: border-box;
+}
+
+.dhc-left .dhc-chat__header .dh-seg > :is(button, a),
+.dhc-left-bar .dh-seg > :is(button, a) {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+}
+
+.dhc-left .dhc-chat__header {
+  gap: 4px;
+}
+
+/* A source in the picker, with its delete button inside the row's highlight. */
+.dhc-picker__row {
+  position: relative;
+}
+
+.dhc-picker__row > .dh-menu-item {
+  padding-right: 42px;
+}
+
+.dhc-picker__delete {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-quaternary);
+  font-size: 15px;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition:
+    background var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+
+.dhc-picker__delete:hover:not(:disabled),
+.dhc-picker__delete:focus-visible {
+  background: var(--bg-surface);
+  color: var(--danger);
+  outline: none;
+  box-shadow: var(--shadow-xs);
+}
+
+.dhc-picker__delete:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* The latest reply, one line, while the conversation is out of view. */
+.dhc-last {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 4px 2px 0 4px;
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-tertiary);
+}
+
+.dhc-last__mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 13px;
+}
+
+.dhc-last.is-error .dhc-last__mark {
+  background: var(--danger-soft, var(--hover));
+  color: var(--danger);
+}
+
+.dhc-last__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhc-last__open {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font: 500 12.5px/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.dhc-last__open:hover {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+/* A narrow left pane keeps its header on one line, the deck name readable. */
+.dhc-left {
+  container: dhc-left / inline-size;
+}
+
+.dhc-left .dhc-chat__header > .dhc-menu-root--shrink:first-child {
+  min-width: 112px;
+}
+
+.dhc-left-bar--chat {
+  min-height: 32px;
+}
+
+.dhc-left-bar__label {
+  font: 400 13px/18px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+@container dhc-left (max-width: 400px) {
+  .dhc-left .create-deck-btn .create-topbar-control__label {
+    max-width: 96px;
+  }
+  .dhc-picker__count {
+    display: none;
+  }
+}
+
+/* --- Empty deck: all three columns show what will fill them ------------ */
+
+.dhc-welcome {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 28px 6px 16px;
+}
+
+.dhc-welcome__head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 26px;
+}
+
+.dhc-welcome__lede {
+  margin: 0;
+  max-width: 34em;
+  font: 400 14px/21px var(--font-sans);
+  color: var(--fg-tertiary);
+}
+
+.dhc-welcome__label {
+  margin: 0 0 8px;
+  font: 500 12.5px/18px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+.dhc-welcome__tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* A tight pane keeps two columns and drops each tile's second line. */
+@container dhc-left (max-width: 330px) {
+  .dhc-welcome__tile {
+    padding: 8px 10px 8px 8px;
+  }
+
+  .dhc-welcome__detail {
+    display: none;
+  }
+}
+
+@container dhc-left (min-width: 560px) {
+  .dhc-welcome__tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.dhc-welcome__tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px 10px 10px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    background var(--motion-fast) var(--motion-ease);
+}
+
+.dhc-welcome__tile:hover:not(:disabled) {
+  border-color: var(--border-primary);
+}
+
+.dhc-welcome__tile:hover:not(:disabled) .dhc-welcome__icon {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.dhc-welcome__tile:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dhc-welcome__icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--bg-surface-2);
+  color: var(--fg-secondary);
+  font-size: 16px;
+  transition:
+    background var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+
+.dhc-welcome__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dhc-welcome__name,
+.dhc-welcome__detail {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dhc-welcome__name {
+  font: 500 13.5px/19px var(--font-sans);
+  color: var(--fg-primary);
+}
+
+.dhc-welcome__detail {
+  font: 400 12px/17px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+.dhc-welcome__drop {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 16px 2px 0;
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+.dhc-welcome__drop > i {
+  font-size: 15px;
+  line-height: 18px;
+}
+
+/* Faint stand-ins for rows and fields, drawn flat (no shimmer: nothing is loading). */
+.dhc-ghost-bar {
+  display: block;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--border-secondary);
+}
+
+.dhc-ghost-bar--q {
+  height: 11px;
+  background: var(--border-primary);
+  opacity: 0.55;
+}
+
+.dhc-ghost-bar--meta {
+  width: 88px;
+  height: 7px;
+  opacity: 0.7;
+}
+
+.dhc-cards-empty {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px 24px;
+}
+
+/* Both outlines have fixed heights so the two columns' captions start on the
+   same line: the list's outline starts 21px higher than the card panel's. */
+.dhc-ghost-list {
+  flex-shrink: 0;
+  height: 258px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
+}
+
+.dhc-ghost-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+}
+
+.dhc-ghost-row {
+  display: flex;
+  padding: 14px 12px;
+}
+
+.dhc-ghost-lines {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dhc-cards-empty__copy,
+.dhc-side-preview__copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 18px auto 0;
+  max-width: 300px;
+  text-align: center;
+}
+
+.dhc-empty-title {
+  font: 400 18px/24px var(--font-serif);
+  color: var(--fg-primary);
+}
+
+.dhc-empty-text {
+  margin: 0;
+  font: 400 13.5px/20px var(--font-sans);
+  color: var(--fg-tertiary);
+}
+
+.dhc-cards-empty__write {
+  margin-top: 10px;
+}
+
+.dhc-side-preview {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 16px 24px;
+}
+
+.dhc-ghost-editor {
+  flex-shrink: 0;
+  height: 237px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
+}
+
+.dhc-ghost-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dhc-ghost-field__label {
+  font: 500 13px/18px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+.dhc-ghost-field__box {
+  display: flex;
+  align-items: center;
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px dashed var(--border-primary);
+  border-radius: 12px;
+}
+
+.dhc-ghost-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 4px 12px;
+  border-left: 2px solid var(--border-secondary);
+}
+
+/* --- Card assistant replies: steps, answer, changes ------------------------ */
+
+.dhc-agent {
+  gap: 8px;
+}
+
+.dhc-agent__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+.dhc-agent__steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dhc-agent__steps li > i {
+  flex-shrink: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.dhc-agent__steps li > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhc-agent__steps li.is-active {
+  color: var(--fg-tertiary);
+}
+
+.dhc-agent__text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dhc-agent__changes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-tertiary);
+}
+
+.dhc-agent__changes .is-undone {
+  text-decoration: line-through;
+  color: var(--fg-quaternary);
 }

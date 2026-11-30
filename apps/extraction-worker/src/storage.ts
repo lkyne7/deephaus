@@ -58,6 +58,9 @@ export async function downloadPdf(
   };
 }
 
+/** Image uploads in flight at once. */
+const IMAGE_UPLOAD_CONCURRENCY = 6;
+
 export async function persistExtractedImages(
   supabase: SupabaseClient,
   userId: string,
@@ -65,11 +68,18 @@ export async function persistExtractedImages(
   document: ExtractedDocument,
 ): Promise<ExtractedDocument> {
   const output = structuredClone(document);
-  for (const page of output.pages) {
-    for (const block of page.blocks) {
-      const image = block.image;
-      if (!image?.dataUrl) continue;
-      const match = /^data:([^;,]+);base64,(.+)$/s.exec(image.dataUrl);
+  const work = output.pages.flatMap((page) =>
+    page.blocks.filter((block) => block.image?.dataUrl).map((block) => ({ page, block })),
+  );
+  let cursor = 0;
+  async function uploadNext(): Promise<void> {
+    for (;;) {
+      const item = work[cursor];
+      cursor += 1;
+      if (!item) return;
+      const { page, block } = item;
+      const image = block.image!;
+      const match = /^data:([^;,]+);base64,(.+)$/s.exec(image.dataUrl!);
       if (!match) continue;
       const mime = match[1] ?? image.mime;
       const name = `${page.pageNumber}-${image.id}.${extension(mime)}`.replace(
@@ -94,5 +104,6 @@ export async function persistExtractedImages(
       delete image.dataUrl;
     }
   }
+  await Promise.all(Array.from({ length: Math.min(IMAGE_UPLOAD_CONCURRENCY, work.length) }, uploadNext));
   return output;
 }

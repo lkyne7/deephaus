@@ -100,7 +100,9 @@ export function BackgroundTasksBanner() {
           ) : (
             <>
               <span className="dh-task__line">{task.title}</span>
-              <span className="dh-task__detail">{phase}</span>
+              <span className="dh-task__detail" title={phase}>
+                {phase}
+              </span>
             </>
           )}
         </span>

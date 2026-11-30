@@ -25,14 +25,16 @@ import {
   type GenerationCardType,
   type GenerationSettings,
   GENERATION_CARD_TYPE_OPTIONS,
+  cardTypeLabel,
   type CardType,
 } from "@deephaus/shared";
 import { AnkiImportOverlay } from "@/components/anki-import-overlay";
 import type { DeckImportMode } from "@/components/deck-import-view";
 import { BrandMark } from "@/components/brand-mark";
 import { CreateStartSkeleton } from "@/components/create/create-start-skeleton";
+import { CardPanelEmptyPreview, CreateWelcome } from "@/components/create/create-empty";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
-import { CardEditOverlay, type OverlayCard } from "@/components/card-edit-overlay";
+import { CardEditorContent, type OverlayCard } from "@/components/card-edit-overlay";
 import type { CreateComposerParams } from "@/lib/decks/create-link";
 import {
   SourceImageOcclusionDialog,
@@ -43,17 +45,29 @@ import {
   type SourceImageSelection,
 } from "@/components/source-document-editor";
 import { SourceFileViewer } from "@/components/source-file-viewer";
-import { SourcesFlyout } from "@/components/create/sources-flyout";
-import { CreateCardsPane, type CardAiAction } from "@/components/create/create-cards-pane";
+import { SourcePicker } from "@/components/create/source-picker";
+import { PaneSplitter, usePaneWidth } from "@/components/create/pane-splitter";
+import { createDraftStore, type DraftStore } from "@/components/create/draft-store";
+import {
+  CreateCardsPane,
+  type CardAiAction,
+  type CardListFilter,
+  type CreateListCard,
+  type SourceHeading,
+} from "@/components/create/create-cards-pane";
 import {
   CreateComposer,
-  type ComposerIntent,
   type CreateComposerHandle,
   type GenerationControls,
 } from "@/components/create/create-composer";
-import { CreateThread, WorkingBars, type ThreadMessage } from "@/components/create/create-thread";
+import {
+  CreateThread,
+  latestThreadLine,
+  type AgentChanges,
+  type AgentThreadMessage,
+  type ThreadMessage,
+} from "@/components/create/create-thread";
 import { DeckMenu } from "@/components/create/deck-menu";
-import { GenerateSourcesButton } from "@/components/create/generate-sources-button";
 import { restoreConversation, serializeConversation } from "@/components/create/thread-storage";
 import {
   attachmentIcon,
@@ -63,7 +77,8 @@ import {
   type ComposerAttachment,
 } from "@/components/create/composer-sources";
 import { ASSISTANT_EDIT_SUGGESTIONS } from "@/lib/cards/assistant-edit";
-import { assistantEditCardsApi } from "@/lib/cards/assistant-edit-client";
+import { agentHistory, streamAgentTurn } from "@/lib/create-agent/client";
+import type { AgentView } from "@/lib/create-agent/events";
 import { generateCardMnemonicApi, regenerateCardApi } from "@/lib/cards/card-ai-actions-client";
 import { updateCardApi } from "@/lib/cards/update";
 import { deleteSourceApi } from "@/lib/sources/delete-source-client";
@@ -87,6 +102,8 @@ import {
 } from "@/lib/credits/exhausted-message";
 import { useSettings } from "@/components/settings/settings-context";
 import { prefetchSourceDocument } from "@/lib/sources/source-document-cache";
+import { sourceTypeIconClass, sourceTypeLabel } from "@/lib/sources/file-types";
+import { useNewCardReview } from "@/lib/create/new-card-review";
 import { apiFetch } from "@/lib/api/fetch";
 import { isAuthNetworkError } from "@/lib/auth-errors";
 import "@/components/rich-text/rich-text.css";
@@ -98,11 +115,20 @@ type SourceViewTab = "notes" | "original";
 const NEW_DECK_VALUE = "__new__";
 const CARD_PAGE_SIZE = 50;
 
-/** Chat/panel split: percentage width of the conversation column, persisted locally. */
-const SPLIT_STORAGE_KEY = "dh-create-chat-pct";
-const SPLIT_MIN_PCT = 26;
-const SPLIT_MAX_PCT = 60;
-const SPLIT_DEFAULT_PCT = 37.7;
+/** Column widths in px, remembered in this browser. The card list takes what's left. */
+const LEFT_WIDTH_KEY = "dh-create-left-width";
+const LEFT_WIDTH = { initial: 400, min: 340, max: 760 };
+const SIDE_WIDTH_KEY = "dh-create-side-width";
+const SIDE_WIDTH = { initial: 380, min: 320, max: 820 };
+/** At or below this width the page shows one column at a time. */
+const NARROW_WIDTH = 720;
+/** Narrowest the card list gets before the open card floats over it to make room. */
+const CARDS_MIN_WIDTH = 280;
+const LEFT_OPEN_KEY = "dh-create-chat-open";
+/** Pause after typing before a card search runs. */
+const SEARCH_DELAY_MS = 250;
+/** Most cards of a new batch fetched at once to count and step through. */
+const BATCH_CARD_LIMIT = 200;
 /** How long a deletion can be undone before it's final. */
 const UNDO_WINDOW_MS = 8000;
 /** Most cards the batch delete endpoint takes at once. */
@@ -113,17 +139,19 @@ const CONVERSATION_SAVE_DELAY_MS = 800;
 const CHOICE_SAVE_DELAY_MS = 500;
 /** What a new deck starts with before any choice has been remembered. */
 const DEFAULT_CHOICE = DEFAULT_GENERATION_CHOICE;
-/** Arrow-key step when resizing from the keyboard. */
-const SPLIT_KEY_STEP_PCT = 2;
 /** Whether linked-card highlights are shown in the Create source document. */
 const HIGHLIGHTS_STORAGE_KEY = "dh-create-show-card-highlights";
 /** Suggested edits offered above the composer once a deck has cards. */
 const EDIT_SUGGESTION_COUNT = 3;
-/** Wording that asks for new cards rather than changes to existing ones. */
-const GENERATE_INTENT_PATTERN =
-  /^(?:please\s+)?(?:add|make|generate|create|write|give me)\b[^.?!]*\b(?:cards?|flashcards?|questions?)\b|\bmore (?:cards|flashcards)\b/i;
 
-type PanelTab = "cards" | "sources";
+/** What the left pane shows: the source being read, or the conversation. */
+type LeftTab = "source" | "chat";
+/** The one pane shown at a time on narrow pages. */
+type NarrowPane = "left" | "cards" | "card";
+
+/** Which cards the middle column asks the server for. */
+type CardQuery = { filter: CardListFilter; search: string; sourceId: string | null; jobIds: string[] };
+const DEFAULT_CARD_QUERY: CardQuery = { filter: "all", search: "", sourceId: null, jobIds: [] };
 
 /** Sources sent together that wait to finish processing before one generation run. */
 type PendingGeneration = {
@@ -168,10 +196,11 @@ function draftToOverlayCard(card: DraftCard): OverlayCard {
   };
 }
 
-function browseRowToDraft(row: BrowseCardRow): DraftCard {
+function browseRowToDraft(row: BrowseCardRow): CreateListCard {
   return {
     id: row.id,
-    job_id: "",
+    job_id: row.job_id ?? "",
+    source_id: row.source_id ?? null,
     type: row.type,
     front: row.front,
     back: row.back,
@@ -183,7 +212,7 @@ function browseRowToDraft(row: BrowseCardRow): DraftCard {
     user_edited: row.user_edited,
     source_ref: row.source_ref ?? null,
     source_quote: row.source_quote ?? null,
-    created_at: "",
+    created_at: row.created_at ?? "",
     updated_at: "",
   };
 }
@@ -268,7 +297,7 @@ type Props = {
   initialPrompt?: string | null;
   /** Composer choices made on the deck page, from `/create?detail=&focus=&intent=`. */
   initialComposer?: CreateComposerParams;
-  /** First name for the start-screen greeting. */
+  /** No longer shown: the empty Create page has a plain title. */
   greetingName?: string | null;
   /** From Explain's "Show in source": focus this card and scroll to its quote. */
   initialCardId?: string | null;
@@ -281,7 +310,6 @@ export function CreateDeckView({
   initialImportMode = null,
   initialPrompt = null,
   initialComposer,
-  greetingName = null,
 }: Props) {
   const router = useRouter();
   const {
@@ -307,12 +335,15 @@ export function CreateDeckView({
   const [autoTags, setAutoTags] = useState(true);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [existingDecks, setExistingDecks] = useState<DeckOption[]>([]);
+  /** Cards matching the list's current filter (paging). */
   const [totalCards, setTotalCards] = useState(0);
+  /** Every card in the deck, whatever the list shows. */
+  const [deckTotal, setDeckTotal] = useState(0);
   const [cardsLoading, setCardsLoading] = useState(false);
   const [cardsRefreshing, setCardsRefreshing] = useState(false);
   const [loadingMoreCards, setLoadingMoreCards] = useState(false);
   const [decksLoading, setDecksLoading] = useState(true);
-  const [cards, setCards] = useState<DraftCard[]>([]);
+  const [cards, setCards] = useState<CreateListCard[]>([]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [overlayOpen, setOverlayOpen] = useState(false);
   /** Brief flash highlight for cards just added (generate / manual). */
@@ -322,20 +353,40 @@ export function CreateDeckView({
   // --- Conversation (composer + thread) ------------------------------------
   const composerRef = useRef<CreateComposerHandle>(null);
   const linkedComposerRef = useRef(initialComposer);
-  const [draftText, setDraftText] = useState(initialPrompt ?? "");
+  // The message text lives in a small store the composer subscribes to, so
+  // typing doesn't re-render this whole page; the page tracks only whether
+  // there is any text (for Send and the suggestions).
+  const [draftHasText, setDraftHasText] = useState(Boolean(initialPrompt?.trim()));
+  const draftStoreRef = useRef<DraftStore | null>(null);
+  if (!draftStoreRef.current) draftStoreRef.current = createDraftStore(initialPrompt ?? "", setDraftHasText);
+  const draft = draftStoreRef.current;
+  const setDraftText = draft.set;
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [thread, setThread] = useState<ThreadMessage[]>([]);
   /** Last seen state of every task the thread reports on (outlives toast dismissal). */
   const [threadTasks, setThreadTasks] = useState<Map<string, BackgroundTask>>(() => new Map());
-  /** Edit-vs-generate choice made by hand; null follows the message's wording. */
-  const [intentOverride, setIntentOverride] = useState<ComposerIntent | null>(
-    initialComposer?.intent ?? null,
-  );
   const pendingGenerationsRef = useRef<PendingGeneration[]>([]);
-  /** Right-hand panel: the deck's cards or its sources. */
-  const [panelTab, setPanelTab] = useState<PanelTab>("cards");
+  /** Left pane tab picked by hand; null shows the source whenever the deck has one. */
+  const [leftTabChoice, setLeftTabChoice] = useState<LeftTab | null>(null);
+  /** The left pane takes the card list's space too (a full-width reader or chat). */
+  const [leftOpen, setLeftOpen] = useState(true);
+  /** Latest assistant message already seen in the Chat tab. */
+  const [chatSeenId, setChatSeenId] = useState<string | null>(null);
+  const leftPane = usePaneWidth(LEFT_WIDTH_KEY, LEFT_WIDTH.initial, LEFT_WIDTH.min, LEFT_WIDTH.max);
+  /** Brings the left pane into view (unfolds it, or floats it over the cards). Set after layout. */
+  const revealLeftRef = useRef<() => void>(() => {});
+  const sidePane = usePaneWidth(SIDE_WIDTH_KEY, SIDE_WIDTH.initial, SIDE_WIDTH.min, SIDE_WIDTH.max);
+  const [workspaceWidth, setWorkspaceWidth] = useState(0);
+  /** What the card list asks the server for; the ref is read inside loadDeckCards. */
+  const [cardQuery, setCardQuery] = useState<CardQuery>(DEFAULT_CARD_QUERY);
+  const cardQueryRef = useRef<CardQuery>(DEFAULT_CARD_QUERY);
+  const [searchInput, setSearchInput] = useState("");
+  /** The last card shown in the side panel, kept while a filter hides it from the list. */
+  const [panelCard, setPanelCard] = useState<CreateListCard | null>(null);
+  /** Ids of the cards in the new batch, in deck order. */
+  const [batchCardIds, setBatchCardIds] = useState<string[] | null>(null);
   /** Pane shown on narrow screens, where chat and panel can't sit side by side. */
-  const [narrowPane, setNarrowPane] = useState<"chat" | "panel">("chat");
+  const [narrowPane, setNarrowPane] = useState<NarrowPane>("left");
   /** When set, the next message is scoped to this single card (per-card sparkle). */
   const [assistantCardId, setAssistantCardId] = useState<string | null>(null);
   const [editRunning, setEditRunning] = useState(false);
@@ -378,17 +429,16 @@ export function CreateDeckView({
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const cardRowRefs = useRef<Map<string, HTMLElement>>(new Map());
   const flashTimersRef = useRef<Map<string, number>>(new Map());
-  const cardsRef = useRef<DraftCard[]>([]);
+  const cardsRef = useRef<CreateListCard[]>([]);
   const cardsLengthRef = useRef(0);
   const loadingMoreCardsRef = useRef(false);
   const activeSourceIdRef = useRef<string | null>(null);
   const pendingSourceSelectRef = useRef<string | null>(initialSourceId);
-  /** Width of the source pane as a % of the split body; draggable via divider. */
-  const [chatPanePct, setChatPanePct] = useState(SPLIT_DEFAULT_PCT);
-  const [splitDragging, setSplitDragging] = useState(false);
   /** Show/hide card-linked passage highlights in the source document. */
   const [showCardHighlights, setShowCardHighlights] = useState(true);
-  const splitBodyRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const newReview = useNewCardReview(projectId);
+  const addBatchJobs = newReview.addJobs;
   const [error, setError] = useState<string | null>(null);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [deckImportOpen, setDeckImportOpen] = useState(Boolean(initialImportMode));
@@ -399,7 +449,7 @@ export function CreateDeckView({
   // Arriving from another page mounts fresh; this covers `?prompt=` changing in place.
   useEffect(() => {
     if (initialPrompt) setDraftText(initialPrompt);
-  }, [initialPrompt]);
+  }, [initialPrompt, setDraftText]);
 
   const openDeckImport = useCallback((mode: DeckImportMode) => {
     setDeckImportMode(mode);
@@ -462,17 +512,22 @@ export function CreateDeckView({
       items.push({
         id: "open-deck",
         label: "Show in Decks",
-        icon: "ri-stack-line",
+        icon: "ri-folder-3-line",
         href: deckHref(projectId),
       });
     }
     return items;
   }, [projectId, openDeckImport]);
 
-  const focused = useMemo(
+  const listedFocus = useMemo(
     () => cards.find((c) => c.id === focusedId) ?? null,
     [cards, focusedId],
   );
+  useEffect(() => {
+    if (listedFocus) setPanelCard(listedFocus);
+  }, [listedFocus]);
+  /** The card in the side panel; it stays open when a filter hides it from the list. */
+  const focused = listedFocus ?? (panelCard && panelCard.id === focusedId ? panelCard : null);
 
   /** Evidence quotes to highlight in the source document (source → card links). */
   const cardLinks = useMemo<SourceCardLink[]>(
@@ -632,16 +687,14 @@ export function CreateDeckView({
         setDraftText("");
         setAttachments([]);
       }
-      setIntentOverride(null);
       setAssistantCardId(null);
       setEditRunning(false);
       setPulseIds(new Set());
-      setPanelTab("cards");
-      setNarrowPane("chat");
+      setNarrowPane("left");
       pendingGenerationsRef.current = [];
       assistantSnapshotRef.current = new Map();
     },
-    [dismissShownTasks, finishUndoWindow, flushConversationSave],
+    [dismissShownTasks, finishUndoWindow, flushConversationSave, setDraftText],
   );
 
   const loadDeckCards = useCallback(
@@ -652,7 +705,7 @@ export function CreateDeckView({
       const soft = Boolean(opts.soft) && !append;
 
       if (append) {
-        if (loadingMoreCardsRef.current) return [] as DraftCard[];
+        if (loadingMoreCardsRef.current) return [] as CreateListCard[];
         loadingMoreCardsRef.current = true;
         setLoadingMoreCards(true);
       } else if (soft) {
@@ -662,11 +715,26 @@ export function CreateDeckView({
       }
       setError(null);
       try {
+        const query = cardQueryRef.current;
+        if (query.filter === "new" && query.jobIds.length === 0) {
+          // Nothing waits for review: the New list is empty without asking.
+          if (!append) {
+            setCards([]);
+            setTotalCards(0);
+          }
+          return [] as CreateListCard[];
+        }
         const params = new URLSearchParams({
           deck_id: deckId,
           limit: String(CARD_PAGE_SIZE),
           offset: String(append ? cardsLengthRef.current : 0),
+          origin: "1",
+          // Newest first, so what was just added is at the top of the list.
+          sort: "newest",
         });
+        if (query.search.trim()) params.set("q", query.search.trim());
+        if (query.sourceId) params.set("source_id", query.sourceId);
+        if (query.filter === "new") params.set("job_ids", query.jobIds.join(","));
         const res = await apiFetch(`/api/browse/cards?${params}`, {
           credentials: "include",
         });
@@ -689,6 +757,9 @@ export function CreateDeckView({
           setCards(nextCards);
         }
         setTotalCards(Math.max(0, data.total - hidden.size));
+        if (query.filter === "all" && !query.search.trim() && !query.sourceId) {
+          setDeckTotal(Math.max(0, data.total - hidden.size));
+        }
         return nextCards;
       } catch (err) {
         if (!append) {
@@ -698,7 +769,7 @@ export function CreateDeckView({
             setTotalCards(0);
           }
         }
-        return [] as DraftCard[];
+        return [] as CreateListCard[];
       } finally {
         if (append) {
           loadingMoreCardsRef.current = false;
@@ -756,6 +827,9 @@ export function CreateDeckView({
       setThreadTasks(restored.tasks);
       // Messages sent while this loaded come after the saved ones.
       setThread((prev) => [...restored.messages, ...prev]);
+      // History from an earlier visit isn't news.
+      const lastAssistant = [...restored.messages].reverse().find((m) => m.role === "assistant");
+      setChatSeenId(lastAssistant?.id ?? null);
     }
     conversationDeckRef.current = deckId;
   }, []);
@@ -783,6 +857,16 @@ export function CreateDeckView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** Back to every card, nothing open in the side panel (deck switch / new deck). */
+  const resetCardView = useCallback(() => {
+    cardQueryRef.current = DEFAULT_CARD_QUERY;
+    setCardQuery(DEFAULT_CARD_QUERY);
+    setSearchInput("");
+    setPanelCard(null);
+    setLeftTabChoice(null);
+    setBatchCardIds(null);
+  }, []);
+
   const activateExistingDeck = useCallback(
     async (deckId: string, decks: DeckOption[]) => {
       setProjectId(deckId);
@@ -790,8 +874,10 @@ export function CreateDeckView({
       setDeckName(deck?.name ?? "");
       setFocusedId(null);
       setOverlayOpen(false);
+      resetCardView();
       setCards([]);
       setTotalCards(0);
+      setDeckTotal(0);
       setSources([]);
       setActiveSourceId(null);
       setError(null);
@@ -818,7 +904,6 @@ export function CreateDeckView({
           // Choices made on the deck page win over the deck's saved settings, once.
           const fromLink = linkedComposerRef.current;
           linkedComposerRef.current = undefined;
-          if (fromLink?.intent) setIntentOverride(fromLink.intent);
           applyChoice({
             ...saved,
             detailLevel: fromLink?.detail ?? saved.detailLevel,
@@ -838,7 +923,7 @@ export function CreateDeckView({
         loadProjectSources(deckId),
       ]);
     },
-    [applyChoice, loadConversation, loadDeckCards, loadProjectSources, resetConversation],
+    [applyChoice, loadConversation, loadDeckCards, loadProjectSources, resetCardView, resetConversation],
   );
 
   const startNewDeck = useCallback(() => {
@@ -846,7 +931,9 @@ export function CreateDeckView({
     setDeckName("");
     setCards([]);
     setTotalCards(0);
+    setDeckTotal(0);
     setFocusedId(null);
+    resetCardView();
     setSelectedIds(new Set());
     resetConversation();
     projectIdRef.current = null;
@@ -855,7 +942,7 @@ export function CreateDeckView({
     // A new deck starts from the last choices made for a new deck.
     applyChoice(readNewDeckChoice(DEFAULT_FOCUS_PRESET) ?? DEFAULT_CHOICE);
     setError(null);
-  }, [applyChoice, resetConversation]);
+  }, [applyChoice, resetCardView, resetConversation]);
 
   useEffect(() => {
     let cancelled = false;
@@ -913,18 +1000,6 @@ export function CreateDeckView({
     router.replace(`/create?deck=${value}`);
     await opening;
   }
-
-  useEffect(() => {
-    if (cards.length === 0) {
-      setFocusedId(null);
-      setOverlayOpen(false);
-      return;
-    }
-    if (focusedId && !cards.some((c) => c.id === focusedId)) {
-      setFocusedId(null);
-      setOverlayOpen(false);
-    }
-  }, [cards, focusedId]);
 
   // Drop selections / single-card assistant scope for cards that no longer exist.
   useEffect(() => {
@@ -1074,6 +1149,11 @@ export function CreateDeckView({
     );
     if (completed.length === 0) return;
     for (const task of completed) syncedTaskIdsRef.current.add(task.id);
+    // Cards a run wrote show as new until they are opened.
+    const batchJobs = completed
+      .filter((task) => task.kind === "generation" && task.jobId && (task.cardsAdded ?? 0) > 0)
+      .map((task) => task.jobId!);
+    if (batchJobs.length > 0) addBatchJobs(batchJobs);
 
     const generated = completed.some((task) => task.kind === "generation");
     const addedSource = completed.find((task) => task.kind === "source");
@@ -1091,12 +1171,12 @@ export function CreateDeckView({
       });
       const newIds = nextCards.filter((c) => !previousIds.has(c.id)).map((c) => c.id);
       if (newIds.length > 0) {
-        setPanelTab("cards");
         flashCardIds(newIds);
         scrollCardIntoView(newIds[0]!);
       }
     })();
   }, [
+    addBatchJobs,
     flashCardIds,
     loadDeckCards,
     loadProjectSources,
@@ -1390,7 +1470,6 @@ export function CreateDeckView({
       }
       setAttachments([]);
       if (generate) setDraftText("");
-      setIntentOverride(null);
     },
     [
       appendThread,
@@ -1400,6 +1479,7 @@ export function CreateDeckView({
       projectId,
       runSettings,
       startAttachmentTask,
+      setDraftText,
     ],
   );
 
@@ -1408,7 +1488,7 @@ export function CreateDeckView({
    * haven't been used yet; an instruction can apply to any of them, so it covers all.
    */
   const generateFromDeckSources = useCallback(
-    (instructions: string, chosen?: DeckSource[]) => {
+    (instructions: string, chosen?: DeckSource[], options: { quiet?: boolean } = {}) => {
       if (!projectId || sources.length === 0) return;
       setError(null);
       const unused = sources.filter((source) => source.cardCount === 0);
@@ -1421,28 +1501,33 @@ export function CreateDeckView({
         sources: targets.map((source) => ({ id: source.id, title: source.title })),
       });
       setActiveTaskId(taskId);
-      appendThread(
-        {
-          id: messageId(),
-          role: "user",
-          text: instructions || `Generate cards from ${label}.`,
-          sources: [],
-        },
-        {
-          id: messageId(),
-          role: "assistant",
-          kind: "tasks",
-          taskIds: [taskId],
-          labels: { [taskId]: label },
-        },
-      );
+      const progress: ThreadMessage = {
+        id: messageId(),
+        role: "assistant",
+        kind: "tasks",
+        taskIds: [taskId],
+        labels: { [taskId]: label },
+      };
+      // Asked for by the assistant: its reply already stands in for the request.
+      if (options.quiet) appendThread(progress);
+      else {
+        appendThread(
+          {
+            id: messageId(),
+            role: "user",
+            text: instructions || `Generate cards from ${label}.`,
+            sources: [],
+          },
+          progress,
+        );
+      }
     },
     [appendThread, projectId, runSettings, sources, startMultiSourceGeneration, topbarDeckLabel],
   );
 
   /** No source at all: the message itself is the topic. Returns false if nothing started. */
   const generateFromTopic = useCallback(
-    async (topic: string): Promise<boolean> => {
+    async (topic: string, options: { quiet?: boolean } = {}): Promise<boolean> => {
       if (topic.length < 3) {
         setError("Describe the topic in at least 3 characters.");
         return false;
@@ -1465,16 +1550,15 @@ export function CreateDeckView({
         file: null,
       });
       setActiveTaskId(taskId);
-      appendThread(
-        { id: messageId(), role: "user", text: topic, sources: [] },
-        {
-          id: messageId(),
-          role: "assistant",
-          kind: "tasks",
-          taskIds: [taskId],
-          topic: true,
-        },
-      );
+      const progress: ThreadMessage = {
+        id: messageId(),
+        role: "assistant",
+        kind: "tasks",
+        taskIds: [taskId],
+        topic: true,
+      };
+      if (options.quiet) appendThread(progress);
+      else appendThread({ id: messageId(), role: "user", text: topic, sources: [] }, progress);
       return true;
     },
     [appendThread, createProject, deckName, projectId, runSettings, startDeckGeneration],
@@ -1483,6 +1567,7 @@ export function CreateDeckView({
   const handleCardSaved = useCallback((updated: OverlayCard) => {
     // The overlay owns the PUT (auto-save); we just sync the list row in place.
     setCards((prev) => prev.map((c) => (c.id === updated.id ? { ...c, ...updated } : c)));
+    setPanelCard((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
   }, []);
 
   const handleGenerateFromSelection = useCallback(
@@ -1544,6 +1629,7 @@ export function CreateDeckView({
   const removeCardsLocally = useCallback((ids: Set<string>) => {
     setCards((prev) => prev.filter((c) => !ids.has(c.id)));
     setTotalCards((prev) => Math.max(0, prev - ids.size));
+    setDeckTotal((prev) => Math.max(0, prev - ids.size));
     setSelectedIds((prev) => {
       if (prev.size === 0) return prev;
       const next = new Set(prev);
@@ -1586,6 +1672,7 @@ export function CreateDeckView({
           return next;
         });
         setTotalCards((n) => n + removed.length);
+        setDeckTotal((n) => n + removed.length);
         flashCardIds(ids);
       };
 
@@ -1658,14 +1745,24 @@ export function CreateDeckView({
         noun: label,
       };
     }
-    const label = `all ${plural(projectId ? totalCards : cards.length, "card")}`;
+    if (cardQuery.filter === "new" && batchCardIds && batchCardIds.length > 0) {
+      const ids = batchCardIds.filter((id) => !hiddenCardIdsRef.current.has(id));
+      const label = `the ${plural(ids.length, "new card")}`;
+      return {
+        kind: "new" as const,
+        ids: ids as string[] | undefined,
+        label,
+        noun: label,
+      };
+    }
+    const label = `all ${plural(projectId ? deckTotal : cards.length, "card")}`;
     return {
       kind: "all" as const,
       ids: undefined as string[] | undefined,
       label,
       noun: label,
     };
-  }, [assistantCardId, cards, projectId, selectedIds, totalCards]);
+  }, [assistantCardId, batchCardIds, cardQuery.filter, cards, deckTotal, projectId, selectedIds]);
 
   const patchEditMessage = useCallback(
     (id: string, patch: Partial<Extract<ThreadMessage, { kind: "edit" }>>) => {
@@ -1680,107 +1777,244 @@ export function CreateDeckView({
     [],
   );
 
-  const runAssistant = useCallback(
-    async (instruction: string) => {
-      if (!projectId || editRunning) return;
-      const scope = editScope;
-      const scopeIds = scope.ids;
+  /** The latest agent message's changes, for its Undo (deletions have their own). */
+  const agentUndoRef = useRef<{
+    messageId: string;
+    before: Map<string, AssistantSnapshot>;
+    created: string[];
+  } | null>(null);
 
-      // Snapshot the loaded cards in scope so Undo can restore them. Cards not
-      // yet paginated in are covered when the response arrives (see below).
-      const inScope = scopeIds
-        ? cardsRef.current.filter((c) => scopeIds.includes(c.id))
-        : cardsRef.current;
-      const snapshot = new Map<string, AssistantSnapshot>();
-      for (const card of inScope) snapshot.set(card.id, snapshotOf(card));
-
-      const replyId = messageId();
-      setThread((prev) => [
-        // Only the most recent edit can be undone.
-        ...prev.map((message) =>
-          message.role === "assistant" && message.kind === "edit" && message.canUndo
-            ? { ...message, canUndo: false }
+  const patchAgentMessage = useCallback(
+    (id: string, update: (message: AgentThreadMessage) => AgentThreadMessage) => {
+      setThread((prev) =>
+        prev.map((message) =>
+          message.id === id && message.role === "assistant" && message.kind === "agent"
+            ? update(message)
             : message,
         ),
-        {
-          id: messageId(),
-          role: "user",
-          text: instruction,
-          sources: [],
-          scope: scope.kind === "all" ? undefined : scope.label,
-        },
-        {
-          id: replyId,
-          role: "assistant",
-          kind: "edit",
-          status: "running",
-          scopeLabel: scope.noun,
-        },
+      );
+    },
+    [],
+  );
+
+  /**
+   * One message to the card assistant. It works out what the person means and
+   * acts through its tools; each change streams back and lands in the list as
+   * it happens. A generation run it asks for starts once the reply is in.
+   */
+  const runAgent = useCallback(
+    async (message: string, view: AgentView, scopeLabel?: string) => {
+      const deckId = projectId;
+      if (!deckId || editRunning) return;
+      const replyId = messageId();
+      const history = agentHistory(thread, threadTasks);
+      setThread((prev) => [
+        // Only the most recent change can be undone from the chat.
+        ...prev.map((entry) =>
+          entry.role === "assistant" && (entry.kind === "edit" || entry.kind === "agent") && entry.canUndo
+            ? { ...entry, canUndo: false }
+            : entry,
+        ),
+        { id: messageId(), role: "user", text: message, sources: [], scope: scopeLabel },
+        { id: replyId, role: "assistant", kind: "agent", status: "running", text: "", steps: [] },
       ]);
       setEditRunning(true);
-      setPulseIds(new Set(inScope.map((c) => c.id)));
       setError(null);
 
+      const before = new Map<string, AssistantSnapshot>();
+      const created: string[] = [];
+      const editedIds = new Set<string>();
+      const changes: AgentChanges = { edited: 0, added: 0, deleted: 0 };
+      let generate: { instructions: string; sourceIds: string[] } | null = null;
+      let failure: string | null = null;
+
       try {
-        const result = await assistantEditCardsApi({
-          deck_id: projectId,
-          card_ids: scopeIds,
-          instruction,
-        });
-
-        const updatedById = new Map(result.updated.map((row) => [row.id, row]));
-        // Only keep snapshots for cards that actually changed.
-        const undoSnapshot = new Map<string, AssistantSnapshot>();
-        for (const [id, snap] of snapshot) {
-          if (updatedById.has(id)) undoSnapshot.set(id, snap);
-        }
-        assistantSnapshotRef.current = undoSnapshot;
-
-        setCards((prev) =>
-          prev.map((card) => {
-            const row = updatedById.get(card.id);
-            if (!row) return card;
-            return {
-              ...card,
-              front: row.front,
-              back: row.back,
-              cloze_text: row.cloze_text,
-              extra: row.extra,
-              tags: row.tags,
-              user_edited: row.user_edited,
-              updated_at: row.updated_at,
-            };
-          }),
-        );
-        if (result.updated.length > 0) {
-          setPanelTab("cards");
-          flashCardIds(result.updated.map((row) => row.id));
-        }
-        posthog.capture("card_assistant_edit", {
-          deck_id: projectId,
-          scope: scope.kind,
-          in_scope: result.scope,
-          updated: result.updated.length,
-        });
-        patchEditMessage(replyId, {
-          status: "done",
-          updated: result.updated.length,
-          summary: result.summary?.trim() ?? "",
-          canUndo: undoSnapshot.size > 0,
+        await streamAgentTurn(deckId, { message, history, view, qualityLevel }, (event) => {
+          switch (event.type) {
+            case "step":
+              patchAgentMessage(replyId, (m) => ({ ...m, steps: [...m.steps, event.label] }));
+              break;
+            case "text":
+              patchAgentMessage(replyId, (m) => ({ ...m, text: m.text + event.delta }));
+              break;
+            case "edited": {
+              for (const card of event.before) {
+                // Keep the first version seen; cards it added are undone by deleting them.
+                if (!before.has(card.id) && !created.includes(card.id)) {
+                  before.set(card.id, {
+                    front: card.front,
+                    back: card.back,
+                    cloze_text: card.cloze_text,
+                    extra: card.extra,
+                    tags: [...card.tags],
+                  });
+                }
+              }
+              for (const card of event.cards) editedIds.add(card.id);
+              changes.edited = editedIds.size;
+              const byId = new Map(event.cards.map((card) => [card.id, card]));
+              setCards((prev) =>
+                prev.map((card) => {
+                  const row = byId.get(card.id);
+                  return row
+                    ? {
+                        ...card,
+                        front: row.front,
+                        back: row.back,
+                        cloze_text: row.cloze_text,
+                        extra: row.extra,
+                        tags: row.tags,
+                        user_edited: true,
+                        updated_at: row.updated_at,
+                      }
+                    : card;
+                }),
+              );
+              flashCardIds(event.cards.map((card) => card.id));
+              patchAgentMessage(replyId, (m) => ({ ...m, changes: { ...changes } }));
+              break;
+            }
+            case "added": {
+              const drafts: CreateListCard[] = event.cards.map((card) => ({
+                ...apiCardToDraft(card),
+                source_id: card.source_id,
+              }));
+              const ids = new Set(drafts.map((card) => card.id));
+              setCards((prev) => [...drafts, ...prev.filter((card) => !ids.has(card.id))]);
+              setTotalCards((n) => n + drafts.length);
+              setDeckTotal((n) => n + drafts.length);
+              created.push(...ids);
+              changes.added += drafts.length;
+              flashCardIds([...ids]);
+              patchAgentMessage(replyId, (m) => ({ ...m, changes: { ...changes } }));
+              break;
+            }
+            case "deleted": {
+              // The usual undo window covers these.
+              requestCardDelete(event.ids);
+              for (const id of event.ids) {
+                before.delete(id);
+                const at = created.indexOf(id);
+                if (at >= 0) created.splice(at, 1);
+              }
+              changes.deleted += event.ids.length;
+              patchAgentMessage(replyId, (m) => ({ ...m, changes: { ...changes } }));
+              break;
+            }
+            case "generate":
+              generate = { instructions: event.instructions, sourceIds: event.sourceIds };
+              changes.generated = true;
+              break;
+            case "error":
+              failure = event.message;
+              break;
+            case "done":
+              break;
+          }
         });
       } catch (err) {
-        patchEditMessage(replyId, {
-          status: "error",
-          error: friendlyError(err, "The assistant could not edit these cards."),
-        });
-      } finally {
-        setPulseIds(new Set());
-        setEditRunning(false);
-        // A single-card scope is one-shot; a selection stays for follow-ups.
-        setAssistantCardId(null);
+        failure = friendlyError(err, "The assistant couldn't be reached. Please try again.");
+      }
+
+      const canUndo = before.size > 0 || created.length > 0;
+      agentUndoRef.current = canUndo ? { messageId: replyId, before, created } : null;
+      patchAgentMessage(replyId, (m) => ({
+        ...m,
+        status: failure ? "error" : "done",
+        error: failure ?? undefined,
+        changes: { ...changes },
+        canUndo,
+      }));
+      setEditRunning(false);
+      // A single-card scope is one-shot; a selection stays for follow-ups.
+      setAssistantCardId(null);
+      posthog.capture("card_agent_message", {
+        deck_id: deckId,
+        edited: changes.edited,
+        added: changes.added,
+        deleted: changes.deleted,
+        generated: Boolean(changes.generated),
+        failed: Boolean(failure),
+      });
+
+      const run = generate as { instructions: string; sourceIds: string[] } | null;
+      if (run) {
+        const chosen = sources.filter((source) => run.sourceIds.includes(source.id));
+        if (sources.length > 0) {
+          generateFromDeckSources(run.instructions, chosen.length ? chosen : undefined, { quiet: true });
+        } else {
+          void generateFromTopic(run.instructions, { quiet: true });
+        }
       }
     },
-    [editRunning, editScope, flashCardIds, patchEditMessage, projectId],
+    [
+      editRunning,
+      flashCardIds,
+      generateFromDeckSources,
+      generateFromTopic,
+      patchAgentMessage,
+      projectId,
+      qualityLevel,
+      requestCardDelete,
+      sources,
+      thread,
+      threadTasks,
+    ],
+  );
+
+  /** Put back what the latest agent message changed. */
+  const undoAgent = useCallback(
+    async (replyId: string) => {
+      const record = agentUndoRef.current;
+      if (!record || record.messageId !== replyId || assistantUndoing) return;
+      setAssistantUndoing(true);
+      setError(null);
+      const restored: string[] = [];
+      let failed = 0;
+      const entries = [...record.before.entries()];
+      for (let i = 0; i < entries.length; i += 8) {
+        await Promise.all(
+          entries.slice(i, i + 8).map(async ([id, snap]) => {
+            try {
+              await updateCardApi(id, snap);
+              restored.push(id);
+            } catch {
+              failed++;
+            }
+          }),
+        );
+      }
+      const restoredSet = new Set(restored);
+      setCards((prev) =>
+        prev.map((card) => {
+          if (!restoredSet.has(card.id)) return card;
+          const snap = record.before.get(card.id)!;
+          return { ...card, ...snap, tags: [...snap.tags] };
+        }),
+      );
+      if (record.created.length > 0) {
+        try {
+          for (let i = 0; i < record.created.length; i += DELETE_BATCH_SIZE) {
+            const res = await apiFetch("/api/browse/batch", {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "delete", card_ids: record.created.slice(i, i + DELETE_BATCH_SIZE) }),
+            });
+            if (!res.ok) throw new Error(await res.text());
+          }
+          removeCardsLocally(new Set(record.created));
+        } catch {
+          failed += record.created.length;
+        }
+      }
+      if (restored.length > 0) flashCardIds(restored);
+      agentUndoRef.current = null;
+      setAssistantUndoing(false);
+      if (failed > 0) setError(`${failed} ${failed === 1 ? "change" : "changes"} could not be undone.`);
+      patchAgentMessage(replyId, (m) => ({ ...m, canUndo: false, undone: true }));
+    },
+    [assistantUndoing, flashCardIds, patchAgentMessage, removeCardsLocally],
   );
 
   const undoAssistant = useCallback(
@@ -1838,8 +2072,7 @@ export function CreateDeckView({
   /** Point the composer at the cards to rewrite (selection toolbar / card sparkle). */
   const focusComposerForEdit = useCallback((cardId: string | null) => {
     setAssistantCardId(cardId);
-    setIntentOverride("edit");
-    setNarrowPane("chat");
+    setNarrowPane("left");
     composerRef.current?.focus();
   }, []);
 
@@ -1951,17 +2184,21 @@ export function CreateDeckView({
       });
       const card = await readJson<Parameters<typeof apiCardToDraft>[0]>(res);
       const draft = apiCardToDraft(card);
-      const prepend = payload.append === false;
+      // The list runs newest first, so a new card always goes on top.
       setCards((prev) => {
         if (prev.some((c) => c.id === draft.id)) return prev;
-        return prepend ? [draft, ...prev] : [...prev, draft];
+        return [draft, ...prev];
       });
       setTotalCards((n) => n + 1);
+      setDeckTotal((n) => n + 1);
       flashCardIds([draft.id]);
       setFocusedId(draft.id);
       // Blank cards open straight into the editor; fully composed ones just
       // land in the list.
-      if (options.openEditor !== false) setOverlayOpen(true);
+      if (options.openEditor !== false) {
+        setOverlayOpen(true);
+        setNarrowPane("card");
+      }
       scrollCardIntoView(draft.id);
     },
     [flashCardIds, scrollCardIntoView],
@@ -2040,8 +2277,9 @@ export function CreateDeckView({
     setActiveSourceId(sourceId);
     void prefetchSourceDocument(sourceId);
     setViewTab("notes");
-    setPanelTab("sources");
-    setNarrowPane("panel");
+    setLeftTabChoice("source");
+    setNarrowPane("left");
+    revealLeftRef.current();
     const text = (target.snippet ?? "").trim();
     if (text) {
       setSourceScrollTarget({ text, nonce: Date.now() });
@@ -2077,7 +2315,7 @@ export function CreateDeckView({
   }, [projectId, cardsLoading, cards, handleViewSource, initialSourceId]);
 
   const openSourceMenu = useCallback(() => {
-    setNarrowPane("chat");
+    setNarrowPane("left");
     composerRef.current?.openSourceMenu();
   }, []);
 
@@ -2100,19 +2338,6 @@ export function CreateDeckView({
     return () => observer.disconnect();
   }, [hasMoreCards, cardsLoading, loadingMoreCards, loadDeckCards, projectId, cards.length]);
 
-  // Restore the persisted source/cards split once mounted (avoids relying on
-  // localStorage during the initial render).
-  useEffect(() => {
-    try {
-      const stored = Number(window.localStorage.getItem(SPLIT_STORAGE_KEY));
-      if (Number.isFinite(stored) && stored >= SPLIT_MIN_PCT && stored <= SPLIT_MAX_PCT) {
-        setChatPanePct(stored);
-      }
-    } catch {
-      // Ignore storage access issues (private mode, etc.).
-    }
-  }, []);
-
   useEffect(() => {
     try {
       const stored = window.localStorage.getItem(HIGHLIGHTS_STORAGE_KEY);
@@ -2132,114 +2357,278 @@ export function CreateDeckView({
     }
   }, []);
 
-  const handleSplitPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
+  // --- Columns ---------------------------------------------------------------
+
+  // Whether the left pane is open is remembered in this browser.
+  useEffect(() => {
     try {
-      e.currentTarget.setPointerCapture(e.pointerId);
+      if (window.localStorage.getItem(LEFT_OPEN_KEY) === "0") setLeftOpen(false);
     } catch {
-      // Capture is best-effort; move/up handlers still work without it.
+      // Ignore storage access issues (private mode, etc.).
     }
-    setSplitDragging(true);
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
   }, []);
 
-  const handleSplitPointerMove = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!splitDragging || !splitBodyRef.current) return;
-      const rect = splitBodyRef.current.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const pct = ((e.clientX - rect.left) / rect.width) * 100;
-      setChatPanePct(Math.min(SPLIT_MAX_PCT, Math.max(SPLIT_MIN_PCT, pct)));
-    },
-    [splitDragging],
-  );
-
-  const endSplitDrag = useCallback(() => {
-    if (!splitDragging) return;
-    setSplitDragging(false);
-    document.body.style.cursor = "";
-    document.body.style.userSelect = "";
-    setChatPanePct((pct) => {
-      try {
-        window.localStorage.setItem(SPLIT_STORAGE_KEY, String(Math.round(pct * 10) / 10));
-      } catch {
-        // Ignore storage access issues.
-      }
-      return pct;
-    });
-  }, [splitDragging]);
-
-  const handleSplitKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    const step = e.key === "ArrowLeft" ? -SPLIT_KEY_STEP_PCT : SPLIT_KEY_STEP_PCT;
-    setChatPanePct((pct) => {
-      const next = Math.min(SPLIT_MAX_PCT, Math.max(SPLIT_MIN_PCT, pct + step));
-      try {
-        window.localStorage.setItem(SPLIT_STORAGE_KEY, String(next));
-      } catch {
-        // Ignore storage access issues.
-      }
-      return next;
-    });
-  }, []);
-
-  const resetSplit = useCallback(() => {
-    setChatPanePct(SPLIT_DEFAULT_PCT);
+  const setLeftOpenPersisted = useCallback((next: boolean) => {
+    setLeftOpen(next);
     try {
-      window.localStorage.removeItem(SPLIT_STORAGE_KEY);
+      window.localStorage.setItem(LEFT_OPEN_KEY, next ? "1" : "0");
     } catch {
       // Ignore storage access issues.
     }
   }, []);
 
+  // Columns give way as the page narrows, so the card list keeps a usable width.
+  const workspaceObserverRef = useRef<ResizeObserver | null>(null);
+  const attachWorkspace = useCallback((el: HTMLDivElement | null) => {
+    workspaceRef.current = el;
+    workspaceObserverRef.current?.disconnect();
+    workspaceObserverRef.current = null;
+    if (!el) return;
+    const observer = new ResizeObserver((entries) => {
+      setWorkspaceWidth(entries[0]?.contentRect.width ?? 0);
+    });
+    observer.observe(el);
+    workspaceObserverRef.current = observer;
+  }, []);
+
+  /**
+   * The source and generator never fold away on their own: the card panel
+   * narrows first, then the left pane, and past that the open card floats
+   * over the list instead of taking a column.
+   */
+  const layout = useMemo(() => {
+    let leftWidth = leftPane.width;
+    let sideWidth = sidePane.width;
+    const leftShown = leftOpen;
+    let sideFloats = false;
+    if (workspaceWidth > NARROW_WIDTH) {
+      // Splitters are 1px each.
+      const room = () => workspaceWidth - (leftShown ? leftWidth + 1 : 0) - sideWidth - 1;
+      if (room() < CARDS_MIN_WIDTH) sideWidth = Math.max(SIDE_WIDTH.min, sideWidth - (CARDS_MIN_WIDTH - room()));
+      if (leftShown && room() < CARDS_MIN_WIDTH) {
+        leftWidth = Math.max(LEFT_WIDTH.min, leftWidth - (CARDS_MIN_WIDTH - room()));
+      }
+      if (room() < CARDS_MIN_WIDTH) sideFloats = true;
+    }
+    const columns = [
+      leftShown ? `${leftWidth}px 1px` : null,
+      "minmax(0, 1fr)",
+      sideFloats ? null : `1px ${sideWidth}px`,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return { columns, leftShown, sideFloats, sideWidth };
+  }, [leftOpen, leftPane.width, sidePane.width, workspaceWidth]);
+
+  useEffect(() => {
+    revealLeftRef.current = () => {
+      if (!leftOpen) setLeftOpenPersisted(true);
+    };
+  }, [leftOpen, setLeftOpenPersisted]);
+
+  /** The deck has something to read: the left pane offers Source | Chat. */
+  const hasSources = sources.length > 0;
+  const leftTab: LeftTab = hasSources ? (leftTabChoice ?? "source") : "chat";
+  const showLeftTab = useCallback((tab: LeftTab) => {
+    setLeftTabChoice(tab);
+    setNarrowPane("left");
+  }, []);
+
+  const lastAssistantId = useMemo(() => {
+    for (let i = thread.length - 1; i >= 0; i--) {
+      if (thread[i].role === "assistant") return thread[i].id;
+    }
+    return null;
+  }, [thread]);
+  // Looking at the chat marks its replies as seen.
+  useEffect(() => {
+    if (leftTab === "chat" && lastAssistantId) setChatSeenId(lastAssistantId);
+  }, [leftTab, lastAssistantId]);
+  const chatUnread = leftTab !== "chat" && Boolean(lastAssistantId) && lastAssistantId !== chatSeenId;
+  const latestLine = useMemo(() => latestThreadLine(thread, threadTasks), [thread, threadTasks]);
+
+  // --- Which cards the list shows ----------------------------------------------
+
+  const applyCardQuery = useCallback(
+    (patch: Partial<CardQuery>) => {
+      const next = { ...cardQueryRef.current, ...patch };
+      cardQueryRef.current = next;
+      setCardQuery(next);
+      setSelectedIds(new Set());
+      const deckId = projectIdRef.current;
+      if (deckId) void loadDeckCards(deckId, { soft: true });
+    },
+    [loadDeckCards],
+  );
+
+  useEffect(() => {
+    if (searchInput === cardQueryRef.current.search) return;
+    const timer = window.setTimeout(() => applyCardQuery({ search: searchInput }), SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, applyCardQuery]);
+
+  const sourceHeadings = useMemo(() => {
+    const map = new Map<string, SourceHeading>();
+    for (const source of sources) {
+      map.set(source.id, {
+        title: source.title,
+        icon: sourceTypeIconClass(source.type),
+        cardCount: source.cardCount,
+      });
+    }
+    return map;
+  }, [sources]);
+
+  const filterSource = cardQuery.sourceId
+    ? (sources.find((source) => source.id === cardQuery.sourceId) ?? null)
+    : null;
+
+  /** Read a source in the left pane. */
+  const openSource = useCallback(
+    (sourceId: string) => {
+      setActiveSourceId(sourceId);
+      void prefetchSourceDocument(sourceId);
+      showLeftTab("source");
+    },
+    [showLeftTab],
+  );
+
+  const openCard = useCallback(
+    (id: string) => {
+      setFocusedId(id);
+      setOverlayOpen(true);
+      setNarrowPane("card");
+      scrollCardIntoView(id);
+    },
+    [scrollCardIntoView],
+  );
+
+  // --- New cards waiting for review --------------------------------------------
+
+  const batchJobsKey = newReview.jobs.join(",");
+  /** Ids of the batch's cards, tagged with the runs they were fetched for. */
+  const [batch, setBatch] = useState<{ key: string; ids: string[] } | null>(null);
+  useEffect(() => {
+    if (!projectId || !batchJobsKey) {
+      setBatch({ key: batchJobsKey, ids: [] });
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const params = new URLSearchParams({
+          deck_id: projectId,
+          job_ids: batchJobsKey,
+          limit: String(BATCH_CARD_LIMIT),
+        });
+        const res = await apiFetch(`/api/browse/cards?${params}`, { credentials: "include" });
+        const data = await readJson<{ cards: BrowseCardRow[] }>(res);
+        if (!cancelled) setBatch({ key: batchJobsKey, ids: data.cards.map((card) => card.id) });
+      } catch {
+        // Counting can wait for the next change; the cards themselves are fine.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, batchJobsKey]);
+
+  useEffect(() => {
+    setBatchCardIds(batch && batch.key === batchJobsKey ? batch.ids : null);
+  }, [batch, batchJobsKey]);
+
+  // New runs finishing while the New list is open join it.
+  useEffect(() => {
+    if (cardQueryRef.current.filter !== "new") return;
+    const jobIds = batchJobsKey ? batchJobsKey.split(",") : [];
+    if (jobIds.join(",") === cardQueryRef.current.jobIds.join(",")) return;
+    applyCardQuery({ jobIds });
+  }, [batchJobsKey, applyCardQuery]);
+
+  const seenSet = useMemo(() => new Set(newReview.seen), [newReview.seen]);
+  const reviewJobIds = useMemo(() => new Set(batchJobsKey ? batchJobsKey.split(",") : []), [batchJobsKey]);
+  /** Cards from the latest runs not opened yet, in deck order. */
+  const unseenIds = useMemo(
+    () =>
+      // A closed batch has nothing new, even before its card ids are cleared.
+      batchJobsKey
+        ? (batchCardIds ?? []).filter((id) => !seenSet.has(id) && !hiddenCardIdsRef.current.has(id))
+        : [],
+    // `cards` changes when a card is deleted (hidden), which this has to see.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [batchJobsKey, batchCardIds, seenSet, cards],
+  );
+  const unseenSet = useMemo(() => new Set(unseenIds), [unseenIds]);
+
+  const markSeen = newReview.markSeen;
+  // Opening a card in the side panel is what makes it no longer new.
+  useEffect(() => {
+    if (focusedId && unseenSet.has(focusedId)) markSeen([focusedId]);
+  }, [focusedId, unseenSet, markSeen]);
+
+  const finishBatch = newReview.finish;
+  // Every card in the batch has been seen: close it, once the New list isn't open.
+  useEffect(() => {
+    if (!batchJobsKey || batchCardIds === null || unseenIds.length > 0) return;
+    if (cardQuery.filter === "new") return;
+    finishBatch();
+  }, [batchJobsKey, batchCardIds, unseenIds.length, cardQuery.filter, finishBatch]);
+
+  const setCardFilter = useCallback(
+    (filter: CardListFilter) => {
+      applyCardQuery(
+        filter === "new"
+          ? { filter, jobIds: newReview.jobs, sourceId: null }
+          : { filter, jobIds: [] },
+      );
+    },
+    [applyCardQuery, newReview.jobs],
+  );
+
+  /** Deleted cards stop counting as new, even if the delete is undone. */
+  const deleteCards = useCallback(
+    (ids: string[]) => {
+      markSeen(ids);
+      requestCardDelete(ids);
+    },
+    [markSeen, requestCardDelete],
+  );
+
+  /** Step through the list from the side panel. */
+  const stepCard = useCallback(
+    (delta: number) => {
+      const at = cards.findIndex((card) => card.id === focusedId);
+      const next = cards[at < 0 ? 0 : at + delta];
+      if (next) openCard(next.id);
+    },
+    [cards, focusedId, openCard],
+  );
+
   const originalAvailable = activeSource ? sourceHasOriginal(activeSource) : false;
   const effectiveTab: SourceViewTab =
     viewTab === "original" && originalAvailable ? "original" : "notes";
 
-  /** Sources dropdown in the Sources tab: hover peeks, click pins. */
-  const sourcesFlyoutButton = (
-    <SourcesFlyout
-      sources={sources}
-      activeSourceId={activeSourceId}
-      disabled={generating}
-      onSelect={(sourceId) => {
-        setActiveSourceId(sourceId);
-        void prefetchSourceDocument(sourceId);
-      }}
-      onAddSource={openSourceMenu}
-      onDeleteSource={async (sourceId) => {
-        if (!projectId) return;
-        await deleteSourceApi(sourceId);
-        await Promise.all([
-          loadProjectSources(projectId),
-          loadDeckCards(projectId, { soft: true }),
-        ]);
-      }}
-    />
+  const deleteSource = useCallback(
+    async (sourceId: string) => {
+      if (!projectId) return;
+      await deleteSourceApi(sourceId);
+      if (cardQueryRef.current.sourceId === sourceId) cardQueryRef.current = { ...cardQueryRef.current, sourceId: null };
+      setCardQuery(cardQueryRef.current);
+      await Promise.all([loadProjectSources(projectId), loadDeckCards(projectId, { soft: true })]);
+    },
+    [loadDeckCards, loadProjectSources, projectId],
   );
 
-  const cardCount = projectId ? totalCards : cards.length;
+  const cardCount = projectId ? deckTotal : cards.length;
   const canEditCards = Boolean(projectId) && cardCount > 0;
   const scoped = editScope.kind !== "all" && attachments.length === 0;
-  /** What a text-only message does: rewrite existing cards or write new ones. */
-  const composerIntent: ComposerIntent =
-    attachments.length > 0 || !canEditCards
-      ? "generate"
-      : scoped
-        ? "edit"
-        : (intentOverride ?? (GENERATE_INTENT_PATTERN.test(draftText) ? "generate" : "edit"));
-  const showIntent = canEditCards && attachments.length === 0 && !scoped;
-  /** Until the deck's cards arrive, a message can't tell an edit from a new topic. */
+  /** Until the deck's cards arrive, the assistant has nothing to work on. */
   const deckLoading =
     Boolean(projectId) && (cardsLoading || (cardsRefreshing && cards.length === 0));
   const canSend =
     !working &&
     !deckLoading &&
-    (attachments.length > 0 ||
-      draftText.trim().length > 0 ||
-      (showIntent && composerIntent === "generate" && sources.length > 0));
+    (attachments.length > 0 || draftHasText);
 
   /** Running generations for this deck that can be stopped. */
   const stoppableTasks = tasks.filter(
@@ -2278,7 +2667,7 @@ export function CreateDeckView({
   async function handleSend() {
     if (working || deckLoading) return;
     setError(null);
-    const message = draftText.trim();
+    const message = draft.get().trim();
     // A message too long to be an instruction is study material in its own right.
     if (message.length > MAX_CUSTOM_INSTRUCTIONS_CHARS) {
       await sendSources(
@@ -2292,21 +2681,26 @@ export function CreateDeckView({
       await sendSources(attachments, message, true);
       return;
     }
-    if (composerIntent === "edit") {
-      if (!message) return;
+    if (!message) return;
+    // Inside a deck, every message goes to the card assistant, which decides what to do.
+    if (projectId && (cardCount > 0 || sources.length > 0)) {
       setDraftText("");
-      await runAssistant(message);
+      await runAgent(
+        message,
+        {
+          openCardId: assistantCardId ?? (overlayOpen ? focusedId : null),
+          selectedIds: [...selectedIds],
+          readingSourceId: leftTab === "source" ? (activeSource?.id ?? null) : null,
+          filterSourceId: cardQuery.sourceId,
+          showingNew: cardQuery.filter === "new",
+          hiddenIds: [...hiddenCardIdsRef.current],
+        },
+        editScope.kind === "all" ? undefined : editScope.label,
+      );
       return;
     }
-    if (projectId && sources.length > 0) {
-      generateFromDeckSources(message);
+    if (await generateFromTopic(message)) {
       setDraftText("");
-      setIntentOverride(null);
-      return;
-    }
-    if (message && (await generateFromTopic(message))) {
-      setDraftText("");
-      setIntentOverride(null);
     }
   }
 
@@ -2355,8 +2749,7 @@ export function CreateDeckView({
 
   const composerProps = {
     ref: composerRef,
-    text: draftText,
-    onTextChange: setDraftText,
+    draft,
     attachments,
     onAttachmentsChange: setAttachments,
     controls,
@@ -2367,7 +2760,7 @@ export function CreateDeckView({
     stopping,
     returnTo: projectId ? `/create?deck=${projectId}` : "/create",
     onSend: () => void handleSend(),
-    onAddSourcesOnly: () => void sendSources(attachments, draftText.trim(), false),
+    onAddSourcesOnly: () => void sendSources(attachments, draft.get().trim(), false),
     onImport: openDeckImport,
   };
 
@@ -2397,36 +2790,6 @@ export function CreateDeckView({
     </div>
   ) : null;
 
-  /** Cards / Sources switch that heads the right-hand panel. */
-  const panelTabs = (
-    <div className="dhc-panel-tabs">
-      <div className="dh-seg" role="tablist" aria-label="Deck contents">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={panelTab === "cards"}
-          onClick={() => setPanelTab("cards")}
-        >
-          Cards {cardsLoading ? "…" : cardCount}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={panelTab === "sources"}
-          onClick={() => setPanelTab("sources")}
-        >
-          Sources {sources.length}
-        </button>
-      </div>
-      {generating ? (
-        <span className="dhc-panel-tabs__writing" role="status">
-          <WorkingBars />
-          Generating…
-        </span>
-      ) : null}
-    </div>
-  );
-
   const threadIntro =
     thread.length === 0 ? (
       <div className="dhc-intro">
@@ -2445,84 +2808,158 @@ export function CreateDeckView({
     ) : null;
 
   const showSuggestions =
-    canEditCards && !working && attachments.length === 0 && draftText.length === 0;
+    canEditCards && !working && attachments.length === 0 && !draftHasText;
 
-  const sourcesPanel = (
+  const narrow = workspaceWidth > 0 && workspaceWidth <= NARROW_WIDTH;
+  /** Too narrow for a card column: the open card floats over the list. */
+  const sideFloats = !narrow && layout.sideFloats;
+
+  /** The open card's passage, in the left pane. */
+  const showSourceOfFocus = () => {
+    const sourceId = focused?.source_id ?? null;
+    if (!sourceId) return;
+    handleViewSource({ sourceId, snippet: focused?.source_quote ?? "" });
+  };
+
+  const focusedIndex = focused ? cards.findIndex((card) => card.id === focused.id) : -1;
+
+  const cardSide = focused ? (
+    <CardEditorContent
+      key={focused.id}
+      card={draftToOverlayCard(focused)}
+      busy={generating || cardsLoading}
+      title={focusedIndex >= 0 ? `Card ${focusedIndex + 1}` : "Card"}
+      subtitle={cardTypeLabel(focused.type, "short")}
+      headerStart={
+        <div className="dhc-card-nav">
+          <button
+            type="button"
+            className="dh-bench-iconbtn"
+            onClick={() => stepCard(-1)}
+            disabled={focusedIndex <= 0}
+            aria-label="Previous card"
+            title="Previous card"
+          >
+            <i className="ri-arrow-up-s-line" aria-hidden />
+          </button>
+          <button
+            type="button"
+            className="dh-bench-iconbtn"
+            onClick={() => stepCard(1)}
+            disabled={focusedIndex < 0 || focusedIndex >= cards.length - 1}
+            aria-label="Next card"
+            title="Next card"
+          >
+            <i className="ri-arrow-down-s-line" aria-hidden />
+          </button>
+        </div>
+      }
+      headerEnd={
+        focused.source_id ? (
+          <button
+            type="button"
+            className="dh-bench-iconbtn"
+            onClick={showSourceOfFocus}
+            aria-label="Show its passage in the source"
+            title="Show its passage in the source"
+          >
+            <i className="ri-focus-3-line" aria-hidden />
+          </button>
+        ) : null
+      }
+      onClose={sideFloats ? () => setOverlayOpen(false) : undefined}
+      onSaved={handleCardSaved}
+      onDelete={() => deleteCards([focused.id])}
+      onViewSource={handleViewSource}
+      allowUnlinkSource
+    />
+  ) : (
     <>
-      <div className="dh-create-cards-header">
-        <div style={s.panelHeaderRow}>
-          {panelTabs}
-          <div className="dh-create-cards-header__actions">
-            {sources.length > 0 ? (
-              <GenerateSourcesButton
-                sources={sources}
-                activeSourceId={activeSourceId}
-                disabled={working}
-                generating={generating}
-                disabledReason={
-                  sourceTaskRunning ? "Wait for the source to finish processing." : undefined
-                }
-                onGenerate={(chosen) => generateFromDeckSources("", chosen)}
-              />
-            ) : null}
+      <div className="dh-panel__head dh-bench-panel__head">
+        <div className="dh-bench-panel__heading">
+          <div className="dh-bench-panel__title">No card open</div>
+          <div className="dh-bench-panel__sub">
+            {cardCount > 0 ? `${plural(cardCount, "card")} in this deck` : "No cards yet"}
           </div>
         </div>
       </div>
-      {activeSource ? (
-        <>
-          <div className="dhc-source-bar">
-            {sourcesFlyoutButton}
-            {originalAvailable || activeSource.externalUrl ? (
-              <div className="dh-seg" role="tablist" aria-label="Source view">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={effectiveTab === "notes"}
-                  onClick={() => setViewTab("notes")}
-                >
-                  Text
-                </button>
-                {originalAvailable ? (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveTab === "original"}
-                    onClick={() => setViewTab("original")}
-                  >
-                    Original
-                  </button>
-                ) : null}
-                {activeSource.externalUrl ? (
-                  <a
-                    href={activeSource.externalUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="dhc-seg-link"
-                  >
-                    Original
-                    <i className="ri-external-link-line" aria-hidden />
-                  </a>
-                ) : null}
-              </div>
-            ) : null}
-            {effectiveTab === "notes" ? (
+      {cardCount > 0 || deckLoading ? (
+        <div className="dhc-side-empty">
+          <i className="ri-cursor-line" aria-hidden />
+          <p>Pick a card in the list to edit it here. ↑ ↓ moves between cards.</p>
+        </div>
+      ) : (
+        <CardPanelEmptyPreview />
+      )}
+    </>
+  );
+
+  /** Sources still uploading or being read, shown in the source picker. */
+  const pendingSources = tasks
+    .filter((task) => task.kind === "source" && task.projectId === projectId && task.status === "running")
+    .map((task) => ({ id: task.id, title: task.title }));
+
+  const sourceView = activeSource ? (
+    <>
+      <div className="dhc-left-bar">
+        <SourcePicker
+          sources={sources}
+          pending={pendingSources}
+          activeId={activeSource.id}
+          disabled={working}
+          onOpen={openSource}
+          onAdd={openSourceMenu}
+          onDelete={deleteSource}
+        />
+        <span className="dh-spacer" />
+        {effectiveTab === "notes" ? (
+          <button
+            type="button"
+            className="dhc-icon-btn"
+            aria-pressed={showCardHighlights}
+            aria-label="Highlight passages linked to cards"
+            title={
+              showCardHighlights ? "Hide passages linked to cards" : "Highlight passages linked to cards"
+            }
+            onClick={() => setShowCardHighlightsPersisted(!showCardHighlights)}
+          >
+            <i className="ri-mark-pen-line" aria-hidden />
+          </button>
+        ) : null}
+        {originalAvailable || activeSource.externalUrl ? (
+          <div className="dh-seg" role="group" aria-label="Show the source as">
+            <button
+              type="button"
+              aria-pressed={effectiveTab === "notes"}
+              onClick={() => setViewTab("notes")}
+            >
+              Text
+            </button>
+            {originalAvailable ? (
               <button
                 type="button"
-                className="create-topbar-control create-topbar-control--icon"
-                style={{ marginLeft: "auto" }}
-                aria-pressed={showCardHighlights}
-                aria-label="Highlight passages linked to cards"
-                title={
-                  showCardHighlights
-                    ? "Hide passages linked to cards"
-                    : "Highlight passages linked to cards"
-                }
-                onClick={() => setShowCardHighlightsPersisted(!showCardHighlights)}
+                aria-pressed={effectiveTab === "original"}
+                onClick={() => setViewTab("original")}
               >
-                <i className="ri-mark-pen-line create-topbar-control__icon" aria-hidden />
+                Original
               </button>
             ) : null}
+            {activeSource.externalUrl ? (
+              <a
+                href={activeSource.externalUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="dhc-seg-link"
+              >
+                Original
+                <i className="ri-external-link-line" aria-hidden />
+              </a>
+            ) : null}
           </div>
+        ) : null}
+      </div>
+      <div className="dhc-left-doc">
+        <div className="dhc-source-body">
           {effectiveTab === "original" ? (
             <SourceFileViewer
               key={activeSource.id}
@@ -2536,53 +2973,34 @@ export function CreateDeckView({
               showToolbar={false}
               scrollTarget={sourceScrollTarget}
               cardLinks={cardLinks}
-              activeCardId={overlayOpen ? focusedId : null}
-              onCardLinkClick={(cardId) => {
-                setFocusedId(cardId);
-                setOverlayOpen(true);
-              }}
+              activeCardId={focusedId}
+              onCardLinkClick={openCard}
               onGenerateFromSelection={handleGenerateFromSelection}
               generateFromSelectionDisabled={generating}
               onCreateOcclusionFromImage={beginSourceImageOcclusion}
               createOcclusionDisabled={generating || sourceTaskRunning}
             />
           )}
-        </>
-      ) : (
-        <div style={s.sourceEmpty}>
-          <div style={s.emptyAnchor}>
-            <div style={s.emptyMain}>
-              {sourceTaskRunning ? (
-                <BrandMark size={40} animated title={null} />
-              ) : (
-                <i className="ri-file-text-line" style={s.emptyIcon} aria-hidden />
-              )}
-              <p style={s.emptyText}>
-                {sourceTaskRunning
-                  ? "Your source is being processed. It will appear here shortly."
-                  : "Sources you add in the chat appear here, with the passages your cards came from."}
-              </p>
-            </div>
-            {!sourceTaskRunning ? (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                style={s.emptyAction}
-                onClick={openSourceMenu}
-              >
-                <i className="ri-add-line" aria-hidden />
-                Add source
-              </button>
-            ) : null}
-          </div>
         </div>
-      )}
+      </div>
     </>
+  ) : (
+    <div style={s.sourceEmpty}>
+      <div style={s.emptyAnchor}>
+        <div style={s.emptyMain}>
+          <BrandMark size={40} animated title={null} />
+          <p style={s.emptyText}>Opening your source…</p>
+        </div>
+      </div>
+    </div>
   );
 
   /** Opening a deck by URL: hold the start screen back until the deck resolves. */
   const booting = Boolean(initialDeckId) && decksLoading && !projectId;
-  const showStart = !projectId && thread.length === 0;
+  /** Nothing in the deck yet: the left pane offers ways to start. */
+  const showWelcome =
+    thread.length === 0 && !hasSources && cardCount === 0 && !deckLoading && !working;
+  const leftRendered = narrow || layout.leftShown;
 
   return (
     <div
@@ -2596,7 +3014,7 @@ export function CreateDeckView({
         // Leave drops inside an editor (e.g. the source document) to that editor.
         if ((e.target as Element).closest?.("[contenteditable='true']")) return;
         e.preventDefault();
-        setNarrowPane("chat");
+        setNarrowPane("left");
         composerRef.current?.addFiles(Array.from(e.dataTransfer.files));
       }}
     >
@@ -2606,204 +3024,250 @@ export function CreateDeckView({
         <div role="status" aria-label="Loading deck">
           <CreateStartSkeleton />
         </div>
-      ) : showStart ? (
-        <div className="dhc-start">
-          <div className="dhc-start__inner">
-            <h1 className="dhc-start__greeting dk-mark-hover">
-              <BrandMark size={40} title={null} className="dh-greet-mark" />
-              {greetingName
-                ? `What are we studying, ${greetingName}?`
-                : "What are we studying today?"}
-            </h1>
-            {errorBanner}
-            <CreateComposer
-              {...composerProps}
-              variant="start"
-              placeholder="Name a topic, paste your notes, or add a source…"
-              deckPicker={{
-                label: "New deck",
-                decks: existingDecks,
-                onSelect: (deckId) => void handleDeckChange(deckId),
-              }}
-            />
-          </div>
-        </div>
       ) : (
         <>
-          <div className="dh-seg dhc-pane-switch" role="tablist" aria-label="Create panes">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={narrowPane === "chat"}
-              onClick={() => setNarrowPane("chat")}
-            >
-              Chat
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={narrowPane === "panel"}
-              onClick={() => setNarrowPane("panel")}
-            >
-              Deck
-            </button>
-          </div>
+          {narrow ? (
+            <div className="dh-seg dhc-pane-switch" role="group" aria-label="Create panes">
+              <button
+                type="button"
+                aria-pressed={narrowPane === "left"}
+                onClick={() => setNarrowPane("left")}
+              >
+                {leftTab === "source" ? "Source" : "Chat"}
+              </button>
+              <button
+                type="button"
+                aria-pressed={narrowPane === "cards"}
+                onClick={() => setNarrowPane("cards")}
+              >
+                Cards
+              </button>
+              <button
+                type="button"
+                aria-pressed={narrowPane === "card"}
+                onClick={() => setNarrowPane("card")}
+              >
+                Card
+              </button>
+            </div>
+          ) : null}
 
           <div
-            ref={splitBodyRef}
+            ref={attachWorkspace}
             className="dhc-workspace"
+            data-narrow={narrow}
             data-pane={narrowPane}
-            style={{
-              gridTemplateColumns: `minmax(320px, ${chatPanePct}fr) 1px minmax(340px, ${
-                100 - chatPanePct
-              }fr)`,
-            }}
+            style={narrow ? undefined : { gridTemplateColumns: layout.columns }}
           >
-            <section className="dhc-chat" aria-label="Conversation">
-              <div className="dhc-chat__header">
-                <DeckSwitcher
-                  decks={existingDecks}
-                  currentId={projectId}
-                  label={topbarDeckLabel}
-                  disabled={decksLoading || generating}
-                  onSelect={(value) => void handleDeckChange(value)}
-                />
-                <span className="dh-spacer" />
-                {thread.length > 0 && !working ? (
-                  <button
-                    type="button"
-                    className="create-topbar-control create-topbar-control--icon"
-                    aria-label="Clear conversation"
-                    title="Clear conversation"
-                    onClick={clearConversation}
-                  >
-                    <i className="ri-eraser-line create-topbar-control__icon" aria-hidden />
-                  </button>
-                ) : null}
-                {projectId ? (
-                  <DeckActionsMenu
-                    deck={{
-                      id: projectId,
-                      title: topbarDeckLabel,
-                      cardCount: totalCards,
-                    }}
-                    omit={["create"]}
-                    variant="create-topbar"
-                    align="right"
-                    onRenamed={(name) => {
-                      setDeckName(name);
-                      setExistingDecks((prev) =>
-                        prev.map((deck) => (deck.id === projectId ? { ...deck, name } : deck)),
-                      );
-                    }}
-                    onDuplicated={(copy) => {
-                      const nextDecks = [
-                        { id: copy.id, name: copy.name },
-                        ...existingDecks.filter((d) => d.id !== copy.id),
-                      ];
-                      setExistingDecks(nextDecks);
-                      void activateExistingDeck(copy.id, nextDecks);
-                    }}
-                    onDeleted={(deletedId) => {
-                      setExistingDecks((prev) => prev.filter((d) => d.id !== deletedId));
-                      startNewDeck();
-                      router.replace("/create");
-                    }}
-                    onPublish={(deckId) => router.push(deckHref(deckId, "sharing"))}
+            {leftRendered ? (
+              <section
+                className="dhc-chat dhc-left"
+                data-tab={leftTab}
+                aria-label={leftTab === "source" ? "Source and generator" : "Chat"}
+              >
+                <div className="dhc-chat__header">
+                  <DeckSwitcher
+                    decks={existingDecks}
+                    currentId={projectId}
+                    label={topbarDeckLabel}
+                    disabled={decksLoading || generating}
+                    onSelect={(value) => void handleDeckChange(value)}
                   />
-                ) : null}
-              </div>
+                  <span className="dh-spacer" />
+                  {projectId ? (
+                    <DeckActionsMenu
+                      deck={{
+                        id: projectId,
+                        title: topbarDeckLabel,
+                        cardCount: deckTotal,
+                      }}
+                      omit={["create"]}
+                      variant="create-topbar"
+                      align="right"
+                      onRenamed={(name) => {
+                        setDeckName(name);
+                        setExistingDecks((prev) =>
+                          prev.map((deck) => (deck.id === projectId ? { ...deck, name } : deck)),
+                        );
+                      }}
+                      onDuplicated={(copy) => {
+                        const nextDecks = [
+                          { id: copy.id, name: copy.name },
+                          ...existingDecks.filter((d) => d.id !== copy.id),
+                        ];
+                        setExistingDecks(nextDecks);
+                        void activateExistingDeck(copy.id, nextDecks);
+                      }}
+                      onDeleted={(deletedId) => {
+                        setExistingDecks((prev) => prev.filter((d) => d.id !== deletedId));
+                        startNewDeck();
+                        router.replace("/create");
+                      }}
+                      onPublish={(deckId) => router.push(deckHref(deckId, "sharing"))}
+                    />
+                  ) : null}
+                  {hasSources ? (
+                    <div className="dh-seg dhc-left-tabs" role="group" aria-label="Left pane shows">
+                      <button
+                        type="button"
+                        aria-pressed={leftTab === "source"}
+                        onClick={() => showLeftTab("source")}
+                      >
+                        Source
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={leftTab === "chat"}
+                        onClick={() => showLeftTab("chat")}
+                      >
+                        Chat
+                        {chatUnread ? (
+                          <span className="dhc-new-dot" role="img" aria-label="New reply" />
+                        ) : null}
+                      </button>
+                    </div>
+                  ) : projectId && !showWelcome ? (
+                    <button
+                      type="button"
+                      className="dhc-add-source"
+                      onClick={openSourceMenu}
+                      disabled={working}
+                    >
+                      <i className="ri-add-line" aria-hidden />
+                      Add a source
+                    </button>
+                  ) : null}
+                </div>
 
-              <CreateThread
-                messages={thread}
-                tasks={threadTasks}
-                intro={threadIntro}
-                undoing={assistantUndoing}
-                onUndoEdit={(id) => void undoAssistant(id)}
-                onOpenBilling={() => openSettings("billing")}
-              />
+                {leftTab === "source" ? (
+                  sourceView
+                ) : showWelcome ? (
+                  <CreateWelcome
+                    disabled={working}
+                    onSource={(action) => composerRef.current?.addSource(action)}
+                    onImport={() => composerProps.onImport("anki")}
+                  />
+                ) : (
+                  <>
+                  <div className="dhc-left-bar dhc-left-bar--chat">
+                    <span className="dhc-left-bar__label">Conversation</span>
+                    <span className="dh-spacer" />
+                    {thread.length > 0 && !working ? (
+                      <button
+                        type="button"
+                        className="dhc-icon-btn"
+                        aria-label="Clear conversation"
+                        title="Clear conversation"
+                        onClick={clearConversation}
+                      >
+                        <i className="ri-eraser-line" aria-hidden />
+                      </button>
+                    ) : null}
+                  </div>
+                  <CreateThread
+                    messages={thread}
+                    tasks={threadTasks}
+                    intro={threadIntro}
+                    undoing={assistantUndoing}
+                    onUndoEdit={(id) => {
+                      const target = thread.find((m) => m.id === id);
+                      if (target?.role === "assistant" && target.kind === "agent") void undoAgent(id);
+                      else void undoAssistant(id);
+                    }}
+                    onOpenBilling={() => openSettings("billing")}
+                    reviewJobIds={reviewJobIds}
+                    onReviewNew={() => {
+                      setCardFilter("new");
+                      setNarrowPane("cards");
+                    }}
+                  />
+                  </>
+                )}
 
-              <div className="dhc-dock">
-                {errorBanner}
-                {showSuggestions ? (
-                  <div className="dhc-suggest">
-                    {ASSISTANT_EDIT_SUGGESTIONS.slice(0, EDIT_SUGGESTION_COUNT).map(
-                      (suggestion) => (
-                        <button
-                          key={suggestion.label}
-                          type="button"
-                          className="dhc-shortcut"
-                          onClick={() => {
-                            setDraftText(suggestion.prompt);
-                            setIntentOverride("edit");
-                            composerRef.current?.focus();
-                          }}
-                        >
-                          {suggestion.label}
-                        </button>
-                      ),
-                    )}
+                {leftTab === "source" && latestLine ? (
+                  <div className={`dhc-last${latestLine.error ? " is-error" : ""}`} role="status">
+                    <span className="dhc-last__mark" aria-hidden>
+                      <i
+                        className={
+                          latestLine.working
+                            ? "ri-loader-4-line icon-spin"
+                            : latestLine.error
+                              ? "ri-error-warning-line"
+                              : "ri-sparkling-2-line"
+                        }
+                      />
+                    </span>
+                    <span className="dhc-last__text" title={latestLine.text}>
+                      {latestLine.text}
+                    </span>
+                    <button type="button" className="dhc-last__open" onClick={() => showLeftTab("chat")}>
+                      Open chat
+                    </button>
                   </div>
                 ) : null}
-                <CreateComposer
-                  {...composerProps}
-                  variant="docked"
-                  hideSettings={scoped}
-                  placeholder={
-                    scoped
-                      ? `How should I change ${editScope.kind === "card" ? "this card" : "these cards"}?`
-                      : !canEditCards
-                        ? "Add a source, or name a topic to generate cards…"
-                        : composerIntent === "generate"
-                          ? "What should the new cards cover?"
-                          : "Ask for changes, or add another source…"
-                  }
-                  scope={
-                    scoped
-                      ? {
-                          label: editScope.label,
-                          onClear: () => {
-                            setAssistantCardId(null);
-                            setSelectedIds(new Set());
-                          },
-                        }
-                      : null
-                  }
-                  intent={
-                    showIntent
-                      ? {
-                          value: composerIntent,
-                          editLabel: `Edit ${editScope.label}`,
-                          onChange: setIntentOverride,
-                        }
-                      : null
-                  }
-                />
-              </div>
-            </section>
 
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize conversation and cards panes"
-              aria-valuenow={Math.round(chatPanePct)}
-              aria-valuemin={SPLIT_MIN_PCT}
-              aria-valuemax={SPLIT_MAX_PCT}
-              tabIndex={0}
-              title="Drag to resize, double-click to reset"
-              className="dhc-workspace__splitter"
-              data-dragging={splitDragging}
-              onPointerDown={handleSplitPointerDown}
-              onPointerMove={handleSplitPointerMove}
-              onPointerUp={endSplitDrag}
-              onPointerCancel={endSplitDrag}
-              onDoubleClick={resetSplit}
-              onKeyDown={handleSplitKeyDown}
-            >
-              <span />
-            </div>
+                <div className="dhc-dock">
+                  {errorBanner}
+                  {showSuggestions && leftTab === "chat" ? (
+                    <div className="dhc-suggest">
+                      {ASSISTANT_EDIT_SUGGESTIONS.slice(0, EDIT_SUGGESTION_COUNT).map(
+                        (suggestion) => (
+                          <button
+                            key={suggestion.label}
+                            type="button"
+                            className="dhc-shortcut"
+                            onClick={() => {
+                              setDraftText(suggestion.prompt);
+                              composerRef.current?.focus();
+                            }}
+                          >
+                            {suggestion.label}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                  ) : null}
+                  <CreateComposer
+                    {...composerProps}
+                    variant="docked"
+                    hideSettings={scoped}
+                    placeholder={
+                      scoped
+                        ? `What should I do with ${editScope.kind === "card" ? "this card" : "these cards"}?`
+                        : showWelcome
+                          ? "Name a topic or paste your notes…"
+                          : !canEditCards
+                            ? "Name a topic, or add a source…"
+                            : "Ask me to change, add or find cards…"
+                    }
+                    scope={
+                      scoped
+                        ? {
+                            label: editScope.label,
+                            onClear: () => {
+                              setAssistantCardId(null);
+                              setSelectedIds(new Set());
+                              if (editScope.kind === "new") setCardFilter("all");
+                            },
+                          }
+                        : null
+                    }
+                  />
+                </div>
+              </section>
+            ) : null}
 
-            <section className="dhc-panel">
+            {!narrow && layout.leftShown ? (
+              <PaneSplitter
+                pane={leftPane}
+                min={LEFT_WIDTH.min}
+                max={LEFT_WIDTH.max}
+                side="before"
+                label="Resize the source and chat pane"
+              />
+            ) : null}
+
+            <section className="dhc-panel dhc-cards-col" aria-label="Cards">
               {undoMessage ? (
                 <div className="dhc-toast" role="status">
                   <span>{undoMessage}</span>
@@ -2816,66 +3280,87 @@ export function CreateDeckView({
                   </button>
                 </div>
               ) : null}
-              {panelTab === "sources" ? (
-                sourcesPanel
-              ) : (
-                <CreateCardsPane
-                  cards={cards}
-                  totalCards={totalCards}
-                  projectId={projectId}
-                  cardsLoading={cardsLoading}
-                  cardsRefreshing={cardsRefreshing}
-                  loadingMoreCards={loadingMoreCards}
-                  hasMoreCards={hasMoreCards}
-                  busy={generating || editRunning}
-                  focusedId={focusedId}
-                  overlayOpen={overlayOpen}
-                  flashIds={flashIds}
-                  pulseIds={pulseIds}
-                  actionBusy={cardActionBusy}
-                  rewriteNotice={
-                    regenNotice ? { id: regenNotice.id, action: regenNotice.action } : null
-                  }
-                  selectedIds={selectedIds}
-                  generating={generating}
-                  scopedCardId={assistantCardId}
-                  studyHref={projectId && cardCount > 0 ? `/decks/${projectId}/study` : null}
-                  titleSlot={panelTabs}
-                  listScrollRef={listScrollRef}
-                  loadMoreRef={loadMoreRef}
-                  cardRowRefs={cardRowRefs}
-                  onSelectionChange={setSelectedIds}
-                  onOpenCard={(id) => {
-                    setFocusedId(id);
-                    setOverlayOpen(true);
-                  }}
-                  onCreateCard={(type) => void writeManualCard(type)}
-                  onDeleteCard={(id) => requestCardDelete([id])}
-                  onDeleteSelected={() => requestCardDelete([...selectedIds])}
-                  onAssistCard={(id) => focusComposerForEdit(id)}
-                  onGenerateMnemonic={(id) => void runCardAction(id, "mnemonic")}
-                  onRegenerateCard={(id) => void runCardAction(id, "regenerate")}
-                  onUndoRewrite={() => void undoRegenerate()}
-                  onDismissRewriteNotice={() => showRegenNotice(null)}
-                  onOpenAssistant={() => focusComposerForEdit(null)}
-                />
-              )}
+              <CreateCardsPane
+                cards={cards}
+                totalCards={deckTotal}
+                projectId={projectId}
+                cardsLoading={cardsLoading}
+                cardsRefreshing={cardsRefreshing}
+                loadingMoreCards={loadingMoreCards}
+                hasMoreCards={hasMoreCards}
+                busy={generating || editRunning}
+                focusedId={focusedId}
+                overlayOpen={overlayOpen}
+                flashIds={flashIds}
+                pulseIds={pulseIds}
+                actionBusy={cardActionBusy}
+                rewriteNotice={
+                  regenNotice ? { id: regenNotice.id, action: regenNotice.action } : null
+                }
+                selectedIds={selectedIds}
+                generating={generating}
+                scopedCardId={assistantCardId}
+                studyHref={projectId && cardCount > 0 ? `/decks/${projectId}/study` : null}
+                filter={cardQuery.filter}
+                onFilterChange={setCardFilter}
+                newCount={unseenIds.length}
+                unseenIds={unseenSet}
+                search={searchInput}
+                onSearchChange={setSearchInput}
+                sourceFilter={
+                  filterSource
+                    ? {
+                        id: filterSource.id,
+                        title: filterSource.title,
+                        icon: sourceTypeIconClass(filterSource.type),
+                      }
+                    : null
+                }
+                onClearSourceFilter={() => applyCardQuery({ sourceId: null })}
+                sourceHeadings={sourceHeadings}
+                onShowChat={
+                  !narrow && !layout.leftShown ? () => setLeftOpenPersisted(true) : undefined
+                }
+                listScrollRef={listScrollRef}
+                loadMoreRef={loadMoreRef}
+                cardRowRefs={cardRowRefs}
+                onSelectionChange={setSelectedIds}
+                onOpenCard={openCard}
+                onCreateCard={(type) => void writeManualCard(type)}
+                onDeleteCard={(id) => deleteCards([id])}
+                onDeleteSelected={() => deleteCards([...selectedIds])}
+                onAssistCard={(id) => focusComposerForEdit(id)}
+                onGenerateMnemonic={(id) => void runCardAction(id, "mnemonic")}
+                onRegenerateCard={(id) => void runCardAction(id, "regenerate")}
+                onUndoRewrite={() => void undoRegenerate()}
+                onDismissRewriteNotice={() => showRegenNotice(null)}
+                onOpenAssistant={() => focusComposerForEdit(null)}
+              />
             </section>
+
+            {!narrow && !sideFloats ? (
+              <PaneSplitter
+                pane={sidePane}
+                min={SIDE_WIDTH.min}
+                max={SIDE_WIDTH.max}
+                side="after"
+                label="Resize the card panel"
+              />
+            ) : null}
+
+            {!sideFloats || (overlayOpen && focused) ? (
+              <section
+                className="dhc-side-col"
+                data-float={sideFloats}
+                style={sideFloats ? { width: layout.sideWidth } : undefined}
+                aria-label="Open card"
+              >
+                <div className="dh-panel dh-panel--float dh-cards-panel dhc-side">{cardSide}</div>
+              </section>
+            ) : null}
           </div>
         </>
       )}
-
-      <CardEditOverlay
-        open={overlayOpen && Boolean(focused)}
-        card={focused ? draftToOverlayCard(focused) : null}
-        cardIndex={focused ? cards.findIndex((c) => c.id === focused.id) : -1}
-        busy={generating || cardsLoading}
-        onClose={() => setOverlayOpen(false)}
-        onSaved={handleCardSaved}
-        onDelete={focused ? () => requestCardDelete([focused.id]) : undefined}
-        onViewSource={handleViewSource}
-        allowUnlinkSource
-      />
 
       {sourceImageOcclusionTarget ? (
         <SourceImageOcclusionDialog
@@ -2905,14 +3390,6 @@ const s: Record<string, React.CSSProperties> = {
     minHeight: 0,
     height: "100%",
     boxSizing: "border-box",
-  },
-  panelHeaderRow: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-    width: "100%",
-    minWidth: 0,
   },
   sourceEmpty: {
     flex: 1,
