@@ -59,7 +59,7 @@ export function ExamsView() {
         </div>
       ) : (
         <div className="exam-main">
-          <div className="dh-section-label">Upcoming</div>
+          <h2 className="dh-section-label">Upcoming</h2>
           {groups.active.length > 0 ? (
             <section className="dh-surface">
               {groups.active.map((exam) => (
@@ -72,7 +72,7 @@ export function ExamsView() {
 
           {groups.completed.length > 0 ? (
             <>
-              <div className="dh-section-label">Completed</div>
+              <h2 className="dh-section-label">Completed</h2>
               <section className="dh-surface">
                 {groups.completed.map((exam) => (
                   <FinishedRow key={exam.id} exam={exam} />
@@ -84,7 +84,7 @@ export function ExamsView() {
           {groups.archived.length > 0 ? (
             <>
               <div className="dh-section-label">
-                Archived
+                <h2 className="exam-section-heading">Archived</h2>
                 <span className="dh-spacer" />
                 <button
                   type="button"

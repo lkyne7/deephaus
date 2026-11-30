@@ -381,6 +381,14 @@ describe("planExam", () => {
     expect(byMinutes.get(30)!).toBeLessThan(byMinutes.get(null)! + 0.01);
   });
 
+  it("rounds every day's minutes the same way as the typical and busiest day", () => {
+    const plan = planExam(buildDeck({ unseen: 40, studied: 60 }, 5), inDays(10), context, { curve: false });
+    // A day with any reviews takes at least a minute, so it never reads as a rest day.
+    expect(plan.days.every((day) => (day.reviews > 0 ? day.minutes >= 1 : day.minutes === 0))).toBe(true);
+    const peak = Math.max(...plan.days.map((day) => day.minutes));
+    expect(plan.needed.peakMinutes).toBe(peak);
+  });
+
   it("holds a capped plan to its cap and says when it falls short", () => {
     const capped = planExam(
       buildDeck({ unseen: 200, studied: 0 }, 5),

@@ -39,6 +39,11 @@ function formatKey(key: string, options: Intl.DateTimeFormatOptions): string {
 
 type CalendarCell = { key: string; day: number; inMonth: boolean };
 
+/** A day with any reviews counts as at least a minute, as in {@link planDayLabel}. */
+function dayMinutes(day: ExamPlanDayDto): number {
+  return day.reviews > 0 ? Math.max(1, day.minutes) : day.minutes;
+}
+
 function monthCells(index: number): CalendarCell[] {
   const year = Math.floor(index / 12);
   const month = index % 12;
@@ -137,7 +142,7 @@ export function ExamPlanCalendar({
               "exam-cal__day",
               cell.key < todayKey ? "is-past" : "",
               cell.key === todayKey ? "is-today" : "",
-              day ? `is-level-${planDayLevel(day.minutes, totals.peak)}` : "",
+              day ? `is-level-${planDayLevel(dayMinutes(day), totals.peak)}` : "",
               isExam ? "has-exam" : "",
               day && cell.key === selectedKey ? "is-selected" : "",
             ]
@@ -163,10 +168,22 @@ export function ExamPlanCalendar({
                 onClick={() => setPicked(cell.key)}
               >
                 {cell.day}
-                {day.minutes > 0 ? <small>{day.minutes}m</small> : null}
+                {dayMinutes(day) > 0 ? <small>{dayMinutes(day)}m</small> : null}
               </button>
             );
           })}
+        </div>
+        {/* The exam day may sit in a later month than the one shown. */}
+        <div className="exam-cal__legend">
+          <span className="exam-cal__swatch" aria-hidden />
+          {monthIndex(examKey) === shownMonth ? (
+            <span>Exam day, {formatKey(examKey, { weekday: "short", month: "short", day: "numeric" })}</span>
+          ) : (
+            <button type="button" className="exam-cal__jump" onClick={() => setMonth(monthIndex(examKey))}>
+              Exam day, {formatKey(examKey, { weekday: "short", month: "short", day: "numeric" })}
+              <i className="ri-arrow-right-s-line" aria-hidden />
+            </button>
+          )}
         </div>
       </div>
 
@@ -180,7 +197,7 @@ export function ExamPlanCalendar({
             <dl className="exam-kv-list">
               <div className="exam-kv">
                 <dt>Time</dt>
-                <dd>{selected.minutes > 0 ? minutesLabel(selected.minutes) : "Rest day"}</dd>
+                <dd>{dayMinutes(selected) > 0 ? minutesLabel(dayMinutes(selected)) : "Rest day"}</dd>
               </div>
               <div className="exam-kv">
                 <dt>New cards</dt>

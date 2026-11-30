@@ -23,6 +23,7 @@ import {
   cardsLabel,
   curveChoices,
   examAtIso,
+  examDateProblem,
   examLocalFields,
   formatStudyWindow,
   MAX_STUDY_WINDOWS,
@@ -189,7 +190,10 @@ export function ExamForm({
   );
   const passed = examAt !== null && Date.parse(examAt) <= Date.now();
   // A finished exam keeps its date, so only a date the student changed is checked.
-  const dateError = whenChanged && (examAt === null || passed);
+  const dateProblem = whenChanged
+    ? examDateProblem({ examAt, date: dateValue, hasTime, timezone })
+    : null;
+  const dateError = dateProblem !== null;
 
   const previewBody = useMemo<PreviewExamBody | null>(
     () =>
@@ -211,8 +215,8 @@ export function ExamForm({
       ? "Pick what the exam covers."
       : !name.trim()
         ? "Name the exam."
-        : dateError
-          ? "Pick a date in the future."
+        : dateProblem
+          ? dateProblem.short
           : null;
 
   function chooseCap(next: number | null) {
@@ -380,7 +384,7 @@ export function ExamForm({
               : ""}
           </p>
           {dateError ? (
-            <p className="exam-field-error" role="alert">Pick a date in the future.</p>
+            <p className="exam-field-error" role="alert">{dateProblem?.message}</p>
           ) : null}
         </section>
 
@@ -521,6 +525,7 @@ export function ExamForm({
           cap={cap}
           hasSelection={selectedCount > 0}
           passed={passed}
+          passedToday={dateProblem?.today ?? false}
           missing={missing}
           submitting={submitting}
           submitLabel={editing ? "Save changes" : "Add exam"}
@@ -554,6 +559,10 @@ function ContentPicker({
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  // Where the picker sits, fixed when it opens: chips added while it is open
+  // wrap onto new rows, and a picker that followed them would move under the
+  // pointer and the next click would land on a different row.
+  const [pickerTop, setPickerTop] = useState<number | null>(null);
   const [activeGroup, setActiveGroup] = useState<OptionGroup>("decks");
   const [query, setQuery] = useState("");
 
@@ -607,14 +616,22 @@ function ContentPicker({
         type="button"
         className="dh-filter exam-add"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (!open) setPickerTop(rootRef.current ? rootRef.current.offsetHeight + 6 : null);
+          setOpen(!open);
+        }}
       >
         <i className="ri-add-line" aria-hidden />
         Add decks, sources or tags
       </button>
 
       {open ? (
-        <div className="exam-picker" role="dialog" aria-label="Add decks, sources or tags">
+        <div
+          className="exam-picker"
+          role="dialog"
+          aria-label="Add decks, sources or tags"
+          style={pickerTop === null ? undefined : { top: pickerTop }}
+        >
           <div className="dh-tabs" role="tablist" aria-label="Content type">
             {GROUPS.map((group) => (
               <button
@@ -706,6 +723,7 @@ function PlanPreview({
   cap,
   hasSelection,
   passed,
+  passedToday,
   missing,
   submitting,
   submitLabel,
@@ -720,6 +738,8 @@ function PlanPreview({
   cap: number | null;
   hasSelection: boolean;
   passed: boolean;
+  /** The picked time was earlier today: a later time fixes it, not another date. */
+  passedToday: boolean;
   missing: string | null;
   submitting: boolean;
   submitLabel: string;
@@ -731,6 +751,7 @@ function PlanPreview({
   const snapshot = preview?.snapshot ?? null;
   const choices = plan ? curveChoices(plan.curve, cap, plan.projected.recall_at_exam, target) : [];
   const empty = snapshot !== null && snapshot.total === 0;
+  const singleDay = plan !== null && plan.days.length <= 1;
   const track =
     plan && !empty
       ? trackSummary({
@@ -741,6 +762,7 @@ function PlanPreview({
           typicalMinutes: plan.needed.typical_minutes,
           peakMinutes: plan.needed.peak_minutes,
           uncapped: plan.curve.find((point) => point.minutes_per_day === null)?.recall_at_exam ?? null,
+          singleDay,
         })
       : null;
   const dim = updating ? " is-updating" : "";
@@ -757,7 +779,9 @@ function PlanPreview({
       </div>
       <div className="exam-muted exam-preview__by">
         {passed
-          ? "This exam has passed, so there is no plan to preview"
+          ? passedToday
+            ? "Set a start time later today to see a plan"
+            : "This exam has passed, so there is no plan to preview"
           : !hasSelection
             ? "Pick what it covers to see a plan"
             : preview
@@ -775,12 +799,20 @@ function PlanPreview({
         />
         <PreviewValue
           label="Time needed"
-          value={plan && !empty ? `about ${minutesLabel(plan.needed.typical_minutes)} a day` : null}
+          value={
+            plan && !empty
+              ? plan.needed.typical_minutes === 0
+                ? "None"
+                : `about ${minutesLabel(plan.needed.typical_minutes)}${singleDay ? "" : " a day"}`
+              : null
+          }
         />
-        <PreviewValue
-          label="Busiest day"
-          value={plan && !empty ? minutesLabel(plan.needed.peak_minutes) : null}
-        />
+        {singleDay ? null : (
+          <PreviewValue
+            label="Busiest day"
+            value={plan && !empty ? minutesLabel(plan.needed.peak_minutes) : null}
+          />
+        )}
       </dl>
       {empty ? (
         <div className="dh-note exam-preview__note" role="status">

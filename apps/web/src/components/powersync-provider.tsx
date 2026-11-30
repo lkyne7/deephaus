@@ -42,13 +42,22 @@ export function PowerSyncProvider({ children }: { children: ReactNode }) {
     connect();
     window.addEventListener("online", connect);
 
+    // Supabase also sends SIGNED_IN each time the tab becomes visible again (it
+    // re-checks the session). Clearing then would wipe the sitting's answers
+    // mid-session, so the cache is cleared only when the account changes.
+    let userId: string | null | undefined;
     const supabase = createClient();
-    const { data } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "SIGNED_OUT") {
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      const nextUserId = session?.user.id ?? null;
+      if (event === "INITIAL_SESSION") {
+        userId = nextUserId;
+      } else if (event === "SIGNED_OUT") {
+        userId = null;
         clearReviewQueueCache();
         teardownPowerSync(true).catch(() => {});
       } else if (event === "SIGNED_IN") {
-        clearReviewQueueCache();
+        if (nextUserId !== userId) clearReviewQueueCache();
+        userId = nextUserId;
         connect();
       }
     });

@@ -7,6 +7,7 @@ import {
   dailyCapLabel,
   dateKeyInZone,
   examAtIso,
+  examDateProblem,
   examLocalFields,
   formatExamLong,
   formatExamShort,
@@ -17,6 +18,7 @@ import {
   isCramExam,
   minutesLabel,
   nearestActiveExam,
+  neededMinutesText,
   nextSessionLabel,
   parseDailyCap,
   percentLabel,
@@ -376,6 +378,14 @@ describe("trackSummary", () => {
     );
   });
 
+  it("drops \"a day\" and the busiest day when the exam is within one study day", () => {
+    expect(trackSummary({ ...base, typicalMinutes: 3, peakMinutes: 3, singleDay: true }).detail).toBe(
+      "The plan asks for about 3 minutes before the exam.",
+    );
+    expect(neededMinutesText(1, false)).toBe("1 minute a day");
+    expect(neededMinutesText(3, true)).toBe("3 minutes");
+  });
+
   it("does not blame a limit that changes nothing", () => {
     const summary = trackSummary({ ...base, onTrack: false, projected: 0.82, cap: 60, uncapped: 0.82 });
     expect(summary.detail).toBe(
@@ -412,6 +422,48 @@ describe("day-by-day plan", () => {
     expect(planDayLabel(days[1])).toBe("Rest day");
     expect(planDayLabel(days[2])).toBe("10 min · 20 reviews");
     expect(planDayLabel({ minutes: 0, new_cards: 0, reviews: 1 })).toBe("1 min · 1 review");
+  });
+});
+
+describe("examDateProblem", () => {
+  // 17:47 UTC is 12:47 PM in Toronto.
+  const now = new Date("2026-11-27T17:47:00Z");
+  const zone = "America/Toronto";
+
+  it("accepts a time still ahead, today or later", () => {
+    const at = examAtIso("2026-11-27", "18:00", zone);
+    expect(examDateProblem({ examAt: at, date: "2026-11-27", hasTime: true, timezone: zone, now })).toBeNull();
+    const later = examAtIso("2026-12-04", null, zone);
+    expect(examDateProblem({ examAt: later, date: "2026-12-04", hasTime: false, timezone: zone, now })).toBeNull();
+  });
+
+  it("explains the 9:00 AM cut-off for a date-only exam today", () => {
+    const at = examAtIso("2026-11-27", null, zone);
+    const problem = examDateProblem({ examAt: at, date: "2026-11-27", hasTime: false, timezone: zone, now });
+    expect(problem).toEqual({
+      message: "Without a time, an exam today counts as 9:00 AM, which has passed. Set its start time.",
+      short: "Set the exam's start time.",
+      today: true,
+    });
+  });
+
+  it("asks for a later time when today's time has gone", () => {
+    const at = examAtIso("2026-11-27", "11:00", zone);
+    expect(examDateProblem({ examAt: at, date: "2026-11-27", hasTime: true, timezone: zone, now })?.short).toBe(
+      "Pick a later time.",
+    );
+  });
+
+  it("asks for a future date for a day already gone", () => {
+    const at = examAtIso("2026-11-20", null, zone);
+    expect(examDateProblem({ examAt: at, date: "2026-11-20", hasTime: false, timezone: zone, now })).toEqual({
+      message: "Pick a date in the future.",
+      short: "Pick a date in the future.",
+      today: false,
+    });
+    expect(examDateProblem({ examAt: null, date: "", hasTime: false, timezone: zone, now })?.message).toBe(
+      "Pick a date.",
+    );
   });
 });
 

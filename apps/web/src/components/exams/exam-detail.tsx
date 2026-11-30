@@ -64,9 +64,14 @@ export function ExamDetail({ examId }: { examId: string }) {
         <div className="dh-empty">
           <h2>Couldn&apos;t load this exam</h2>
           <p>{error instanceof Error ? error.message : "It may have been deleted."}</p>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void reload()}>
-            Try again
-          </button>
+          <div className="exam-dialog-actions">
+            <Link href="/exams" className="btn btn-secondary btn-sm">
+              Back to Exams
+            </Link>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void reload()}>
+              Try again
+            </button>
+          </div>
         </div>
       ) : (
         <>
@@ -220,15 +225,35 @@ function ExamMenu({
   onDelete: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    const rows = () =>
+      [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])].filter(
+        (row) => !row.disabled,
+      );
+    // Keyboard users land on the first action, as in a native menu.
+    rows()[0]?.focus();
     function onDown(event: MouseEvent) {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      } else if (event.key === "Tab") {
+        setOpen(false);
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const list = rows();
+        if (list.length === 0) return;
+        event.preventDefault();
+        const at = list.indexOf(document.activeElement as HTMLButtonElement);
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        list[(at + step + list.length) % list.length]?.focus();
+      }
     }
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -249,6 +274,7 @@ function ExamMenu({
   return (
     <div ref={rootRef} className="exam-menu-root">
       <button
+        ref={triggerRef}
         type="button"
         className="exam-icon-btn"
         aria-label="More actions"
@@ -259,7 +285,7 @@ function ExamMenu({
         <i className="ri-more-line" aria-hidden />
       </button>
       {open ? (
-        <div className="exam-menu" role="menu" aria-label="Exam actions">
+        <div ref={menuRef} className="exam-menu" role="menu" aria-label="Exam actions">
           {items.map((item) => (
             <div key={item.label}>
               {item.danger ? <div className="dh-menu-sep" /> : null}
@@ -302,6 +328,7 @@ function ExamBody({
   const { exam, snapshot, plan, decks } = detail;
   const active = exam.status === "active";
   const over = snapshot.stage === "done";
+  const [showCurve, setShowCurve] = useState(false);
 
   if (over) {
     return (
@@ -334,7 +361,7 @@ function ExamBody({
             onSuspend={onSuspend}
           />
         ) : null}
-        <DeckStanding decks={decks} />
+        <DeckStanding decks={decks} target={exam.target_recall} />
       </>
     );
   }
@@ -347,65 +374,88 @@ function ExamBody({
     typicalMinutes: plan.needed.typical_minutes,
     peakMinutes: plan.needed.peak_minutes,
     uncapped: plan.curve.find((point) => point.minutes_per_day === null)?.recall_at_exam ?? null,
+    singleDay: plan.days.length <= 1,
   });
   const empty = snapshot.total === 0;
+  const archived = exam.status === "archived";
+  const target = percentLabel(exam.target_recall);
   const choices = curveChoices(
     plan.curve,
     exam.daily_minutes_cap,
     plan.projected.recall_at_exam,
     exam.target_recall,
   );
+  // Every daily time reaching the same score: the list has nothing to choose between.
+  const flatCurve =
+    exam.daily_minutes_cap === null &&
+    choices.length > 1 &&
+    new Set(choices.map((choice) => recallPercent(choice.recall))).size === 1;
+
+  // One answer first: where the plan ends up against the target, then today's job.
+  const headline = empty
+    ? "No cards match this exam yet"
+    : archived
+      ? "This exam is archived"
+      : track.onTrack
+        ? `On track for your ${target} target`
+        : `Below your ${target} target`;
+  const detailText = empty
+    ? "Cards added to what it covers join the exam."
+    : archived
+      ? "Unarchive it to plan and study for it again."
+      : track.detail;
 
   return (
     <>
-      <section className="dh-surface exam-hero">
+      <section className="dh-surface exam-hero" aria-label="Where you're heading">
         <div className="exam-hero__numbers">
-          <HeroNumber
-            value={percentLabel(empty ? null : snapshot.recall_now)}
-            label="If the exam were now"
-            title="What you would recall if you sat the exam this minute"
-          />
-          <HeroNumber
-            value={percentLabel(empty ? null : plan.projected.recall_at_exam)}
-            label="On track for"
-            title="Where you will be at the exam if you follow the plan"
-          />
+          {archived ? (
+            <HeroNumber
+              value={percentLabel(empty ? null : snapshot.recall_now)}
+              label="If the exam were now"
+              title="What you would recall if you sat the exam this minute"
+            />
+          ) : (
+            <HeroNumber
+              value={percentLabel(empty ? null : plan.projected.recall_at_exam)}
+              label="Expected at the exam"
+              title="Where you will be at the exam if you follow the plan"
+            />
+          )}
           <div className="exam-hero__copy">
-            <div className="exam-hero__headline">
-              {empty ? "No cards match this exam yet" : track.headline}
+            <div className="exam-hero__headline">{headline}</div>
+            <div className="exam-muted">{detailText}</div>
+            <div className="exam-muted exam-hero__target">
+              Target {target}
+              {!archived && !empty ? (
+                <span title="What you would recall if you sat the exam this minute">
+                  {" "}
+                  · {percentLabel(snapshot.recall_now)} if the exam were now
+                </span>
+              ) : null}
             </div>
-            <div className="exam-muted">
-              {empty ? "Cards added to what it covers join the exam." : track.detail}
-            </div>
-            <div className="exam-muted exam-hero__target">Target {percentLabel(exam.target_recall)}</div>
           </div>
         </div>
+        {active ? (
+          <div className="exam-hero__today" aria-label="Study session">
+            <div className="exam-session__text">
+              <div className="exam-session__title">
+                {exam.ready_now > 0 ? "Ready to study" : "Done for now"}
+              </div>
+              <div className="exam-session__meta">
+                {exam.ready_now > 0
+                  ? studyNowLabel(exam)
+                  : (nextSessionLabel(exam) ?? "Nothing more is needed right now.")}
+              </div>
+            </div>
+            {exam.ready_now > 0 ? (
+              <Link href={`/exams/${exam.id}/study`} className="btn btn-primary">
+                Study now
+              </Link>
+            ) : null}
+          </div>
+        ) : null}
       </section>
-
-      {active ? (
-        <section className="dh-surface exam-session" aria-label="Study session">
-          <div className="exam-session__text">
-            <div className="exam-session__title">
-              {exam.ready_now > 0 ? "Ready to study" : "Done for now"}
-            </div>
-            <div className="exam-session__meta">
-              {exam.ready_now > 0
-                ? studyNowLabel(exam)
-                : (nextSessionLabel(exam) ?? "Nothing more is needed right now.")}
-            </div>
-          </div>
-          {exam.ready_now > 0 ? (
-            <Link href={`/exams/${exam.id}/study`} className="btn btn-primary">
-              Study now
-            </Link>
-          ) : null}
-        </section>
-      ) : (
-        <div className="dh-note exam-archived-note" role="status">
-          <i className="ri-archive-line" aria-hidden />
-          <span>This exam is archived. Unarchive it to study for it again.</span>
-        </div>
-      )}
 
       {active ? <ExamReminderPrompt /> : null}
 
@@ -418,23 +468,35 @@ function ExamBody({
 
       {active && !empty ? (
         <>
-          <div className="dh-section-label">Daily time and score</div>
-          <section className="dh-surface exam-panel">
-            <ExamCurve
-              choices={choices}
-              target={exam.target_recall}
-              onSelect={onSelectCap}
-              disabled={busy !== null}
-              dimmed={busy === "cap"}
-            />
-          </section>
+          <h2 className="dh-section-label">Daily time and score</h2>
+          {flatCurve && !showCurve ? (
+            <section className="dh-surface exam-panel exam-curve-flat">
+              <p>
+                Any daily time reaches {recallPercent(choices[0].recall)}%, so the plan needs no
+                limit.
+              </p>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowCurve(true)}>
+                Set a daily limit
+              </button>
+            </section>
+          ) : (
+            <section className="dh-surface exam-panel">
+              <ExamCurve
+                choices={choices}
+                target={exam.target_recall}
+                onSelect={onSelectCap}
+                disabled={busy !== null}
+                dimmed={busy === "cap"}
+              />
+            </section>
+          )}
 
-          <div className="dh-section-label">Day by day</div>
+          <h2 className="dh-section-label">Day by day</h2>
           <ExamPlanCalendar days={plan.days} examAt={exam.exam_at} timezone={exam.timezone} />
         </>
       ) : null}
 
-      <DeckStanding decks={decks} />
+      <DeckStanding decks={decks} target={exam.target_recall} />
     </>
   );
 }
@@ -458,12 +520,18 @@ function Stat({ value, label }: { value: string; label: string }) {
 }
 
 /** Per-deck standing, weakest deck first (the order the planner returns). */
-function DeckStanding({ decks }: { decks: ExamDeckBreakdownDto[] }) {
+function DeckStanding({ decks, target }: { decks: ExamDeckBreakdownDto[]; target: number }) {
+  const keyId = useId();
   if (decks.length === 0) return null;
   return (
     <>
-      <div className="dh-section-label">Where you stand</div>
-      <section className="dh-surface exam-decks" role="table" aria-label="Where you stand, by deck">
+      <h2 className="dh-section-label">Where you stand</h2>
+      <section
+        className="dh-surface exam-decks"
+        role="table"
+        aria-label="Where you stand, by deck"
+        aria-describedby={keyId}
+      >
         <div className="exam-deck exam-deck--head" role="row">
           <span role="columnheader">Deck</span>
           <span role="columnheader">Recall at the exam</span>
@@ -472,6 +540,8 @@ function DeckStanding({ decks }: { decks: ExamDeckBreakdownDto[] }) {
         </div>
         {decks.map((deck) => {
           const recall = recallPercent(deck.recall_at_exam) ?? 0;
+          // Nothing studied yet: a 0% bar reads as failing, when the deck simply hasn't started.
+          const notStarted = deck.total > 0 && deck.unseen >= deck.total;
           return (
             <div key={deck.project_id} className="exam-deck" role="row">
               <span className="exam-deck__main" role="cell">
@@ -481,10 +551,16 @@ function DeckStanding({ decks }: { decks: ExamDeckBreakdownDto[] }) {
                 <span className="exam-deck__sub">{cardsLabel(deck.total)}</span>
               </span>
               <span className="exam-deck__recall" role="cell">
-                <span className="dh-meter" aria-hidden>
-                  <span style={{ width: `${recall}%` }} />
-                </span>
-                <b>{recall}%</b>
+                {notStarted ? (
+                  <span className="exam-deck__fresh">Not started</span>
+                ) : (
+                  <>
+                    <span className="dh-meter" aria-hidden>
+                      <span style={{ width: `${recall}%` }} />
+                    </span>
+                    <b>{recall}%</b>
+                  </>
+                )}
               </span>
               <span className="exam-deck__count" role="cell">{deck.unseen.toLocaleString()}</span>
               <span className="exam-deck__count" role="cell">{deck.at_risk.toLocaleString()}</span>
@@ -492,6 +568,11 @@ function DeckStanding({ decks }: { decks: ExamDeckBreakdownDto[] }) {
           );
         })}
       </section>
+      <p id={keyId} className="exam-field-hint exam-decks__key">
+        Recall at the exam is the share of a deck you&apos;re expected to remember on the day. At risk
+        counts studied cards heading below your {percentLabel(target)} target; cards not yet seen
+        are counted on their own.
+      </p>
     </>
   );
 }
