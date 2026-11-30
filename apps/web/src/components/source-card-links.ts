@@ -1,5 +1,5 @@
 import { Extension, type Editor } from "@tiptap/core";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { Node as PmNode } from "@tiptap/pm/model";
 
@@ -13,6 +13,8 @@ type PluginState = {
   links: SourceCardLink[];
   activeId: string | null;
   decorations: DecorationSet;
+  /** Cards whose quote was searched for and not found, so updates don't search again. */
+  unfound: ReadonlySet<string>;
 };
 
 type LinksMeta = {
@@ -106,6 +108,23 @@ function buildDocText(doc: PmNode): IndexedText {
     if (node.isText && node.text) {
       const str = node.text;
       for (let i = 0; i < str.length; i += 1) {
+        const code = str.charCodeAt(i);
+        // Plain ASCII is nearly all of a document; handle it without a regex
+        // or a lookup, since this loop runs once per character of the source.
+        if (code < 128) {
+          if (code === 32 || (code >= 9 && code <= 13)) {
+            if (!lastWasSpace) {
+              text += " ";
+              positions.push(pos + i);
+              lastWasSpace = true;
+            }
+            continue;
+          }
+          text += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : str[i]!;
+          positions.push(pos + i);
+          lastWasSpace = false;
+          continue;
+        }
         const ch = str[i]!;
         if (/\s/.test(ch)) {
           if (!lastWasSpace) {
@@ -231,15 +250,35 @@ export type PreparedHaystack = {
   byKey: Map<string, number[]>;
 };
 
+/**
+ * Each part is built on first use: a quote that matches exactly never needs
+ * the word index, which is the slow part to build for a long document.
+ */
 export function prepareHaystack(raw: IndexedText): PreparedHaystack {
-  const tokens = tokenize(raw.text);
-  const byKey = new Map<string, number[]>();
-  tokens.forEach((token, index) => {
-    const list = byKey.get(token.key);
-    if (list) list.push(index);
-    else byKey.set(token.key, [index]);
-  });
-  return { raw, dehyphenated: dehyphenate(raw), tokens, byKey };
+  let dehyphenated: IndexedText | undefined;
+  let tokens: Token[] | undefined;
+  let byKey: Map<string, number[]> | undefined;
+  return {
+    raw,
+    get dehyphenated() {
+      return (dehyphenated ??= dehyphenate(raw));
+    },
+    get tokens() {
+      return (tokens ??= tokenize(raw.text));
+    },
+    get byKey() {
+      if (!byKey) {
+        const map = new Map<string, number[]>();
+        this.tokens.forEach((token, index) => {
+          const list = map.get(token.key);
+          if (list) list.push(index);
+          else map.set(token.key, [index]);
+        });
+        byKey = map;
+      }
+      return byKey;
+    },
+  };
 }
 
 /**
@@ -497,34 +536,156 @@ export function locateQuote(haystack: PreparedHaystack, quote: string): QuoteRan
   return findFragmentRanges(haystack, needle);
 }
 
+/**
+ * What we know about one version of the document: its searchable text (built
+ * on first use) and where each quote was found. ProseMirror documents are
+ * immutable, so this stays valid for as long as that document object lives.
+ * Without it every card click re-read the whole source; on a textbook that was
+ * a few hundred milliseconds each time.
+ */
+type DocIndex = { haystack: PreparedHaystack | null; ranges: Map<string, QuoteRange[]> };
+
+const docIndexes = new WeakMap<PmNode, DocIndex>();
+
+/** How often a whole document was read to build its searchable text; for tests. */
+export const cardLinkStats = { documentReads: 0 };
+
+/** Where a quote sits in this document, remembered per document. */
+export function quoteRangesInDoc(doc: PmNode, quote: string): QuoteRange[] {
+  let index = docIndexes.get(doc);
+  if (!index) {
+    index = { haystack: null, ranges: new Map() };
+    docIndexes.set(doc, index);
+  }
+  let ranges = index.ranges.get(quote);
+  if (!ranges) {
+    if (!index.haystack) {
+      index.haystack = prepareHaystack(buildDocText(doc));
+      cardLinkStats.documentReads += 1;
+    }
+    ranges = locateQuote(index.haystack, quote);
+    index.ranges.set(quote, ranges);
+  }
+  return ranges;
+}
+
+function linkDecoration(from: number, to: number, cardId: string, active: boolean): Decoration {
+  return Decoration.inline(
+    from,
+    to,
+    {
+      class: `dh-source-cardlink${active ? " is-active" : ""}`,
+      "data-card-id": cardId,
+      title: "Open this card",
+    },
+    { cardId },
+  );
+}
+
+/** Find every card's quote in this document from scratch. */
+function locateAllLinks(
+  doc: PmNode,
+  links: SourceCardLink[],
+  activeId: string | null,
+): Pick<PluginState, "decorations" | "unfound"> {
+  const decorations: Decoration[] = [];
+  const unfound = new Set<string>();
+  for (const link of links) {
+    const ranges = quoteRangesInDoc(doc, link.quote);
+    if (ranges.length === 0) {
+      unfound.add(link.cardId);
+      continue;
+    }
+    for (const range of ranges) {
+      decorations.push(linkDecoration(range.from, range.to, link.cardId, link.cardId === activeId));
+    }
+  }
+  return {
+    decorations: decorations.length > 0 ? DecorationSet.create(doc, decorations) : DecorationSet.empty,
+    unfound,
+  };
+}
+
 export function buildCardLinkDecorations(
   doc: PmNode,
   links: SourceCardLink[],
   activeId: string | null,
 ): DecorationSet {
-  if (links.length === 0) return DecorationSet.empty;
-  const haystack = prepareHaystack(buildDocText(doc));
-  const decorations: Decoration[] = [];
-  for (const link of links) {
-    const ranges = locateQuote(haystack, link.quote);
-    if (ranges.length === 0) continue;
-    const active = link.cardId === activeId;
+  return locateAllLinks(doc, links, activeId).decorations;
+}
+
+/**
+ * Apply a new link list and active card to the existing highlights, touching
+ * only what changed. The highlights already follow edits (they are re-mapped
+ * on every change), so opening a card just restyles two of them and a new card
+ * searches for its one quote; nothing else is looked up again.
+ */
+function updateCardLinks(prev: PluginState, doc: PmNode, next: LinksMeta): PluginState {
+  const before = new Map(prev.links.map((link) => [link.cardId, link.quote]));
+  const after = new Map(next.links.map((link) => [link.cardId, link.quote]));
+  // Cards that left the list, or whose quote was rewritten: their highlights go.
+  const stale = new Set<string>();
+  for (const [cardId, quote] of before) {
+    if (after.get(cardId) !== quote) stale.add(cardId);
+  }
+  // The card that stopped being active and the one that became active.
+  const restyle = new Set<string>();
+  if (prev.activeId !== next.activeId) {
+    if (prev.activeId) restyle.add(prev.activeId);
+    if (next.activeId) restyle.add(next.activeId);
+  }
+
+  let decorations = prev.decorations;
+  const added: Decoration[] = [];
+  if (stale.size > 0 || restyle.size > 0) {
+    const removed = decorations.find(undefined, undefined, (spec) => {
+      const cardId = (spec as { cardId?: string }).cardId;
+      return cardId !== undefined && (stale.has(cardId) || restyle.has(cardId));
+    });
+    for (const decoration of removed) {
+      const cardId = (decoration.spec as { cardId: string }).cardId;
+      if (stale.has(cardId)) continue;
+      added.push(linkDecoration(decoration.from, decoration.to, cardId, cardId === next.activeId));
+    }
+    // After the loop: `remove` empties the array it is given.
+    if (removed.length > 0) decorations = decorations.remove(removed);
+  }
+
+  const unfound = new Set<string>();
+  for (const link of next.links) {
+    if (before.get(link.cardId) === link.quote) {
+      if (prev.unfound.has(link.cardId)) unfound.add(link.cardId);
+      continue;
+    }
+    const ranges = quoteRangesInDoc(doc, link.quote);
+    if (ranges.length === 0) {
+      unfound.add(link.cardId);
+      continue;
+    }
     for (const range of ranges) {
-      decorations.push(
-        Decoration.inline(range.from, range.to, {
-          class: `dh-source-cardlink${active ? " is-active" : ""}`,
-          "data-card-id": link.cardId,
-          title: "Open this card",
-        }),
-      );
+      added.push(linkDecoration(range.from, range.to, link.cardId, link.cardId === next.activeId));
     }
   }
-  return DecorationSet.create(doc, decorations);
+  if (added.length > 0) decorations = decorations.add(doc, added);
+  return { links: next.links, activeId: next.activeId, decorations, unfound };
+}
+
+/** Whether a change swapped out the whole document (loading new content), not an edit inside it. */
+function replacesWholeDoc(tr: Transaction): boolean {
+  for (let index = 0; index < tr.steps.length; index += 1) {
+    const size = tr.docs[index]!.content.size;
+    let whole = false;
+    tr.steps[index]!.getMap().forEach((oldStart, oldEnd) => {
+      if (oldStart <= 1 && oldEnd >= size - 1) whole = true;
+    });
+    if (whole) return true;
+  }
+  return false;
 }
 
 /**
  * Decorates the source document with clickable highlights for every card that
- * carries a verbatim `source_quote`. Highlights are recomputed when the link
+ * carries a verbatim `source_quote`. Highlights are updated when the link
  * list changes (via `setSourceCardLinks`) and re-mapped cheaply while typing.
  */
 export const SourceCardLinks = Extension.create({
@@ -539,38 +700,26 @@ export const SourceCardLinks = Extension.create({
             links: [],
             activeId: null,
             decorations: DecorationSet.empty,
+            unfound: new Set<string>(),
           }),
           apply(tr, prev, _oldState, newState) {
             const meta = tr.getMeta(sourceCardLinksKey) as LinksMeta | undefined;
-            if (meta) {
-              return {
-                links: meta.links,
-                activeId: meta.activeId,
-                decorations: buildCardLinkDecorations(
-                  newState.doc,
-                  meta.links,
-                  meta.activeId,
-                ),
-              };
-            }
+            if (meta) return updateCardLinks(prev, newState.doc, meta);
             if (tr.docChanged) {
+              if (prev.links.length === 0) return prev;
               const mapped = prev.decorations.map(tr.mapping, tr.doc);
-              // Structural edits (e.g. dragging a block to reorder it) are a
-              // delete + re-insert, which destroys the decorations inside the
-              // moved range. If mapping lost any highlight, re-locate the
-              // quotes in the new document instead of accepting the loss.
+              // Two changes can't be followed by re-mapping, so the quotes are
+              // found again in the new document:
+              //  - a structural edit (dragging a block to reorder it is a
+              //    delete + re-insert), which destroys the highlights inside
+              //    the moved range;
+              //  - the whole document being swapped for new content, where
+              //    quotes that had no match before may have one now.
               if (
-                prev.links.length > 0 &&
-                mapped.find().length < prev.decorations.find().length
+                mapped.find().length < prev.decorations.find().length ||
+                (prev.unfound.size > 0 && replacesWholeDoc(tr))
               ) {
-                return {
-                  ...prev,
-                  decorations: buildCardLinkDecorations(
-                    newState.doc,
-                    prev.links,
-                    prev.activeId,
-                  ),
-                };
+                return { ...prev, ...locateAllLinks(newState.doc, prev.links, prev.activeId) };
               }
               return { ...prev, decorations: mapped };
             }

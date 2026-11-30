@@ -1,0 +1,220 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { randomUUID } from "node:crypto";
+import { rewriteCards, runDeckAgentTurn, writeCards } from "@deephaus/llm";
+import { withApiTiming } from "@/lib/perf/with-api-timing";
+import { requireUser } from "@/lib/auth";
+import {
+  aiCreditsExhaustedResponse,
+  creditIdempotencyKey,
+  isAiCreditsExhaustedError,
+  releaseAiCredits,
+  reserveAiCredits,
+  settleAiCredits,
+} from "@/lib/credits/service";
+import { createClient } from "@/lib/supabase/server";
+import { loadGenerationStyle } from "@/lib/generation-style/service";
+import { DeckWorkspace, describeContext, loadDeckSnapshot, type AgentWriter } from "@/lib/create-agent/deck-workspace";
+import { agentTurnCredits, AGENT_TURN_CREDIT_HOLD } from "@/lib/create-agent/credits";
+import type { AgentEvent } from "@/lib/create-agent/events";
+
+/**
+ * POST /api/projects/:id/agent
+ * ---------------------------------------------------------------------
+ * One message to the Create page's card assistant. The agent reads and
+ * changes the deck through tools while the response streams back as
+ * newline-delimited JSON events (see lib/create-agent/events.ts): steps,
+ * reply text, and each change, so the page can show it and offer Undo.
+ */
+
+export const maxDuration = 300;
+
+const bodySchema = z.object({
+  message: z.string().trim().min(1).max(4000),
+  history: z
+    .array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(6000), note: z.string().max(1000).optional() }))
+    .max(40)
+    .default([]),
+  /** The composer's quality level: which model writes card text, and its per-card rate. */
+  qualityLevel: z.enum(["low", "medium", "high"]).default("medium"),
+  view: z
+    .object({
+      openCardId: z.string().uuid().nullish(),
+      selectedIds: z.array(z.string().uuid()).max(500).optional(),
+      readingSourceId: z.string().uuid().nullish(),
+      filterSourceId: z.string().uuid().nullish(),
+      showingNew: z.boolean().optional(),
+      hiddenIds: z.array(z.string().uuid()).max(5000).optional(),
+    })
+    .default({}),
+});
+
+export const POST = withApiTiming(async function POST(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { user, response } = await requireUser({ rateLimit: "costly" });
+  if (response) return response;
+  const userId = user!.id;
+
+  let body: z.infer<typeof bodySchema>;
+  try {
+    body = bodySchema.parse(await request.json());
+  } catch {
+    return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  }
+
+  const anthropicApiKey = process.env.ANTHROPIC_API_KEY;
+  if (!anthropicApiKey) {
+    return NextResponse.json(
+      { error: "The card assistant isn't set up on this server (it needs an Anthropic API key)." },
+      { status: 503 },
+    );
+  }
+
+  const { id: deckId } = await params;
+  const supabase = await createClient();
+  const { data: deck } = await supabase
+    .from("projects")
+    .select("id, name, deck_name")
+    .eq("id", deckId)
+    .eq("user_id", userId)
+    .single();
+  if (!deck) return NextResponse.json({ error: "Deck not found" }, { status: 404 });
+
+  let snapshot;
+  try {
+    snapshot = await loadDeckSnapshot(
+      supabase,
+      { id: deck.id, name: deck.deck_name || deck.name || "Untitled deck" },
+      body.view.hiddenIds,
+    );
+  } catch (err) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Could not load the deck" }, { status: 500 });
+  }
+
+  const idempotencyKey = creditIdempotencyKey(userId, "assistant:deck-agent", request.headers.get("idempotency-key"));
+  try {
+    await reserveAiCredits({
+      userId,
+      idempotencyKey,
+      action: "assistant:deck-agent",
+      reservedCredits: AGENT_TURN_CREDIT_HOLD,
+      resourceId: deckId,
+      metadata: { assistant_action: "deck-agent", card_count: snapshot.cards.length },
+    });
+  } catch (err) {
+    if (isAiCreditsExhaustedError(err)) return aiCreditsExhaustedResponse(err);
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Could not reserve credits" }, { status: 500 });
+  }
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let open = true;
+      const emit = (event: AgentEvent) => {
+        if (!open) return;
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        } catch {
+          open = false;
+        }
+      };
+      // Each writer call holds and settles its own credits, priced per card.
+      const keys = { openaiApiKey: process.env.OPENAI_API_KEY, anthropicApiKey };
+      const writerRequest = randomUUID();
+      let learnedStyle: ReturnType<typeof loadStyle> | undefined;
+      const loadStyle = () =>
+        loadGenerationStyle(supabase, { userId, projectId: deckId, deckName: snapshot.deckName });
+      let writerCall = 0;
+      const writer: AgentWriter = {
+        level: body.qualityLevel,
+        // Cards written in chat follow the learned style too; it is looked up once, on first use.
+        write: async (input) =>
+          writeCards({ ...input, level: body.qualityLevel, keys, style: await (learnedStyle ??= loadStyle()) }),
+        rewrite: (input) => rewriteCards({ ...input, level: body.qualityLevel, keys }),
+        reserve: async (credits, kind) => {
+          const key = creditIdempotencyKey(userId, "assistant:deck-writer", `${writerRequest}:${++writerCall}`);
+          await reserveAiCredits({
+            userId,
+            idempotencyKey: key,
+            action: `assistant:deck-${kind}`,
+            reservedCredits: credits,
+            resourceId: deckId,
+            metadata: { assistant_action: `deck-${kind}`, quality_level: body.qualityLevel },
+          });
+          return {
+            settle: async (charged) => {
+              await settleAiCredits({ userId, idempotencyKey: key, chargedCredits: charged });
+            },
+            release: async () => {
+              await releaseAiCredits({ userId, idempotencyKey: key });
+            },
+          };
+        },
+      };
+      const workspace = new DeckWorkspace(supabase, snapshot, emit, body.view, { message: body.message, writer });
+
+      try {
+        const result = await runDeckAgentTurn({
+          apiKey: anthropicApiKey,
+          history: body.history,
+          context: describeContext(snapshot, body.view),
+          message: body.message,
+          execute: (name, input) => workspace.execute(name, input),
+          onToolCall: (name, input) => emit({ type: "step", label: workspace.stepLabel(name, input) }),
+          onText: (delta) => emit({ type: "text", delta }),
+          signal: request.signal,
+        });
+
+        if (result.stopped === "refusal") {
+          emit({ type: "text", delta: result.text ? "\n\nI can't help with that part." : "I can't help with that one." });
+        } else if (result.stopped === "max_steps" || result.stopped === "max_tokens") {
+          emit({
+            type: "text",
+            delta: `${result.text ? "\n\n" : ""}I stopped before finishing. Ask me to carry on if there's more to do.`,
+          });
+        } else if (!result.text.trim()) {
+          emit({ type: "text", delta: "Done." });
+        }
+
+        const fee = agentTurnCredits(workspace.feeChangedCount());
+        const credits = fee + workspace.writerCredits;
+        // One line per message, for tracking what the assistant costs to run.
+        console.info(
+          `[deck-agent] ${JSON.stringify({ model: result.model, steps: result.steps, ...result.usage, changed: workspace.changedCount(), fee, writerCredits: workspace.writerCredits, level: body.qualityLevel })}`,
+        );
+        await settleAiCredits({ userId, idempotencyKey, chargedCredits: fee }).catch((error) => {
+          console.error("[deck-agent credits] failed to settle", error);
+        });
+        emit({ type: "done", credits });
+      } catch (err) {
+        // Charge only when the agent already changed something; otherwise release the hold.
+        const changed = workspace.changedCount();
+        const settle = changed > 0
+          ? settleAiCredits({ userId, idempotencyKey, chargedCredits: agentTurnCredits(workspace.feeChangedCount()) })
+          : releaseAiCredits({ userId, idempotencyKey });
+        await settle.catch((error) => console.error("[deck-agent credits] failed to reconcile", error));
+        if (!request.signal.aborted) {
+          console.error("[deck-agent] turn failed", err);
+          emit({ type: "error", message: "The assistant ran into a problem. Please try again." });
+        }
+      } finally {
+        open = false;
+        try {
+          controller.close();
+        } catch {
+          // Already closed by the client going away.
+        }
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}, "POST /api/projects/[id]/agent");

@@ -31,7 +31,7 @@ export function deviceLabel(): string {
           : /Linux/i.test(agent)
             ? "Linux"
             : "this device";
-  if (bridge) return `DeepHaus for ${system}`;
+  if (bridge) return `Dekki for ${system}`;
   const browser = /Edg\//.test(agent)
     ? "Edge"
     : /Firefox\//.test(agent)

@@ -48,6 +48,10 @@ import {
   formatRelative,
   formatShortDate,
 } from "@/components/settings/settings-panels";
+import {
+  ADAPTIVE_GENERATION_FOOTNOTE,
+  useAdaptiveGeneration,
+} from "@/components/settings/use-adaptive-generation";
 import { FSRS_TARGET, type SettingsModel } from "@/components/settings/use-settings-model";
 import { Avatar } from "@/components/ui/avatar";
 import { NativeSheet } from "@/components/ui/native-sheet";
@@ -100,6 +104,7 @@ async function openPage(url: string) {
 export function SettingsForm({ model }: { model: SettingsModel }) {
   const { colors, colorScheme } = useTheme();
   const [sheet, setSheet] = useState<SheetKey | null>(null);
+  const adaptiveGeneration = useAdaptiveGeneration();
   const {
     stats,
     loading,
@@ -137,6 +142,7 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
     billingUnavailableReason,
     creditUsage,
     nativeBillingAvailable,
+    canManageSubscription,
   } = model;
 
   const row = useMemo(() => [listRowBackground(colors.bgSurface)], [colors]);
@@ -323,12 +329,30 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
             ) : null}
           </Section>
 
+          {adaptiveGeneration.enabled !== null ? (
+            <Section
+              title="Card generation"
+              modifiers={row}
+              footer={<Text modifiers={footnote}>{ADAPTIVE_GENERATION_FOOTNOTE}</Text>}
+            >
+              <Toggle
+                label="Learn how I like my cards"
+                isOn={adaptiveGeneration.enabled}
+                onIsOnChange={(next) => void adaptiveGeneration.setAdaptiveGeneration(next)}
+                modifiers={[tint(colors.accent), disabled(adaptiveGeneration.saving)]}
+              />
+              {adaptiveGeneration.error ? (
+                <Text modifiers={[foregroundStyle(colors.fgError)]}>{adaptiveGeneration.error}</Text>
+              ) : null}
+            </Section>
+          ) : null}
+
           <Section
             title="Adaptive learning"
             modifiers={row}
             footer={
               <Text modifiers={footnote}>
-                DeepHaus uses the FSRS-7 algorithm to schedule reviews. Once you've graded enough
+                Dekki uses the FSRS-7 algorithm to schedule reviews. Once you've graded enough
                 cards, the scheduler can be tuned to your memory.
               </Text>
             }
@@ -425,14 +449,16 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
                   ]}
                   onPress={() => void model.handleRestoreBilling()}
                 />
-                <Button
-                  label="Manage subscription"
-                  modifiers={[
-                    disabled(!nativeBillingAvailable || billingBusy != null),
-                    tint(colors.accentInk),
-                  ]}
-                  onPress={() => void model.handleManageBilling()}
-                />
+                {canManageSubscription ? (
+                  <Button
+                    label={billingBusy === "manage" ? "Opening…" : "Manage subscription"}
+                    modifiers={[
+                      disabled(!nativeBillingAvailable || billingBusy != null),
+                      tint(colors.accentInk),
+                    ]}
+                    onPress={() => void model.handleManageBilling()}
+                  />
+                ) : null}
               </>
             )}
             {billingUnavailableReason ? (
@@ -470,7 +496,7 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
 
           <Section
             modifiers={row}
-            footer={<Text modifiers={footnote}>DeepHaus mobile · v1.0.0</Text>}
+            footer={<Text modifiers={footnote}>Dekki mobile · v1.0.0</Text>}
           >
             <Button
               label="Sign out"

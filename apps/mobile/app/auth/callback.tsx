@@ -1,4 +1,4 @@
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
 import { BrandMark } from "@/components/ui/brand-mark";
 import { UIText } from "@/components/ui/text";
 import { useTheme } from "@/lib/theme-context";
@@ -17,7 +17,7 @@ export default function Callback() {
         backgroundColor: colors.bgCanvas,
       }}
     >
-      <BrandMark size={44} />
+      <BrandMark size={44} motion="working" />
       <UIText
         variant="subtitle"
         accessibilityRole="alert"
@@ -25,7 +25,6 @@ export default function Callback() {
       >
         Verifying your sign-in link…
       </UIText>
-      <ActivityIndicator color={colors.accent} />
     </View>
   );
 }

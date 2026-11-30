@@ -1,4 +1,4 @@
-import { studyNow, studyQueueQuery } from "@deephaus/shared";
+import { studyNow, studyQueueQuery, type ImageOcclusionData } from "@deephaus/shared";
 import type {
   AdvancedStats,
   AnkiExportDownloadResponse,
@@ -48,6 +48,7 @@ import type {
   CardExplainState,
   FsrsOptimizeResponse,
   FsrsSettingsResponse,
+  GenerationStyleResponse,
   UpdateFsrsSettingsBody,
   GenerateTextResponse,
   ReviewHeatmapData,
@@ -204,12 +205,14 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
         method: "POST",
         body: JSON.stringify(target),
       }),
-    autoDetectOcclusion: (id: string) =>
+    /** Detect labels on a card's picture. `draft` supplies unsaved image and mode. */
+    autoDetectOcclusion: (id: string, draft?: { occlusion_data: ImageOcclusionData }) =>
       apiRequest<AutoDetectOcclusionResponse>(
         c,
         `/api/cards/${id}/occlusion/auto-detect`,
         {
           method: "POST",
+          ...(draft ? { body: JSON.stringify(draft) } : {}),
         },
       ),
     getStudyQueue: (
@@ -737,6 +740,14 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
       apiRequest<FsrsSettingsResponse>(c, "/api/fsrs/settings"),
     updateFsrsSettings: (body: UpdateFsrsSettingsBody) =>
       apiRequest<FsrsSettingsResponse>(c, "/api/fsrs/settings", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    /** Adaptive generation: the switch and what generation has learned about the person's cards. */
+    getGenerationStyle: () =>
+      apiRequest<GenerationStyleResponse>(c, "/api/generation-style"),
+    updateGenerationStyle: (body: { enabled: boolean }) =>
+      apiRequest<GenerationStyleResponse>(c, "/api/generation-style", {
         method: "PATCH",
         body: JSON.stringify(body),
       }),

@@ -42,6 +42,7 @@ import {
 } from "@/components/study/use-study-session-controls";
 import { StudyFinish, type FinishExamInfo } from "@/components/study/study-finish";
 import { discussHref, FlagCardDialog, useDeckShared } from "@/components/shared-deck/study-share";
+import { timeLeftLabel } from "@/components/exams/exam-helpers";
 import { useAiContext } from "@/lib/ai-assistant/context";
 import { invalidateStudyCaches } from "@/lib/client-cache/prefetch";
 import { cacheKeys } from "@/lib/client-cache/keys";
@@ -396,6 +397,8 @@ export function StudyMode({
   /** Decks subscribed from the community, kept up to date during a combined session. */
   const [communityDeckIds, setCommunityDeckIds] = useState<string[]>([]);
   const [examName, setExamName] = useState<string | null>(null);
+  /** "14 days left", shown next to the exam's name while studying for it. */
+  const [examWhen, setExamWhen] = useState<string | null>(null);
   const [examEnd, setExamEnd] = useState<FinishExamInfo | null>(null);
   /** Names this session's answers in the sitting. */
   const [sessionKey, setSessionKey] = useState(() => crypto.randomUUID());
@@ -432,6 +435,7 @@ export function StudyMode({
       // Only read in a single-exam session, where there is one exam to name.
       setExamName(page.deck.name);
       const exam = page.exam;
+      setExamWhen(timeLeftLabel(exam.exam_at, { timezone: exam.timezone, hasTime: exam.has_time }));
       setExamEnd((previous) => ({
         examAt: exam.exam_at,
         target: exam.target_recall,
@@ -902,7 +906,13 @@ export function StudyMode({
       ))}
       <StudyCardView
         card={card}
-        title={examId ? (examName ?? card.deck_name) : deckId ? (deckTitle ?? card.deck_name) : card.deck_name}
+        title={
+          examId
+            ? [examName ?? card.deck_name, examWhen].filter(Boolean).join(" · ")
+            : deckId
+              ? (deckTitle ?? card.deck_name)
+              : card.deck_name
+        }
         backHref={backHref}
         backLabel={backLabel}
         mediaDeferred={mediaDeferred}

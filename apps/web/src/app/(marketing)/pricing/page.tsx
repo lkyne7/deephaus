@@ -6,8 +6,8 @@ import "@/components/landing/pricing.css";
 
 export const metadata = {
   alternates: { canonical: "/pricing" },
-  title: "Pricing | DeepHaus",
-  description: "Choose a DeepHaus plan for AI-powered flashcards and adaptive study.",
+  title: "Pricing | Dekki",
+  description: "Choose a Dekki plan for AI-powered flashcards and adaptive study.",
 };
 
 const plans = [
@@ -86,7 +86,7 @@ export default async function PricingPage() {
           </div>
         </header>
 
-        <section className="lp-container pricing-grid" aria-label="DeepHaus plans">
+        <section className="lp-container pricing-grid" aria-label="Dekki plans">
           {plans.map((plan) => (
             <article
               className={`pricing-card${plan.featured ? " pricing-card-featured" : ""}`}

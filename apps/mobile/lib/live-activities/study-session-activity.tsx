@@ -106,7 +106,7 @@ function StudySessionLayout(
         {complete
           ? `${props.summary} · ${props.title}`
           : stale
-            ? "Open DeepHaus to resume"
+            ? "Open Dekki to resume"
             : props.subtitle}
       </Text>
     </VStack>

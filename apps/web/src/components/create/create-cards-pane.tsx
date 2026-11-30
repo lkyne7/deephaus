@@ -9,7 +9,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
-  type ReactNode,
   type RefObject,
 } from "react";
 import Link from "next/link";
@@ -22,27 +21,35 @@ import {
 } from "@deephaus/shared";
 import { CardContentRenderer } from "@/components/rich-text/card-content-renderer";
 import { CardListSkeleton } from "@/components/ui/skeleton-patterns";
-import { cardPreviewText } from "@/lib/browse/cards";
+import { cardAnswerText, cardPreviewText } from "@/lib/browse/cards";
 import { supportsCardAiActions } from "@/lib/cards/mnemonic";
 import { BrandMark } from "@/components/brand-mark";
+import { CardsEmptyPreview } from "@/components/create/create-empty";
+import "@/components/workbench/workbench.css";
+import "@/components/browse/cards.css";
 import { formatSegmentLabel } from "@/lib/sources/chunks";
 import { motionTransition, motionTokens } from "@/lib/motion";
 
 /**
- * Create page — right-hand cards pane.
+ * Create page — the middle column's card list.
  * ---------------------------------------------------------------------
- * Renders the deck's cards as selectable tiles with hover actions plus a
- * header that morphs into a selection toolbar. Selection state is owned by
- * the parent (`selectedIds` + `onSelectionChange`); this component handles
- * the interaction model (toggle, shift-range, keyboard navigation).
+ * Compact rows grouped by the source they came from, with All / New, search
+ * and a source filter in the header, which turns into a selection toolbar.
+ * Selection state is owned by the parent (`selectedIds` + `onSelectionChange`);
+ * this component handles the interaction model (toggle, shift-range, keyboard).
  */
 
-const MAX_VISIBLE_TAGS = 3;
+/** A deck card plus the source it came from, when known. */
+export type CreateListCard = DraftCard & { source_id?: string | null };
+
+export type CardListFilter = "all" | "new";
+
+export type SourceHeading = { title: string; icon: string; cardCount: number };
 
 export type CardAiAction = "mnemonic" | "regenerate";
 
 export type CreateCardsPaneProps = {
-  cards: DraftCard[];
+  cards: CreateListCard[];
   totalCards: number;
   projectId: string | null;
   cardsLoading: boolean;
@@ -67,8 +74,21 @@ export type CreateCardsPaneProps = {
   scopedCardId?: string | null;
   /** Where the header's Study action goes; omitted until the deck has cards. */
   studyHref?: string | null;
-  /** Replaces the "Cards" heading (the Create page puts its panel tabs here). */
-  titleSlot?: ReactNode;
+  /** Which cards the list shows: everything, or the latest generated cards. */
+  filter: CardListFilter;
+  onFilterChange: (next: CardListFilter) => void;
+  /** Newly generated cards not opened yet; each gets a small dot. */
+  newCount: number;
+  unseenIds: ReadonlySet<string>;
+  search: string;
+  onSearchChange: (next: string) => void;
+  /** The source the list is narrowed to. */
+  sourceFilter: { id: string; title: string; icon: string } | null;
+  onClearSourceFilter: () => void;
+  /** Group headings by source id. */
+  sourceHeadings: ReadonlyMap<string, SourceHeading>;
+  /** The chat column is folded away; show a button to bring it back. */
+  onShowChat?: () => void;
   listScrollRef: RefObject<HTMLDivElement | null>;
   loadMoreRef: RefObject<HTMLDivElement | null>;
   cardRowRefs: MutableRefObject<Map<string, HTMLElement>>;
@@ -93,11 +113,13 @@ export type CreateCardsPaneProps = {
  * Back-side text for a tile. Like `cardAnswerText` but keeps line structure so
  * multi-line answers (e.g. mnemonic item lists) keep their lines in the tile.
  */
-function tileAnswerText(card: Pick<DraftCard, "type" | "back" | "extra">): string {
-  const raw = card.type === "basic" ? (card.back ?? card.extra ?? "") : (card.extra ?? "");
-  return raw
-    .replace(/!\[[^\]]*\]\([^)]+\)/g, "[image]")
-    .replace(/<img[^>]*>/gi, "[image]")
+/** One line of plain text for the answer under a row's question. */
+function rowAnswerText(card: Pick<DraftCard, "type" | "back" | "extra">): string {
+  return cardAnswerText(card)
+    .replace(/<[^>]+>/g, " ")
+    .replace(/(\*\*|__|`)/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
 }
 
@@ -125,7 +147,16 @@ export function CreateCardsPane({
   generating = false,
   scopedCardId = null,
   studyHref = null,
-  titleSlot,
+  filter,
+  onFilterChange,
+  newCount,
+  unseenIds,
+  search,
+  onSearchChange,
+  sourceFilter,
+  onClearSourceFilter,
+  sourceHeadings,
+  onShowChat,
   listScrollRef,
   loadMoreRef,
   cardRowRefs,
@@ -304,7 +335,7 @@ export function CreateCardsPane({
   );
 
   const handleTileClick = useCallback(
-    (e: ReactMouseEvent<HTMLElement>, card: DraftCard, index: number) => {
+    (e: ReactMouseEvent<HTMLElement>, card: CreateListCard, index: number) => {
       setCursorIndex(index);
       // Checkbox / action buttons handle themselves; the tile body opens the editor.
       if (isInteractiveTarget(e.target)) return;
@@ -327,12 +358,11 @@ export function CreateCardsPane({
     [onOpenCard, selecting, toggleCard],
   );
 
-  const countLabel = useMemo(() => {
-    const n = projectId ? totalCards : cards.length;
-    return `${n} ${n === 1 ? "card" : "cards"}`;
-  }, [cards.length, projectId, totalCards]);
-
+  const allCount = projectId ? totalCards : cards.length;
+  const listCount = cards.length;
   const fade = motionTransition(motionTokens.duration.fast, motionTokens.easeOut, reducedMotion);
+  const filtered = filter === "new" || Boolean(sourceFilter) || search.trim().length > 0;
+  const showNewTab = newCount > 0 || filter === "new";
 
   return (
     <div className="dh-create-cards-pane" style={paneStyle}>
@@ -348,9 +378,7 @@ export function CreateCardsPane({
               transition={fade}
             >
               <div className="dh-create-cards-header__selected">
-                <span>
-                  {selectedCount} selected
-                </span>
+                <span>{selectedCount} selected</span>
                 {!allLoadedSelected ? (
                   <button
                     type="button"
@@ -402,14 +430,57 @@ export function CreateCardsPane({
               exit={{ opacity: 0, y: -4 }}
               transition={fade}
             >
-              {titleSlot ?? (
-                <div className="dh-create-cards-header__title">
-                  <span className="dh-create-cards-header__heading">Cards</span>
-                  <span className="dh-create-cards-header__count">
-                    {cardsLoading ? "Loading…" : countLabel}
-                  </span>
+              {onShowChat ? (
+                <button
+                  type="button"
+                  className="create-topbar-control create-topbar-control--icon"
+                  onClick={onShowChat}
+                  aria-label="Show source and chat"
+                  title="Show source and chat"
+                >
+                  <i className="ri-layout-left-line create-topbar-control__icon" aria-hidden />
+                </button>
+              ) : null}
+              {showNewTab ? (
+                <div className="dh-seg" role="group" aria-label="Which cards">
+                  <button
+                    type="button"
+                    aria-pressed={filter === "all"}
+                    onClick={() => onFilterChange("all")}
+                  >
+                    All <span className="dhc-seg-count">{cardsLoading && filter === "all" ? "…" : allCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={filter === "new"}
+                    onClick={() => onFilterChange("new")}
+                  >
+                    <span className="dhc-new-dot" aria-hidden />
+                    New <span className="dhc-seg-count">{newCount}</span>
+                  </button>
                 </div>
+              ) : (
+                // With nothing new there's nothing to switch between: just the count.
+                <span className="dhc-list-count">
+                  {cardsLoading ? "…" : `${allCount} ${allCount === 1 ? "card" : "cards"}`}
+                </span>
               )}
+              <label className="dhc-search">
+                <i className="ri-search-line" aria-hidden />
+                <input
+                  type="search"
+                  value={search}
+                  placeholder="Search cards"
+                  aria-label="Search cards"
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && search) {
+                      e.preventDefault();
+                      onSearchChange("");
+                    }
+                  }}
+                />
+              </label>
               <div className="dh-create-cards-header__actions">
                 <div ref={addMenuRef} style={{ position: "relative" }}>
                   <button
@@ -423,7 +494,7 @@ export function CreateCardsPane({
                     title="Create a card by hand"
                   >
                     <i className="ri-add-line create-topbar-control__icon" aria-hidden />
-                    <span className="dh-create-cards-header__label--hide-narrow">Create card</span>
+                    <span className="dh-create-cards-header__label--hide-narrow">Card</span>
                   </button>
                   {addMenuOpen ? (
                     <div className="dh-create-add-menu" role="menu" aria-label="Card type">
@@ -460,11 +531,28 @@ export function CreateCardsPane({
         </AnimatePresence>
       </div>
 
+      {sourceFilter ? (
+        <div className="dhc-filterbar">
+          <span className="dhc-fchip">
+            <i className={sourceFilter.icon} aria-hidden />
+            <span className="dhc-fchip__label">Only {sourceFilter.title}</span>
+            <button
+              type="button"
+              onClick={onClearSourceFilter}
+              aria-label="Show cards from every source"
+              title="Show cards from every source"
+            >
+              <i className="ri-close-line" aria-hidden />
+            </button>
+          </span>
+        </div>
+      ) : null}
+
       {cardsLoading || (cardsRefreshing && cards.length === 0 && !generating) ? (
         <div className="dhc-card-skeleton">
           <CardListSkeleton rows={8} />
         </div>
-      ) : cards.length === 0 && generating ? (
+      ) : cards.length === 0 && generating && !filtered ? (
         <div className="dhc-writing" role="status">
           <BrandMark size={56} animated title={null} />
           <div>
@@ -472,26 +560,25 @@ export function CreateCardsPane({
             They&apos;ll appear here as soon as they&apos;re ready.
           </div>
         </div>
+      ) : cards.length === 0 && !filtered ? (
+        <CardsEmptyPreview disabled={busy} onWriteCard={() => onCreateCard("basic")} />
       ) : cards.length === 0 ? (
         <div style={emptyStyles.wrap}>
           <div style={emptyStyles.anchor}>
-            <i className="ri-sparkling-2-line" style={emptyStyles.icon} aria-hidden />
-            <p style={emptyStyles.text}>
-              {projectId
-                ? "This deck has no cards yet. Add a source or name a topic in the chat, or create a card by hand."
-                : "Your cards will show up here after generation."}
-            </p>
+            <i className="ri-search-line" style={emptyStyles.icon} aria-hidden />
+            <p style={emptyStyles.text}>{filter === "new" ? "No new cards." : "No cards match."}</p>
           </div>
         </div>
       ) : (
         <div
           ref={listScrollRef}
-          className="dh-create-cards-list"
+          className="dh-create-cards-list dhc-rows"
+          data-selecting={selecting || undefined}
           tabIndex={0}
           role="listbox"
           aria-multiselectable
-          aria-label="Deck cards"
-          title="↑↓ move · Space select · Enter edit · ⌘A select all · Esc clear"
+          aria-label={`Deck cards, ${listCount} shown`}
+          title="↑↓ move · Space select · Enter open · ⌘A select all · Esc clear"
           onKeyDown={handleListKeyDown}
           onFocus={() => setListFocused(true)}
           onBlur={(e) => {
@@ -504,16 +591,22 @@ export function CreateCardsPane({
             const cursor = listFocused && cursorIndex === index;
             const sourceLabel = card.source_ref ? formatSegmentLabel(card.source_ref) : null;
             const question = card.type === "cloze" ? card.cloze_text ?? "" : cardPreviewText(card);
-            const answer = tileAnswerText(card);
-            const visibleTags = card.tags.slice(0, MAX_VISIBLE_TAGS);
-            const hiddenTagCount = card.tags.length - visibleTags.length;
+            const answer = rowAnswerText(card);
             const aiActions = supportsCardAiActions(card.type);
             const action = actionBusy.get(card.id) ?? null;
+            const isNew = unseenIds.has(card.id);
+            const previousSource = index > 0 ? cards[index - 1]!.source_id ?? null : undefined;
+            const sourceId = card.source_id ?? null;
+            const heading =
+              !sourceFilter && sourceId && sourceId !== previousSource
+                ? sourceHeadings.get(sourceId)
+                : undefined;
             const className = [
-              "dh-create-card",
-              selected ? "dh-create-card--selected" : "",
-              active || card.id === scopedCardId ? "dh-create-card--active" : "",
-              cursor ? "dh-create-card--cursor" : "",
+              "dh-bench-row",
+              "dhc-row",
+              selected ? "is-selected" : "",
+              active || card.id === scopedCardId ? "is-focused" : "",
+              cursor ? "is-cursor" : "",
               pulseIds.has(card.id) || action ? "dh-create-card--pulse" : "",
               flashIds.has(card.id) ? "dh-create-card-row--flash" : "",
             ]
@@ -521,52 +614,93 @@ export function CreateCardsPane({
               .join(" ");
 
             return (
-              <article
-                key={card.id}
-                ref={(el) => {
-                  if (el) cardRowRefs.current.set(card.id, el);
-                  else cardRowRefs.current.delete(card.id);
-                }}
-                className={className}
-                role="option"
-                aria-selected={selected}
-                aria-label={`Card ${index + 1}`}
-                onClick={(e) => handleTileClick(e, card, index)}
-              >
-                <div className="dh-create-card__head">
-                  <input
-                    type="checkbox"
-                    className="dh-create-card__check"
-                    checked={selected}
-                    aria-label={selected ? `Deselect card ${index + 1}` : `Select card ${index + 1}`}
-                    onChange={(e) => {
-                      const native = e.nativeEvent as MouseEvent;
-                      toggleCard(card.id, { range: Boolean(native.shiftKey) });
-                    }}
-                  />
-                  <div className="dh-create-card__meta">
-                    <span className="dh-create-card__index">#{index + 1}</span>
-                    <span className="dh-pill">{cardTypeLabel(card.type, "short")}</span>
-                    {sourceLabel ? (
-                      <span
-                        className="dh-pill dh-pill--outline dh-create-card__source"
-                        title={card.source_ref ?? undefined}
-                      >
-                        <i className="ri-file-text-line" aria-hidden />
-                        <span>{sourceLabel}</span>
-                      </span>
-                    ) : null}
+              <div key={card.id} role="presentation">
+                {heading ? (
+                  <div className="dhc-group" role="presentation">
+                    <i className={heading.icon} aria-hidden />
+                    <span className="dhc-group__title">{heading.title}</span>
+                    <span className="dhc-group__count">
+                      {heading.cardCount} {heading.cardCount === 1 ? "card" : "cards"}
+                    </span>
                   </div>
-                  <div className="dh-create-card__actions">
-                    <button
-                      type="button"
-                      className="dh-create-card__action"
-                      onClick={() => onOpenCard(card.id)}
-                      aria-label={`Edit card ${index + 1}`}
-                      title="Edit"
-                    >
-                      <i className="ri-pencil-line" aria-hidden />
-                    </button>
+                ) : null}
+                <article
+                  ref={(el) => {
+                    if (el) cardRowRefs.current.set(card.id, el);
+                    else cardRowRefs.current.delete(card.id);
+                  }}
+                  className={className}
+                  role="option"
+                  aria-selected={selected}
+                  aria-label={`Card ${index + 1}${isNew ? ", new" : ""}`}
+                  onClick={(e) => handleTileClick(e, card, index)}
+                >
+                  <span
+                    className="dh-bench-row__check"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleCard(card.id, { range: e.shiftKey });
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      aria-label={selected ? `Deselect card ${index + 1}` : `Select card ${index + 1}`}
+                      onChange={() => toggleCard(card.id)}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  </span>
+                  <div className="dh-bench-row__body">
+                    <div className="dh-cards-row__question">
+                      {question.trim() ? (
+                        <CardContentRenderer
+                          content={question}
+                          clozeMode={card.type === "cloze" ? "revealed" : "none"}
+                        />
+                      ) : (
+                        <span className="dhc-row__empty">Empty card</span>
+                      )}
+                    </div>
+                    {answer ? <div className="dh-cards-row__answer">{answer}</div> : null}
+                    {rewriteNotice?.id === card.id ? (
+                      <div className="dh-create-card__notice" role="status">
+                        <i
+                          className={
+                            rewriteNotice.action === "mnemonic"
+                              ? "ri-lightbulb-flash-line"
+                              : "ri-refresh-line"
+                          }
+                          aria-hidden
+                        />
+                        <span>{rewriteNotice.action === "mnemonic" ? "Mnemonic card" : "Regenerated"}</span>
+                        <button type="button" onClick={onUndoRewrite}>
+                          Undo
+                        </button>
+                        <button
+                          type="button"
+                          className="dh-create-card__notice-dismiss"
+                          onClick={onDismissRewriteNotice}
+                          aria-label="Dismiss"
+                        >
+                          <i className="ri-close-line" aria-hidden />
+                        </button>
+                      </div>
+                    ) : null}
+                    <div className="dh-cards-row__meta">
+                      {isNew ? (
+                        <span className="dhc-row__new" title="New, not opened yet">
+                          <span className="dhc-new-dot" aria-hidden />
+                          New
+                        </span>
+                      ) : null}
+                      <span className="dh-cards-row__source" title={card.source_ref ?? undefined}>
+                        {[cardTypeLabel(card.type, "short"), sourceLabel, (card.tags ?? []).join(", ")]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="dhc-row__actions">
                     {aiActions ? (
                       <>
                         <button
@@ -624,78 +758,8 @@ export function CreateCardsPane({
                       <i className="ri-delete-bin-line" aria-hidden />
                     </button>
                   </div>
-                </div>
-
-                <div className="dh-create-card__body">
-                  {question.trim() ? (
-                    <div
-                      className={`dh-create-card__question${
-                        card.type === "cloze" ? " dh-create-card__question--clamp" : ""
-                      }`}
-                    >
-                      <CardContentRenderer
-                        content={question}
-                        clozeMode={card.type === "cloze" ? "revealed" : undefined}
-                        className="dh-card-content-renderer--compact"
-                      />
-                    </div>
-                  ) : (
-                    <div className="dh-create-card__question dh-create-card__empty">Empty card</div>
-                  )}
-                  {answer ? (
-                    <>
-                      <div className="dh-create-card__divider" aria-hidden />
-                      <div className="dh-create-card__answer">
-                        <CardContentRenderer
-                          content={answer}
-                          className="dh-card-content-renderer--compact"
-                        />
-                      </div>
-                    </>
-                  ) : null}
-                </div>
-
-                {rewriteNotice?.id === card.id ? (
-                  <div className="dh-create-card__notice" role="status">
-                    <i
-                      className={
-                        rewriteNotice.action === "mnemonic" ? "ri-lightbulb-flash-line" : "ri-refresh-line"
-                      }
-                      aria-hidden
-                    />
-                    <span>{rewriteNotice.action === "mnemonic" ? "Mnemonic card" : "Regenerated"}</span>
-                    <button type="button" onClick={onUndoRewrite}>
-                      Undo
-                    </button>
-                    <button
-                      type="button"
-                      className="dh-create-card__notice-dismiss"
-                      onClick={onDismissRewriteNotice}
-                      aria-label="Dismiss"
-                    >
-                      <i className="ri-close-line" aria-hidden />
-                    </button>
-                  </div>
-                ) : null}
-
-                {card.tags.length > 0 ? (
-                  <div className="dh-create-card__tags" aria-label="Card tags">
-                    {visibleTags.map((tag) => (
-                      <span key={tag} className="dh-pill">
-                        {tag}
-                      </span>
-                    ))}
-                    {hiddenTagCount > 0 ? (
-                      <span
-                        className="dh-pill dh-pill--outline"
-                        title={card.tags.slice(MAX_VISIBLE_TAGS).join(", ")}
-                      >
-                        +{hiddenTagCount}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-              </article>
+                </article>
+              </div>
             );
           })}
           {hasMoreCards ? (

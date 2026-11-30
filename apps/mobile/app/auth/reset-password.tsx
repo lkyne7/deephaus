@@ -64,7 +64,7 @@ export default function ResetPassword() {
           }}
         >
           <View style={{ alignItems: "center", gap: 8, paddingBottom: 12 }}>
-            <BrandMark size={44} style={{ marginBottom: 10 }} />
+            <BrandMark size={44} motion="intro" style={{ marginBottom: 10 }} />
             <UIText
               variant="title"
               accessibilityRole="header"

@@ -85,7 +85,7 @@ export const POST = withApiTiming(async function POST(request: Request) {
     deckName: project.deck_name,
     cards: generated,
     progress,
-    description: "Exported from DeepHaus",
+    description: "Exported from Dekki",
     fetchMedia,
   });
 

@@ -60,19 +60,18 @@ export function ExamDetailSkeleton() {
       <div className="dh-surface exam-hero">
         <div className="exam-hero__numbers">
           <SkeletonBar width={110} height={52} radius={8} />
-          <SkeletonBar width={110} height={52} radius={8} />
           <div style={{ flex: 1 }}>
             <SkeletonBar width="70%" height={18} />
             <SkeletonBar width="90%" height={12} style={{ marginTop: 10 }} />
           </div>
         </div>
-      </div>
-      <div className="dh-surface exam-session">
-        <div style={{ flex: 1 }}>
-          <SkeletonBar width="30%" height={20} />
-          <SkeletonBar width="22%" height={12} style={{ marginTop: 8 }} />
+        <div className="exam-hero__today">
+          <div style={{ flex: 1 }}>
+            <SkeletonBar width="30%" height={20} />
+            <SkeletonBar width="22%" height={12} style={{ marginTop: 8 }} />
+          </div>
+          <SkeletonBar width={104} height={36} radius={9} />
         </div>
-        <SkeletonBar width={104} height={36} radius={9} />
       </div>
       <div className="dh-surface exam-stats">
         {[0, 1, 2, 3].map((stat) => (

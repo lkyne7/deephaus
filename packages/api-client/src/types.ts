@@ -544,9 +544,25 @@ export type ApplyExplainSuggestionResponse = {
 export type AutoDetectOcclusionResponse = {
   occlusion_data: ImageOcclusionData;
   type: "image-occlusion";
+  /** Labels the detector found (0 keeps the existing masks). */
+  added?: number;
+  /** "model" when the AI picked labels, "ocr" when plain text detection ran. */
+  engine?: "model" | "ocr";
 };
 
 export type FsrsOptimizeResponse = Record<string, unknown>;
+
+/** GET/PATCH /api/generation-style. */
+export type GenerationStyleResponse = {
+  /** Whether generation learns from the person's edits and each deck's cards. */
+  enabled: boolean;
+  /** Preferences learned for the person, most important first. */
+  learner: string[];
+  /** Decks with learned preferences of their own. */
+  decks: Array<{ projectId: string; name: string; guidance: string[] }>;
+  /** Edits, deletions and instructions on file. */
+  signalCount: number;
+};
 
 export type FsrsSettingsResponse = {
   easyDays?: EasyDays;

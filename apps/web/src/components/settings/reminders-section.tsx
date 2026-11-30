@@ -54,7 +54,7 @@ export function thisDeviceCopy(state: ThisDeviceState | null): { status: string;
         action: null,
       };
     case "unsupported":
-      return { status: "This browser can't show reminders from DeepHaus.", action: null };
+      return { status: "This browser can't show reminders from Dekki.", action: null };
     default:
       return { status: "Checking this device…", action: null };
   }

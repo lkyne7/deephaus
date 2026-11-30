@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import useSWR from "swr";
 import { examStudyOverlap, type ExamListResponse } from "@deephaus/shared";
 import { BrandMark } from "@/components/brand-mark";
-import { nearestActiveExam } from "@/components/exams/exam-helpers";
+import { nearestActiveExam, timeLeftLabel } from "@/components/exams/exam-helpers";
 import { HomeComposer } from "@/components/home/home-composer";
 import { useSettings } from "@/components/settings/settings-context";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
@@ -41,18 +41,36 @@ function useLocalHour(): number | null {
   );
 }
 
-function useExamHref(): string {
+type ExamLink = { href: string; name: string | null; when: string | null };
+
+function useExamLink(): ExamLink {
   const { data } = useSWR<ExamListResponse>(cacheKeys.exams);
   // While loading, the list: an exam that is running must not be skipped.
-  if (!data) return "/exams";
+  if (!data) return { href: "/exams", name: null, when: null };
   const nearest = nearestActiveExam(data.exams);
-  // The exam that comes first, or the form when none is coming up.
-  return nearest ? `/exams/${nearest.id}` : "/exams/new";
+  // The exam that comes first, named with its countdown, or the form when none is coming up.
+  if (!nearest) return { href: "/exams/new", name: null, when: null };
+  return {
+    href: `/exams/${nearest.id}`,
+    name: nearest.name.trim() || "Your exam",
+    when: timeLeftLabel(nearest.exam_at, { timezone: nearest.timezone, hasTime: nearest.has_time }),
+  };
+}
+
+/** "Biology midterm · 14 days left" for the next exam, or plain "Exams". */
+function ExamLinkLabel({ exam }: { exam: ExamLink }) {
+  if (!exam.name) return <>Exams</>;
+  return (
+    <>
+      <span className="dh-home-tool__name">{exam.name}</span>
+      {exam.when ? <span>· {exam.when}</span> : null}
+    </>
+  );
 }
 
 function Greeting({ children }: { children: ReactNode }) {
   return (
-    <h1 className="dh-home__greet dh-eq dh-eq-hover">
+    <h1 className="dh-home__greet dk-mark-hover">
       <BrandMark size={40} title={null} className="dh-greet-mark" />
       {children}
     </h1>
@@ -213,7 +231,7 @@ function useExamExtra(stats: DashboardStats | undefined): number {
 
 function TodayCard({ stats }: { stats: DashboardStats }) {
   const router = useRouter();
-  const examHref = useExamHref();
+  const exam = useExamLink();
   const examExtra = useExamExtra(stats);
   const [deckId, setDeckId] = useState<string | null>(null);
   const deck = deckId ? (stats.per_deck.find((row) => row.deck_id === deckId) ?? null) : null;
@@ -293,9 +311,9 @@ function TodayCard({ stats }: { stats: DashboardStats }) {
       </div>
       <div className="dh-home-today__foot">
         <DeckPicker decks={stats.per_deck} selected={deck} onSelect={setDeckId} />
-        <Link href={examHref} className="dh-home-tool">
+        <Link href={exam.href} className="dh-home-tool">
           <i className="ri-calendar-event-line" aria-hidden />
-          Exams
+          <ExamLinkLabel exam={exam} />
         </Link>
         <span className="dh-spacer" />
         <Link href="/insights" className="dh-home-tool">
@@ -308,7 +326,7 @@ function TodayCard({ stats }: { stats: DashboardStats }) {
 }
 
 function CaughtUpCard({ stats }: { stats: DashboardStats }) {
-  const examHref = useExamHref();
+  const exam = useExamLink();
   const todayKey = toIsoDateKey(new Date());
   const { data: heatmap } = useReviewHeatmap(new Date().getFullYear());
   const subline = [
@@ -325,9 +343,9 @@ function CaughtUpCard({ stats }: { stats: DashboardStats }) {
           <h2>You&apos;re all caught up</h2>
           <p>{subline}</p>
         </div>
-        <Link href={examHref} className="btn btn-ghost">
+        <Link href={exam.href} className="btn btn-ghost dh-home-exam-btn">
           <i className="ri-calendar-event-line" aria-hidden />
-          Exams
+          <ExamLinkLabel exam={exam} />
         </Link>
         <Link href="/review" className="btn btn-secondary">
           Study more

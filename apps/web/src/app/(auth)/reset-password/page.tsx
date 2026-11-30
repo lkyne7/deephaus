@@ -4,7 +4,7 @@ import { ResetPasswordForm } from "@/components/auth/reset-password-form";
 import { RECOVERY_COOKIE } from "@/lib/auth-recovery";
 import { createClient } from "@/lib/supabase/server";
 
-export const metadata: Metadata = { title: "Choose a new password · DeepHaus" };
+export const metadata: Metadata = { title: "Choose a new password · Dekki" };
 
 export default async function ResetPasswordPage({
   searchParams,

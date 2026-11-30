@@ -16,6 +16,7 @@ export type SavedConversation = {
 };
 
 const INTERRUPTED_NOTE = "This was still running when you left. Any cards it finished are in the deck.";
+const AGENT_INTERRUPTED_NOTE = "This was still running when you left. Any changes it finished are in the deck.";
 
 /** The stored form of a conversation: only what's needed to redraw it. */
 export function serializeConversation(
@@ -24,7 +25,7 @@ export function serializeConversation(
 ): SavedConversation {
   const kept = messages.slice(-MAX_SAVED_MESSAGES).map((message) =>
     // Undo depends on snapshots held in memory for this session.
-    message.role === "assistant" && message.kind === "edit"
+    message.role === "assistant" && (message.kind === "edit" || message.kind === "agent")
       ? { ...message, canUndo: false }
       : message,
   );
@@ -70,6 +71,9 @@ export function restoreConversation(saved: unknown): {
     if (message.role !== "assistant") return [message];
     if (message.kind === "edit" && message.status === "running") {
       return [{ id: message.id, role: "assistant", kind: "note", text: INTERRUPTED_NOTE }];
+    }
+    if (message.kind === "agent" && message.status === "running") {
+      return [{ ...message, status: "error", error: AGENT_INTERRUPTED_NOTE, canUndo: false }];
     }
     if (message.kind !== "tasks") return [message];
     const finished = message.taskIds.filter((id) => tasks.has(id));

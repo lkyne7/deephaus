@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-const { ensureSourceChunks } = vi.hoisted(() => ({ ensureSourceChunks: vi.fn() }));
+const { ensureSourceChunks, loadGenerationStyle } = vi.hoisted(() => ({
+  ensureSourceChunks: vi.fn(),
+  loadGenerationStyle: vi.fn(),
+}));
 
 vi.mock("@/lib/sources/source-chunks", () => ({ ensureSourceChunks }));
 vi.mock("@/lib/supabase/server", () => ({ createServiceClient: vi.fn() }));
+vi.mock("@/lib/generation-style/service", () => ({ loadGenerationStyle }));
 vi.mock("@/lib/credits/service", () => ({
   releaseAiCredits: vi.fn(),
   settleAiCredits: vi.fn(),
@@ -84,6 +88,24 @@ describe("runLocalGenerationStep", () => {
   beforeEach(() => {
     ensureSourceChunks.mockReset();
     ensureSourceChunks.mockResolvedValue([]);
+    loadGenerationStyle.mockReset();
+    loadGenerationStyle.mockResolvedValue(undefined);
+  });
+
+  it("writes the learned style into the prompts, and only learns on a run's first step", async () => {
+    loadGenerationStyle.mockResolvedValue({ learner: ["Keep answers to a single word."] });
+    const { client } = mockSupabase(textJob());
+    const first = await runLocalGenerationStep(client, "job-1", { position: 0 });
+    if (first.done) throw new Error("expected a step");
+    expect(first.requests[0]!.system).toContain("Learned style.");
+    expect(first.requests[0]!.system).toContain("- Keep answers to a single word.");
+    expect(loadGenerationStyle).toHaveBeenLastCalledWith(
+      client,
+      expect.objectContaining({ projectId: "project-1", skipLearning: false }),
+    );
+
+    await runLocalGenerationStep(client, "job-1", { position: 0, outputs: [answer("What is a cell?")] });
+    expect(loadGenerationStyle).toHaveBeenLastCalledWith(client, expect.objectContaining({ skipLearning: true }));
   });
 
   it("refuses jobs the server is processing", async () => {

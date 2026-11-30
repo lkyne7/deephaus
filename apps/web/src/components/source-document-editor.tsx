@@ -8,8 +8,9 @@ import {
 } from "@deephaus/rich-text";
 import type { Extensions, JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import GlobalDragHandle from "tiptap-extension-global-drag-handle";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   SourceCardLinks,
@@ -29,6 +30,7 @@ import {
   prefetchSourceDocument,
   setCachedSourceDocument,
 } from "@/lib/sources/source-document-cache";
+import { useSourceFigures } from "@/lib/occlusion/use-source-figures";
 import { createSourceDocumentSaver } from "@/lib/sources/source-document-saver";
 import "@/components/rich-text/rich-text.css";
 import "./source-document-editor.css";
@@ -69,6 +71,12 @@ function imageFileFromDataTransfer(data: DataTransfer | null | undefined): File 
   }
   return null;
 }
+
+/**
+ * Largest document (in ProseMirror positions, roughly characters) that keeps
+ * the browser's spell checker on; about 80 pages of text.
+ */
+const SPELLCHECK_MAX_DOC_SIZE = 250_000;
 
 function extractionProgressLabel(progress: SourceExtractionProgress): string {
   if (progress.pages_total) {
@@ -135,7 +143,12 @@ type Props = {
   createOcclusionDisabled?: boolean;
 };
 
-export function SourceDocumentEditor({
+/**
+ * Memoized: the Create page re-renders on every column drag and window resize,
+ * and a whole-textbook source shouldn't re-render with it when its own props
+ * haven't changed.
+ */
+export const SourceDocumentEditor = memo(function SourceDocumentEditor({
   sourceId,
   onSaved,
   scrollTarget,
@@ -287,7 +300,7 @@ export function SourceDocumentEditor({
       createOcclusionDisabled={createOcclusionDisabled}
     />
   );
-}
+});
 
 function SourceDocumentEditorInner({
   sourceId,
@@ -323,7 +336,11 @@ function SourceDocumentEditorInner({
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [cropTarget, setCropTarget] = useState<{ src: string; pos: number } | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingRef = useRef<JSONContent | null>(null);
+  /**
+   * The edit waiting to be saved: a JSON document, or the editor document it
+   * will be serialized from when the save runs (see onUpdate).
+   */
+  const pendingRef = useRef<JSONContent | ProseMirrorNode | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
@@ -395,8 +412,18 @@ function SourceDocumentEditorInner({
     extensions,
     content: initialContent,
     immediatelyRender: false,
+    // Tiptap re-renders this component on every keystroke by default. Nothing
+    // here reads editor state while rendering; the menus that do (bubble
+    // toolbar, link and table menus) subscribe to the editor themselves.
+    shouldRerenderOnTransaction: false,
     editorProps: {
-      attributes: { class: "dh-source-doc__prosemirror" },
+      // Chrome's background spell checker re-reads the whole editable area
+      // each time it runs; on a textbook that froze the page for about a third
+      // of a second, over and over, while the editor had focus.
+      attributes: (state) => ({
+        class: "dh-source-doc__prosemirror",
+        spellcheck: state.doc.content.size > SPELLCHECK_MAX_DOC_SIZE ? "false" : "true",
+      }),
       handleKeyDown: (_view, event) => {
         const active = editorRef.current;
         if (!active || active.isDestroyed) return false;
@@ -513,13 +540,14 @@ function SourceDocumentEditorInner({
         setStatus("conflict");
         return;
       }
-      const json = active.getJSON();
-      const serialized = JSON.stringify(json);
-      if (serialized === saverRef.current!.lastSaved) return;
-      pendingRef.current = json;
+      // Turning a whole textbook into JSON takes tens of milliseconds, so it
+      // isn't done per keystroke: keep the (immutable) document and serialize
+      // it once, when the debounced save runs. The saver skips unchanged text.
+      const doc = active.state.doc;
+      pendingRef.current = doc;
       setStatus("saving");
       if (debounceRef.current) clearTimeout(debounceRef.current);
-      debounceRef.current = setTimeout(() => void save(json), 900);
+      debounceRef.current = setTimeout(() => void save(doc.toJSON() as JSONContent), 900);
     },
     onTransaction: ({ transaction }) => {
       if (transaction.getMeta("resizableImage")) markEdited();
@@ -530,11 +558,15 @@ function SourceDocumentEditorInner({
     editorRef.current = editor ?? null;
   }, [editor]);
 
+  // Badge labelled diagrams, where this page can make occlusion cards from them.
+  useSourceFigures(editor, sourceId, Boolean(onCreateOcclusionFromImage));
+
   // Flush a pending (user) edit when unmounting (e.g. switching decks).
   useEffect(() => {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
-      if (pendingRef.current) void save(pendingRef.current);
+      const pending = pendingRef.current;
+      if (pending) void save(pending instanceof ProseMirrorNode ? (pending.toJSON() as JSONContent) : pending);
     };
   }, [save]);
 

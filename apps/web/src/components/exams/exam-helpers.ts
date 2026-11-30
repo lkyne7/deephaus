@@ -185,6 +185,42 @@ export function dateKeyInZone(date: Date, zone: string): string {
   return safeFormat(date, { year: "numeric", month: "2-digit", day: "2-digit" }, zone, "en-CA");
 }
 
+/** `today` marks a time earlier today, fixed by a later time rather than another date. */
+export type ExamDateProblem = { message: string; short: string; today: boolean };
+
+/**
+ * Why a picked date can't be used, or null when it can. Today is allowed, so
+ * a time on today that has already gone gets its own wording: without a time
+ * the exam counts as 9:00 AM, which is easy to miss.
+ */
+export function examDateProblem(input: {
+  examAt: string | null;
+  date: string;
+  hasTime: boolean;
+  timezone: string;
+  now?: Date;
+}): ExamDateProblem | null {
+  const now = input.now ?? new Date();
+  if (input.examAt === null) return { message: "Pick a date.", short: "Pick a date.", today: false };
+  if (Date.parse(input.examAt) > now.getTime()) return null;
+  if (input.date === dateKeyInZone(now, input.timezone)) {
+    return input.hasTime
+      ? { message: "That time has already passed. Pick a later time.", short: "Pick a later time.", today: true }
+      : {
+          message: `Without a time, an exam today counts as ${formatClock(DATE_ONLY_EXAM_TIME)}, which has passed. Set its start time.`,
+          short: "Set the exam's start time.",
+          today: true,
+        };
+  }
+  return { message: "Pick a date in the future.", short: "Pick a date in the future.", today: false };
+}
+
+function formatClock(time: string): string {
+  const [hours, minutes] = time.split(":").map(Number);
+  const suffix = hours < 12 ? "AM" : "PM";
+  return `${hours % 12 || 12}:${String(minutes).padStart(2, "0")} ${suffix}`;
+}
+
 function zonedDayNumber(date: Date, zone: string): number {
   return Date.parse(`${dateKeyInZone(date, zone)}T00:00:00Z`) / 86_400_000;
 }
@@ -397,6 +433,12 @@ export type TrackSummary = { onTrack: boolean; headline: string; detail: string 
  * Where the plan is heading in plain words, and what would close the gap
  * when it falls short: more minutes, more days or fewer cards.
  */
+/** "25 minutes a day", or "25 minutes" when the exam is within one study day. */
+export function neededMinutesText(minutes: number, singleDay: boolean): string {
+  const amount = `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  return singleDay ? amount : `${amount} a day`;
+}
+
 export function trackSummary(input: {
   onTrack: boolean;
   projected: number;
@@ -406,11 +448,13 @@ export function trackSummary(input: {
   peakMinutes: number;
   /** What no daily limit would reach, from the curve. */
   uncapped: number | null;
+  /** The exam is within the current study day, so "a day" and "busiest day" don't apply. */
+  singleDay?: boolean;
 }): TrackSummary {
   const projected = recallPercent(input.projected) ?? 0;
   const target = recallPercent(input.target) ?? 0;
   const uncapped = recallPercent(input.uncapped);
-  const typical = `${input.typicalMinutes} ${input.typicalMinutes === 1 ? "minute" : "minutes"} a day`;
+  const typical = neededMinutesText(input.typicalMinutes, input.singleDay ?? false);
 
   if (input.onTrack) {
     return {
@@ -420,7 +464,9 @@ export function trackSummary(input: {
         input.cap !== null
           ? `${minutesLabel(input.cap)} a day is enough for your ${target}% target.`
           : input.typicalMinutes > 0
-            ? `The plan asks for about ${typical}, ${minutesLabel(input.peakMinutes)} on the busiest day.`
+            ? input.singleDay
+              ? `The plan asks for about ${typical} before the exam.`
+              : `The plan asks for about ${typical}, ${minutesLabel(input.peakMinutes)} on the busiest day.`
             : `Your cards are already at your ${target}% target.`,
     };
   }

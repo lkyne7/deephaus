@@ -123,9 +123,13 @@ export function planExam(
   const uncapped = forecast(null);
   const main = exam.dailyMinutesCap == null ? uncapped : forecast(exam.dailyMinutesCap);
 
+  // Every figure rounds up the same way, so a day, the typical day and the
+  // busiest day agree, and a day with any work never reads as 0 minutes.
+  const dayMinutes = (reviews: number) =>
+    Math.round(reviews) > 0 ? Math.max(1, Math.ceil(reviews / perMinute - 1e-9)) : 0;
   const neededMinutes = uncapped.days
-    .map((day) => day.reviews / perMinute)
-    .filter((minutes) => minutes >= 0.5)
+    .map((day) => dayMinutes(day.reviews))
+    .filter((minutes) => minutes > 0)
     .sort((a, b) => a - b);
   const peakMinutes = neededMinutes[neededMinutes.length - 1] ?? 0;
   const typicalMinutes = neededMinutes[Math.floor(neededMinutes.length / 2)] ?? 0;
@@ -144,7 +148,7 @@ export function planExam(
     date: dateKey(day.dayStartMs + HOUR_MS, base.timezone),
     reviews: Math.round(day.reviews),
     newCards: Math.round(day.newCards),
-    minutes: Math.round(day.reviews / perMinute),
+    minutes: dayMinutes(day.reviews),
     recallAtExam: day.recallAtExam,
   }));
 
@@ -157,8 +161,8 @@ export function planExam(
     },
     onTrack: main.recallAtExam >= exam.targetRecall - 0.005,
     needed: {
-      typicalMinutes: Math.ceil(typicalMinutes),
-      peakMinutes: Math.ceil(peakMinutes),
+      typicalMinutes,
+      peakMinutes,
       totalMinutes: Math.ceil(uncapped.reviews / perMinute),
     },
     curve,

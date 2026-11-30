@@ -62,7 +62,15 @@
 .dh-task__icon--failed { color: var(--danger); }
 .dh-task__copy { flex: 1; min-width: 0; }
 .dh-task__line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dh-task__detail { display: block; color: var(--fg-quaternary); }
+/* Two lines at most: a long error shouldn't grow the banner over the page. */
+.dh-task__detail {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--fg-quaternary);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
 .dh-task__eta { flex-shrink: 0; color: var(--fg-quaternary); font-variant-numeric: tabular-nums; }
 .dh-task__track { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
 .dh-task__fill { display: block; height: 100%; background: var(--accent); transition: width var(--motion-slow) var(--motion-ease); }
