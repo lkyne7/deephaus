@@ -13,6 +13,7 @@ import {
   formatRelative,
   formatShortDate,
 } from "@/components/settings/settings-panels";
+import { AdaptiveGenerationRow } from "@/components/settings/adaptive-generation-row";
 import { SettingsForm } from "@/components/settings/settings-form";
 import {
   FSRS_TARGET,
@@ -302,6 +303,10 @@ export default function ProfileScreen() {
             />
           ) : null}
           {fsrsSaveError ? <Text style={styles.errorText}>{fsrsSaveError}</Text> : null}
+        </Section>
+
+        <Section title="Card generation">
+          <AdaptiveGenerationRow />
         </Section>
 
         <Section title="Adaptive learning">

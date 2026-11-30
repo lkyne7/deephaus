@@ -14,6 +14,7 @@ import {
   reserveAiCredits,
 } from "@/lib/credits/service";
 import { processGenerationJob } from "@/lib/jobs/processor";
+import { recordRunInstruction } from "@/lib/generation-style/service";
 import { titleFromText } from "@/lib/sources/text-title";
 import { createServiceClient } from "@/lib/supabase/server";
 
@@ -188,6 +189,13 @@ async function insertGenerationJob(
       .eq("id", source.project_id);
     if (settingsError) throw new Error(settingsError.message);
   }
+
+  // What a person asks for run after run is a preference adaptive generation can learn.
+  await recordRunInstruction(supabase, {
+    userId: project.user_id,
+    projectId: source.project_id as string,
+    instruction: resolvedSettings.customInstructions,
+  });
 
   // Mock cards are for local development. A hosted deployment without a key would
   // otherwise "succeed" with placeholder cards, which is how staging silently broke.

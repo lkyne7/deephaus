@@ -4,6 +4,7 @@ import { AccountSection } from "@/components/settings/account-section";
 import { AppearanceSection } from "@/components/settings/appearance-section";
 import { BillingSection } from "@/components/settings/billing-section";
 import { ConnectionsSection } from "@/components/settings/connections-section";
+import { GenerationSection } from "@/components/settings/generation-section";
 import { useSettings } from "@/components/settings/settings-context";
 import { SettingsLoadingState, useSettingsData } from "@/components/settings/settings-shell";
 import { RemindersSection } from "@/components/settings/reminders-section";
@@ -24,6 +25,8 @@ export function SettingsTabContent({ tab }: { tab: SettingsTab }) {
       return <AppearanceSection />;
     case "study":
       return <StudySection study={study} onStudyUpdated={patchStudy} />;
+    case "generation":
+      return <GenerationSection />;
     case "reminders":
       return <RemindersSection />;
     case "billing":
