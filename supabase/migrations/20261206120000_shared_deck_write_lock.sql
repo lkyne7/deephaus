@@ -59,7 +59,7 @@ as $$
      and write_lock = p_token;
 $$;
 
-revoke all on function public.claim_deck_write(uuid, uuid, integer) from public;
-revoke all on function public.release_deck_write(uuid, uuid) from public;
+revoke all on function public.claim_deck_write(uuid, uuid, integer) from public, anon;
+revoke all on function public.release_deck_write(uuid, uuid) from public, anon;
 grant execute on function public.claim_deck_write(uuid, uuid, integer) to authenticated, service_role;
 grant execute on function public.release_deck_write(uuid, uuid) to authenticated, service_role;

@@ -64,7 +64,8 @@ test('a claim from a writer that died lapses on its own', async () => {
 });
 
 test('only someone who may change the deck can claim it, and a missing deck says so', async () => {
-  const { db } = await fullSchema();
+  // As on Supabase, where every new function starts out callable by anon.
+  const { db } = await fullSchema({ supabaseFunctionGrants: true });
   try {
     await seed(db);
     await asUser(db, stranger);
@@ -78,5 +79,6 @@ test('only someone who may change the deck can claim it, and a missing deck says
 
     await db.exec('reset role; set role anon');
     await assert.rejects(claim(db, second), /permission denied/);
+    await assert.rejects(release(db, first), /permission denied/);
   } finally { await db.close(); }
 });
