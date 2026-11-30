@@ -14,6 +14,9 @@ export type PublicationCard = {
   sort_order: number;
   /** The publisher's own card behind this one; the same across republishes. */
   source_card_id?: string | null;
+  /** Goes up each time a publish changes this card. */
+  revision?: number;
+  updated_at?: string;
 };
 
 /** Card content copied between a deck and its publication. */

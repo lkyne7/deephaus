@@ -18,14 +18,19 @@ const DEFAULTS: Record<string, Row> = {
 };
 
 // `on delete cascade` foreign keys that matter here: a deleted card takes its
-// review history and its link to a published card with it.
+// review history with it.
 const CASCADES: Record<string, Array<{ table: string; key: string }>> = {
   cards: [
     { table: "card_reviews", key: "card_id" },
     { table: "review_logs", key: "card_id" },
-    { table: "deck_subscription_cards", key: "local_card_id" },
   ],
   deck_subscriptions: [{ table: "deck_subscription_cards", key: "subscription_id" }],
+};
+
+// `on delete set null` foreign keys: a deleted card empties its link to a
+// published card, so an update knows the learner deleted it.
+const SET_NULLS: Record<string, Array<{ table: string; key: string }>> = {
+  cards: [{ table: "deck_subscription_cards", key: "local_card_id" }],
 };
 
 type FakeError = { message: string; code?: string };
@@ -78,12 +83,15 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
   const remove = (table: string, rows: Row[]) => {
     if (rows.length === 0) return;
     tables[table] = (tables[table] ?? []).filter((row) => !rows.includes(row));
+    const ids = rows.map((row) => row.id);
     for (const cascade of CASCADES[table] ?? []) {
-      const ids = rows.map((row) => row.id);
       remove(
         cascade.table,
         (tables[cascade.table] ?? []).filter((row) => ids.includes(row[cascade.key])),
       );
+    }
+    for (const link of SET_NULLS[table] ?? []) {
+      for (const row of tables[link.table] ?? []) if (ids.includes(row[link.key])) row[link.key] = null;
     }
   };
 

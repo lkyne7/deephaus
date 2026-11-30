@@ -26,6 +26,18 @@ type Props = {
   onCancel?: () => void;
 };
 
+/** What a republish did, in a line. */
+function publishNotice(changes: { added: number; edited: number; removed: number }): string {
+  const parts = [
+    changes.edited ? `${changes.edited} edited` : null,
+    changes.added ? `${changes.added} added` : null,
+    changes.removed ? `${changes.removed} removed` : null,
+  ].filter(Boolean);
+  return parts.length === 0
+    ? "No card has changed since you last published."
+    : `Published: ${parts.join(", ")}. Followers' copies update in a moment.`;
+}
+
 /**
  * The body and footer of a "publish this deck" panel, shared by the deck page
  * and Community. The listing has its own title because decks are often named
@@ -47,6 +59,7 @@ export function PublishForm({
   const [subject, setSubject] = useState<string | null>(publication?.subject ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<AutoSaveStatus>("idle");
   const [unpublishAsk, setUnpublishAsk] = useState(false);
   const saved = useRef({
@@ -108,7 +121,9 @@ export function PublishForm({
   async function publish() {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
+      const wasPublished = Boolean(publication);
       const data = await publishDeck(projectId, {
         title: title.trim() || deckName,
         description: description.trim() || null,
@@ -120,6 +135,7 @@ export function PublishForm({
         subject: data.subject ?? subject,
       };
       onPublicationChange(data);
+      if (wasPublished && data.changes) setNotice(publishNotice(data.changes));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Publish failed");
     } finally {
@@ -233,6 +249,12 @@ export function PublishForm({
             Published as @{profile.username}
             <span className="dh-spacer" />
             <Link href="/settings">Change</Link>
+          </div>
+        ) : null}
+
+        {notice && !error && !unpublishAsk ? (
+          <div className="dh-note" role="status">
+            {notice}
           </div>
         ) : null}
 
