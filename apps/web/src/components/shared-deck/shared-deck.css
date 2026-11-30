@@ -1,0 +1,580 @@
+/* Shared decks: the deck's own page, its changes, the Changes dialog and the inbox. */
+
+.dh-sd {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.dh-sd-head {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px 28px 0;
+  border-bottom: 1px solid var(--border-secondary);
+}
+
+.dh-sd-head__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.dh-sd-head__title {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dh-sd-head__title h1 {
+  margin: 0;
+  font: 400 26px/32px var(--font-serif);
+  letter-spacing: -0.01em;
+  color: var(--fg-primary);
+}
+
+.dh-sd-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font: 400 13px/19px var(--font-sans);
+  color: var(--fg-tertiary);
+}
+
+.dh-sd-meta b {
+  font-weight: 500;
+  color: var(--fg-primary);
+}
+
+.dh-sd-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.dh-sd-head .dh-tabs {
+  border-bottom: 0;
+  margin-bottom: -1px;
+}
+
+.dh-sd-head .dh-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dh-sd-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--fg-tertiary);
+  font: 500 11.5px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-sd-count--due {
+  background: var(--due-soft);
+  color: var(--due);
+}
+
+.dh-sd-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.dh-sd-scroll {
+  height: 100%;
+  overflow: auto;
+}
+
+.dh-sd-columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  max-width: 1120px;
+  padding: 28px;
+}
+
+.dh-sd-columns > main {
+  flex: 999 1 520px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dh-sd-columns > aside {
+  flex: 1 1 280px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.dh-sd-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 16px;
+  background: var(--bg-surface);
+}
+
+.dh-sd-h2 {
+  margin: 0;
+  font: 500 15px/21px var(--font-sans);
+  color: var(--fg-primary);
+}
+
+.dh-sd-serif {
+  margin: 0;
+  font: 400 16px/24px var(--font-serif);
+  color: var(--fg-primary);
+  text-wrap: pretty;
+}
+
+.dh-sd-muted {
+  margin: 0;
+  font: 400 13px/19px var(--font-sans);
+  color: var(--fg-tertiary);
+}
+
+.dh-sd-quiet {
+  margin: 0;
+  font: 400 12px/17px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+.dh-sd-stats {
+  display: flex;
+  gap: 12px;
+}
+
+.dh-sd-stats > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dh-sd-stats b {
+  font: 500 15px/21px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-primary);
+}
+
+.dh-sd-stats span {
+  font: 400 12px/17px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+.dh-sd-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+}
+
+.dh-sd-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--active);
+  color: var(--fg-secondary);
+  font: 500 10.5px/1 var(--font-sans);
+  text-transform: uppercase;
+}
+
+/* A row in a list of suggestions, changes or notifications. */
+.dh-sd-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dh-sd-row + .dh-sd-row {
+  margin-top: 1px;
+}
+
+.dh-sd-row:hover {
+  background: var(--hover);
+}
+
+.dh-sd-row[aria-selected="true"],
+.dh-sd-row[aria-current="true"] {
+  background: var(--active);
+}
+
+.dh-sd-row__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dh-sd-row__title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 500 14px/20px var(--font-sans);
+  color: var(--fg-primary);
+}
+
+.dh-sd-row__line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 13px/19px var(--font-sans);
+  color: var(--fg-tertiary);
+}
+
+.dh-sd-row__meta {
+  font: 400 12px/17px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+.dh-sd-row--read .dh-sd-row__title,
+.dh-sd-row--read .dh-sd-row__line {
+  color: var(--fg-quaternary);
+  font-weight: 400;
+}
+
+.dh-sd-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: var(--due-dot);
+}
+
+.dh-sd-dot--off {
+  background: transparent;
+}
+
+.dh-sd-day {
+  padding: 16px 12px 6px;
+  font: 500 12px/17px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+.dh-sd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--fg-tertiary);
+  font: 500 11.5px/1 var(--font-sans);
+  white-space: nowrap;
+}
+
+.dh-sd-badge--mine {
+  background: var(--due-soft);
+  color: var(--due);
+}
+
+.dh-sd-badge--new {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.dh-sd-badge--danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* Before and after of one card. */
+.dh-sd-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 14px;
+  background: var(--bg-surface);
+}
+
+.dh-sd-diff__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dh-sd-diff__field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dh-sd-diff__label {
+  font: 500 12px/17px var(--font-sans);
+  color: var(--fg-quaternary);
+}
+
+.dh-sd-diff__text {
+  font: 400 15px/23px var(--font-serif);
+  color: var(--fg-primary);
+  overflow-wrap: anywhere;
+}
+
+.dh-sd-diff__text--q {
+  font-weight: 500;
+}
+
+.dh-sd-ins {
+  border-radius: 3px;
+  background: rgba(44, 122, 123, 0.14);
+  color: var(--accent-ink);
+  text-decoration: none;
+}
+
+.dh-sd-del {
+  border-radius: 3px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.dh-sd-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* The Changes line in the deck pane, and the floating bar. */
+.dh-sd-changes {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+
+.dh-sd-changes .dh-sd-dot {
+  margin-top: 0;
+}
+
+.dh-sd-changes__text {
+  flex: 1;
+  min-width: 0;
+  font: 400 13px/19px var(--font-sans);
+  color: var(--fg-secondary);
+}
+
+.dh-sd-changes__text b {
+  font-weight: 500;
+  color: var(--fg-primary);
+}
+
+/* The Changes dialog. */
+.dh-sd-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(70vh, 680px);
+  overflow: auto;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.dh-sd-change {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 14px;
+}
+
+.dh-sd-change--off {
+  background: var(--bg-surface-2);
+}
+
+.dh-sd-change--off .dh-sd-diff__text {
+  opacity: 0.65;
+}
+
+.dh-sd-change__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dh-sd-change__head input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--action-primary-bg);
+}
+
+.dh-sd-change__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 500 14px/20px var(--font-sans);
+  color: var(--fg-primary);
+}
+
+.dh-sd-input,
+.dh-sd-select,
+.dh-sd-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 11px;
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font: 400 13.5px/20px var(--font-sans);
+  outline: 0;
+}
+
+.dh-sd-select {
+  width: auto;
+  height: 32px;
+  padding: 0 8px;
+}
+
+.dh-sd-textarea {
+  resize: vertical;
+}
+
+.dh-sd-input:focus,
+.dh-sd-select:focus,
+.dh-sd-textarea:focus {
+  border-color: var(--border-focus);
+  box-shadow: var(--focus-ring);
+}
+
+.dh-sd-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-secondary);
+}
+
+.dh-sd-foot .dh-sd-quiet {
+  flex: 1;
+}
+
+.dh-sd-error {
+  margin: 0;
+  font: 400 13px/18px var(--font-sans);
+  color: var(--danger);
+}
+
+/* Thread-style notes from reviewers. */
+.dh-sd-note {
+  display: flex;
+  gap: 10px;
+}
+
+.dh-sd-note p {
+  margin: 2px 0 0;
+  font: 400 13.5px/20px var(--font-sans);
+  color: var(--fg-secondary);
+}
+
+/* The inbox bell in the sidebar header. */
+.notion-sidebar-header:not(.notion-sidebar-header--collapsed) {
+  padding-right: 84px;
+}
+
+.dh-inbox-bell {
+  position: absolute;
+  top: 50%;
+  right: 46px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin-top: -17px;
+  border-radius: 9px;
+  color: var(--fg-tertiary);
+  text-decoration: none;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}
+
+.dh-inbox-bell:hover {
+  background: var(--hover);
+  color: var(--fg-secondary);
+}
+
+.dh-inbox-bell[aria-current="page"] {
+  background: var(--active);
+  color: var(--fg-primary);
+}
+
+.dh-inbox-bell > i {
+  font-size: 18px;
+}
+
+.notion-sidebar-header--collapsed .dh-inbox-bell {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dh-inbox-bell__count {
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--due-dot);
+  color: #fff;
+  font: 600 10px/1 var(--font-sans);
+  box-shadow: 0 0 0 2px var(--bg-sidebar);
+}
+
+@media (max-width: 900px) {
+  .dh-sd-head {
+    padding: 16px 16px 0;
+  }
+
+  .dh-sd-columns {
+    padding: 16px;
+  }
+}

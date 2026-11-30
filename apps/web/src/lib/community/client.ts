@@ -91,7 +91,13 @@ export async function rateCommunityDeck(
   return res.json();
 }
 
-export type ListingFields = { title?: string; description?: string | null; subject?: string | null };
+export type ListingFields = {
+  title?: string;
+  description?: string | null;
+  subject?: string | null;
+  /** What changed, for the deck's history. Used by a publish only. */
+  summary?: string | null;
+};
 
 /** What a publish changed in the deck's cards. Absent from servers older than shared decks. */
 export type PublishChanges = { added: number; edited: number; removed: number };

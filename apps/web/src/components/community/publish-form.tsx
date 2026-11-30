@@ -60,6 +60,7 @@ export function PublishForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [summary, setSummary] = useState("");
   const [saveStatus, setSaveStatus] = useState<AutoSaveStatus>("idle");
   const [unpublishAsk, setUnpublishAsk] = useState(false);
   const saved = useRef({
@@ -128,7 +129,9 @@ export function PublishForm({
         title: title.trim() || deckName,
         description: description.trim() || null,
         subject,
+        summary: wasPublished ? summary.trim() || null : null,
       });
+      setSummary("");
       saved.current = {
         title: data.title,
         description: data.description ?? "",
@@ -249,6 +252,23 @@ export function PublishForm({
             Published as @{profile.username}
             <span className="dh-spacer" />
             <Link href="/settings">Change</Link>
+          </div>
+        ) : null}
+
+        {publication ? (
+          <div className="dh-publish__field">
+            <label className="dh-publish__label" htmlFor={`${titleId}-summary`}>
+              What changed
+            </label>
+            <textarea
+              id={`${titleId}-summary`}
+              className="input"
+              rows={2}
+              maxLength={500}
+              value={summary}
+              onChange={(e) => setSummary(e.target.value)}
+              placeholder="Shown to learners in the deck's history (optional)"
+            />
           </div>
         ) : null}
 

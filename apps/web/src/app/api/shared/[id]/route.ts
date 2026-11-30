@@ -42,6 +42,7 @@ export const GET = withApiTiming(async function GET(
   return NextResponse.json({
     publication,
     access: {
+      userId,
       role: access.role,
       invited: access.invited,
       localProjectId: access.subscription?.local_project_id ?? (access.role === "owner" ? publication?.source_project_id : null),

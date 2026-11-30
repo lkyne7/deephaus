@@ -6,6 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { formatShortcut, isTypingTarget, useModKeyLabel } from "@/lib/keyboard-shortcuts";
 import { BrandMark } from "@/components/brand-mark";
+import { InboxBell } from "@/components/inbox/inbox-bell";
 import { SidebarPanelIcon } from "@/components/ui/sidebar-panel-icon";
 import { useCardSearch } from "@/lib/card-search/context";
 import { prefetchRouteData } from "@/lib/client-cache/prefetch";
@@ -360,6 +361,7 @@ export function Sidebar({ user }: { user: SidebarUser }) {
             </span>
             <span className="notion-sidebar-workspace-name dh-wordmark">DeepHaus</span>
           </Link>
+          <InboxBell />
           <button
             type="button"
             className="notion-sidebar-icon-btn notion-sidebar-collapse-btn"

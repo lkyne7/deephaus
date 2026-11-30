@@ -1,0 +1,245 @@
+/**
+ * Browser calls for shared decks: overview, suggestions, history, people and
+ * the inbox. Each throws an Error with the server's message on failure.
+ */
+import type { PublicationCardContent } from "./types";
+
+export type DeckRole = "owner" | "maintainer" | "learner";
+export type SuggestionKind = "content_error" | "adds_detail" | "clearer_wording" | "typo" | "duplicate" | "other";
+export type SuggestionStatus = "open" | "changes_requested" | "accepted" | "rejected" | "withdrawn";
+
+export const SUGGESTION_KIND_LABELS: Record<SuggestionKind, string> = {
+  content_error: "Content error",
+  adds_detail: "Adds detail",
+  clearer_wording: "Clearer wording",
+  typo: "Typo",
+  duplicate: "Duplicate",
+  other: "Other",
+};
+
+export type Member = {
+  user_id: string;
+  role: "owner" | "maintainer";
+  status: "invited" | "active";
+  username: string | null;
+  created_at: string;
+};
+
+export type ChangeSummary = {
+  id: string;
+  version: number;
+  author_id: string | null;
+  author: string | null;
+  accepted_by_name: string | null;
+  kind: "publish" | "revert";
+  summary: string | null;
+  added: number;
+  edited: number;
+  removed: number;
+  created_at: string;
+  suggestion_id: string | null;
+};
+
+export type SharedOverview = {
+  publication: {
+    id: string;
+    publisher_id: string;
+    source_project_id: string;
+    title: string;
+    description: string | null;
+    subject: string | null;
+    version: number;
+    card_count: number;
+    subscriber_count: number;
+    avg_rating: number;
+    rating_count: number;
+    content_updated_at: string | null;
+  };
+  access: { userId: string; role: DeckRole | null; invited: boolean; localProjectId: string | null; following: boolean };
+  members: Member[];
+  changes: ChangeSummary[];
+  counts: { pending: number; openSuggestions: number; mineOpen: number; mineAccepted: number };
+};
+
+export type PendingEdit = {
+  source_card_id: string;
+  local_card_id: string;
+  base: PublicationCardContent;
+  base_revision: number | null;
+  local: PublicationCardContent;
+  fields: string[];
+};
+
+export type SuggestionItem = {
+  id: string;
+  op: "edit" | "add" | "remove";
+  source_card_id: string | null;
+  local_card_id: string | null;
+  kind: SuggestionKind;
+  reason: string | null;
+  source_url: string | null;
+  base: PublicationCardContent | null;
+  base_revision: number | null;
+  proposed: PublicationCardContent | null;
+  current: PublicationCardContent | null;
+  current_revision: number | null;
+};
+
+export type Suggestion = {
+  id: string;
+  author_id: string | null;
+  author: string | null;
+  mine: boolean;
+  status: SuggestionStatus;
+  note: string | null;
+  base_version: number;
+  created_at: string;
+  updated_at: string;
+  resolved_by_name: string | null;
+  resolution_note: string | null;
+  items: SuggestionItem[];
+};
+
+export type ChangeCard = {
+  source_card_id: string;
+  op: "add" | "edit" | "remove";
+  revision: number;
+  before: PublicationCardContent | null;
+  after: PublicationCardContent | null;
+  current: boolean;
+};
+
+export type InboxEntry = {
+  id: string;
+  kind:
+    | "suggestion_received"
+    | "suggestion_accepted"
+    | "suggestion_rejected"
+    | "changes_requested"
+    | "deck_updated"
+    | "member_invited"
+    | "member_joined"
+    | "mention"
+    | "discussion_reply";
+  publication_id: string | null;
+  suggestion_id: string | null;
+  change_id: string | null;
+  actor: string | null;
+  deck_title: string | null;
+  data: Record<string, unknown>;
+  suggestion: { note: string | null; count: number; status: string; first: string | null } | null;
+  read_at: string | null;
+  created_at: string;
+};
+
+export type DeckShareState = {
+  publicationId: string | null;
+  role?: DeckRole | null;
+  isSource?: boolean;
+  canPublish?: boolean;
+  pending?: number;
+};
+
+const json = { "Content-Type": "application/json" };
+
+async function call<T>(url: string, init: RequestInit = {}, fallback = "Something went wrong"): Promise<T> {
+  const res = await fetch(url, { credentials: "include", ...init });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? fallback);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const sharedKeys = {
+  overview: (id: string) => `/api/shared/${id}`,
+  pending: (id: string) => `/api/shared/${id}/pending`,
+  suggestions: (id: string, status: string, mine = false) =>
+    `/api/shared/${id}/suggestions?status=${status}${mine ? "&mine=1" : ""}`,
+  changes: (id: string) => `/api/shared/${id}/changes`,
+  change: (id: string, changeId: string) => `/api/shared/${id}/changes/${changeId}`,
+  members: (id: string) => `/api/shared/${id}/members`,
+  byDeck: (deckId: string) => `/api/shared/by-deck/${deckId}`,
+  inbox: "/api/notifications",
+  unread: "/api/notifications?count=1",
+};
+
+export const fetchJson = <T>(url: string) => call<T>(url);
+
+export function sendSuggestion(
+  publicationId: string,
+  body: {
+    items: Array<{
+      op: "edit" | "add" | "remove";
+      source_card_id?: string;
+      local_card_id?: string;
+      kind?: SuggestionKind;
+      reason?: string | null;
+      source_url?: string | null;
+    }>;
+    note?: string | null;
+    publish?: boolean;
+  },
+) {
+  return call<{ suggestionId: string; status: SuggestionStatus; changeId: string | null }>(
+    `/api/shared/${publicationId}/suggestions`,
+    { method: "POST", headers: json, body: JSON.stringify(body) },
+    body.publish ? "Could not publish" : "Could not send the suggestion",
+  );
+}
+
+export function actOnSuggestion(
+  publicationId: string,
+  suggestionId: string,
+  body: {
+    action: "accept" | "reject" | "request_changes" | "withdraw" | "resubmit";
+    note?: string | null;
+    edited?: Record<string, PublicationCardContent>;
+  },
+) {
+  return call<{ ok: true }>(
+    `/api/shared/${publicationId}/suggestions/${suggestionId}`,
+    { method: "POST", headers: json, body: JSON.stringify(body) },
+    "Could not update the suggestion",
+  );
+}
+
+export function revertChange(publicationId: string, changeId: string) {
+  return call<{ changeId: string | null }>(
+    `/api/shared/${publicationId}/changes/${changeId}/revert`,
+    { method: "POST" },
+    "Could not undo the change",
+  );
+}
+
+export function inviteMaintainer(publicationId: string, username: string) {
+  return call<{ username: string }>(
+    `/api/shared/${publicationId}/members`,
+    { method: "POST", headers: json, body: JSON.stringify({ username }) },
+    "Could not send the invitation",
+  );
+}
+
+export function answerInvitation(publicationId: string, accept: boolean) {
+  return call<{ ok: true }>(
+    `/api/shared/${publicationId}/members`,
+    { method: "PATCH", headers: json, body: JSON.stringify({ accept }) },
+    "Could not answer the invitation",
+  );
+}
+
+export function removeMember(publicationId: string, userId: string) {
+  return call<{ ok: true }>(
+    `/api/shared/${publicationId}/members?user=${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+    "Could not remove them",
+  );
+}
+
+export function markNotificationsRead(ids: string[] | "all") {
+  return call<{ ok: true }>(
+    "/api/notifications/read",
+    { method: "POST", headers: json, body: JSON.stringify(ids === "all" ? { all: true } : { ids }) },
+    "Could not mark read",
+  );
+}
