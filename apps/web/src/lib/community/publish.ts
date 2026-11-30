@@ -1,15 +1,26 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { cardFields, sameCard } from "./card-fields";
 import { chunk, fetchAllRows, isMissingSchema } from "./db";
+import type { SharedMediaCopier } from "./shared-media";
 import {
   PUBLICATION_CARD_COLUMNS,
   type DeckPublication,
   type PublicationCardContent,
 } from "./types";
 
-type ProjectCard = PublicationCardContent & { source_card_id: string };
+export type ProjectCard = PublicationCardContent & { source_card_id: string };
+
+/** A published card as stored: its row id, stable source id and revision. */
+export type PublishedCard = PublicationCardContent & {
+  id: string;
+  source_card_id: string | null;
+  revision: number;
+};
 
 /** Fields that arrive with the Community listing migration. */
 const LISTING_COLUMNS = ["subject", "content_updated_at"] as const;
+/** Fields that arrive with the shared-deck migration. */
+const REVISION_COLUMNS = ["revision", "updated_at"] as const;
 
 export type PublishOptions = {
   /** Listing title. A first publish defaults to the deck's name; a republish keeps the listing's. */
@@ -18,7 +29,16 @@ export type PublishOptions = {
   description?: string | null;
   /** `undefined` keeps the current subject; null clears it. */
   subject?: string | null;
+  /** What changed, in the publisher's words. Shown in the deck's history. */
+  summary?: string | null;
+  /** Copies card images into the deck's own folder. Left out in tests. */
+  media?: SharedMediaCopier;
 };
+
+/** What a publish changed in the deck's cards. */
+export type PublishChanges = { added: number; edited: number; removed: number };
+
+export type PublishResult = DeckPublication & { changes: PublishChanges };
 
 async function loadProjectCards(
   supabase: SupabaseClient,
@@ -38,56 +58,188 @@ async function loadProjectCards(
 
   return rows.map((c) => ({
     source_card_id: c.id as string,
-    type: c.type as ProjectCard["type"],
-    front: c.front as string | null,
-    back: c.back as string | null,
-    cloze_text: c.cloze_text as string | null,
-    extra: c.extra as string | null,
-    occlusion_data: c.occlusion_data ?? null,
-    tags: (c.tags as string[] | null) ?? [],
-    sort_order: c.sort_order as number,
+    ...cardFields({
+      type: c.type as ProjectCard["type"],
+      front: c.front as string | null,
+      back: c.back as string | null,
+      cloze_text: c.cloze_text as string | null,
+      extra: c.extra as string | null,
+      occlusion_data: c.occlusion_data ?? null,
+      tags: (c.tags as string[] | null) ?? [],
+      sort_order: c.sort_order as number,
+    }),
   }));
 }
 
-async function replacePublicationCards(
-  supabase: SupabaseClient,
-  publicationId: string,
-  cards: ProjectCard[],
-): Promise<void> {
-  const { error: deleteError } = await supabase
-    .from("publication_cards")
-    .delete()
-    .eq("publication_id", publicationId);
-
-  if (deleteError) throw new Error(deleteError.message);
-
-  const rows = cards.map((c) => ({
-    publication_id: publicationId,
-    type: c.type,
-    front: c.front,
-    back: c.back,
-    cloze_text: c.cloze_text,
-    extra: c.extra,
-    occlusion_data: c.occlusion_data,
-    tags: c.tags,
-    sort_order: c.sort_order,
-    // Lets a learner's copy be updated card by card instead of replaced.
-    source_card_id: c.source_card_id,
+export async function loadPublishedCards(supabase: SupabaseClient, publicationId: string): Promise<PublishedCard[]> {
+  const rows = await fetchAllRows<Record<string, unknown>>((from, to) =>
+    supabase
+      .from("publication_cards")
+      .select("*")
+      .eq("publication_id", publicationId)
+      .order("id", { ascending: true })
+      .range(from, to),
+  );
+  return rows.map((row) => ({
+    id: row.id as string,
+    source_card_id: (row.source_card_id as string | null) ?? null,
+    revision: typeof row.revision === "number" ? row.revision : 1,
+    ...cardFields(row as unknown as PublicationCardContent),
   }));
+}
 
-  for (const batch of chunk(rows, 500)) {
-    let { error } = await supabase.from("publication_cards").insert(batch);
-    if (error && isMissingSchema(error)) {
-      ({ error } = await supabase
-        .from("publication_cards")
-        .insert(batch.map(({ source_card_id: _source, ...row }) => row)));
+export type CardDiff = {
+  added: ProjectCard[];
+  edited: Array<{ before: PublishedCard; after: ProjectCard }>;
+  removed: PublishedCard[];
+};
+
+/** Compare the author's deck with what is published, card by card, by the author's card id. */
+export function diffCards(project: ProjectCard[], published: PublishedCard[]): CardDiff {
+  const bySource = new Map(
+    published.filter((card) => card.source_card_id).map((card) => [card.source_card_id!, card]),
+  );
+  const diff: CardDiff = { added: [], edited: [], removed: [] };
+  const kept = new Set<string>();
+  for (const card of project) {
+    const before = bySource.get(card.source_card_id);
+    if (!before) {
+      diff.added.push(card);
+      continue;
     }
+    kept.add(before.id);
+    if (!sameCard(before, card)) diff.edited.push({ before, after: card });
+  }
+  diff.removed = published.filter((card) => !kept.has(card.id));
+  return diff;
+}
+
+/** Drop columns the database doesn't have yet from rows about to be written. */
+function withoutColumns<T extends Record<string, unknown>>(rows: T[], columns: readonly string[]): T[] {
+  return rows.map((row) => {
+    const copy = { ...row };
+    for (const column of columns) delete copy[column];
+    return copy;
+  });
+}
+
+/** Write the diff to the published cards: update in place, insert new, delete removed. */
+export async function applyCardDiff(supabase: SupabaseClient, publicationId: string, diff: CardDiff): Promise<void> {
+  const now = new Date().toISOString();
+  let revisions = true;
+
+  const run = async (
+    write: (strip: boolean) => PromiseLike<{ error: { message: string; code?: string } | null }>,
+  ) => {
+    let { error } = await write(!revisions);
+    if (error && revisions && isMissingSchema(error)) {
+      revisions = false;
+      ({ error } = await write(true));
+    }
+    if (error && isMissingSchema(error) && /source_card_id/.test(error.message)) {
+      throw new Error("Publishing needs the Community listing migration");
+    }
+    if (error) throw new Error(error.message);
+  };
+
+  const inserts = diff.added.map((card) => ({
+    publication_id: publicationId,
+    ...cardFields(card),
+    // Lets a learner's copy be updated card by card instead of replaced.
+    source_card_id: card.source_card_id,
+    revision: 1,
+    updated_at: now,
+  }));
+  for (const batch of chunk(inserts, 500)) {
+    await run((strip) =>
+      supabase.from("publication_cards").insert(strip ? withoutColumns(batch, REVISION_COLUMNS) : batch),
+    );
+  }
+
+  for (const { before, after } of diff.edited) {
+    const values: Record<string, unknown> = { ...cardFields(after), revision: before.revision + 1, updated_at: now };
+    await run((strip) =>
+      supabase
+        .from("publication_cards")
+        .update(strip ? withoutColumns([values], REVISION_COLUMNS)[0] : values)
+        .eq("id", before.id),
+    );
+  }
+
+  for (const batch of chunk(diff.removed.map((card) => card.id), 200)) {
+    const { error } = await supabase.from("publication_cards").delete().in("id", batch);
     if (error) throw new Error(error.message);
   }
 }
 
+/**
+ * Log a publish: one change row and a revision per card it touched. History is
+ * best kept, not required: a failure here never undoes a publish that already
+ * reached the cards.
+ */
+export async function recordChange(
+  supabase: SupabaseClient,
+  publicationId: string,
+  version: number,
+  authorId: string,
+  summary: string | null,
+  diff: CardDiff,
+  extra: { kind?: "publish" | "revert"; suggestionId?: string | null } = {},
+): Promise<string | null> {
+  const row: Record<string, unknown> = {
+    publication_id: publicationId,
+    version,
+    author_id: authorId,
+    kind: extra.kind ?? "publish",
+    summary,
+    added: diff.added.length,
+    edited: diff.edited.length,
+    removed: diff.removed.length,
+  };
+  if (extra.suggestionId) row.suggestion_id = extra.suggestionId;
+  const { data: change, error } = await supabase.from("deck_changes").insert(row).select("id").single();
+  if (error || !change) {
+    if (!error || !isMissingSchema(error)) console.warn("[community] could not log a publish", error?.message);
+    return null;
+  }
+
+  const revisions = [
+    ...diff.added.map((card) => ({
+      source_card_id: card.source_card_id,
+      revision: 1,
+      op: "add",
+      content: cardFields(card),
+    })),
+    ...diff.edited.map(({ before, after }) => ({
+      source_card_id: after.source_card_id,
+      revision: before.revision + 1,
+      op: "edit",
+      content: cardFields(after),
+    })),
+    ...diff.removed
+      .filter((card) => card.source_card_id)
+      .map((card) => ({
+        source_card_id: card.source_card_id!,
+        revision: card.revision + 1,
+        op: "remove",
+        content: cardFields(card),
+      })),
+  ].map((row) => ({ ...row, publication_id: publicationId, change_id: (change as { id: string }).id }));
+
+  for (const batch of chunk(revisions, 500)) {
+    const { error: revisionError } = await supabase.from("publication_card_revisions").upsert(batch, {
+      onConflict: "publication_id,source_card_id,revision",
+    });
+    if (revisionError) {
+      console.warn("[community] could not save card history", revisionError.message);
+      break;
+    }
+  }
+  return (change as { id: string }).id;
+}
+
 /** Write a publication row, retrying without the listing columns if they aren't there yet. */
-async function writePublication(
+export async function writePublication(
   run: (values: Record<string, unknown>) => PromiseLike<{
     data: unknown;
     error: { message: string; code?: string } | null;
@@ -104,12 +256,26 @@ async function writePublication(
   return data as DeckPublication;
 }
 
+function listingValues(opts: PublishOptions): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+  if (opts.title?.trim()) values.title = opts.title.trim();
+  if (opts.description !== undefined) values.description = opts.description?.trim() || null;
+  if (opts.subject !== undefined) values.subject = opts.subject || null;
+  return values;
+}
+
+/**
+ * Publish a deck, or publish its changes. The published cards are edited in
+ * place, so each keeps its identity, and only the cards that changed get a
+ * new revision. The version goes up only when a card changed, and only after
+ * every card is written, so a learner's update never reads a half-written deck.
+ */
 export async function publishProject(
   supabase: SupabaseClient,
   userId: string,
   projectId: string,
   opts: PublishOptions = {},
-): Promise<DeckPublication> {
+): Promise<PublishResult> {
   const { data: project, error: projectError } = await supabase
     .from("projects")
     .select("id, deck_name, name, user_id")
@@ -129,7 +295,7 @@ export async function publishProject(
     throw new Error("Decks added from Community can't be published");
   }
 
-  const cards = await loadProjectCards(supabase, projectId);
+  let cards = await loadProjectCards(supabase, projectId);
   if (cards.length === 0) throw new Error("Publish a deck with at least one card");
 
   const { data: existing } = await supabase
@@ -139,41 +305,66 @@ export async function publishProject(
     .maybeSingle();
 
   const now = new Date().toISOString();
+  const summary = opts.summary?.trim() || null;
 
+  let publication: DeckPublication;
   if (existing) {
-    // A republish refreshes the cards. The listing's own words only change when sent.
-    const values: Record<string, unknown> = {
-      title: opts.title?.trim() || existing.title,
-      version: existing.version + 1,
-      card_count: cards.length,
-      updated_at: now,
-      content_updated_at: now,
-    };
-    if (opts.description !== undefined) values.description = opts.description?.trim() || null;
-    if (opts.subject !== undefined) values.subject = opts.subject || null;
-
-    const updated = await writePublication(
-      (row) => supabase.from("deck_publications").update(row).eq("id", existing.id).select("*").single(),
-      values,
+    publication = existing as DeckPublication;
+  } else {
+    // A first publish creates the listing first: its id names the deck's image folder.
+    publication = await writePublication(
+      (row) => supabase.from("deck_publications").insert(row).select("*").single(),
+      {
+        publisher_id: userId,
+        source_project_id: projectId,
+        title: opts.title?.trim() || project.deck_name || project.name,
+        description: opts.description?.trim() || null,
+        subject: opts.subject || null,
+        card_count: cards.length,
+        content_updated_at: now,
+      },
     );
-    await replacePublicationCards(supabase, existing.id, cards);
-    return updated;
   }
 
-  const created = await writePublication(
-    (row) => supabase.from("deck_publications").insert(row).select("*").single(),
-    {
-      publisher_id: userId,
-      source_project_id: projectId,
-      title: opts.title?.trim() || project.deck_name || project.name,
-      description: opts.description?.trim() || null,
-      subject: opts.subject || null,
-      card_count: cards.length,
-      content_updated_at: now,
-    },
-  );
-  await replacePublicationCards(supabase, created.id, cards);
-  return created;
+  if (opts.media) cards = await opts.media.share(userId, publication.id, cards);
+
+  const published = existing ? await loadPublishedCards(supabase, publication.id) : [];
+  const diff = diffCards(cards, published);
+  const changes: PublishChanges = {
+    added: diff.added.length,
+    edited: diff.edited.length,
+    removed: diff.removed.length,
+  };
+  const changed = changes.added + changes.edited + changes.removed > 0;
+
+  if (existing && !changed) {
+    // Nothing new in the cards: only the listing's own words can change.
+    const values = listingValues(opts);
+    if (Object.keys(values).length === 0) return { ...publication, changes };
+    const updated = await writePublication(
+      (row) => supabase.from("deck_publications").update(row).eq("id", publication.id).select("*").single(),
+      { ...values, updated_at: now },
+    );
+    return { ...updated, changes };
+  }
+
+  await applyCardDiff(supabase, publication.id, diff);
+
+  if (existing) {
+    publication = await writePublication(
+      (row) => supabase.from("deck_publications").update(row).eq("id", publication.id).select("*").single(),
+      {
+        ...listingValues(opts),
+        version: existing.version + 1,
+        card_count: cards.length,
+        updated_at: now,
+        content_updated_at: now,
+      },
+    );
+  }
+
+  await recordChange(supabase, publication.id, publication.version, userId, summary, diff);
+  return { ...publication, changes };
 }
 
 /** Edit the listing's own words without bumping the version or re-syncing cards. */
@@ -193,14 +384,9 @@ export async function updatePublicationListing(
   if (existingError) throw new Error(existingError.message);
   if (!existing) throw new Error("Deck is not published");
 
-  const values: Record<string, unknown> = { updated_at: new Date().toISOString() };
-  if (changes.title?.trim()) values.title = changes.title.trim();
-  if (changes.description !== undefined) values.description = changes.description?.trim() || null;
-  if (changes.subject !== undefined) values.subject = changes.subject || null;
-
   return writePublication(
     (row) => supabase.from("deck_publications").update(row).eq("id", existing.id).select("*").single(),
-    values,
+    { ...listingValues(changes), updated_at: new Date().toISOString() },
   );
 }
 

@@ -9,6 +9,7 @@ import {
   type CardMix,
   type GeneratedCard,
   type GenerationSettings,
+  type GenerationStyle,
   type TextChunk,
   MAX_CARDS_PER_JOB,
   DETAIL_LEVEL_CARDS_PER_1K,
@@ -122,6 +123,8 @@ export interface GenerateChunkOptions {
   cardCountScale?: number;
   /** Questions the deck already asks about this chunk. */
   avoid?: string[];
+  /** What adaptive generation learned about the learner and the deck. */
+  style?: GenerationStyle | null;
 }
 
 /** Shape every card model must answer with, in strict structured-output form. */
@@ -168,6 +171,7 @@ export function chunkCardPrompt(
     system: buildSystemPrompt(settings, {
       forceType: opts.forceType,
       cardCountScale: opts.cardCountScale,
+      style: opts.style,
     }),
     user: buildUserPrompt(chunk, { autoTags, avoid: opts.avoid }),
   };
@@ -183,6 +187,7 @@ export function topicCardPrompt(
     system: buildTopicSystemPrompt(settings, {
       forceType: opts.forceType,
       cardCountScale: opts.cardCountScale,
+      style: opts.style,
     }),
     user: buildTopicUserPrompt(topic, { autoTags, avoid: opts.avoid }),
   };
@@ -301,6 +306,8 @@ export interface ChunkRunHooks {
   onChunkCards?: (chunkIndex: number, cards: GeneratedCard[]) => Promise<void>;
   /** Checked before each chunk starts; true ends the run with what it has. */
   shouldStop?: () => Promise<boolean>;
+  /** What adaptive generation learned about the learner and the deck. */
+  style?: GenerationStyle | null;
 }
 
 export async function generateCardsFromChunk(
@@ -350,6 +357,7 @@ export async function generateCardsFromChunks(
           await generateCardsFromChunk(chunk, settings, config, {
             ...pass,
             avoid: avoidWithEarlierPasses(hooks.avoidByChunk?.get(chunk.index), chunkResults[index]!),
+            style: hooks.style,
           });
         if (apiError) apiErrors.push(apiError);
         wrongTypeCount += rejected;
@@ -427,6 +435,7 @@ export async function generateCardsFromTopic(
   topic: string,
   settings: GenerationSettings,
   config: LlmConfig,
+  opts: { style?: GenerationStyle | null } = {},
 ): Promise<GenerateFromChunksResult> {
   const trimmed = topic.trim();
   if (!trimmed) {
@@ -446,7 +455,7 @@ export async function generateCardsFromTopic(
       trimmed,
       settings,
       config,
-      { ...pass, avoid: avoidWithEarlierPasses(undefined, allCards) },
+      { ...pass, avoid: avoidWithEarlierPasses(undefined, allCards), style: opts.style },
     );
     if (apiError) apiErrors.push(apiError);
     wrongTypeCount += rejected;

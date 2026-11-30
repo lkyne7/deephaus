@@ -138,19 +138,19 @@ describe("following a published deck", () => {
     expect(tables.deck_subscription_cards).toHaveLength(3);
   });
 
-  it("still publishes, adds and updates before the migration is applied", async () => {
+  it("still publishes, adds and updates before the shared-deck migration is applied", async () => {
     const tables = seed();
-    delete tables.deck_subscription_cards;
     const { supabase, publication, localProjectId, byFront } = await follow(tables, {
-      missingTables: ["deck_subscription_cards"],
+      missingTables: ["deck_changes", "publication_card_revisions"],
       missingColumns: {
-        deck_publications: ["subject", "content_updated_at"],
-        publication_cards: ["source_card_id"],
+        publication_cards: ["revision", "updated_at"],
+        deck_subscription_cards: ["base", "base_revision", "personal_fields"],
       },
     });
     expect(publication.title).toBe("Lecture 4.pdf");
     const before = byFront();
 
+    authorCard(tables, "b").back = "Madrid (since 1561)";
     tables.cards.push(card("d", "Capital of Portugal?", "Lisbon", 3));
     await publishProject(supabase, "author", "deck", { subject: "history" });
     expect(await syncFollowSubscriptionIfNeeded(supabase, localProjectId, "learner")).toBe(true);
@@ -158,7 +158,9 @@ describe("following a published deck", () => {
     const after = byFront();
     expect(Object.keys(after)).toHaveLength(4);
     expect(after["Capital of France?"].id).toBe(before["Capital of France?"].id);
+    expect(after["Capital of Spain?"].back).toBe("Madrid (since 1561)");
     expect(tables.card_reviews).toHaveLength(3);
+    expect(tables.deck_subscription_cards).toHaveLength(4);
   });
 
   it("stops changing a copy once the learner stops following", async () => {

@@ -1265,3 +1265,37 @@ PR CI `checks` was still running at merge.
 **Phone and desktop:** no change in `apps/mobile` or `apps/desktop`. The `@deephaus/scheduling` planner change reaches the phone only with its next build.
 
 Rollback reference: web `dpl_GPS1tkybzwKU2id3dHXmF1PzGrtU` (source `8183aaf`). No database change, so rolling back needs nothing else.
+
+## Web release — November 30, 2026: adaptive card generation
+
+Release source: `50c459c` on `main`. Contents: #115. It sits directly on `9362c14` (#114) and its release record, so nothing else unreleased went out. One additive migration. No PowerSync, environment or worker change (generation runs in the web app; the Anki worker only gains an unused shared file).
+- Generated cards now follow how the person likes their cards. On by default, with a switch.
+- Evidence: a trigger on `public.cards` records each generated or imported card the owner edits (before and after) or deletes in `card_style_signals`, plus the instructions typed for a run.
+- Learning: at the start of a run, once 3 new signals in the deck or 5 anywhere have arrived, the helper model rewrites up to six preferences for the person and six for the deck (`generation_style_profiles`).
+- Deck style: measured fresh each run from cards the person shaped, never from untouched AI output.
+- Prompt: a "Learned style" block after the card quality rules, for source runs, topic runs, desktop local-engine runs and the Create chat's `write_cards`.
+- Switch: `user_study_settings.adaptive_generation`, `/api/generation-style`, a "Card generation" tab in web Settings that lists what was learned and can clear it, and a toggle in the phone's settings.
+- Cards written by the Create chat now start with `user_edited` false.
+
+**Migration:** `20261130120000_adaptive_generation.sql`, applied with the Supabase migration tool.
+- Staging: ledger `20261130073723 adaptive_generation`, before the feature was tested there.
+- Production: ledger `20261130171224 adaptive_generation`, applied before the production build. Afterwards `public.cards` has `record_card_style_edit` and `record_card_style_delete`, both new tables have row-level security and are not in any publication, and the switch defaults to on.
+
+**Validation:** on the merged code, `test:launch` (87 node tests, 363 vitest tests), the web suite (794 tests), workspace typecheck and web lint all passed locally. PR CI `checks` passed before the merge.
+
+**Staging:** `dpl_F7KUZyWQ4gGhiHFfgDaGZK5P6nvP`, release ID `50c459c`.
+- Scripts carry the release ID, and `/api/health` reports the database ok (the Anki worker is down, as usual on staging).
+- Signed in as the test account with a bearer token: `GET /api/generation-style` returned the two learned preferences, one deck and six signals; the switch saved off and back on; signed out it returns 401.
+- The Create chat on the hosted build (Claude path) wrote two cloze cards in 7 seconds, each with one single-word deletion and an Extra note, stored with `user_edited` false.
+- Earlier the same day, against a local server on the staging database: 6 saves to 5 generated cards left 5 signals holding the originals; the next run learned 2 preferences for the account and 1 for the deck; the same passage as cloze only gave 18 of 18 cards with an Extra note and 1.3 words hidden per deletion with the switch on, against 0 of 18 and 2.8 with it off; edits made with the switch off were not recorded.
+
+**Web/API:** `dpl_H2yQ27Mg7gvqCENCN5aSewFH67RH`, release ID `50c459c`, offline media disabled, promoted to https://www.deephaus.ai on November 30.
+- Scripts carry the release ID.
+- `/api/health` is ok, with the database and both workers ok.
+- `/api/generation-style` returns 401 signed out.
+- Request logs for the first minutes show 100 × 200 on the new deployment, with no 5xx. Postgres logs since the migration show no errors.
+- Signed-in pages were not opened on production, and no card had been edited there yet, so the trigger has not recorded a production signal.
+
+**Phone:** a local Release Staging build of `50c459c` (branch `test/phone-integration-1130-adaptive`) is installed on Luke's iPhone and launches. The toggle was not checked on the device. No TestFlight build. Desktop: no change in `apps/desktop`; local-engine runs pick the style up from the web API.
+
+Rollback reference: web `dpl_H8CmhPykFeFrFFqU2xMoXkQHp3cM` (source `9362c14`). The migration is additive and older builds never read the new tables or column, so rolling back the web needs nothing else; the trigger would keep recording until dropped.

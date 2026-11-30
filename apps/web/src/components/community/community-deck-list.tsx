@@ -35,12 +35,19 @@ export function DeckRating({ deck }: { deck: CommunityDeckRow }) {
   );
 }
 
-/** "412 cards · 1,820 learners · @maya · Updated 3 days ago" */
+/** A deck more than one person keeps up: maintainers, or published changes from learners. */
+export function isKeptUpTogether(deck: CommunityDeckRow): boolean {
+  return (deck.maintainers ?? 1) > 1 || (deck.contributors ?? 1) > 1;
+}
+
+/** "412 cards · 1,820 learners · @maya and 2 maintainers · 38 contributors · Updated 3 days ago" */
 export function deckMetaLine(deck: CommunityDeckRow): string {
+  const others = (deck.maintainers ?? 1) - 1;
   return [
     countLabel(deck.card_count, "card"),
     learnerLabel(deck.subscriber_count),
-    deck.author ? `@${deck.author}` : null,
+    deck.author ? `@${deck.author}${others > 0 ? ` and ${countLabel(others, "maintainer")}` : ""}` : null,
+    (deck.contributors ?? 1) > 1 ? countLabel(deck.contributors ?? 0, "contributor") : null,
     updatedLabel(contentUpdatedAt(deck)),
   ]
     .filter(Boolean)
@@ -75,6 +82,12 @@ export const CommunityRow = memo(function CommunityRow({
         <div className="dh-community-row__desc">{deck.description?.trim() || "No description"}</div>
         <div className="dh-community-row__meta">{deckMetaLine(deck)}</div>
       </div>
+      {isKeptUpTogether(deck) && deckRelation(deck) === "community" ? (
+        <span className="dh-pill dh-pill--accent" title="Kept up by several people; anyone who adds it can suggest changes">
+          <i className="ri-team-line" aria-hidden />
+          Shared
+        </span>
+      ) : null}
       <RelationPill relation={deckRelation(deck)} />
       <DeckRating deck={deck} />
     </div>

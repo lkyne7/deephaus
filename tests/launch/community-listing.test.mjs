@@ -79,7 +79,7 @@ test('publisher usernames are readable by the server only, and nothing else come
   } finally { await db.close(); }
 });
 
-test('card links belong to the subscriber and go with the card or the subscription', async () => {
+test('card links belong to the subscriber and outlive a deleted card, emptied', async () => {
   const { db } = await fullSchema();
   try {
     await seed(db);
@@ -97,10 +97,12 @@ test('card links belong to the subscriber and go with the card or the subscripti
     await asUser(db, author);
     assert.equal((await db.query('select * from deck_subscription_cards')).rows.length, 0);
 
-    // Deleting the learner's card removes its link; the published card is untouched.
+    // Deleting the learner's card empties its link, so an update won't bring the
+    // card back; the published card is untouched.
     await db.exec('reset role');
     await db.exec(`delete from cards where id='${learnerDeck}'`);
-    assert.equal((await db.query('select * from deck_subscription_cards')).rows.length, 0);
+    const links = (await db.query('select local_card_id from deck_subscription_cards')).rows;
+    assert.deepEqual(links, [{ local_card_id: null }]);
     assert.equal((await db.query('select * from publication_cards')).rows.length, 3);
   } finally { await db.close(); }
 });

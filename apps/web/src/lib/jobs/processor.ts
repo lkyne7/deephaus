@@ -27,6 +27,7 @@ import {
   type PersistedChunk,
 } from "@/lib/sources/source-chunks";
 import { createServiceClient } from "@/lib/supabase/server";
+import { loadGenerationStyle } from "@/lib/generation-style/service";
 
 const USE_MOCK_LLM = process.env.DEEPHAUS_USE_MOCK_LLM === "true";
 
@@ -353,6 +354,17 @@ export async function processGenerationJob(
     const existingMin = await deckMinSortOrder(supabase, project.id);
     let repeatsSkipped = 0;
 
+    // Adaptive generation: how this person edits cards and what this deck's
+    // cards look like. Undefined when it is off or nothing is learned yet.
+    const style =
+      USE_MOCK_LLM || !process.env.OPENAI_API_KEY
+        ? undefined
+        : await loadGenerationStyle(supabase, {
+            userId: project.user_id as string,
+            projectId: project.id as string,
+            deckName: (project.name as string | null) ?? null,
+          });
+
     /** Reject a question the deck, or this run, already has. */
     const isRepeat = (card: GeneratedCard) => {
       if (deckQuestions.index.has(card)) {
@@ -396,7 +408,7 @@ export async function processGenerationJob(
           const sourceRef = `Topic::${text.slice(0, 40)}`;
           cards = settings.cardTypes.flatMap((type) => createMockCards(sourceRef, type));
         } else {
-          const result = await generateCardsFromTopic(text, settings, generationConfig());
+          const result = await generateCardsFromTopic(text, settings, generationConfig(), { style });
           cards = result.cards;
           tokenUsage = result.tokenUsage;
           generationDetail = result.detail;
@@ -435,6 +447,7 @@ export async function processGenerationJob(
               const progress = 30 + Math.round((completed / total) * textProgressSpan);
               void updateJob("generating", { progress });
             },
+            { style },
           );
           cards = result.cards;
           tokenUsage = result.tokenUsage;
@@ -493,6 +506,7 @@ export async function processGenerationJob(
             },
             {
               avoidByChunk,
+              style,
               shouldStop: isStopRequested,
               // Save each chunk as it finishes so cards reach the learner during the run.
               onChunkCards: async (chunkIndex, chunkCards) => {

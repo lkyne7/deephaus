@@ -34,6 +34,8 @@ export type ScreenHeaderAction = {
   placement?: "left" | "right";
   /** The screen's main action: an accent-filled circle, like Claude's new-chat button. */
   prominent?: boolean;
+  /** A short count on the button, such as unread items. */
+  badge?: string;
 };
 
 export type ScreenHeaderMenuAction = NativeMenuItem;
@@ -192,7 +194,15 @@ export function ScreenHeader({ title, backFallback, actions, search, sidebar }: 
           tintColor={action.prominent ? colors.accent : undefined}
           separateBackground={action.prominent}
         >
-          {action.sfIcon ? undefined : action.label}
+          {action.sfIcon ? (
+            action.badge ? (
+              <Stack.Toolbar.Badge style={{ backgroundColor: colors.dueDot, color: "#FFFFFF" }}>
+                {action.badge}
+              </Stack.Toolbar.Badge>
+            ) : undefined
+          ) : (
+            action.label
+          )}
         </Stack.Toolbar.Button>
       );
 
@@ -293,6 +303,7 @@ export function ScreenHeader({ title, backFallback, actions, search, sidebar }: 
                   }
                   disabled={action.disabled}
                   loading={!isMenu(action) ? action.loading : false}
+                  badge={!isMenu(action) ? action.badge : undefined}
                 />
               ))
             : undefined

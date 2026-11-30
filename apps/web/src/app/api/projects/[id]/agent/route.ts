@@ -13,6 +13,7 @@ import {
   settleAiCredits,
 } from "@/lib/credits/service";
 import { createClient } from "@/lib/supabase/server";
+import { loadGenerationStyle } from "@/lib/generation-style/service";
 import { DeckWorkspace, describeContext, loadDeckSnapshot, type AgentWriter } from "@/lib/create-agent/deck-workspace";
 import { agentTurnCredits, AGENT_TURN_CREDIT_HOLD } from "@/lib/create-agent/credits";
 import type { AgentEvent } from "@/lib/create-agent/events";
@@ -122,10 +123,15 @@ export const POST = withApiTiming(async function POST(
       // Each writer call holds and settles its own credits, priced per card.
       const keys = { openaiApiKey: process.env.OPENAI_API_KEY, anthropicApiKey };
       const writerRequest = randomUUID();
+      let learnedStyle: ReturnType<typeof loadStyle> | undefined;
+      const loadStyle = () =>
+        loadGenerationStyle(supabase, { userId, projectId: deckId, deckName: snapshot.deckName });
       let writerCall = 0;
       const writer: AgentWriter = {
         level: body.qualityLevel,
-        write: (input) => writeCards({ ...input, level: body.qualityLevel, keys }),
+        // Cards written in chat follow the learned style too; it is looked up once, on first use.
+        write: async (input) =>
+          writeCards({ ...input, level: body.qualityLevel, keys, style: await (learnedStyle ??= loadStyle()) }),
         rewrite: (input) => rewriteCards({ ...input, level: body.qualityLevel, keys }),
         reserve: async (credits, kind) => {
           const key = creditIdempotencyKey(userId, "assistant:deck-writer", `${writerRequest}:${++writerCall}`);

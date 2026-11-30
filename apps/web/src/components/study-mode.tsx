@@ -1,4 +1,6 @@
 "use client";
+
+import { useRouter } from "next/navigation";
 import {cardCountBucket,applyReviewToCounts,revertReviewFromCounts,removeCardFromCounts} from "@deephaus/scheduling";
 import {
   examStudyOverlap,
@@ -39,6 +41,7 @@ import {
   useStudyShortcuts,
 } from "@/components/study/use-study-session-controls";
 import { StudyFinish, type FinishExamInfo } from "@/components/study/study-finish";
+import { discussHref, FlagCardDialog, useDeckShared } from "@/components/shared-deck/study-share";
 import { timeLeftLabel } from "@/components/exams/exam-helpers";
 import { useAiContext } from "@/lib/ai-assistant/context";
 import { invalidateStudyCaches } from "@/lib/client-cache/prefetch";
@@ -453,7 +456,9 @@ export function StudyMode({
         recallStart: previous?.recallStart ?? exam.snapshot.recall_now,
         recallNow: exam.snapshot.recall_now,
         skipped: page.skipped ?? 0,
-        nextAt: page.next_ready_at ?? exam.next_session_at,
+        // The exam's next session, as its page names it; the queue's next
+        // ready card is only a fallback, since one card is not a session.
+        nextAt: exam.next_session_at ?? page.next_ready_at ?? null,
       }));
     }
     setMediaDeferredByDeck((prev) => ({ ...prev, [deck]: page.offline_media_deferred ?? 0 }));
@@ -1068,6 +1073,9 @@ function StudyCardView({
   // The panel stays open from card to card until the student closes it.
   const [panelMode, setPanelMode, panelOpenedHere] = useStudyPanel(card.queue_key);
   const [editPrefill, setEditPrefill] = useState<CardFieldFix | null>(null);
+  const [flagOpen, setFlagOpen] = useState(false);
+  const deckShared = useDeckShared(card.deck_id);
+  const router = useRouter();
   // A fix fills the Edit panel it was opened with, once. Opened again later,
   // the panel starts from the card as saved, keeping any wording changed since.
   useEffect(() => {
@@ -1129,6 +1137,8 @@ function StudyCardView({
   const activeBucket = cardCountBucket(card);
 
   return (
+    <>
+    {flagOpen ? <FlagCardDialog cardId={card.id} onClose={() => setFlagOpen(false)} /> : null}
     <StudyFrame
       header={
         <StudyHeader
@@ -1148,6 +1158,15 @@ function StudyCardView({
               onTextScaleChange={onTextScaleChange}
               audioAutoplay={audioAutoplay}
               onAudioAutoplayChange={onAudioAutoplayChange}
+              onFlag={deckShared ? () => setFlagOpen(true) : undefined}
+              onDiscuss={
+                deckShared
+                  ? async () => {
+                      const href = await discussHref(card.id, card.type === "cloze" ? card.cloze_text : card.front);
+                      if (href) router.push(href);
+                    }
+                  : undefined
+              }
             />
           }
         />
@@ -1243,5 +1262,6 @@ function StudyCardView({
         ) : null
       }
     />
+    </>
   );
 }

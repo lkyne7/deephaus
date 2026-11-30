@@ -6,6 +6,7 @@ import {
   parseGenerationSettings,
   topicQueryFromSource,
   type GeneratedCard,
+  type GenerationStyle,
   type SourceType,
   type TextChunk,
 } from "@deephaus/shared";
@@ -22,6 +23,7 @@ import {
   type ParsedCards,
 } from "@deephaus/llm";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { loadGenerationStyle } from "@/lib/generation-style/service";
 import { isJobTerminal } from "@/lib/jobs/limits";
 import {
   chunkSortOrder,
@@ -86,15 +88,17 @@ function buildPlan(input: {
   settings: ReturnType<typeof parseGenerationSettings>;
   chunkById: ReadonlyMap<number, PersistedChunk>;
   avoidFor: (chunk: TextChunk) => string[] | undefined;
+  /** What adaptive generation learned; goes into every prompt of the run. */
+  style?: GenerationStyle;
 }): Plan {
-  const { settings, text } = input;
+  const { settings, text, style } = input;
 
   if (input.isTopic) {
     if (!text.trim()) throw new Error("No topic available for generation.");
     return {
       total: 1,
       passes: topicGenerationPasses(settings),
-      prompt: (_position, pass) => topicCardPrompt(text, settings, pass),
+      prompt: (_position, pass) => topicCardPrompt(text, settings, { ...pass, style }),
       parse: (_position, output, pass) => parseCardsResponse(output, settings, pass),
     };
   }
@@ -109,7 +113,7 @@ function buildPlan(input: {
     return {
       total: 1,
       passes: chunkGenerationPasses([scopeChunk], settings),
-      prompt: (_position, pass) => chunkCardPrompt(scopeChunk, settings, pass),
+      prompt: (_position, pass) => chunkCardPrompt(scopeChunk, settings, { ...pass, style }),
       parse: (_position, output, pass) => parseChunkCards(output, scopeChunk, settings, pass),
       finishRow: (row) => ({
         ...row,
@@ -134,6 +138,7 @@ function buildPlan(input: {
       chunkCardPrompt(chunks[position]!, settings, {
         ...pass,
         avoid: input.avoidFor(chunks[position]!),
+        style,
       }),
     parse: (position, output, pass) => parseChunkCards(output, chunks[position]!, settings, pass),
   };
@@ -225,7 +230,18 @@ export async function runLocalGenerationStep(
       byChunkId: Map<string, string[]>;
     } = await loadDeckQuestions(supabase, project.id);
 
+    // Adaptive generation applies to local runs too: the server writes the
+    // prompts, so the learned style rides along. Preferences are only learned
+    // again on a run's first step; later steps reuse what is on file.
+    const style = await loadGenerationStyle(supabase, {
+      userId: project.user_id as string,
+      projectId: project.id as string,
+      deckName: (project.name as string | null) ?? null,
+      skipLearning: step.position > 0 || Boolean(step.outputs),
+    });
+
     const plan = buildPlan({
+      style,
       sourceType,
       text: isTopic ? topicQueryFromSource(source) : (source.raw_text ?? ""),
       isTopic,

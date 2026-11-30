@@ -266,6 +266,14 @@ export function CommunityPreviewPanel({
         {subject ? <span className="dh-pill">{subject}</span> : null}
         <RelationPill relation={relation} />
         <span className="dh-spacer" />
+        <Link
+          href={`/shared/${deck.id}`}
+          className="btn btn-ghost btn-sm"
+          title="What's new, suggestions, discussions and the people who keep it up"
+        >
+          <i className="ri-team-line" aria-hidden />
+          Deck page
+        </Link>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => void copyLink()}>
           <i className={copied ? "ri-check-line" : "ri-link"} aria-hidden />
           {copied ? "Copied" : "Copy link"}

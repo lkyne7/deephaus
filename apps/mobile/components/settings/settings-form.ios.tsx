@@ -48,6 +48,10 @@ import {
   formatRelative,
   formatShortDate,
 } from "@/components/settings/settings-panels";
+import {
+  ADAPTIVE_GENERATION_FOOTNOTE,
+  useAdaptiveGeneration,
+} from "@/components/settings/use-adaptive-generation";
 import { FSRS_TARGET, type SettingsModel } from "@/components/settings/use-settings-model";
 import { Avatar } from "@/components/ui/avatar";
 import { NativeSheet } from "@/components/ui/native-sheet";
@@ -100,6 +104,7 @@ async function openPage(url: string) {
 export function SettingsForm({ model }: { model: SettingsModel }) {
   const { colors, colorScheme } = useTheme();
   const [sheet, setSheet] = useState<SheetKey | null>(null);
+  const adaptiveGeneration = useAdaptiveGeneration();
   const {
     stats,
     loading,
@@ -323,6 +328,24 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
               <Text modifiers={[foregroundStyle(colors.fgError)]}>{fsrsSaveError}</Text>
             ) : null}
           </Section>
+
+          {adaptiveGeneration.enabled !== null ? (
+            <Section
+              title="Card generation"
+              modifiers={row}
+              footer={<Text modifiers={footnote}>{ADAPTIVE_GENERATION_FOOTNOTE}</Text>}
+            >
+              <Toggle
+                label="Learn how I like my cards"
+                isOn={adaptiveGeneration.enabled}
+                onIsOnChange={(next) => void adaptiveGeneration.setAdaptiveGeneration(next)}
+                modifiers={[tint(colors.accent), disabled(adaptiveGeneration.saving)]}
+              />
+              {adaptiveGeneration.error ? (
+                <Text modifiers={[foregroundStyle(colors.fgError)]}>{adaptiveGeneration.error}</Text>
+              ) : null}
+            </Section>
+          ) : null}
 
           <Section
             title="Adaptive learning"

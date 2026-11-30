@@ -114,6 +114,7 @@ export function planExam(
           nowMs,
           random: seededRandom(seed + run * 7919),
           sessions: defaultSessions(state, nowMs),
+          waitForSession: true,
         }),
       );
     }

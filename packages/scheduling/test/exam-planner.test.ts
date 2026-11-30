@@ -445,6 +445,98 @@ describe("nextTouchpoint", () => {
   });
 });
 
+describe("next session and the plan", () => {
+  const localDate = (ms: number, timezone: string) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(
+      new Date(ms),
+    );
+  const localHour = (ms: number, timezone: string) =>
+    Number(new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", hourCycle: "h23" }).format(new Date(ms)));
+  const cases = [
+    { studied: 40, unseen: 0, days: 14, timezone: "UTC" },
+    { studied: 120, unseen: 0, days: 14, timezone: "UTC" },
+    { studied: 300, unseen: 0, days: 14, timezone: "America/New_York" },
+    { studied: 60, unseen: 0, days: 21, timezone: "Australia/Sydney" },
+    { studied: 200, unseen: 0, days: 7, timezone: "UTC" },
+    { studied: 150, unseen: 30, days: 10, timezone: "Europe/London" },
+  ];
+
+  it.each(cases)(
+    "plans study today only when a session is ready, and first on the next session's day ($studied studied, $unseen new, $days days, $timezone)",
+    ({ studied, unseen, days, timezone }) => {
+      const units = buildDeck({ unseen, studied }, 3);
+      const zoned: ExamContext = { ...context, timezone };
+      const exam = inDays(days);
+      const touchpoint = nextTouchpoint(units, exam, zoned);
+      const plan = planExam(units, exam, zoned, { curve: false });
+      const today = plan.days[0];
+      expect(today!.reviews > 0).toBe(touchpoint.readyNow > 0);
+      expect(touchpoint.nextAt).not.toBeNull();
+      const nextDay = localDate(touchpoint.nextAt!.getTime(), timezone);
+      expect(plan.days.find((day) => day.reviews > 0)?.date ?? null).toBe(nextDay);
+    },
+  );
+
+  it("opens a session for new cards as soon as they are released", () => {
+    // Unseen cards are released a few a day, fewer than a review session needs.
+    const units = buildDeck({ unseen: 61, studied: 0 }, 3);
+    const touchpoint = nextTouchpoint(units, inDays(14), context);
+    expect(touchpoint.readyNow).toBeGreaterThan(0);
+    expect(touchpoint.readyNow).toBeLessThan(7);
+    expect(touchpoint.nextAt).toEqual(NOW);
+    const plan = planExam(units, inDays(14), context, { curve: false });
+    expect(plan.days[0]!.reviews).toBeGreaterThan(0);
+  });
+
+  it("offers no session for fewer due reviews than make one", () => {
+    // Three cards due now; thirty more short of target but not due yet.
+    const units = [
+      ...Array.from({ length: 3 }, (_, index) => unit(`f${index}`, faded())),
+      ...Array.from({ length: 30 }, (_, index) => unit(`w${index}`, fresh())),
+    ];
+    const raw = nextTouchpoint(units, inDays(14), context, { minBatch: 1 });
+    expect(raw.readyNow).toBe(3);
+    const touchpoint = nextTouchpoint(units, inDays(14), context);
+    expect(touchpoint.readyNow).toBe(0);
+    expect(touchpoint.nextAt!.getTime()).toBeGreaterThan(now);
+    const plan = planExam(units, inDays(14), context, { curve: false });
+    expect(plan.days[0]!.reviews).toBe(0);
+    expect(plan.days.find((day) => day.reviews > 0)?.date).toBe(
+      touchpoint.nextAt!.toISOString().slice(0, 10),
+    );
+  });
+
+  it("counts any ready card in the last hours before the exam", () => {
+    const exam: ExamSpec = { ...inDays(0), examAt: new Date(now + 10 * HOUR) };
+    const units = [
+      ...Array.from({ length: 2 }, (_, index) => unit(`f${index}`, faded())),
+      ...Array.from({ length: 60 }, (_, index) => unit(`s${index}`, strong())),
+    ];
+    const touchpoint = nextTouchpoint(units, exam, context);
+    expect(touchpoint.readyNow).toBeGreaterThan(0);
+    expect(touchpoint.nextAt).toEqual(NOW);
+  });
+
+  it.each(cases)(
+    "never opens a later session between midnight and the day's rollover ($studied studied, $timezone)",
+    ({ studied, unseen, days, timezone }) => {
+      const units = buildDeck({ unseen, studied }, 3);
+      const touchpoint = nextTouchpoint(units, inDays(days), { ...context, timezone });
+      if (touchpoint.nextAt && touchpoint.nextAt.getTime() > now) {
+        expect(localHour(touchpoint.nextAt.getTime(), timezone)).toBeGreaterThanOrEqual(4);
+      }
+    },
+  );
+
+  it("waits for a session's worth of cards instead of planning one-card days", () => {
+    const units = buildDeck({ unseen: 0, studied: 120 }, 3);
+    const plan = planExam(units, inDays(14), context, { curve: false });
+    const studyDays = plan.days.filter((day) => day.reviews > 0);
+    // The last day before the exam always gets its pass, however small.
+    for (const day of studyDays.slice(0, -1)) expect(day.reviews).toBeGreaterThanOrEqual(5);
+  });
+});
+
 describe("estimatedSecondsPerReview", () => {
   it("uses the default until the student has answered anything", () => {
     expect(estimatedSecondsPerReview([])).toBe(20);

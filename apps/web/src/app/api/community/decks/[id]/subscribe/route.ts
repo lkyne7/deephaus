@@ -3,7 +3,8 @@ import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { invalidateUserStudyCaches } from "@/lib/cache/invalidate";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { canReadDeck } from "@/lib/community/sharing";
 import {
   convertSubscriptionToCopy,
   subscribeToPublication,
@@ -14,6 +15,8 @@ type RouteContext = { params: Promise<{ id: string }> };
 
 const bodySchema = z.object({
   sync_mode: z.enum(["follow", "fork"]),
+  /** The link key of an unlisted deck. */
+  key: z.string().max(200).optional(),
 });
 
 /** Add a published deck to the user's decks, following updates or as a personal copy. */
@@ -28,10 +31,14 @@ export const POST = withApiTiming(async function POST(request: Request, context:
   }
 
   const supabase = await createClient();
+  // A deck the viewer can't read through row security, but may open by its link.
+  const service = parsed.data.key ? createServiceClient() : null;
+  const writer =
+    service && (await canReadDeck(service, id, user!.id, parsed.data.key)) ? service : supabase;
 
   try {
     const result = await subscribeToPublication(
-      supabase,
+      writer,
       user!.id,
       id,
       parsed.data.sync_mode,
