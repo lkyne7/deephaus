@@ -1185,3 +1185,15 @@ Release source: `1e67032` on `main`. Contents: #112 (on top of #111, which is ph
 **Phone and desktop:** no change in `apps/mobile` or `apps/desktop`. `@deephaus/rich-text` and `@deephaus/llm` changed and both apps still typecheck.
 
 Rollback reference: web `dpl_6kFhSRrxKPr6xWQJ5u1v9y91uq2d` (source `ce04336`); extraction worker: redeploy `8baab7f` on Render. No database change, so rolling back needs nothing else.
+
+## Phone merge — November 30, 2026: Manage subscription opens Apple's subscriptions page
+
+Merged to `main` as `7661ce6`. Contents: #105. Phone only (`apps/mobile`): no web, API, migration, PowerSync, environment or worker change, and `git diff 8183aaf 7661ce6 -- apps/web packages patches package.json pnpm-lock.yaml` is empty. Hosted staging (`8183aaf`) and production (`1e67032`) were not redeployed for it.
+- Settings → Manage subscription no longer uses RevenueCat's Customer Center, which hung for accounts with no `managementURL`: it was presented on the root view controller underneath the Settings sheet, so iOS refused it, the promise never settled, and Manage and Restore stayed disabled until relaunch (the same in RevenueCat 10.4.4 and 11.0.5). It now opens `managementURL` when there is one, otherwise `Purchases.showManageSubscriptions()` (Apple's subscriptions sheet).
+- The call gives up after 15 s with a clear message, so the buttons always re-enable. The button is hidden for accounts that never had Plus or Pro.
+
+**Validation:** PR CI `checks` passed. Merged locally onto `8183aaf` before merging: mobile typecheck and mobile tests 185/185. Checked in the iOS Simulator from the Settings sheet by the fixing session. Not run: the hidden-button rule on a device, a real sandbox subscription opening Apple's sheet, Android.
+
+**Phone:** already on Luke's iPhone in the local Release Staging builds `test/phone-integration-1126-rc11` and `test/phone-integration-1130-io`, which both merged the open PR. No TestFlight build yet.
+
+Rollback reference: none needed for the web. On the phone, reinstall the previous local build.
