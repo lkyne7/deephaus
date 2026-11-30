@@ -69,7 +69,7 @@ export function inboxTitle(entry: InboxEntry): string {
     case "changes_requested":
       return "Changes asked on your suggestion";
     case "deck_updated":
-      return `${entry.deck_title ?? "A deck"} was updated`;
+      return entry.data.fixed_flag ? "A card you flagged was fixed" : `${entry.deck_title ?? "A deck"} was updated`;
     case "member_invited":
       return entry.data.role === "learner" ? "You're invited to a deck" : "Invited to maintain a deck";
     case "member_joined":
@@ -88,7 +88,9 @@ export function inboxDetail(entry: InboxEntry): string {
       ? `"${entry.data.note}"`
       : typeof entry.data.excerpt === "string"
         ? `"${entry.data.excerpt}"`
-        : entry.suggestion?.note
+        : typeof entry.data.question === "string"
+          ? `"${entry.data.question}"`
+          : entry.suggestion?.note
           ? `"${entry.suggestion.note}"`
           : entry.suggestion?.first
             ? `"${entry.suggestion.first}"`

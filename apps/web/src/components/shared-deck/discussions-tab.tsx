@@ -48,15 +48,18 @@ export function DiscussionsTab({
   publicationId,
   maintainer,
   startCard,
+  startThread,
 }: {
   publicationId: string;
   maintainer: boolean;
   startCard?: { sourceCardId: string; question: string } | null;
+  /** A thread to open first, from a link such as an inbox item. */
+  startThread?: string | null;
 }) {
   const [filter, setFilter] = useState<"open" | "resolved">("open");
   const { data, mutate } = useSWR<{ threads: Thread[] }>(sharingKeys.threads(publicationId, filter), fetchJson);
   const threads = data?.threads ?? [];
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(startThread ?? null);
   const [composing, setComposing] = useState(Boolean(startCard));
   const selected = composing ? null : (threads.find((t) => t.id === selectedId) ?? threads[0] ?? null);
 

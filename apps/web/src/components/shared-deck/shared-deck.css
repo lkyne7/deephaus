@@ -578,3 +578,30 @@
     padding: 16px;
   }
 }
+
+/* A button that reads as a link. */
+.dh-sd-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dh-sd-link:hover {
+  color: var(--fg-primary);
+  text-decoration: underline;
+}
+
+/* Older entries under the newest one in What's new: stacked, no card. */
+.dh-sd-feed-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-tertiary, var(--border-secondary));
+}
+
+.dh-sd-feed-item:last-child {
+  border-bottom: 0;
+}

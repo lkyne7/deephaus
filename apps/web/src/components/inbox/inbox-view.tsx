@@ -44,9 +44,11 @@ export function inboxTitle(entry: InboxEntry): string {
     case "changes_requested":
       return `${who(entry)} asked for changes on your suggestion`;
     case "deck_updated":
-      return `${entry.deck_title ?? "A deck"} was updated`;
+      return entry.data.fixed_flag ? "A card you flagged was fixed" : `${entry.deck_title ?? "A deck"} was updated`;
     case "member_invited":
-      return `${who(entry)} invited you to maintain a deck`;
+      return entry.data.role === "learner"
+        ? `${who(entry)} invited you to a deck`
+        : `${who(entry)} invited you to maintain a deck`;
     case "member_joined":
       return `${who(entry)} joined as a maintainer`;
     case "mention":
@@ -56,9 +58,15 @@ export function inboxTitle(entry: InboxEntry): string {
   }
 }
 
+function text(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+/** The second line: what it's about, and where. */
 function inboxLine(entry: InboxEntry): string {
   const deck = entry.deck_title ?? "";
-  const what = entry.suggestion?.note ?? entry.suggestion?.first;
+  const what =
+    text(entry.data.title) ?? text(entry.data.question) ?? entry.suggestion?.note ?? entry.suggestion?.first;
   return [what ? `"${what}"` : null, deck].filter(Boolean).join(" · ");
 }
 
@@ -74,6 +82,8 @@ function entryHref(entry: InboxEntry): string | null {
   if (entry.kind === "suggestion_received") return `/shared/${entry.publication_id}?tab=suggestions`;
   if (entry.suggestion_id) return `/shared/${entry.publication_id}?tab=suggestions`;
   if (entry.kind === "deck_updated") return `/shared/${entry.publication_id}?tab=history`;
+  const thread = text(entry.data.thread_id);
+  if (thread) return `/shared/${entry.publication_id}?tab=discussions&thread=${encodeURIComponent(thread)}`;
   return `/shared/${entry.publication_id}`;
 }
 
@@ -219,7 +229,8 @@ function InboxPanel({ entry, onChanged }: { entry: InboxEntry; onChanged: () => 
     }
   };
 
-  const note = typeof entry.data.note === "string" ? entry.data.note : suggestion?.resolution_note ?? null;
+  const note = text(entry.data.note) ?? text(entry.data.excerpt) ?? suggestion?.resolution_note ?? null;
+  const question = entry.data.fixed_flag ? text(entry.data.question) : null;
 
   return (
     <>
@@ -239,6 +250,12 @@ function InboxPanel({ entry, onChanged }: { entry: InboxEntry; onChanged: () => 
               <span className="dh-sd-quiet">{entry.actor ? `@${entry.actor}` : "A maintainer"}</span>
               <p className="dh-sd-serif">{note}</p>
             </div>
+          </div>
+        ) : null}
+        {question ? (
+          <div className="dh-sd-diff">
+            <div className="dh-sd-diff__text dh-sd-diff__text--q">{question}</div>
+            <p className="dh-sd-quiet">The deck&apos;s maintainers published a fix. Your copy has it already.</p>
           </div>
         ) : null}
         {suggestion
@@ -274,7 +291,13 @@ function InboxPanel({ entry, onChanged }: { entry: InboxEntry; onChanged: () => 
           <>
             <span className="dh-spacer" />
             <Link className="btn btn-primary btn-sm" href={href}>
-              {entry.kind === "suggestion_received" ? "Review" : "Open the deck"}
+              {entry.kind === "suggestion_received"
+                ? "Review"
+                : entry.kind === "mention" || entry.kind === "discussion_reply"
+                  ? "Open the discussion"
+                  : entry.data.fixed_flag
+                    ? "See the change"
+                    : "Open the deck"}
             </Link>
           </>
         ) : null}

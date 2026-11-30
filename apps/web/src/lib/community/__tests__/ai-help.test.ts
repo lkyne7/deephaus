@@ -8,6 +8,11 @@ const credits = vi.hoisted(() => ({
   creditIdempotencyKey: vi.fn(() => "key"),
 }));
 vi.mock("@/lib/credits/service", () => credits);
+const llm = vi.hoisted(() => ({ draftFlagFix: vi.fn() }));
+vi.mock("@deephaus/llm", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@deephaus/llm")>()),
+  draftFlagFix: llm.draftFlagFix,
+}));
 
 import { checkSuggestionWithAi, draftFixWithAi, publishFlagFix } from "@/lib/community/ai-help";
 import { publishProject } from "@/lib/community/publish";
@@ -110,5 +115,27 @@ describe("AI help for maintainers", () => {
       ["sam", "deck_updated"],
     ]);
     expect(tables.deck_changes.at(-1)).toMatchObject({ summary: "Apex to axilla is mitral", author_id: "owner" });
+  });
+
+  it("keeps a drafted fix that only adds an Extra to a front/back card", async () => {
+    process.env.OPENAI_API_KEY = "test";
+    const tables = seed();
+    const db = fakeSupabase(tables) as never;
+    const publication = await publishProject(db, "owner", "deck");
+    tables.deck_flags.push({ publication_id: publication.id, source_card_id: "a", user_id: "ana", reason: "unclear", note: "Say why", status: "open" });
+    llm.draftFlagFix.mockResolvedValue({
+      card: { front: "Holosystolic murmur at the apex, radiating to the axilla?", back: "Tricuspid regurgitation", cloze_text: null, extra: "Apex points to the mitral valve" },
+      explanation: "Added an Extra",
+    });
+    const drafted = await draftFixWithAi(db, { publicationId: publication.id, sourceCardId: "a", userId: "owner", idempotency: null });
+    expect(drafted.draft).toMatchObject({ back: "Tricuspid regurgitation", extra: "Apex points to the mitral valve" });
+    expect(credits.settleAiCredits).toHaveBeenCalledOnce();
+
+    llm.draftFlagFix.mockResolvedValue({
+      card: { front: "Holosystolic murmur at the apex, radiating to the axilla?", back: "Tricuspid regurgitation", cloze_text: null, extra: null },
+      explanation: "Right as it is",
+    });
+    const unchanged = await draftFixWithAi(db, { publicationId: publication.id, sourceCardId: "a", userId: "owner", idempotency: null });
+    expect(unchanged.draft).toBeNull();
   });
 });

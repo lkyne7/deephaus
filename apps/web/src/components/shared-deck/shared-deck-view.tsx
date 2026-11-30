@@ -248,6 +248,7 @@ export function SharedDeckView({ publicationId }: { publicationId: string }) {
             publicationId={publicationId}
             maintainer={maintainer}
             startCard={startCard}
+            startThread={params.get("thread")}
           />
         ) : null}
         {tab === "history" ? (
@@ -353,7 +354,7 @@ function OverviewTab({ data, onOpenHistory }: { data: SharedOverview; onOpenHist
             <h2 id="sd-new" className="dh-sd-h2" style={{ flex: 1 }}>
               What&apos;s new
             </h2>
-            <button type="button" className="linkish dh-sd-muted" onClick={onOpenHistory}>
+            <button type="button" className="dh-sd-link dh-sd-muted" onClick={onOpenHistory}>
               All history
             </button>
           </div>
@@ -361,7 +362,7 @@ function OverviewTab({ data, onOpenHistory }: { data: SharedOverview; onOpenHist
             <p className="dh-sd-muted">No changes yet.</p>
           ) : (
             changes.map((change, index) => (
-              <article key={change.id} className={index === 0 ? "dh-sd-card" : "dh-sd-person"}>
+              <article key={change.id} className={index === 0 ? "dh-sd-card" : "dh-sd-feed-item"}>
                 <div className="dh-sd-person">
                   <Avatar name={change.author} />
                   <span className="dh-sd-muted" style={{ flex: 1 }}>
@@ -1047,7 +1048,7 @@ function PeopleTab({
             {role === "maintainer" ? (
               <button
                 type="button"
-                className="linkish dh-sd-quiet"
+                className="dh-sd-link dh-sd-quiet"
                 style={{ alignSelf: "flex-start", marginTop: 8 }}
                 disabled={busy}
                 onClick={() => {

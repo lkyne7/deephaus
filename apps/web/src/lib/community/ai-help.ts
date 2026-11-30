@@ -19,7 +19,7 @@ import {
   settleAiCredits,
 } from "@/lib/credits/service";
 import { applyDeckEdits } from "./apply-edits";
-import { cardFields } from "./card-fields";
+import { cardFields, sameCard } from "./card-fields";
 import { notify } from "./notifications";
 import { PUBLICATION_CARD_COLUMNS, type PublicationCardContent } from "./types";
 
@@ -248,12 +248,29 @@ export async function draftFixWithAi(
     },
     async () => (mockModel() ? createMockFlagFix(request) : draftFlagFix(request, llmConfig())),
   );
-  const fields: RegeneratedCardFields | null = sanitizeRegeneratedCard(original, result.card);
-  // Sanitizing drops `extra` from basic cards; keep the model's Extra when it gave one.
-  const draft = fields
-    ? { ...current, ...fields, extra: current.type === "basic" ? (result.card.extra ?? current.extra) : fields.extra }
-    : null;
-  return { current, draft, explanation: result.explanation };
+  return { current, draft: draftedCard(current, original, result.card), explanation: result.explanation };
+}
+
+/**
+ * The drafted card, or null when it changes nothing. The shared sanitizer
+ * ignores Extra on front/back cards, so a fix that only adds an Extra (often
+ * what flaggers ask for) is checked here instead of being dropped.
+ */
+function draftedCard(
+  current: PublicationCardContent,
+  original: Parameters<typeof sanitizeRegeneratedCard>[0],
+  patch: RegeneratedCardFields,
+): PublicationCardContent | null {
+  const fields = sanitizeRegeneratedCard(original, patch);
+  if (current.type !== "basic") return fields ? { ...current, ...fields } : null;
+  const extra = typeof patch.extra === "string" ? patch.extra.trim() || null : current.extra;
+  const draft = {
+    ...current,
+    front: fields?.front ?? current.front,
+    back: fields?.back ?? current.back,
+    extra,
+  };
+  return sameCard(draft, current) ? null : draft;
 }
 
 /**

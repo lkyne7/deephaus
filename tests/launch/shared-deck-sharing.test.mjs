@@ -139,3 +139,20 @@ test('contributor counts include maintainers and everyone whose change was publi
     assert.deepEqual(row, { publication_id: publication, maintainers: 2, contributors: 3 });
   } finally { await db.close(); }
 });
+
+test('a publisher reads back the deck they just published, whatever its visibility', async () => {
+  const { db } = await fullSchema();
+  try {
+    await db.exec(`insert into auth.users(id,email) values('${owner}','o@example.test');
+      insert into projects(id,user_id,name,deck_name) values('${ownerDeck}','${owner}','Neuro','Neuro');`);
+    await as(db, owner);
+    for (const visibility of ['public', 'private']) {
+      const { rows } = await db.query(
+        `insert into deck_publications(publisher_id,source_project_id,title,visibility) values($1,$2,$3,$4) returning id`,
+        [owner, ownerDeck, `Neuro ${visibility}`, visibility],
+      );
+      assert.equal(rows.length, 1, visibility);
+      await db.query('delete from deck_publications where id = $1', [rows[0].id]);
+    }
+  } finally { await db.close(); }
+});
