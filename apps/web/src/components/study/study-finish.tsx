@@ -800,7 +800,7 @@ function ExamRows({
     <FinishSection label={name}>
       <FinishRow
         icon="ri-line-chart-line"
-        title="If it were today"
+        title="If the exam were now"
         detail={`${rose ? `Up from ${percent(exam.recallStart)}. ` : ""}Target ${percent(exam.target)}.`}
         end={percent(exam.recallNow)}
       />

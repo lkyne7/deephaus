@@ -363,6 +363,40 @@ button.exam-cal__day {
   box-shadow: inset 0 0 0 1.5px var(--fg-quaternary);
 }
 
+.exam-cal__legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  color: var(--fg-tertiary);
+  font: 400 12px/16px var(--font-sans);
+}
+
+.exam-cal__swatch {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-radius: 3px;
+  background: var(--action-primary-bg);
+}
+
+.exam-cal__jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.exam-cal__jump:hover {
+  color: var(--fg-primary);
+  text-decoration: underline;
+}
+
 .exam-cal__day.is-selected {
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
@@ -927,7 +961,9 @@ button.exam-cal__day {
 
 .exam-detail-head .dh-title {
   min-width: 0;
-  overflow-wrap: anywhere;
+  /* Breaks a word only when it can't fit on a line of its own ("anywhere"
+     also lets the flex item shrink mid-word: "Biolog / y"). */
+  overflow-wrap: break-word;
 }
 
 .exam-detail-when {
@@ -988,6 +1024,32 @@ button.exam-cal__day {
   margin-top: 6px;
   color: var(--fg-tertiary);
   font-variant-numeric: tabular-nums;
+}
+
+/* Today's job, under the headline number. */
+.exam-hero__today {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-secondary);
+}
+
+/* Every daily time scoring the same: one line instead of six identical rows. */
+.exam-curve-flat {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+}
+
+.exam-curve-flat p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--fg-secondary);
+  font: 400 13.5px/20px var(--font-sans);
 }
 
 .exam-panel {
@@ -1090,6 +1152,21 @@ button.exam-cal__day {
 .exam-deck__count {
   color: var(--fg-primary);
   font-variant-numeric: tabular-nums;
+}
+
+.exam-deck__fresh {
+  grid-column: 1 / -1;
+  color: var(--fg-tertiary);
+}
+
+.exam-section-heading {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.exam-decks__key {
+  margin: 8px 2px 0;
 }
 
 /* After the exam */
@@ -1222,13 +1299,64 @@ button.exam-cal__day {
     padding-top: 0;
   }
 
-  .exam-session {
+  .exam-session,
+  .exam-hero__today,
+  .exam-curve-flat {
     flex-wrap: wrap;
   }
 
   .exam-deck {
     grid-template-columns: minmax(0, 1fr) 110px 56px 48px;
     gap: 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  /* The name takes the whole first row; the stage pills and menu go under it. */
+  .exam-detail-head {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .exam-detail-head .dh-title {
+    flex: 1 1 100%;
+  }
+
+  /* The button drops under the text instead of squeezing it to an ellipsis. */
+  .exam-session__text {
+    min-width: 12rem;
+  }
+
+  .exam-session__meta {
+    white-space: normal;
+  }
+
+  /* The time label takes what is left; every row has the same columns, so the
+     target line still runs straight through them. */
+  .exam-curve__row {
+    grid-template-columns: 15px minmax(0, 1fr) 40px 36px;
+    gap: 6px;
+  }
+
+  /* Each deck takes two lines: its name, then recall and the two counts. */
+  .exam-deck {
+    grid-template-columns: minmax(0, 1fr) 52px 44px;
+    gap: 6px 10px;
+    padding: 12px 16px;
+  }
+
+  .exam-deck > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  /* The deck name is plain to see in each row; the header keeps it for screen readers. */
+  .exam-deck--head > :first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 
