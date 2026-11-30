@@ -135,7 +135,10 @@ export interface ExamPlan {
 }
 
 export interface ExamTouchpoint {
-  /** Cards ready right now, and how long they take. */
+  /**
+   * Cards ready right now, and how long they take: 0 until enough are ready
+   * to make a session (any ready card in the last hours before the exam).
+   */
   readyNow: number;
   minutesNow: number;
   /**
