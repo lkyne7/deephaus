@@ -1385,3 +1385,26 @@ Release source: `6380383` on `main` (#120, merged on top of `ec16845`, the bug a
 **Phone:** no TestFlight build. The phone's streak comes from the web API, so it is fixed now; the offline dashboard and the `timezone`-aware remaining counts need the next phone build. Desktop: no change.
 
 Rollback reference: web `dpl_12K2BFT2S8zW7pfCiCBPjaxeHuFn` (source `ec16845`). The migration keeps the old signatures, so the rolled-back web keeps working against it; its streak would compare local study days with a UTC "today" until the web is redeployed.
+
+## Web release — November 30, 2026: signed-in visitors go to the app, and safe Community deck syncs
+
+Release source: `a1306ee` on `main` (#122, merged on top of #119 `5f764c7` and the #120 release `6380383`). No migration, PowerSync, environment or worker change.
+- #122: opening the site while signed in redirects from `/` to `/dashboard` (or `/onboarding`), like `/login` already did. Links within the marketing site send `Sec-Fetch-Site: same-origin` and still show the landing page, so Pricing → "How it works" and the logo keep working for signed-in visitors.
+- #119: a follower's Community deck syncs only from a complete snapshot (card count equals the listing's `card_count`, and the version and count stay the same across page reads), so a read that straddles a publish or a half-finished publish no longer deletes linked cards.
+
+**Validation:** PR CI `checks` was still running at the merge. Locally on `origin/main` merged with #122 (the same tree as `a1306ee`): web typecheck, web lint (0 errors, 5 warnings), web tests (880), `test:launch` (377). Before the PR, a local dev server against staging: signed out `/` stays on the landing page; signed in, a typed `/` goes to `/dashboard`, Pricing → "How it works" goes to `/#how`, and the logo goes to `/`.
+
+**Staging:** `dpl_Gyg3mmQC6PgZn8APVVRn3w7GQKjq`, release ID `a1306ee`.
+- Scripts carry the release ID.
+- Signed out, `/` shows the landing page.
+- Signed in with a session cookie (staging test account): a typed `/` goes to `/dashboard`; Pricing → "How it works" shows `/#how` with the How it works section.
+
+**Web/API:** `dpl_HgiDdn2hEgrKByZnVQZz4sYyhhfz`, release ID `a1306ee`, offline media disabled, promoted to https://www.deephaus.ai on November 30.
+- Scripts carry the release ID.
+- `/api/health` returns 200.
+- Signed out, `/`, `/pricing` and `/login` return 200, and `/dashboard` redirects to `/login`.
+- Signed-in pages were not opened on production.
+
+**Phone and desktop:** no change; the phone and desktop apps open the app directly and never load `/`.
+
+Rollback reference: web `dpl_BWqUnjDnD6sRP4ZwQ4CU3hGYr2mt` (source `6380383`). Nothing in the database changed.
