@@ -1,5 +1,5 @@
 import Link from "@tiptap/extension-link";
-import Placeholder from "@tiptap/extension-placeholder";
+import { CurrentBlockPlaceholder } from "./current-block-placeholder.js";
 import Subscript from "@tiptap/extension-subscript";
 import Superscript from "@tiptap/extension-superscript";
 import Table from "@tiptap/extension-table";
@@ -8,7 +8,7 @@ import TableHeader from "@tiptap/extension-table-header";
 import TableRow from "@tiptap/extension-table-row";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
-import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
+import { FastCodeBlockLowlight } from "./code-block-lowlight-fast.js";
 import { common, createLowlight } from "lowlight";
 import { Color } from "@tiptap/extension-color";
 import TextStyle from "@tiptap/extension-text-style";
@@ -43,7 +43,7 @@ export function getSourceDocumentExtensions(
       // Replaced by CodeBlockLowlight below.
       codeBlock: false,
     }),
-    CodeBlockLowlight.configure({
+    FastCodeBlockLowlight.configure({
       lowlight,
       defaultLanguage: null,
     }),
@@ -81,7 +81,8 @@ export function getSourceDocumentExtensions(
     Toggle,
     ToggleSummary,
     ToggleContent,
-    Placeholder.configure({
+    // Tiptap's Placeholder rescans the whole document on every keystroke.
+    CurrentBlockPlaceholder.configure({
       placeholder: options.placeholder ?? "Your extracted notes appear here…",
     }),
     LatexInline,
