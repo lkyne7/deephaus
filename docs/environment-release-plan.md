@@ -1332,3 +1332,29 @@ Release source: `ac95c33` on `main`. Contents: #117 (shared Community decks, mer
 **Phone:** a local Release Staging build of `ac95c33` (branch `test/phone-integration-1130-shared`) is installed on Luke's iPhone and launches. The shared-deck phone screens were not exercised on the device. No TestFlight build. Desktop: no change in `apps/desktop`.
 
 Rollback reference: web `dpl_H2yQ27Mg7gvqCENCN5aSewFH67RH` (source `50c459c`). The migrations are additive, but `shared_deck_sharing` replaces the read policies on `deck_publications`, `publication_cards` and `publication_ratings` with ones that follow `visibility`; every existing deck is public, so older builds read the same rows.
+
+## Web release — November 30, 2026: whole-app bug audit
+
+Release source: `ec16845` on `main` (#116, merged on top of `ac95c33`, so it carries #117 and #118 already in production). It does not include #120 (`6380383`, study days in the user's timezone), merged after it with a migration that is not applied anywhere yet. No migration, PowerSync or environment change; both Render workers redeployed.
+- About 55 web and phone fixes from a six-area audit. Data loss and broken features: phone PDF, large-file and large .apkg uploads (expo-file-system 57 legacy API); card text losing tag-like `<` such as `List<String>` on save and on Anki import; the phone upload queue freezing on one permanently rejected write; Cards page stale saves and rewrites landing on the wrong card; web study grading repeatedly while Space is held, double grades after a failed one, and undo during a save.
+- Security: replayed AI-credit idempotency keys after settle or release; open redirects through `/\` and tab or newline paths in login, auth callback, Notion and Google Drive returns; Anki export fetching media from private addresses (DNS pinned at connect time, redirects checked); token card reads by source scoped to the owner; export and import storage paths checked against the user; OAuth apps with live refresh tokens listed and revocable; `apkg-exports` cleared on account deletion.
+- Performance: the shell, PowerSync and offline-library providers kept `children` at a stable tree position, so a hard load mounts the app once instead of up to 11 times.
+- Not fixed (listed in the PR): voice transcription is uncharged, sources are saved before credit and capacity checks, the apkg inline import trusts the client `file_size`.
+
+**Validation:** PR CI `checks` passed on the merge with `50c459c`, and again on `c88c9e0` after merging `ac95c33` (one conflict in `study-mode.tsx`, both sides kept). Locally on the merged branch: web, phone and extraction-worker typecheck, web lint (0 errors), web tests, extraction-worker tests, local-db (62), `test:launch` (377). A stale local `apps/mobile/.expo/types/router.d.ts` from November 26 made phone typecheck fail on #117's new routes; CI has no such file.
+
+**Staging:** `dpl_5abcxWcotKcAFqkB8M8qeLAbMz7f`, release ID `ec16845`, deployed after the shared decks session finished its staging checks on `ac95c33`.
+- Read-only signed-in check (session cookie, staging test account), before on `ac95c33` and after on `ec16845`: search with a comma 500 → 200; a signed-in `/login?next=/%09/evil.com` left the site → stays on it; Settings repeated an API call up to 4 times → once. Dashboard, Decks, Cards, Create, Exams, Community, Settings and Billing load with no page errors or hydration warnings; `/api/tokens`, `/api/browse/cards` and `/api/study/decks` return 200; the release ID is served.
+
+**Web/API:** `dpl_12K2BFT2S8zW7pfCiCBPjaxeHuFn`, release ID `ec16845`, offline media disabled, promoted to https://www.deephaus.ai on November 30.
+- Scripts carry the release ID.
+- `/api/health` is ok, with the database and both workers ok.
+- `/community` redirects to login and `/api/tokens` and `/api/search` return 401 signed out.
+- Request logs for the first minutes show 79 × 200 on the new deployment, with no 5xx.
+- Signed-in pages were not opened on production.
+
+**Workers:** deployed on Render from Luke's Chrome to `ec16845`: Anki worker `srv-d8i35pnlk1mc73fnuqig` (was `cc55049`; export media public-address guard, import storage-path owner check) and extraction worker `srv-d9eomddaeets73bkpk0g` (was `1e67032`, deploy `dep-dc6smfkipgvc73aemv0g`; capacity 429 handled like a quota wait). Both live within about 1.5 minutes, before the web promotion; production health showed both ok.
+
+**Phone:** no TestFlight build and no device run of the phone fixes; Luke's iPhone has the shared decks session's local build of `ac95c33`, without #116.
+
+Rollback reference: web `dpl_HSmEV7cgyG8eLWp2PVwo5GuE8DJT` (source `ac95c33`). Nothing in the database changed, so rolling back the web needs nothing else; the workers can stay on `ec16845`.
