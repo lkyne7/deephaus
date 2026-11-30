@@ -153,9 +153,11 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
       };
     };
 
+    let countOnly = false;
     const query: Record<string, unknown> = {
-      select: (select = "*") => {
+      select: (select = "*", opts?: { count?: string; head?: boolean }) => {
         columns = selectedColumns(select);
+        countOnly = !!opts?.head;
         return query;
       },
       insert: (rows: Row | Row[]) => {
@@ -186,6 +188,19 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
         filters.push((row) => values.includes(resolve(table, row, path)));
         return query;
       },
+      is: (path: string, value: null) => {
+        filters.push((row) => (resolve(table, row, path) ?? null) === value);
+        return query;
+      },
+      lt: (path: string, value: number | string) => {
+        filters.push((row) => compare(resolve(table, row, path), value) < 0);
+        return query;
+      },
+      ilike: (path: string, pattern: string) => {
+        const plain = pattern.replace(/\\(.)/g, "$1").toLowerCase();
+        filters.push((row) => String(resolve(table, row, path) ?? "").toLowerCase() === plain);
+        return query;
+      },
       order: (column: string, opts?: { ascending?: boolean }) => {
         orders.push({ column, ascending: opts?.ascending ?? true });
         return query;
@@ -213,6 +228,7 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
         Promise.resolve()
           .then(() => {
             const { rows, error } = run();
+            if (countOnly) return { data: null, count: error ? null : rows.length, error };
             return { data: error ? null : rows, error };
           })
           .then(onFulfilled, onRejected),

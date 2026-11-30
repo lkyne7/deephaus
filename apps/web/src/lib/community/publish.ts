@@ -8,10 +8,10 @@ import {
   type PublicationCardContent,
 } from "./types";
 
-type ProjectCard = PublicationCardContent & { source_card_id: string };
+export type ProjectCard = PublicationCardContent & { source_card_id: string };
 
 /** A published card as stored: its row id, stable source id and revision. */
-type PublishedCard = PublicationCardContent & {
+export type PublishedCard = PublicationCardContent & {
   id: string;
   source_card_id: string | null;
   revision: number;
@@ -71,7 +71,7 @@ async function loadProjectCards(
   }));
 }
 
-async function loadPublishedCards(supabase: SupabaseClient, publicationId: string): Promise<PublishedCard[]> {
+export async function loadPublishedCards(supabase: SupabaseClient, publicationId: string): Promise<PublishedCard[]> {
   const rows = await fetchAllRows<Record<string, unknown>>((from, to) =>
     supabase
       .from("publication_cards")
@@ -88,7 +88,7 @@ async function loadPublishedCards(supabase: SupabaseClient, publicationId: strin
   }));
 }
 
-type CardDiff = {
+export type CardDiff = {
   added: ProjectCard[];
   edited: Array<{ before: PublishedCard; after: ProjectCard }>;
   removed: PublishedCard[];
@@ -124,7 +124,7 @@ function withoutColumns<T extends Record<string, unknown>>(rows: T[], columns: r
 }
 
 /** Write the diff to the published cards: update in place, insert new, delete removed. */
-async function applyCardDiff(supabase: SupabaseClient, publicationId: string, diff: CardDiff): Promise<void> {
+export async function applyCardDiff(supabase: SupabaseClient, publicationId: string, diff: CardDiff): Promise<void> {
   const now = new Date().toISOString();
   let revisions = true;
 
@@ -177,31 +177,30 @@ async function applyCardDiff(supabase: SupabaseClient, publicationId: string, di
  * best kept, not required: a failure here never undoes a publish that already
  * reached the cards.
  */
-async function recordChange(
+export async function recordChange(
   supabase: SupabaseClient,
   publicationId: string,
   version: number,
   authorId: string,
   summary: string | null,
   diff: CardDiff,
-): Promise<void> {
-  const { data: change, error } = await supabase
-    .from("deck_changes")
-    .insert({
-      publication_id: publicationId,
-      version,
-      author_id: authorId,
-      kind: "publish",
-      summary,
-      added: diff.added.length,
-      edited: diff.edited.length,
-      removed: diff.removed.length,
-    })
-    .select("id")
-    .single();
+  extra: { kind?: "publish" | "revert"; suggestionId?: string | null } = {},
+): Promise<string | null> {
+  const row: Record<string, unknown> = {
+    publication_id: publicationId,
+    version,
+    author_id: authorId,
+    kind: extra.kind ?? "publish",
+    summary,
+    added: diff.added.length,
+    edited: diff.edited.length,
+    removed: diff.removed.length,
+  };
+  if (extra.suggestionId) row.suggestion_id = extra.suggestionId;
+  const { data: change, error } = await supabase.from("deck_changes").insert(row).select("id").single();
   if (error || !change) {
     if (!error || !isMissingSchema(error)) console.warn("[community] could not log a publish", error?.message);
-    return;
+    return null;
   }
 
   const revisions = [
@@ -233,13 +232,14 @@ async function recordChange(
     });
     if (revisionError) {
       console.warn("[community] could not save card history", revisionError.message);
-      return;
+      break;
     }
   }
+  return (change as { id: string }).id;
 }
 
 /** Write a publication row, retrying without the listing columns if they aren't there yet. */
-async function writePublication(
+export async function writePublication(
   run: (values: Record<string, unknown>) => PromiseLike<{
     data: unknown;
     error: { message: string; code?: string } | null;
