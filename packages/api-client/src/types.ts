@@ -49,6 +49,8 @@ export type StudyQueueResponse = {
   deck: { id: string; name: string; settings?: GenerationSettings };
   cards: ReviewCardPayload[];
   day_start_hour?: number;
+  /** IANA timezone the rollover hour is read in; null or missing means the device's own. */
+  timezone?: string | null;
   counts: {
     due: number;
     new: number;

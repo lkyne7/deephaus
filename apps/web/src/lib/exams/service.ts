@@ -554,6 +554,7 @@ export async function getExamQueue(
       total: cards.length,
     },
     day_start_hour: student.global.dayStartHour,
+    timezone: studyTimezone(student, exam.timezone),
     learn_ahead: queue.learnAhead,
     exam: summary,
     skipped: queue.skipped,

@@ -105,6 +105,8 @@ interface QueueResponse {
   cards: ReviewCard[];
   /** Hour (0-23) the study day rolls over — Anki's "next day starts at". */
   day_start_hour?: number;
+  /** IANA timezone the rollover hour is read in; null or missing means the device's own. */
+  timezone?: string | null;
   /** True when the queue was filled by pulling learning cards ahead of time. */
   learn_ahead?: boolean;
   offline_media_deferred?: number;
@@ -383,6 +385,7 @@ export function StudyMode({
   /** Checking the server for more due/learning cards after finishing the local queue. */
   const [refilling, setRefilling] = useState(false);
   const [dayStartHour, setDayStartHour] = useState(DEFAULT_DAY_START_HOUR);
+  const [dayTimeZone, setDayTimeZone] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [stats, setStats] = useState<SessionStats>(EMPTY_STATS);
   /** When the first review of the current run happened, for session duration. */
@@ -513,6 +516,7 @@ export function StudyMode({
       });
       setQueue(page ? sessionCards(page) : []);
       setDayStartHour(page?.queue.day_start_hour ?? DEFAULT_DAY_START_HOUR);
+      setDayTimeZone(page?.queue.timezone ?? null);
       setIdx(0);
       setRevealed(false);
       setDone(!page);
@@ -656,6 +660,8 @@ export function StudyMode({
             { is_new: gradedCard.is_new, state: gradedCard.state },
             { state: data.next_state.state, due: data.next_state.due },
             dayStartHour,
+            undefined,
+            dayTimeZone,
           ),
         );
         setUndoStack((stack) => [
@@ -708,7 +714,7 @@ export function StudyMode({
         savingQueueKeys.current.delete(gradedCard.queue_key);
       }
     },
-    [card, idx, queue.length, dayStartHour, updateCounts],
+    [card, idx, queue.length, dayStartHour, dayTimeZone, updateCounts],
   );
 
   const undoReview = useCallback(async () => {
@@ -730,6 +736,8 @@ export function StudyMode({
           { is_new: entry.card.is_new, state: entry.card.state },
           { state: entry.nextState.state, due: entry.nextState.due },
           dayStartHour,
+          undefined,
+          dayTimeZone,
         ),
       );
       setQueue((prev) =>
@@ -743,7 +751,7 @@ export function StudyMode({
     } finally {
       setSubmitting(false);
     }
-  }, [restoreReviewState, submitting, undoStack, dayStartHour, updateCounts]);
+  }, [restoreReviewState, submitting, undoStack, dayStartHour, dayTimeZone, updateCounts]);
 
   const redoReview = useCallback(async () => {
     if (submitting || redoStack.length === 0) return;
@@ -764,6 +772,8 @@ export function StudyMode({
           { is_new: entry.card.is_new, state: entry.card.state },
           { state: entry.nextState.state, due: entry.nextState.due },
           dayStartHour,
+          undefined,
+          dayTimeZone,
         ),
       );
       setQueue((prev) =>
@@ -780,7 +790,7 @@ export function StudyMode({
     } finally {
       setSubmitting(false);
     }
-  }, [queue.length, restoreReviewState, redoStack, submitting, dayStartHour, updateCounts]);
+  }, [queue.length, restoreReviewState, redoStack, submitting, dayStartHour, dayTimeZone, updateCounts]);
 
   const suspendCurrentCard = useCallback(async () => {
     if (!card || submitting) return;

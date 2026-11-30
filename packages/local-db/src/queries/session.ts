@@ -134,6 +134,8 @@ export interface LocalStudyQueuePayload {
   deck: { id: string; name: string };
   cards: LocalReviewCardPayload[];
   day_start_hour: number;
+  /** IANA timezone the rollover hour is read in; null means the device's own. */
+  timezone: string | null;
   learn_ahead: boolean;
   counts: {
     due: number;
@@ -258,6 +260,7 @@ export async function getLocalStudyQueuePayload(
     deck: { id: project.id, name: project.deck_name || project.name },
     cards: payload,
     day_start_hour: global.day_start_hour,
+    timezone: global.timezone,
     learn_ahead: session.usedLearnAhead,
     counts: {
       due: session.due.length,
