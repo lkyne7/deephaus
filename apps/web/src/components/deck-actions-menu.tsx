@@ -214,7 +214,7 @@ export function DeckActionsMenu({
                 className="dh-menu-row"
                 onClick={close}
               >
-                <i className="ri-stack-line" aria-hidden />
+                <i className="ri-folder-3-line" aria-hidden />
                 <span>Show in Decks</span>
               </Link>
             ) : null}
