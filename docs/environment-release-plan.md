@@ -1157,3 +1157,31 @@ Merged to `main` as `707a42c`. Contents: #111. Phone only (`apps/mobile`, plus a
 **Phone:** a local Release Staging build of `test/phone-integration-1130-io` (main `707a42c` merged with open PR #105, the subscription page fix) was installed on Luke's iPhone with `devicectl`. No TestFlight build yet.
 
 Rollback reference: none needed for the web. On the phone, reinstall the previous local build.
+
+
+## Web release — November 30, 2026: Create page workspace, card agent, large-book extraction and speed
+
+Release source: `1e67032` on `main`. Contents: #112 (on top of #111, which is phone only). No migration, PowerSync or environment change. The extraction worker changed and was redeployed. `DECK_AGENT_MODEL` is a new optional override and is not set anywhere.
+- Create page: three resizable columns (source and chat, card list, docked card panel), a source picker in place of the sources flyout and generate button, New markers with keep and review.
+- Card agent at `POST /api/projects/:id/agent`: Haiku 5.5 with prompt caching works through tools on the deck (find, tag, edit, delete, rewrite, write). Card text comes from the card writer on the deck's quality-level model, priced per card with credits held and settled per call. Replies stream with no deadline.
+- Large PDFs: each OCR batch is sent as a small PDF of its own pages (Mistral refuses documents over 1,000 pages), failed batches are retried once and named in the error, OCR requests time out after 120 seconds, plain-prose pages with only dense vector content stay local, and the worker uploads images before saving page rows in batches of 25.
+- Speed with a whole-textbook source open: off-screen blocks skip layout and paint, lazy images, a size-contained source pane, spell check off above 250,000 positions, no per-keystroke JSON copy or editor re-render, cheaper placeholder and code-highlight plugins, cached card highlights, and a chat draft that no longer re-renders the page.
+- Long task errors are shortened in the background tasks banner.
+
+**Validation:** the launch-checks steps run locally on the merged branch all passed: package builds; web, mobile, desktop and worker typecheck; web lint (0 errors); web tests 773/773; worker 11/11; local-db; desktop 13/13; launch tests 85 (node) and 339 (vitest); e2e typecheck. rich-text 49/49 and pdf-extraction 40/40. PR CI `checks` passed. The card agent's 30-scenario eval passed on the dev site before `main` was merged in and was not re-run after.
+
+**Staging:** `dpl_8i1pbvECqLLvojWs43ZF3kuYwqGi`, release ID `1e67032`.
+- Scripts carry the release ID. `/api/health`: database ok, Anki worker down, which is normal for staging (the extraction worker showed ok only because a local worker was running against staging).
+- Signed in with a session cookie, Create page on a deck holding a 1,713-page textbook (11,610 blocks): 50 card rows, the text opened in about 5 seconds, 72 card highlights, spell check off, the pane is size-contained, 1,325 lazy images. Opening a card moved the active highlight.
+- One read-only question to the card agent returned 200 with `step`, `text` and `done` events and a correct count, for 1 credit. No page errors and no 5xx.
+
+**Web/API:** `dpl_HdP2eu2We6mBe1f7jhLPpkis5Tcu`, release ID `1e67032`, offline media disabled, promoted to https://www.deephaus.ai on November 30.
+- `/`, `/login`, `/pricing` 200; `/create` redirects when signed out; the agent route answers 401 to a signed-out POST. Scripts carry the release ID.
+- `/api/health` ok, database and both workers ok.
+- Request logs for the first minutes: 79 × 200, 1 × 307, 1 × 401, 1 × 405 on the new deployment (the last three are the checks above); no 5xx. Signed-in pages were not opened on production.
+
+**Extraction worker:** Render `srv-d9eomddaeets73bkpk0g` deployed manually from `8baab7f` to `1e67032` (`dep-dc6h9iou01pc73ccvoig`, live in 1m 16s); `/api/health` reported it ok afterwards. No large PDF was run through the production worker.
+
+**Phone and desktop:** no change in `apps/mobile` or `apps/desktop`. `@deephaus/rich-text` and `@deephaus/llm` changed and both apps still typecheck.
+
+Rollback reference: web `dpl_6kFhSRrxKPr6xWQJ5u1v9y91uq2d` (source `ce04336`); extraction worker: redeploy `8baab7f` on Render. No database change, so rolling back needs nothing else.
