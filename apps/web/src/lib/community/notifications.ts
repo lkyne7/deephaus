@@ -22,13 +22,25 @@ export type NewNotification = {
   data?: Record<string, unknown>;
 };
 
+type Pusher = (service: SupabaseClient, rows: NewNotification[]) => Promise<void>;
+let pusher: Pusher | null = null;
+
+/** The server registers web push for inbox items here; tests leave it unset. */
+export function setInboxPusher(next: Pusher | null) {
+  pusher = next;
+}
+
 /** Put notifications in people's inboxes. Never fails the action that caused them. */
 export async function notify(service: SupabaseClient, rows: NewNotification[]): Promise<void> {
   // Nobody is told about their own action.
   const wanted = rows.filter((row) => row.user_id && row.user_id !== row.actor_id);
   if (wanted.length === 0) return;
   const { error } = await service.from("notifications").insert(wanted.map((row) => ({ data: {}, ...row })));
-  if (error && !isMissingSchema(error)) console.warn("[community] could not notify", error.message);
+  if (error) {
+    if (!isMissingSchema(error)) console.warn("[community] could not notify", error.message);
+    return;
+  }
+  await pusher?.(service, wanted).catch(() => undefined);
 }
 
 /** The deck's active owner and maintainers. */

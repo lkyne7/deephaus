@@ -66,7 +66,7 @@ export function ChangesDialog({
     setBusy(true);
     setError(null);
     try {
-      await sendSuggestion(publicationId, {
+      const result = await sendSuggestion(publicationId, {
         publish,
         note: note.trim() || null,
         items: chosen.map((edit) => {
@@ -81,7 +81,9 @@ export function ChangesDialog({
         }),
       });
       onDone(
-        publish
+        publish && result.status === "open"
+          ? "This deck asks a second maintainer to review maintainers' changes. They're in the Suggestions tab."
+          : publish
           ? `Published ${chosen.length} change${chosen.length === 1 ? "" : "s"}. Learners' copies update in a moment.`
           : `Sent ${chosen.length} change${chosen.length === 1 ? "" : "s"} to the maintainers. You'll hear when they review it.`,
       );

@@ -38,6 +38,7 @@ import { openDeck } from "@/lib/sections";
 import { cardFontStyle, useCardFont } from "@/lib/study/card-font";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
+import { SharedDeckActions } from "@/components/shared-deck/shared-deck-actions";
 
 /** Samples shown before "Show more", and how many each press adds. */
 const SAMPLES_FIRST = 3;
@@ -362,6 +363,7 @@ export default function CommunityDeckScreen() {
               ) : null}
             </View>
 
+            {owner && deck ? <SharedDeckActions publicationId={deck.id} deckId={deck.source_project_id} /> : null}
             {added && !owner ? (
               <View style={[styles.section, styles.yours]}>
                 <View style={styles.ratingRow}>
@@ -383,6 +385,9 @@ export default function CommunityDeckScreen() {
                     />
                   ) : null}
                 </View>
+                {syncMode === "follow" && deck ? (
+                  <SharedDeckActions publicationId={deck.id} deckId={localDeckId} />
+                ) : null}
                 {syncMode === "follow" ? (
                   <View style={styles.followRow}>
                     <UIText variant="muted" style={styles.followText}>

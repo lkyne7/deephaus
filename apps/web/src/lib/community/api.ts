@@ -4,8 +4,13 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser } from "@/lib/auth";
 import { createServiceClient } from "@/lib/supabase/server";
+import { pushInboxItems } from "./inbox-push";
+import { setInboxPusher } from "./notifications";
 import { deckAccess, type DeckAccess } from "./roles";
 import { canReadDeck } from "./sharing";
+
+// Inbox items created by these routes are pushed to people's devices too.
+setInboxPusher(pushInboxItems);
 
 export type SharedDeckContext = {
   userId: string;

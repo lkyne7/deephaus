@@ -16,7 +16,15 @@ import type {
   CreateCardBody,
   CommunityDeckDetail,
   CommunityDeckRatingResponse,
+  CardShareState,
   CommunityDeckRow,
+  DeckShareState,
+  FlagReason,
+  InboxEntry,
+  SharedPendingEdit,
+  SharedSuggestion,
+  SuggestionKind,
+  SuggestionStatus,
   CreateExamBody,
   ExamAction,
   ExamDetailDto,
@@ -593,6 +601,59 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
           method: "DELETE",
         },
       ),
+    /** Unread inbox items, for the bell. */
+    getUnreadCount: () => apiRequest<{ unread: number }>(c, "/api/notifications?count=1"),
+    listInbox: () => apiRequest<{ unread: number; items: InboxEntry[] }>(c, "/api/notifications"),
+    markInboxRead: (ids: string[] | "all") =>
+      apiRequest<{ ok: true }>(c, "/api/notifications/read", {
+        method: "POST",
+        body: JSON.stringify(ids === "all" ? { all: true } : { ids }),
+      }),
+    /** The shared deck behind one of the user's decks, and how many edits are only in their copy. */
+    getDeckShare: (deckId: string) => apiRequest<DeckShareState>(c, `/api/shared/by-deck/${deckId}`),
+    /** The shared deck behind one of the user's cards. */
+    getCardShare: (cardId: string) => apiRequest<CardShareState>(c, `/api/shared/card/${cardId}`),
+    /** Flag one of the user's cards as a problem in its shared deck. */
+    flagCard: (cardId: string, reason: FlagReason, note: string | null) =>
+      apiRequest<{ openFlags: number }>(c, `/api/shared/card/${cardId}`, {
+        method: "POST",
+        body: JSON.stringify({ reason, note }),
+      }),
+    getPendingEdits: (publicationId: string) =>
+      apiRequest<{ edits: SharedPendingEdit[] }>(c, `/api/shared/${publicationId}/pending`),
+    /** Suggest edits from the user's copy, or, for a maintainer, publish them. */
+    sendSuggestion: (
+      publicationId: string,
+      body: {
+        items: Array<{ op: "edit" | "add" | "remove"; source_card_id?: string; local_card_id?: string; kind?: SuggestionKind; reason?: string | null }>;
+        note?: string | null;
+        publish?: boolean;
+      },
+    ) =>
+      apiRequest<{ suggestionId: string; status: SuggestionStatus; changeId: string | null }>(
+        c,
+        `/api/shared/${publicationId}/suggestions`,
+        { method: "POST", body: JSON.stringify(body) },
+      ),
+    listSuggestions: (publicationId: string, status: "open" | "returned" | "closed" | "all" = "open", mine = false) =>
+      apiRequest<{ suggestions: SharedSuggestion[] }>(
+        c,
+        `/api/shared/${publicationId}/suggestions?status=${status}${mine ? "&mine=1" : ""}`,
+      ),
+    actOnSuggestion: (
+      publicationId: string,
+      suggestionId: string,
+      body: { action: "accept" | "reject" | "request_changes" | "withdraw" | "resubmit"; note?: string | null },
+    ) =>
+      apiRequest<{ ok: true }>(c, `/api/shared/${publicationId}/suggestions/${suggestionId}`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    answerDeckInvitation: (publicationId: string, accept: boolean) =>
+      apiRequest<{ ok: true }>(c, `/api/shared/${publicationId}/members`, {
+        method: "PATCH",
+        body: JSON.stringify({ accept }),
+      }),
     getPublication: (projectId: string) =>
       apiRequest<CommunityDeckRow | null>(
         c,
