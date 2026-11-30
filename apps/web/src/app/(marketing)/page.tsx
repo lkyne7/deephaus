@@ -1,5 +1,8 @@
 import { Fragment } from "react";
 import Link from "next/link";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { isOnboardingCompleted } from "@/lib/onboarding/metadata";
 import { createClient } from "@/lib/supabase/server";
 import { HeroStudyDemo } from "@/components/landing/hero-study-demo";
 import { GenerationDemo } from "@/components/landing/generation-demo";
@@ -17,6 +20,13 @@ export default async function LandingPage() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
+
+  // Signed-in visitors who type the address, open a bookmark or come from
+  // another site go straight to the app. Links inside the marketing site
+  // (Pricing → "How it works") are same-origin, so they still show this page.
+  if (user && (await headers()).get("sec-fetch-site") !== "same-origin") {
+    redirect(isOnboardingCompleted(user) ? "/dashboard" : "/onboarding");
+  }
 
   const primaryHref = user ? "/create" : "/signup";
 
