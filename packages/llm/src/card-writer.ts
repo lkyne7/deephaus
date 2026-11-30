@@ -1,11 +1,11 @@
-import type { QualityLevel } from "@deephaus/shared";
+import type { GenerationStyle, QualityLevel } from "@deephaus/shared";
 import {
   requestJson,
   resolveGenerationModel,
   type GenerationKeys,
   type GenerationModel,
 } from "./generation-models.js";
-import { CARD_QUALITY_RULES, MARKDOWN_LATEX_RULES } from "./prompts.js";
+import { CARD_QUALITY_RULES, MARKDOWN_LATEX_RULES, styleGuidanceBlock } from "./prompts.js";
 
 /**
  * The Create page assistant's card writer. The assistant itself runs on a
@@ -72,6 +72,8 @@ export interface WriteCardsInput extends WriterBase {
   existingQuestions?: string[];
   /** Tags the deck already uses, to reuse where they fit. */
   deckTags?: string[];
+  /** What adaptive generation learned about the learner and the deck. */
+  style?: GenerationStyle | null;
 }
 
 export interface RewriteCardsInput extends WriterBase {
@@ -170,7 +172,16 @@ function parseCards(content: string | undefined): unknown[] | null {
   }
 }
 
-export function buildWriteCardsUser(input: Omit<WriteCardsInput, keyof WriterBase>): string {
+/**
+ * The writer's rules, with the learned style appended. In chat the request is
+ * what the person asked for this time, so it outranks the learned style the
+ * same way a run's instructions do.
+ */
+export function writeCardsSystem(style?: GenerationStyle | null): string {
+  return `${WRITE_CARDS_SYSTEM}${styleGuidanceBlock(style)}`;
+}
+
+export function buildWriteCardsUser(input: Omit<WriteCardsInput, keyof WriterBase | "style">): string {
   const parts = [
     `Deck: ${input.deckName}`,
     `Request: ${input.instructions.trim()}`,
@@ -189,7 +200,7 @@ export async function writeCards(input: WriteCardsInput): Promise<CardWriterResu
   const model = resolveGenerationModel(input.level, input.keys, input.env);
   const count = Math.max(1, Math.min(CARD_WRITER_MAX_CARDS, Math.round(input.count)));
   const response = await requestJson(model, input.keys, {
-    system: WRITE_CARDS_SYSTEM,
+    system: writeCardsSystem(input.style),
     user: buildWriteCardsUser({ ...input, count }),
     schemaName: "flashcards",
     schema: WRITTEN_CARDS_SCHEMA,

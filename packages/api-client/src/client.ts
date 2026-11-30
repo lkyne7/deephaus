@@ -39,6 +39,7 @@ import type {
   CardExplainState,
   FsrsOptimizeResponse,
   FsrsSettingsResponse,
+  GenerationStyleResponse,
   UpdateFsrsSettingsBody,
   GenerateTextResponse,
   ReviewHeatmapData,
@@ -670,6 +671,14 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
       apiRequest<FsrsSettingsResponse>(c, "/api/fsrs/settings"),
     updateFsrsSettings: (body: UpdateFsrsSettingsBody) =>
       apiRequest<FsrsSettingsResponse>(c, "/api/fsrs/settings", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    /** Adaptive generation: the switch and what generation has learned about the person's cards. */
+    getGenerationStyle: () =>
+      apiRequest<GenerationStyleResponse>(c, "/api/generation-style"),
+    updateGenerationStyle: (body: { enabled: boolean }) =>
+      apiRequest<GenerationStyleResponse>(c, "/api/generation-style", {
         method: "PATCH",
         body: JSON.stringify(body),
       }),

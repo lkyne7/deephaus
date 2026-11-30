@@ -894,6 +894,7 @@ export class DeckWorkspace {
   /** Insert new cards at the top of the list, in the order given, and tell the page. */
   private async insert(
     valid: Array<{ type: "basic" | "cloze"; front?: string | null; back?: string | null; cloze_text?: string | null; extra?: string | null; tags?: string[]; source_id?: string | null }>,
+    options: { aiWritten?: boolean } = {},
   ): Promise<WorkspaceCard[] | { error: string }> {
 
     // Lower sort_order shows first; the new cards go on top, in the order given.
@@ -928,7 +929,9 @@ export class DeckWorkspace {
         extra: card.type === "cloze" ? card.extra?.trim() || null : null,
         tags: card.tags ?? [],
         sort_order: top - valid.length + index,
-        user_edited: true,
+        // Cards the writer model wrote start untouched, like a generation run's,
+        // so what the person later changes or removes teaches adaptive generation.
+        user_edited: !options.aiWritten,
       });
     }
     const { data, error } = await this.supabase.from("cards").insert(rows).select("*");
@@ -1023,7 +1026,10 @@ export class DeckWorkspace {
         }
         return { content: `The card writer couldn't write these: ${result.error ?? "it returned no usable cards"}.`, isError: true };
       }
-      const inserted = await this.insert(valid.map((card) => ({ ...card, source_id: source_id ?? null })));
+      const inserted = await this.insert(
+        valid.map((card) => ({ ...card, source_id: source_id ?? null })),
+        { aiWritten: true },
+      );
       if ("error" in inserted) {
         await charge.release();
         return { content: `Could not save the cards: ${inserted.error}`, isError: true };
