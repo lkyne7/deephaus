@@ -106,7 +106,7 @@ export function NotionConnectionBar({ status, returnTo, onDisconnected }: Notion
 
   const handleDisconnect = useCallback(async () => {
     const ok = window.confirm(
-      "Disconnect Notion? Your existing Notion notes stay in DeepHaus, but you won't be able to import or sync until you reconnect.",
+      "Disconnect Notion? Your existing Notion notes stay in Dekki, but you won't be able to import or sync until you reconnect.",
     );
     if (!ok) return;
 
@@ -296,7 +296,7 @@ export function NotionPagePicker({ onSelect, selectedPageId, returnTo, disabled 
         <i className="ri-notion-line" style={pk.stateIcon} aria-hidden />
         <span style={pk.stateTitle}>Connect your Notion workspace</span>
         <span style={pk.hint}>
-          Pick which pages DeepHaus can read, then turn them into flashcards.
+          Pick which pages Dekki can read, then turn them into flashcards.
         </span>
         <a className="btn btn-primary btn-sm" href={connectHref} style={{ marginTop: 4 }}>
           <i className="ri-notion-fill" aria-hidden />
@@ -341,7 +341,7 @@ export function NotionPagePicker({ onSelect, selectedPageId, returnTo, disabled 
             <span style={pk.hint}>
               {debouncedQuery
                 ? "No pages match that search."
-                : "No pages shared yet. Share pages with DeepHaus from Notion, or reconnect to pick more."}
+                : "No pages shared yet. Share pages with Dekki from Notion, or reconnect to pick more."}
             </span>
           </div>
         ) : (

@@ -139,6 +139,7 @@ const nextConfig: NextConfig = {
     "/api/sources/pdf": pdfRuntimeFiles,
     "/api/sources/occlusion-scan": occlusionRuntimeFiles,
     "/api/sources/[id]/occlusion/auto-detect": occlusionRuntimeFiles,
+    "/api/sources/[id]/figures": occlusionRuntimeFiles,
     "/api/cards/[id]/occlusion/auto-detect": occlusionRuntimeFiles,
     "/api/sources/preview": pdfRuntimeFiles,
     "/api/sources/[id]/document": pdfRuntimeFiles,

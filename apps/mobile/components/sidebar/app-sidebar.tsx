@@ -17,6 +17,7 @@ import {
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openBackgroundTask } from "@/components/background-tasks-banner";
+import { BrandName } from "@/components/ui/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { useAuth } from "@/lib/auth-context";
@@ -26,7 +27,6 @@ import {
   type BackgroundTask,
 } from "@/lib/background-tasks-context";
 import { haptics } from "@/lib/haptics";
-import { brandFont } from "@/lib/fonts";
 import { offlineData } from "@/lib/offline-data";
 import { recentDecks, type RecentDeck } from "@/lib/recent-decks";
 import { radius, type ThemeColors } from "@/lib/theme";
@@ -163,11 +163,12 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
           <Pressable
             onPress={() => go(() => openSection("home"))}
             accessibilityRole="button"
-            accessibilityLabel="DeepHaus, go to Home"
+            accessibilityLabel="Dekki, go to Home"
             hitSlop={8}
             style={({ pressed }) => pressed && styles.wordmarkPressed}
           >
-            <Text style={[styles.wordmark, brandFont()]}>DeepHaus</Text>
+            {/* Same size as the old 22 px DeepHaus text wordmark. */}
+            <BrandName height={17.7} />
           </Pressable>
         </View>
 
@@ -316,12 +317,6 @@ function createStyles(colors: ThemeColors) {
       paddingLeft: 20,
       paddingRight: 14,
       marginBottom: 10,
-    },
-    wordmark: {
-      fontSize: 22,
-      lineHeight: 26,
-      letterSpacing: -0.1,
-      color: colors.fgPrimary,
     },
     wordmarkPressed: { opacity: 0.5 },
     scroll: { flex: 1 },

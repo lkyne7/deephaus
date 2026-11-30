@@ -56,7 +56,7 @@ for (const [id, list] of Object.entries(objects.XCConfigurationList)) {
 writeFileSync(filename, project.writeSync());
 
 const info = plist.default.parse(readFileSync(path.join(ios, 'DeepHaus/Info.plist'), 'utf8'));
-info.CFBundleDisplayName = 'DeepHaus Staging';
+info.CFBundleDisplayName = 'Dekki Staging';
 info.CFBundleURLTypes = [{ CFBundleURLSchemes: ['deephaus-staging', 'com.deephaus.app.staging'] }];
 delete info.NSBonjourServices;
 delete info.NSLocalNetworkUsageDescription;

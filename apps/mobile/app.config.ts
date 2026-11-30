@@ -29,7 +29,7 @@ export default (): ExpoConfig => {
     }
   }
   return ({
-  name: staging ? "DeepHaus Staging" : "DeepHaus",
+  name: staging ? "Dekki Staging" : "Dekki",
   slug: "deephaus",
   version: "1.0.0",
   orientation: "portrait",
@@ -60,7 +60,7 @@ export default (): ExpoConfig => {
   android: {
     adaptiveIcon: {
       foregroundImage: "./assets/adaptive-icon.png",
-      backgroundColor: "#101828",
+      backgroundColor: "#F7F7F7",
     },
     package: staging ? "com.deephaus.app.staging" : "com.deephaus.app",
     intentFilters: [
@@ -90,7 +90,7 @@ export default (): ExpoConfig => {
       "expo-audio",
       {
         microphonePermission:
-          "DeepHaus uses the microphone so you can record audio clips for your flashcards and speak prompts instead of typing them.",
+          "Dekki uses the microphone so you can record audio clips for your flashcards and speak prompts instead of typing them.",
       },
     ],
     [
@@ -98,7 +98,7 @@ export default (): ExpoConfig => {
       {
         // Cards only pick existing images; the microphone is requested by expo-audio for recordings.
         photosPermission:
-          "DeepHaus uses your photo library so you can add images and image occlusion diagrams to your flashcards.",
+          "Dekki uses your photo library so you can add images and image occlusion diagrams to your flashcards.",
         cameraPermission: false,
         microphonePermission: false,
       },

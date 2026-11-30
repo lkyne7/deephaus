@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { BrandMark } from "@/components/brand-mark";
+import { useDraftText, type DraftStore } from "@/components/create/draft-store";
 import { AnkiLogo, QuizletLogo } from "@/components/brand-logos";
 import { DeckMenu } from "@/components/create/deck-menu";
 import {
@@ -52,13 +53,15 @@ export type CreateComposerHandle = {
   focus: () => void;
   openSourceMenu: () => void;
   addFiles: (files: File[]) => void;
+  /** Start adding one kind of source: a file picker or its link dialog. */
+  addSource: (action: ComposerSourceAction) => void;
 };
 
 type Props = {
   /** `start` is the centered first screen; `docked` sits under the conversation. */
   variant: "start" | "docked";
-  text: string;
-  onTextChange: (next: string) => void;
+  /** The message text; the composer subscribes to it (see draft-store). */
+  draft: DraftStore;
   attachments: ComposerAttachment[];
   onAttachmentsChange: (next: ComposerAttachment[]) => void;
   placeholder: string;
@@ -78,6 +81,12 @@ type Props = {
     value: ComposerIntent;
     /** Menu wording; the pill itself stays short so the row fits. */
     editLabel: string;
+    /** Menu wording for new cards, e.g. naming the one source they'll come from. */
+    generateLabel?: string;
+    /** What the pill says this message will act on, e.g. "New cards". */
+    pillLabel?: string;
+    /** What it acts on, after the label, e.g. a source's name. Truncates first. */
+    pillDetail?: string;
     onChange: (next: ComposerIntent) => void;
   } | null;
   canSend: boolean;
@@ -104,6 +113,7 @@ const SOURCE_SHORTCUTS: Array<{ id: SourceAction; label: string; icon: string }>
 ];
 
 type SourceAction = "document" | "video" | ComposerSourceDialogMode;
+export type ComposerSourceAction = SourceAction;
 
 /** Close a popover on outside click or Escape. */
 function useDismiss(open: boolean, onClose: () => void) {
@@ -133,8 +143,7 @@ function useDismiss(open: boolean, onClose: () => void) {
 export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function CreateComposer(
   {
     variant,
-    text,
-    onTextChange,
+    draft,
     attachments,
     onAttachmentsChange,
     placeholder,
@@ -155,6 +164,8 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
   },
   ref,
 ) {
+  const text = useDraftText(draft);
+  const onTextChange = draft.set;
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const documentInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
@@ -217,6 +228,9 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
     [addAttachments],
   );
 
+  const runSourceActionRef = useRef(runSourceAction);
+  runSourceActionRef.current = runSourceAction;
+
   useImperativeHandle(
     ref,
     () => ({
@@ -226,16 +240,32 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
         setMenu("sources");
       },
       addFiles,
+      addSource: (action) => runSourceActionRef.current(action),
     }),
     [addFiles],
   );
 
-  // Grow the textarea with its content up to the CSS max-height.
+  // Grow the textarea with its content up to the CSS max-height, and only show
+  // a scrollbar once the text is taller than that. Width changes (a resized
+  // pane) rewrap the text, so measure again then too.
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
+    const fit = () => {
+      el.style.height = "auto";
+      const max = parseFloat(getComputedStyle(el).maxHeight) || Infinity;
+      el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+      el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+    };
+    fit();
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [text, variant]);
 
   function runSourceAction(action: SourceAction) {
@@ -452,7 +482,7 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
           onKeyDown={handleKeyDown}
         />
 
-        <div className="dhc-composer__row">
+        <div className={`dhc-composer__row${intent ? " dhc-composer__row--intent" : ""}`}>
           <div ref={sourcesRef} className="dhc-menu-root">
             <button
               type="button"
@@ -469,7 +499,7 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
           </div>
 
           {hideSettings ? null : (
-            <div ref={settingsRef} className="dhc-menu-root dhc-menu-root--shrink">
+            <div ref={settingsRef} className="dhc-menu-root dhc-menu-root--settings">
               <button
                 type="button"
                 className={`dhc-tool dhc-tool--settings${menu === "settings" ? " is-open" : ""}`}
@@ -492,22 +522,30 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
           <span className="dhc-composer__spacer" />
 
           {intent ? (
-            <div ref={intentRef} className="dhc-menu-root">
+            <div ref={intentRef} className="dhc-menu-root dhc-menu-root--shrink dhc-menu-root--intent">
               <button
                 type="button"
                 className={`dhc-tool${menu === "intent" ? " is-open" : ""}`}
                 aria-haspopup="menu"
                 aria-expanded={menu === "intent"}
-                title="What this message does"
+                title={`What this message does: ${[
+                  intent.pillLabel ?? (intent.value === "edit" ? "Edit cards" : "New cards"),
+                  intent.pillDetail,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}`}
                 onClick={() => setMenu((current) => (current === "intent" ? null : "intent"))}
               >
                 <i
                   className={`${intent.value === "edit" ? "ri-pencil-line" : "ri-sparkling-2-line"} dhc-tool__icon`}
                   aria-hidden
                 />
-                <span className="dhc-tool__label">
-                  {intent.value === "edit" ? "Edit cards" : "New cards"}
+                <span className="dhc-tool__label dhc-tool__label--keep">
+                  {intent.pillLabel ?? (intent.value === "edit" ? "Edit cards" : "New cards")}
                 </span>
+                {intent.pillDetail ? (
+                  <span className="dhc-tool__label dhc-tool__detail">· {intent.pillDetail}</span>
+                ) : null}
                 <i className="ri-arrow-down-s-line dhc-tool__caret" aria-hidden />
               </button>
               {menu === "intent" ? (
@@ -529,7 +567,7 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
                   />
                   <MenuItem
                     icon="ri-sparkling-2-line"
-                    label="Generate new cards"
+                    label={intent.generateLabel ?? "Generate new cards"}
                     description="Add cards to this deck, guided by your instruction."
                     active={intent.value === "generate"}
                     onClick={() => {

@@ -45,7 +45,7 @@ export async function runLocalGeneration(input: {
 
   let position = 0;
   try {
-    if (!ai) throw new Error("Update the DeepHaus desktop app to generate with your own plan.");
+    if (!ai) throw new Error("Update the Dekki desktop app to generate with your own plan.");
     let step = await sendStep({ position });
     while (!step.done) {
       const { requests, schema, repeats } = step;

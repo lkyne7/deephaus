@@ -1,4 +1,5 @@
 "use client";
+import { shortTaskError } from "@/lib/background-tasks/task-error";
 import {
   fetchWithDeadline as deadlineFetch,
   getDesktopBridge,
@@ -288,7 +289,7 @@ export function taskPhaseLabel(task: BackgroundTask) {
     if (isAiCreditsExhaustedMessage(task.error)) {
       return "Out of AI credits. Upgrade or wait for your monthly reset.";
     }
-    return task.error ?? "Failed";
+    return shortTaskError(task.error ?? "Failed");
   }
   if (task.phase === "exporting") {
     if (task.exportPhase === "media") return "Packaging images…";

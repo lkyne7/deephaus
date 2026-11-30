@@ -50,10 +50,10 @@ function cleanLabel(raw: string): string {
   return raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").trim();
 }
 
-type QualifiedWord = { label: string; bbox: OcrBBox };
+export type QualifiedWord = { label: string; bbox: OcrBBox };
 
 /** Keep readable, label-like words (confidence, length, mostly alphabetic). */
-function qualifyWord(word: OcrWord): QualifiedWord | null {
+export function qualifyWord(word: OcrWord): QualifiedWord | null {
   const bbox = word.bbox;
   if (!bbox) return null;
   if ((word.confidence ?? 0) < MIN_CONFIDENCE) return null;
@@ -134,53 +134,162 @@ function groupToRect(
   };
 }
 
-/** Detect label-like text regions in an image using on-device OCR. */
-export async function detectOcclusionRectsByOcr(image: Buffer): Promise<OcclusionRect[]> {
-  const dims = imageSize(image);
-  const imgWidth = dims.width ?? 0;
-  const imgHeight = dims.height ?? 0;
-  if (!imgWidth || !imgHeight) return [];
+/** `pages[0]` is the sparse-text pass; later passes catch text it skips, such as words inside boxes. */
+export type OcrRun = { pages: OcrPage[]; width: number; height: number; scale: number };
 
-  // Enlarge small glyphs before recognition, bounded to limit memory use.
-  const scale = Math.min(2, 2400 / Math.max(imgWidth, imgHeight));
-  let ocrImage = image;
-  let ocrWidth = imgWidth;
-  let ocrHeight = imgHeight;
-  if (scale > 1) {
-    ocrWidth = Math.round(imgWidth * scale);
-    ocrHeight = Math.round(imgHeight * scale);
-    const canvas = createCanvas(ocrWidth, ocrHeight);
-    const context = canvas.getContext("2d");
-    context.fillStyle = "white";
-    context.fillRect(0, 0, ocrWidth, ocrHeight);
-    context.drawImage(await loadImage(image), 0, 0, ocrWidth, ocrHeight);
-    ocrImage = canvas.toBuffer("image/png");
-  }
+/**
+ * One Tesseract worker reused across images. Starting a worker costs more than
+ * reading a small diagram, so callers that read many images share one.
+ */
+export type OcrSession = {
+  /** Read an image, enlarging small glyphs first. Boxes come back in `width`×`height` pixels. */
+  run(image: Buffer, passes?: PSM[], maxSide?: number): Promise<OcrRun | null>;
+  close(): Promise<void>;
+};
 
+export async function createOcrSession(): Promise<OcrSession> {
   const worker = await createWorker("eng", undefined, { cachePath: os.tmpdir() });
-  try {
-    // Sparse-text mode finds scattered labels (e.g. anatomy callouts) without
-    // forcing them into full-width column lines.
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
-    const { data } = await worker.recognize(ocrImage, {}, { blocks: true });
+  return {
+    async run(image, passes = [PSM.SPARSE_TEXT], maxSide = 2400) {
+      const dims = imageSize(image);
+      const imgWidth = dims.width ?? 0;
+      const imgHeight = dims.height ?? 0;
+      if (!imgWidth || !imgHeight) return null;
 
-    const rects: OcclusionRect[] = [];
-    for (const block of (data as unknown as OcrPage).blocks ?? []) {
-      for (const paragraph of block.paragraphs ?? []) {
-        for (const line of paragraph.lines ?? []) {
-          const qualified = (line.words ?? [])
-            .map(qualifyWord)
-            .filter((w): w is QualifiedWord => w !== null);
-          for (const group of mergeLineWords(qualified)) {
-            const rect = groupToRect(group, ocrWidth, ocrHeight);
-            if (rect) rects.push(rect);
-            if (rects.length >= MAX_REGIONS) return rects;
-          }
+      // Enlarge small glyphs before recognition, bounded to limit memory use.
+      const scale = Math.min(2, maxSide / Math.max(imgWidth, imgHeight));
+      let ocrImage = image;
+      let ocrWidth = imgWidth;
+      let ocrHeight = imgHeight;
+      if (scale > 1) {
+        ocrWidth = Math.round(imgWidth * scale);
+        ocrHeight = Math.round(imgHeight * scale);
+        const canvas = createCanvas(ocrWidth, ocrHeight);
+        const context = canvas.getContext("2d");
+        context.fillStyle = "white";
+        context.fillRect(0, 0, ocrWidth, ocrHeight);
+        context.drawImage(await loadImage(image), 0, 0, ocrWidth, ocrHeight);
+        ocrImage = canvas.toBuffer("image/png");
+      }
+
+      // Sparse-text mode finds scattered labels (e.g. anatomy callouts) without
+      // forcing them into full-width column lines.
+      const pages: OcrPage[] = [];
+      for (const mode of passes) {
+        await worker.setParameters({ tessedit_pageseg_mode: mode });
+        const { data } = await worker.recognize(ocrImage, {}, { blocks: true });
+        pages.push(data as unknown as OcrPage);
+      }
+      return { pages, width: ocrWidth, height: ocrHeight, scale: Math.max(scale, 1) };
+    },
+    async close() {
+      await worker.terminate();
+    },
+  };
+}
+
+/** Run Tesseract once on an image with a worker of its own. */
+async function runOcr(image: Buffer, passes: PSM[] = [PSM.SPARSE_TEXT]): Promise<OcrRun | null> {
+  const session = await createOcrSession();
+  try {
+    return await session.run(image, passes);
+  } finally {
+    await session.close();
+  }
+}
+
+export type OcrWordBox = {
+  id: string;
+  text: string;
+  confidence: number;
+  /** OCR line number; words on one line share it. */
+  line: number;
+  /** Box in the original image's pixels. */
+  box: { x0: number; y0: number; x1: number; y1: number };
+};
+
+export type OcrWordsResult = { width: number; height: number; words: OcrWordBox[] };
+
+/** True when an OCR box (in enlarged pixels) mostly overlaps a word already kept (in original pixels). */
+function overlapsMostly(seen: OcrWordBox["box"], bbox: OcrBBox, scale: number): boolean {
+  const b = { x0: bbox.x0 / scale, y0: bbox.y0 / scale, x1: bbox.x1 / scale, y1: bbox.y1 / scale };
+  const w = Math.min(seen.x1, b.x1) - Math.max(seen.x0, b.x0);
+  const h = Math.min(seen.y1, b.y1) - Math.max(seen.y0, b.y0);
+  if (w <= 0 || h <= 0) return false;
+  const smaller = Math.min((seen.x1 - seen.x0) * (seen.y1 - seen.y0), (b.x1 - b.x0) * (b.y1 - b.y0));
+  return (w * h) / Math.max(smaller, 1) > 0.5;
+}
+
+/** Below this confidence a "word" is almost always a line, an arrowhead or a smudge. */
+const MIN_WORD_CONFIDENCE = 35;
+const MAX_WORDS = 400;
+
+/**
+ * Every readable word with its pixel box, for the occlusion model to choose
+ * labels from. Filtering is light on purpose: the model decides what is a label.
+ */
+export async function recognizeOcrWords(image: Buffer): Promise<OcrWordsResult | null> {
+  // Sparse text finds scattered callouts; automatic layout finds words inside
+  // boxes and shapes that sparse mode skips. Each costs about 0.2 s.
+  const run = await runOcr(image, [PSM.SPARSE_TEXT, PSM.AUTO]);
+  if (!run) return null;
+  const words: OcrWordBox[] = [];
+  let line = 0;
+  for (const page of run.pages) for (const block of page.blocks ?? []) {
+    for (const paragraph of block.paragraphs ?? []) {
+      for (const ocrLine of paragraph.lines ?? []) {
+        line += 1;
+        for (const word of ocrLine.words ?? []) {
+          const text = (word.text ?? "").replace(/\s+/g, " ").trim();
+          if (!word.bbox || !text || !/[\p{L}\p{N}]/u.test(text)) continue;
+          if ((word.confidence ?? 0) < MIN_WORD_CONFIDENCE) continue;
+          // A later pass only adds words the earlier ones did not already find.
+          if (words.some((seen) => overlapsMostly(seen.box, word.bbox!, run.scale))) continue;
+          words.push({
+            id: `w${words.length + 1}`,
+            text,
+            confidence: Math.round(word.confidence ?? 0),
+            line,
+            box: {
+              x0: word.bbox.x0 / run.scale,
+              y0: word.bbox.y0 / run.scale,
+              x1: word.bbox.x1 / run.scale,
+              y1: word.bbox.y1 / run.scale,
+            },
+          });
+          if (words.length >= MAX_WORDS) break;
         }
       }
     }
-    return rects;
-  } finally {
-    await worker.terminate();
   }
+  return { width: Math.round(run.width / run.scale), height: Math.round(run.height / run.scale), words };
+}
+
+/**
+ * Label-like text regions from OCR alone, by heuristics. Used when no
+ * occlusion model is configured, or when the model call fails.
+ */
+export async function detectOcclusionRectsByOcr(image: Buffer): Promise<OcclusionRect[]> {
+  const run = await runOcr(image);
+  return run ? heuristicRects(run) : [];
+}
+
+/** Label-like regions in an OCR run's first pass. */
+export function heuristicRects(run: OcrRun): OcclusionRect[] {
+  const rects: OcclusionRect[] = [];
+  for (const block of run.pages[0]?.blocks ?? []) {
+    for (const paragraph of block.paragraphs ?? []) {
+      for (const line of paragraph.lines ?? []) {
+        const qualified = (line.words ?? [])
+          .map(qualifyWord)
+          .filter((w): w is QualifiedWord => w !== null);
+        for (const group of mergeLineWords(qualified)) {
+          const rect = groupToRect(group, run.width, run.height);
+          if (rect) rects.push(rect);
+          if (rects.length >= MAX_REGIONS) return rects;
+        }
+      }
+    }
+  }
+  return rects;
 }

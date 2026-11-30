@@ -65,7 +65,7 @@ export async function createProjectFromCards(
     .insert({
       project_id: project.id,
       type: "text",
-      raw_text: "Imported from DeepHaus Community",
+      raw_text: "Imported from Dekki Community",
     })
     .select("id")
     .single();

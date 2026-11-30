@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, m, useReducedMotion } from "motion/react";
 import { cardTypeLabel, type ImageOcclusionData } from "@deephaus/shared";
@@ -54,8 +54,33 @@ function basicBackValue(card: OverlayCard, draft: Partial<OverlayCard>): string 
   return draft.back ?? card.back ?? card.extra ?? "";
 }
 
-/** Inner content mounts only while open so the auto-save hook flushes on close. */
-function OverlayContent({
+export type CardEditorContentProps = {
+  card: OverlayCard;
+  cardIndex?: number;
+  busy?: boolean;
+  /** Absent when the editor is docked and has no close button. */
+  onClose?: () => void;
+  onSaved: (updated: OverlayCard) => void;
+  onDelete?: () => void | Promise<void>;
+  onViewSource?: (target: { sourceId: string; snippet: string }) => void;
+  allowUnlinkSource?: boolean;
+  /** Heading override, e.g. "Card 134". */
+  title?: string;
+  /** Line under the heading; defaults to the card type. */
+  subtitle?: string;
+  /** Before the heading, e.g. previous/next buttons. */
+  headerStart?: ReactNode;
+  /** After the heading, before the card menu, e.g. a Card | Source switch. */
+  headerEnd?: ReactNode;
+  /** Replaces the save status in the foot, e.g. Keep / Delete for a new card. */
+  footer?: ReactNode;
+};
+
+/**
+ * The card editor's head, fields and foot. Mount it per card (key by id): the
+ * auto-save hook flushes when it unmounts.
+ */
+export function CardEditorContent({
   card,
   cardIndex = -1,
   busy = false,
@@ -64,16 +89,12 @@ function OverlayContent({
   onDelete,
   onViewSource,
   allowUnlinkSource = false,
-}: {
-  card: OverlayCard;
-  cardIndex?: number;
-  busy?: boolean;
-  onClose: () => void;
-  onSaved: (updated: OverlayCard) => void;
-  onDelete?: () => void | Promise<void>;
-  onViewSource?: (target: { sourceId: string; snippet: string }) => void;
-  allowUnlinkSource?: boolean;
-}) {
+  title,
+  subtitle,
+  headerStart,
+  headerEnd,
+  footer,
+}: CardEditorContentProps) {
   const [draft, setDraft] = useState<Partial<OverlayCard>>(() => ({
     ...card,
     back: card.type === "basic" ? card.back ?? card.extra : card.back,
@@ -172,7 +193,7 @@ function OverlayContent({
 
   const handleClose = useCallback(() => {
     void flush();
-    onClose();
+    onClose?.();
   }, [flush, onClose]);
 
   const rewriteFields = useMemo<CardContentFields>(
@@ -206,20 +227,26 @@ function OverlayContent({
   return (
     <>
       <div className="dh-panel__head dh-bench-panel__head">
+        {headerStart}
         <div className="dh-bench-panel__heading">
-          <div className="dh-bench-panel__title">{cardIndex >= 0 ? `Card ${cardIndex + 1}` : "Edit card"}</div>
-          <div className="dh-bench-panel__sub">{cardTypeLabel(cardType, "short")}</div>
+          <div className="dh-bench-panel__title">
+            {title ?? (cardIndex >= 0 ? `Card ${cardIndex + 1}` : "Edit card")}
+          </div>
+          <div className="dh-bench-panel__sub">{subtitle ?? cardTypeLabel(cardType, "short")}</div>
         </div>
         <span className="dh-spacer" />
+        {headerEnd}
         <CardStudyPreviewLauncher card={previewCard} disabled={busy} compact />
         <CardPanelMenu
           disabled={busy}
           rewrite={rewrite.supported ? rewrite : undefined}
           onDelete={onDelete ? () => void onDelete() : undefined}
         />
-        <button type="button" className="dh-bench-iconbtn" onClick={handleClose} aria-label="Close" title="Close">
-          <i className="ri-close-line" aria-hidden />
-        </button>
+        {onClose ? (
+          <button type="button" className="dh-bench-iconbtn" onClick={handleClose} aria-label="Close" title="Close">
+            <i className="ri-close-line" aria-hidden />
+          </button>
+        ) : null}
       </div>
 
       {rewrite.notice}
@@ -309,6 +336,7 @@ function OverlayContent({
             void flush().catch(() => undefined);
           }}
         />
+        {footer}
       </div>
     </>
   );
@@ -367,7 +395,7 @@ export function CardEditOverlay({
             exit={{ x: "calc(100% + 24px)" }}
             transition={motionTransition(motionTokens.duration.base, undefined, reducedMotion ?? false)}
           >
-            <OverlayContent
+            <CardEditorContent
               key={card.id}
               card={card}
               cardIndex={cardIndex}

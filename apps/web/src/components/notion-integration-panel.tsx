@@ -86,7 +86,7 @@ function NotionIntegrationPanelInner({ returnTo: returnToProp }: { returnTo?: st
 
   async function disconnect() {
     const confirmed = window.confirm(
-      "Disconnect Notion? Your existing Notion notes stay in DeepHaus, but you won't be able to import or sync until you reconnect.",
+      "Disconnect Notion? Your existing Notion notes stay in Dekki, but you won't be able to import or sync until you reconnect.",
     );
     if (!confirmed) return;
     setBusy("disconnect");

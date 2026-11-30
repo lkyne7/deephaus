@@ -14,30 +14,30 @@ export const metadata: Metadata = {
   // Resolves relative OG image and canonical URLs to absolute ones, which
   // link previews (iMessage, Slack, X) require.
   metadataBase: new URL(SITE_URL),
-  title: "DeepHaus — Learn More, Study Less",
+  title: "Dekki — Learn More, Study Less",
   description:
     "Create and study flashcards in less time using AI-Powered Spaced Repetition that adapts to your learning.",
   icons: {
     icon: [
       { url: "/favicon.png", type: "image/png" },
-      { url: "/brand/deephaus-mark-small.svg", type: "image/svg+xml" },
+      { url: "/brand/dekki-mark.svg", type: "image/svg+xml" },
     ],
     apple: "/icon-192.png",
   },
   openGraph: {
-    title: "DeepHaus — Learn More, Study Less",
+    title: "Dekki — Learn More, Study Less",
     description:
       "Create and study flashcards in less time using AI-Powered Spaced Repetition that adapts to your learning.",
-    siteName: "DeepHaus",
-    images: [{ url: "/brand/deephaus-banner.png", width: 1200, height: 630 }],
+    siteName: "Dekki",
+    images: [{ url: "/brand/dekki-banner.png", width: 1200, height: 630 }],
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "DeepHaus — Learn More, Study Less",
+    title: "Dekki — Learn More, Study Less",
     description:
       "Create and study flashcards in less time using AI-Powered Spaced Repetition that adapts to your learning.",
-    images: ["/brand/deephaus-banner.png"],
+    images: ["/brand/dekki-banner.png"],
   },
 };
 
@@ -52,7 +52,7 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
         {/* Linked here because Turbopack drops the remote @import in globals.css. */}
         <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Quicksand:wght@600;700&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap"
           rel="stylesheet"
         />
         <link

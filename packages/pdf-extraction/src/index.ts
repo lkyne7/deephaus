@@ -5,4 +5,5 @@ export * from "./mistral.js";
 export * from "./sanitize.js";
 export * from "./seed.js";
 export * from "./serialize.js";
+export * from "./subset.js";
 export * from "./types.js";

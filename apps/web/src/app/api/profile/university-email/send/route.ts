@@ -90,8 +90,8 @@ export async function POST(request: Request) {
   const { error: sendError } = await resend.emails.send({
     from,
     to: university.email,
-    subject: "Verify your university email for DeepHaus",
-    text: `Your DeepHaus verification code is ${code}. It expires in ${CODE_TTL_MINUTES} minutes. If you did not request this, you can ignore this email.`,
+    subject: "Verify your university email for Dekki",
+    text: `Your Dekki verification code is ${code}. It expires in ${CODE_TTL_MINUTES} minutes. If you did not request this, you can ignore this email.`,
   });
   if (sendError) {
     await service.from("university_email_verifications").delete().eq("user_id", user!.id);

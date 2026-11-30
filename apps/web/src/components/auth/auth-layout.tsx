@@ -1,7 +1,7 @@
 import "./auth.css";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { BrandMark } from "@/components/brand-mark";
+import { BrandLockup } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-provider";
 
 const GRADES = [
@@ -24,9 +24,8 @@ export function AuthLayout({
     <main className="dh-auth">
       <div className="dh-auth__left">
         <div className="dh-auth__top">
-          <Link href="/" className="dh-auth__brand dh-eq dh-eq-hover">
-            <BrandMark size={26} />
-            <span className="dh-wordmark">DeepHaus</span>
+          <Link href="/" className="dh-auth__brand dk-mark-hover">
+            <BrandLockup markSize={26} motion="intro" />
           </Link>
           <ThemeToggle />
         </div>

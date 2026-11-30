@@ -167,20 +167,23 @@ export function visibleDeckRows(
   });
 }
 
-/** "Reviewed 7d ago", "Reviewed Oct 21", or "Not reviewed yet". */
-export function reviewedLabel(iso: string | null, now = new Date()): string {
-  if (!iso) return "Not reviewed yet";
+/** "7d ago" for the last two weeks, then "Oct 21", or "Oct 21, 2025" from an earlier year. */
+export function shortReviewedDate(iso: string, now = new Date()): string {
   const date = new Date(iso);
   const days = (now.getTime() - date.getTime()) / 86_400_000;
-  if (days < 14) {
-    const relative = formatRelative(iso) ?? "";
-    return `Reviewed ${relative === "Just now" ? "just now" : relative}`;
-  }
+  if (days < 14) return formatRelative(iso) ?? "";
   const options: Intl.DateTimeFormatOptions =
     date.getFullYear() === now.getFullYear()
       ? { month: "short", day: "numeric" }
       : { month: "short", day: "numeric", year: "numeric" };
-  return `Reviewed ${date.toLocaleDateString("en-US", options)}`;
+  return date.toLocaleDateString("en-US", options);
+}
+
+/** "Reviewed 7d ago", "Reviewed Oct 21", or "Not reviewed yet". */
+export function reviewedLabel(iso: string | null, now = new Date()): string {
+  if (!iso) return "Not reviewed yet";
+  const label = shortReviewedDate(iso, now);
+  return `Reviewed ${label === "Just now" ? "just now" : label}`;
 }
 
 export function cardCountLabel(total: number): string {

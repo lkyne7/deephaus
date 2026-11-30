@@ -8,13 +8,17 @@ const ID_CHUNK = 200;
 
 export type ExportCardRow = {
   id: string;
-  type: "basic" | "cloze";
+  type: "basic" | "cloze" | "image-occlusion";
   front: string | null;
   back: string | null;
   cloze_text: string | null;
   extra: string | null;
+  occlusion_data?: unknown;
   tags: string[];
 };
+
+/** Card types that export to Anki: image occlusion becomes Anki's Image Occlusion note type. */
+const EXPORT_TYPES = ["basic", "cloze", "image-occlusion"];
 
 export interface ExportTarget {
   deckName: string;
@@ -67,7 +71,7 @@ export async function countExportCards(supabase: SupabaseClient, jobIds: string[
     .from("cards")
     .select("id", { count: "exact", head: true })
     .in("job_id", jobIds)
-    .in("type", ["basic", "cloze"]);
+    .in("type", EXPORT_TYPES);
   if (error) throw new Error(error.message);
   return count ?? 0;
 }
@@ -76,12 +80,13 @@ export async function countExportCards(supabase: SupabaseClient, jobIds: string[
 export async function exportHasMedia(supabase: SupabaseClient, jobIds: string[]): Promise<boolean> {
   if (jobIds.length === 0) return false;
   const fields = ["front", "back", "cloze_text", "extra"];
+  // Image-occlusion fronts carry their image as markdown, so the `](` pattern covers them.
   const patterns = fields.flatMap((field) => [`${field}.ilike.%<img%`, `${field}.ilike.%<audio%`, `${field}.like.%](%`]);
   const { data, error } = await supabase
     .from("cards")
     .select("id")
     .in("job_id", jobIds)
-    .in("type", ["basic", "cloze"])
+    .in("type", EXPORT_TYPES)
     .or(patterns.join(","))
     .limit(1);
   if (error) throw new Error(error.message);
@@ -95,9 +100,9 @@ export async function loadExportCards(supabase: SupabaseClient, jobIds: string[]
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await supabase
       .from("cards")
-      .select("id, type, front, back, cloze_text, extra, tags")
+      .select("id, type, front, back, cloze_text, extra, occlusion_data, tags")
       .in("job_id", jobIds)
-      .in("type", ["basic", "cloze"])
+      .in("type", EXPORT_TYPES)
       .order("sort_order", { ascending: true })
       .order("id", { ascending: true })
       .range(from, from + PAGE_SIZE - 1);

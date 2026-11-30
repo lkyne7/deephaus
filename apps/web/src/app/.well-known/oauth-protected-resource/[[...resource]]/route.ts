@@ -13,7 +13,7 @@ export function GET(req: Request) {
       authorization_servers: [origin],
       scopes_supported: ["study", "write"],
       bearer_methods_supported: ["header"],
-      resource_name: "DeepHaus",
+      resource_name: "Dekki",
     },
     {
       headers: {

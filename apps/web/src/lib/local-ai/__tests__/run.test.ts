@@ -68,7 +68,7 @@ describe("runLocalGeneration", () => {
   it("fails the job instead of spending credits on a shell without the bridge", async () => {
     const { bodies, request } = scriptedServer([]);
     await run(undefined, request);
-    expect(bodies).toEqual([{ position: 0, error: expect.stringContaining("Update the DeepHaus") }]);
+    expect(bodies).toEqual([{ position: 0, error: expect.stringContaining("Update the Dekki") }]);
   });
 
   it("cancels the running CLI on stop and lets the server close the job", async () => {

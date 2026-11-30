@@ -197,6 +197,11 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* The pane's size comes from the layout around it, never from the text. Saying
+     so stops the browser walking every block of a long source whenever
+     something next to it changes size (the chat box growing a line, say).
+     `size` only: `layout` or `paint` would re-anchor the fixed drag handle. */
+  contain: size;
   /* Top matches the ProseMirror left gutter so the first line isn’t flush. */
   padding: 28px 8px 40px;
 }
@@ -218,6 +223,17 @@
 
 .dh-source-doc__content .ProseMirror:focus {
   outline: none;
+}
+
+/*
+ * Long sources (a whole textbook is 10,000+ blocks) were laid out in full on
+ * every width change, so resizing the window or a column stalled for 100+ ms
+ * per frame. Blocks away from the viewport now skip layout and paint; the
+ * browser remembers each block's size once seen, so scrolling stays steady.
+ */
+.dh-source-doc__content .ProseMirror > * {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.65em;
 }
 
 .dh-source-doc__content .ProseMirror h1 {

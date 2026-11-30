@@ -74,15 +74,15 @@ export function LocalAiPanel() {
     <section className="dhs-sec">
       <h2>AI accounts</h2>
       <p className="dhs-muted">
-        Generate cards on your own Claude or ChatGPT plan instead of DeepHaus credits. Your sign-in
-        stays in the provider&apos;s app on this computer, and DeepHaus never sees it.
+        Generate cards on your own Claude or ChatGPT plan instead of Dekki credits. Your sign-in
+        stays in the provider&apos;s app on this computer, and Dekki never sees it.
       </p>
 
       {!ai ? (
         <ConnectionRow
           icon="ri-computer-line"
           name="Available in the desktop app"
-          detail="Your plan runs through Claude Code or Codex on your computer, so this needs the latest DeepHaus desktop app."
+          detail="Your plan runs through Claude Code or Codex on your computer, so this needs the latest Dekki desktop app."
         >
           <Link className="btn btn-secondary btn-sm" href="/download">
             Get the app
@@ -117,7 +117,7 @@ export function LocalAiPanel() {
               value={engine ?? ""}
               onChange={(event) => setEngine((event.target.value || null) as LocalAiEngine | null)}
             >
-              <option value="">DeepHaus credits</option>
+              <option value="">Dekki credits</option>
               {LOCAL_AI_ENGINES.filter(
                 (id) => id === engine || statuses?.some((status) => status.engine === id && status.signedIn),
               ).map((id) => (
@@ -131,7 +131,7 @@ export function LocalAiPanel() {
           {unavailable ? (
             <p className="dhs-muted" role="alert">
               {ENGINES[engine].name} isn&apos;t signed in, so generation will fail until you sign in
-              or switch back to DeepHaus credits.
+              or switch back to Dekki credits.
             </p>
           ) : null}
 

@@ -1068,3 +1068,158 @@ Release source: `b87b02e` on `main`. Contents: #106. Phone only: no web, API, mi
 **Validation:** Phone typecheck and phone tests 181/181 on the branch rebased onto `db41428`; `pnpm install --frozen-lockfile`. Debug StoreKit simulator build and an unsigned Release Staging device build. Hosted staging, RevenueCat Test Store, staging test account: four prices load, a cancelled purchase shows no error, a simulated Plus purchase reached the server through the webhook and showed Plus with 3,000 credits after relaunch, Restore returned without an error. The test account now has a simulated Plus subscription. Not run: Apple's purchase sheet, a real restore, Customer Center (Manage subscription hangs when there is no management link, an older bug fixed separately in #105), Android, a signed build.
 
 **Phone:** no TestFlight build yet; testers get this only from the next build. No production iPhone app exists yet.
+
+
+## Web release — November 28, 2026: Home deck list alignment and shared date format
+
+Release source: `976c836` on `main`. Contents: #107. Web only: no API, migration, PowerSync, environment, worker or phone change. Since `72ff338`, the only other change in the web snapshot is `pnpm-lock.yaml` from #106 (the mobile importer only).
+- Home "Pick up where you left off": the due counts get a fixed-width column so their dots line up, and the date column is wide enough for the longest date.
+- Last-studied dates follow the Decks page rule ("1d ago", then "Nov 9", then "Nov 9, 2025" in an earlier year) through a shared `shortReviewedDate` in `lib/decks/deck-list.ts`, instead of overflowing as `11/09/2026`.
+
+**Validation:** Web typecheck; `lib/decks` tests 16/16. Dev site against staging with the test account: the list lines up under "All decks". To check a past-year date, one row's text was swapped for "Nov 9, 2025" in the browser; it fits the column exactly.
+
+**Staging:** `dpl_H6rpm7CMKebGcRqeeaQ5M8oUYKkt`, release ID `976c836`. Scripts carry the release ID. `/api/health` reports the database ok and both workers down, which is normal for staging. The signed-in pages were not opened on hosted staging (Turnstile sign-in).
+
+**Web/API:** `dpl_32e7pqM79K4JE3UhxRGZJzZqNQjo`, release ID `976c836`, offline media disabled, promoted to https://www.deephaus.ai on November 28.
+- `/` and `/login` 200; scripts carry the release ID.
+- `/api/health` ok, database and both workers ok.
+- Request logs for the first minutes: 86 entries on the new deployment: 85 × 200, one 307; no 5xx. The signed-in pages were not opened on production.
+
+Rollback reference: web `dpl_4W1nWkkP3kRpRDmgU3fUDYSmbpDb` (source `72ff338`). No database change, so rolling back the web needs nothing else.
+
+
+## Web release — November 29, 2026: Image occlusion redesign and Anki Image Occlusion import
+
+Release source: `5239035` on `main`. Contents: #109 (`5cf2ab3` image occlusion redesign, `91cdeda` Anki Image Occlusion import). No migration, PowerSync or environment change: the new code reads `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, which both projects already have.
+- Image occlusion: Sonnet 5.5 mask detection with labels, the panel and focus editors, new study masks, and Anki Image Occlusion export.
+- Anki import: notes of Anki's Image Occlusion type (or with `image-occlusion:` shapes) become `image-occlusion` cards with their image, masks, Header and Back Extra. Review history maps Anki ord N to cloze_ord N+1. Masks in groups above C9 are left out and counted, and notes whose image is missing are skipped and counted. The web and phone import summaries show those counts.
+
+**Validation:** CI green on #109. Launch tests 339/339 (vitest) and 85/85 (node). Web occlusion and Anki import tests 43/43.
+- Test package made with Anki 26.9.4's own library and exported in both the current and legacy formats. It has hide-all and hide-one notes with rectangle, grouped, ellipse, polygon, C10 and text shapes, and C1/C2/C10 reviewed in Anki.
+- Imported into staging with the test account, first from the dev site and then on hosted staging. Each import gave 2 occlusion cards, the image served, 1 shape skipped, C1/C2 FSRS state and due times kept, and the C10 review dropped.
+- The study page shows the masks and the answer side reveals the group. The editor shows 4 groups.
+
+**Staging:** `dpl_9fewx5BTdF5A6gQxfCjdbiDifB5p`, release ID `5239035`.
+- Signed-in import of the Anki-made package: 201. Study page screenshots taken with a session cookie, which avoids the Turnstile sign-in.
+- One card auto-detect call (Sonnet path): 200 in about 8 s, 8 correctly labelled masks.
+- `/api/health`: database ok, Anki worker down, which is normal for staging.
+- Test decks remain in the staging test account.
+
+**Web/API:** `dpl_2uKkAY1vgsePsNrLSZDUAV7jJQfH`, release ID `5239035`, offline media disabled, promoted to https://www.deephaus.ai on November 29.
+- `/`, `/login` and `/pricing` 200; `/decks` 307 signed out; unauthenticated `POST /api/import/anki` 401.
+- Scripts carry the release ID.
+- `/api/health` ok, database and both workers ok.
+- Request logs: 77 entries on the new deployment, 75 × 200 plus the 401 and 307 probes; no 5xx. Signed-in pages were not opened on production.
+
+**Workers:** the Render Anki worker (`srv-d8i35pnlk1mc73fnuqig`) imports packages over 4 MB through `@deephaus/anki-import`. It was deployed from the dashboard (Manual Deploy → Deploy latest commit, `dep-dc653uei0phs73frcf6g`, source `cc55049`, previously `6d51a58`) on November 29 around 16:26 UTC. It went Live in 1m 9s, logged that it connected to production Supabase and is polling every 5 s, and `/api/health` reports both workers ok. The extraction worker is unaffected and was not redeployed.
+
+**Phone:** `apps/mobile` changes (occlusion editor and renderer, and the import summary line) need a TestFlight build.
+
+Rollback reference: web `dpl_32e7pqM79K4JE3UhxRGZJzZqNQjo` (source `976c836`). No database change, so rolling back the web needs nothing else.
+
+
+## Web release — November 29, 2026: Dekki name and logo
+
+Release source: `ce04336` on `main`. Contents: #110. No API behaviour, migration, PowerSync, environment or worker change. Since `5239035`, the only other commits on `main` are release records.
+- User-facing "DeepHaus" text on web and phone now says Dekki: titles and metadata, the web manifest, onboarding, settings, legal pages, emails, notifications, MCP tool text and `.well-known` names, and the Anki export description. Identifiers, `X-DeepHaus-*` export headers and desktop download file names are unchanged.
+- New logo: the Dekki card mark (front-card line centred) with the name in outlined Quicksand 700 (heavier stroke, round i dot) through `BrandLockup`. Hover fan, deal-in on sign-in and a write-and-riffle loop while AI works.
+- Regenerated favicon, PWA icons, `brand/dekki-mark.svg` and the share banner `brand/dekki-banner.png`.
+
+**Validation:** Web and mobile typecheck. Web tests 717/717, mobile 181/181, launch tests 339/339 (vitest) after merging `main`. Dev site checked in light and dark; phone checked on the simulator (sidebar wordmark, working loop, home-screen icon).
+
+**Staging:** `dpl_2cXdTYmmsHQsXvJSaFDiFQ3zFFEu`, release ID `ce04336`.
+- Title "Dekki — Learn More, Study Less"; manifest and `/.well-known/mcp.json` name Dekki; no "DeepHaus" in the landing HTML.
+- `brand/dekki-mark.svg`, `brand/dekki-banner.png`, `icon-512.png`, `favicon.png` 200. Scripts carry the release ID.
+- Signed in with a session cookie (avoids the Turnstile sign-in): the dashboard sidebar shows the lock-up at the designed proportions (24 px mark, 15.6 px name, centres aligned), no page errors. Landing nav and `/login` show the lock-up.
+- `/api/health` 503 with workers down, which is normal for staging.
+
+**Web/API:** `dpl_6kFhSRrxKPr6xWQJ5u1v9y91uq2d`, release ID `ce04336`, offline media disabled, promoted to https://www.deephaus.ai on November 29.
+- Same title, manifest, MCP metadata and asset checks as staging, all 200; scripts carry the release ID.
+- `/api/health` ok, database and both workers ok.
+- Request logs for the first minutes: 87 × 200 on the new deployment; no 5xx. Landing and `/login` screenshots show the lock-up, no page errors. Signed-in pages were not opened on production.
+
+**Phone:** the phone rename, wordmark, app icon (cards only) and the "Dekki Staging" display name in `native.mjs` / `prepare-testflight.mjs` need a TestFlight build.
+
+**Desktop:** `apps/desktop/build/icon.png` is the cards icon; it ships with the next desktop build. The desktop product name is still DeepHaus.
+
+Rollback reference: web `dpl_2uKkAY1vgsePsNrLSZDUAV7jJQfH` (source `5239035`). No database change, so rolling back the web needs nothing else.
+
+
+## Phone merge — November 30, 2026: phone image occlusion editor
+
+Merged to `main` as `707a42c`. Contents: #111. Phone only (`apps/mobile`, plus an additive `@deephaus/api-client` change: `autoDetectOcclusion(id, draft?)` and the `added` / `engine` response fields). There is no web, API, migration, PowerSync, environment or worker change: `git diff ce04336 707a42c -- apps/web patches package.json pnpm-lock.yaml` is empty. Hosted staging (`ce04336`) and production (`ce04336`) already serve the auto-detect route that accepts the draft body (shipped in #109), so neither was redeployed.
+- Card editor: Title, Picture (numbered preview, one row per card, While studying, Change picture) and Back extra sections, with Edit masks and Detect labels.
+- Full-screen mask editor: Select / Box / Detect / Undo / Redo; tap to pick, drag to move, corner drag to resize; inline answer and hint fields; Own card / Join card menu. Cancel after Detect puts the old masks back on the server.
+- Study: the asked label is a solid accent mask with its hint or "?"; revealed, it becomes an outline with the answer below the picture and a Show all labels toggle. Masks now line up with the picture (the frame takes the picture's aspect ratio).
+
+**Validation:** mobile typecheck; mobile tests 181/181; checked in the iOS Simulator against staging data (select, draw, Done while typing, Detect and Undo, Cancel → Discard with the database checked, Delete, preview, dark mode). PR CI `checks` passed.
+
+**Phone:** a local Release Staging build of `test/phone-integration-1130-io` (main `707a42c` merged with open PR #105, the subscription page fix) was installed on Luke's iPhone with `devicectl`. No TestFlight build yet.
+
+Rollback reference: none needed for the web. On the phone, reinstall the previous local build.
+
+
+## Web release — November 30, 2026: Create page workspace, card agent, large-book extraction and speed
+
+Release source: `1e67032` on `main`. Contents: #112 (on top of #111, which is phone only). No migration, PowerSync or environment change. The extraction worker changed and was redeployed. `DECK_AGENT_MODEL` is a new optional override and is not set anywhere.
+- Create page: three resizable columns (source and chat, card list, docked card panel), a source picker in place of the sources flyout and generate button, New markers with keep and review.
+- Card agent at `POST /api/projects/:id/agent`: Haiku 5.5 with prompt caching works through tools on the deck (find, tag, edit, delete, rewrite, write). Card text comes from the card writer on the deck's quality-level model, priced per card with credits held and settled per call. Replies stream with no deadline.
+- Large PDFs: each OCR batch is sent as a small PDF of its own pages (Mistral refuses documents over 1,000 pages), failed batches are retried once and named in the error, OCR requests time out after 120 seconds, plain-prose pages with only dense vector content stay local, and the worker uploads images before saving page rows in batches of 25.
+- Speed with a whole-textbook source open: off-screen blocks skip layout and paint, lazy images, a size-contained source pane, spell check off above 250,000 positions, no per-keystroke JSON copy or editor re-render, cheaper placeholder and code-highlight plugins, cached card highlights, and a chat draft that no longer re-renders the page.
+- Long task errors are shortened in the background tasks banner.
+
+**Validation:** the launch-checks steps run locally on the merged branch all passed: package builds; web, mobile, desktop and worker typecheck; web lint (0 errors); web tests 773/773; worker 11/11; local-db; desktop 13/13; launch tests 85 (node) and 339 (vitest); e2e typecheck. rich-text 49/49 and pdf-extraction 40/40. PR CI `checks` passed. The card agent's 30-scenario eval passed on the dev site before `main` was merged in and was not re-run after.
+
+**Staging:** `dpl_8i1pbvECqLLvojWs43ZF3kuYwqGi`, release ID `1e67032`.
+- Scripts carry the release ID. `/api/health`: database ok, Anki worker down, which is normal for staging (the extraction worker showed ok only because a local worker was running against staging).
+- Signed in with a session cookie, Create page on a deck holding a 1,713-page textbook (11,610 blocks): 50 card rows, the text opened in about 5 seconds, 72 card highlights, spell check off, the pane is size-contained, 1,325 lazy images. Opening a card moved the active highlight.
+- One read-only question to the card agent returned 200 with `step`, `text` and `done` events and a correct count, for 1 credit. No page errors and no 5xx.
+
+**Web/API:** `dpl_HdP2eu2We6mBe1f7jhLPpkis5Tcu`, release ID `1e67032`, offline media disabled, promoted to https://www.deephaus.ai on November 30.
+- `/`, `/login`, `/pricing` 200; `/create` redirects when signed out; the agent route answers 401 to a signed-out POST. Scripts carry the release ID.
+- `/api/health` ok, database and both workers ok.
+- Request logs for the first minutes: 79 × 200, 1 × 307, 1 × 401, 1 × 405 on the new deployment (the last three are the checks above); no 5xx. Signed-in pages were not opened on production.
+
+**Extraction worker:** Render `srv-d9eomddaeets73bkpk0g` deployed manually from `8baab7f` to `1e67032` (`dep-dc6h9iou01pc73ccvoig`, live in 1m 16s); `/api/health` reported it ok afterwards. No large PDF was run through the production worker.
+
+**Phone and desktop:** no change in `apps/mobile` or `apps/desktop`. `@deephaus/rich-text` and `@deephaus/llm` changed and both apps still typecheck.
+
+Rollback reference: web `dpl_6kFhSRrxKPr6xWQJ5u1v9y91uq2d` (source `ce04336`); extraction worker: redeploy `8baab7f` on Render. No database change, so rolling back needs nothing else.
+
+## Phone merge — November 30, 2026: Manage subscription opens Apple's subscriptions page
+
+Merged to `main` as `7661ce6`. Contents: #105. Phone only (`apps/mobile`): no web, API, migration, PowerSync, environment or worker change, and `git diff 8183aaf 7661ce6 -- apps/web packages patches package.json pnpm-lock.yaml` is empty. Hosted staging (`8183aaf`) and production (`1e67032`) were not redeployed for it.
+- Settings → Manage subscription no longer uses RevenueCat's Customer Center, which hung for accounts with no `managementURL`: it was presented on the root view controller underneath the Settings sheet, so iOS refused it, the promise never settled, and Manage and Restore stayed disabled until relaunch (the same in RevenueCat 10.4.4 and 11.0.5). It now opens `managementURL` when there is one, otherwise `Purchases.showManageSubscriptions()` (Apple's subscriptions sheet).
+- The call gives up after 15 s with a clear message, so the buttons always re-enable. The button is hidden for accounts that never had Plus or Pro.
+
+**Validation:** PR CI `checks` passed. Merged locally onto `8183aaf` before merging: mobile typecheck and mobile tests 185/185. Checked in the iOS Simulator from the Settings sheet by the fixing session. Not run: the hidden-button rule on a device, a real sandbox subscription opening Apple's sheet, Android.
+
+**Phone:** already on Luke's iPhone in the local Release Staging builds `test/phone-integration-1126-rc11` and `test/phone-integration-1130-io`, which both merged the open PR. No TestFlight build yet.
+
+Rollback reference: none needed for the web. On the phone, reinstall the previous local build.
+
+
+## Web release — November 30, 2026: image occlusion suggestions in the source reader
+
+Release source: `8183aaf` on `main`. Contents: #113. Since `1e67032` the only other `main` commits are #105 (phone only) and release records, so the web build matches `main` at `a62fba5`. No PowerSync, environment or worker change.
+- A free figure finder reads each picture in a source document once with local OCR (Tesseract, no model, no credits). A picture counts as a labelled diagram when it has at least 3 short labels, few words in long lines, and something drawn outside its text.
+- New `GET/POST /api/sources/[id]/figures`. POST reads unseen pictures for up to 40 seconds, on-screen pictures first, and stores the results in `source_figures`.
+- On the Create page, the source reader runs the finder while a source is open and shows an "Image occlusion · N labels" badge on each diagram. Clicking it opens the existing occlusion dialog, where label detection still costs 1 credit. Card generation is unchanged.
+
+**Migration:** `source_figures` (repo file `20261130000000_source_figures.sql`) was applied through the Supabase MCP to staging during development and to production just before this deploy. It is additive (new table, owner-only RLS, account-deletion write fence), so the ledger versions are the MCP's apply times rather than the file name.
+
+**Validation:** web typecheck; web tests 780/780; rich-text 52/52, after merging #112 into the branch. PR CI `checks` passed. New tests cover the OCR score (a labelled drawing passes; text-only, prose and blank pictures are rejected), the storage URL guard and the badge. Real staging images: psych PDF 12 badges for 45 pictures (9 real diagrams, 3 photos with text), Tintinalli index and text pages rejected.
+
+**Staging:** `dpl_JEAHQXSubN7W2cB4Sumsr7vzhagy`, release ID `8183aaf`.
+- Scripts carry the release ID; `/`, `/login`, `/pricing` 200; `/api/health` database ok (Anki worker down, as usual on staging); the figures route answers 401 signed out.
+- Signed in with a bearer token on a throwaway copy of the psych source: two POSTs (41 s and 37 s) read all 45 pictures and found the same 12 diagrams as the local run, about 1.7 s per picture inside the Vercel function.
+- With a session cookie, the Create page showed 12 badges on that source, with no page errors. The only 404 was the copied source's missing extraction row. The copy was deleted.
+
+**Web/API:** `dpl_GPS1tkybzwKU2id3dHXmF1PzGrtU`, release ID `8183aaf`, offline media disabled, promoted to https://www.deephaus.ai on November 30.
+- Scripts carry the release ID; `/`, `/login`, `/pricing` 200; the figures route answers 401 signed out.
+- `/api/health` ok, database and both workers ok.
+- Request logs for the first minutes: 62 × 200 on the new deployment, no 5xx. Signed-in pages were not opened on production.
+
+**Phone and desktop:** no change in `apps/mobile` or `apps/desktop`. `@deephaus/rich-text` changed (the badge only appears where the occlusion image action is enabled, i.e. the web Create page).
+
+Rollback reference: web `dpl_HdP2eu2We6mBe1f7jhLPpkis5Tcu` (source `1e67032`). The `source_figures` table can stay in place, since nothing else reads it.

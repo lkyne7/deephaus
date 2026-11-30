@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { indexPlainText, locateQuote, prepareHaystack } from "@/components/source-card-links";
+import { schema as basicSchema } from "@tiptap/pm/schema-basic";
+import { EditorState } from "@tiptap/pm/state";
+import {
+  cardLinkStats,
+  indexPlainText,
+  locateQuote,
+  prepareHaystack,
+  SourceCardLinks,
+  sourceCardLinksKey,
+} from "@/components/source-card-links";
 
 /**
  * Run the matcher over plain text (indexed the way buildDocText indexes a
@@ -145,5 +154,115 @@ describe("locateQuote — fragment path (two-column PDF interleaving)", () => {
         "The probe is placed below the xiphoid process and aimed almost straight up.",
       ),
     ).toEqual(["the probe is placed below the xiphoid", "process and aimed almost straight up."]);
+  });
+});
+
+describe("card highlights in the editor", () => {
+  const PARAGRAPHS = [
+    "The sinoatrial node is the heart's natural pacemaker and sits in the right atrium.",
+    "Beta blockers slow conduction through the atrioventricular node and lower heart rate.",
+    "Loop diuretics act on the thick ascending limb of the loop of Henle.",
+  ];
+  const LINKS = [
+    { cardId: "sa", quote: "The sinoatrial node is the heart's natural pacemaker" },
+    { cardId: "bb", quote: "Beta blockers slow conduction through the atrioventricular node" },
+    { cardId: "none", quote: "this sentence does not appear anywhere in the source" },
+  ];
+
+  function docOf(paragraphs: string[]) {
+    return basicSchema.node(
+      "doc",
+      null,
+      paragraphs.map((text) => basicSchema.node("paragraph", null, text ? [basicSchema.text(text)] : [])),
+    );
+  }
+
+  function stateOf(paragraphs: string[]) {
+    const plugins = SourceCardLinks.config.addProseMirrorPlugins!.call({} as never);
+    return EditorState.create({ doc: docOf(paragraphs), plugins });
+  }
+
+  function withLinks(state: EditorState, links: typeof LINKS, activeId: string | null) {
+    return state.apply(state.tr.setMeta(sourceCardLinksKey, { links, activeId }));
+  }
+
+  function highlights(state: EditorState) {
+    return sourceCardLinksKey
+      .getState(state)!
+      .decorations.find()
+      .map((decoration) => ({
+        cardId: (decoration.spec as { cardId: string }).cardId,
+        text: state.doc.textBetween(decoration.from, decoration.to),
+        active: String((decoration as unknown as { type: { attrs: { class: string } } }).type.attrs.class).includes("is-active"),
+      }))
+      .sort((a, b) => a.cardId.localeCompare(b.cardId));
+  }
+
+  it("highlights each quote that is in the source", () => {
+    const state = withLinks(stateOf(PARAGRAPHS), LINKS, null);
+    expect(highlights(state)).toEqual([
+      { cardId: "bb", text: "Beta blockers slow conduction through the atrioventricular node", active: false },
+      { cardId: "sa", text: "The sinoatrial node is the heart's natural pacemaker", active: false },
+    ]);
+  });
+
+  it("opening a card restyles its highlight without reading the document again", () => {
+    let state = withLinks(stateOf(PARAGRAPHS), LINKS, null);
+    const reads = cardLinkStats.documentReads;
+    state = withLinks(state, LINKS, "sa");
+    state = withLinks(state, LINKS, "bb");
+    expect(highlights(state).map((h) => [h.cardId, h.active])).toEqual([
+      ["bb", true],
+      ["sa", false],
+    ]);
+    expect(cardLinkStats.documentReads).toBe(reads);
+  });
+
+  it("keeps highlights in place after an edit, still without reading the document again", () => {
+    let state = withLinks(stateOf(PARAGRAPHS), LINKS, null);
+    const reads = cardLinkStats.documentReads;
+    state = state.apply(state.tr.insertText("Note: ", 1));
+    state = withLinks(state, LINKS, "sa");
+    expect(highlights(state)).toEqual([
+      { cardId: "bb", text: "Beta blockers slow conduction through the atrioventricular node", active: false },
+      { cardId: "sa", text: "The sinoatrial node is the heart's natural pacemaker", active: true },
+    ]);
+    expect(cardLinkStats.documentReads).toBe(reads);
+  });
+
+  it("adds a new card's highlight and removes a deleted card's", () => {
+    let state = withLinks(stateOf(PARAGRAPHS), LINKS, null);
+    const next = [LINKS[1]!, { cardId: "ld", quote: "Loop diuretics act on the thick ascending limb" }];
+    state = withLinks(state, next, "ld");
+    expect(highlights(state)).toEqual([
+      { cardId: "bb", text: "Beta blockers slow conduction through the atrioventricular node", active: false },
+      { cardId: "ld", text: "Loop diuretics act on the thick ascending limb", active: true },
+    ]);
+  });
+
+  it("moves a highlight when a card's quote is rewritten", () => {
+    let state = withLinks(stateOf(PARAGRAPHS), LINKS, null);
+    state = withLinks(state, [{ cardId: "sa", quote: "sits in the right atrium" }], null);
+    expect(highlights(state)).toEqual([{ cardId: "sa", text: "sits in the right atrium", active: false }]);
+  });
+
+  it("finds the quotes once the document's content arrives", () => {
+    let state = withLinks(stateOf([""]), LINKS, "sa");
+    expect(highlights(state)).toEqual([]);
+    const loaded = docOf(PARAGRAPHS);
+    state = state.apply(state.tr.replaceWith(0, state.doc.content.size, loaded.content));
+    expect(highlights(state).map((h) => [h.cardId, h.active])).toEqual([
+      ["bb", false],
+      ["sa", true],
+    ]);
+  });
+
+  it("finds the quotes again when a block is moved", () => {
+    let state = withLinks(stateOf(PARAGRAPHS), LINKS, null);
+    const first = state.doc.child(0);
+    let tr = state.tr.delete(0, first.nodeSize);
+    tr = tr.insert(tr.doc.content.size, first);
+    state = state.apply(tr);
+    expect(highlights(state).map((h) => h.cardId)).toEqual(["bb", "sa"]);
   });
 });

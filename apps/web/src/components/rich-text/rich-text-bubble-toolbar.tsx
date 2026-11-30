@@ -462,6 +462,8 @@ export function RichTextBubbleToolbar({
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [clozeHintDraft, setClozeHintDraft] = useState("");
   const [, setTick] = useState(0);
+  /** Whether the toolbar was showing at the last editor change. */
+  const shownRef = useRef(true);
   const styleCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const openStyleMenu = useCallback(() => {
@@ -480,10 +482,22 @@ export function RichTextBubbleToolbar({
       setColorMenuOpen(false);
     };
     const onChange = () => {
+      const cloze = getActiveCloze(editor);
+      // The toolbar shows for a selection, a cloze, LaTeX or a link being
+      // edited (see shouldShow). While it stays hidden, re-rendering it on
+      // every keystroke is wasted work: a whole-textbook source spent most of
+      // each key here.
+      const shown =
+        Boolean(linkDraftRef.current) ||
+        !editor.state.selection.empty ||
+        cloze != null ||
+        editor.isActive("latexInline") ||
+        editor.isActive("latexBlock");
+      if (!shown && !shownRef.current) return;
+      shownRef.current = shown;
       // Re-render immediately so the cloze section, active states, and colors
       // track the selection without waiting on parent renders.
       setTick((n) => n + 1);
-      const cloze = getActiveCloze(editor);
       if (cloze) setClozeHintDraft(cloze.hint);
     };
     editor.on("selectionUpdate", onSelection);

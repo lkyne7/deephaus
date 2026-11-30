@@ -4,9 +4,9 @@ import {
   buildOcclusionCardFront,
   type ImageOcclusionData,
 } from "@deephaus/shared";
-import { useEffect, useMemo, useState } from "react";
-import { ImageOcclusionEditor } from "@/components/image-occlusion/image-occlusion-editor";
-import { AnimatedModal } from "@/components/motion/animated-modal";
+import { useCallback, useEffect, useState } from "react";
+import { OcclusionFocusEditor } from "@/components/image-occlusion/occlusion-focus-editor";
+import { useOcclusionEditor } from "@/components/image-occlusion/use-occlusion-editor";
 import { apiFetch } from "@/lib/api/fetch";
 
 export type SourceImageOcclusionTarget = {
@@ -27,9 +27,11 @@ type Props = {
   }) => Promise<void>;
 };
 
-const pendingDetectionRequests = new Map<string, Promise<ImageOcclusionData>>();
+type Detection = { occlusion_data: ImageOcclusionData; added: number; engine?: "model" | "ocr" };
 
-function detectSourceImage(target: SourceImageOcclusionTarget): Promise<ImageOcclusionData> {
+const pendingDetectionRequests = new Map<string, Promise<Detection>>();
+
+function detectSourceImage(target: SourceImageOcclusionTarget): Promise<Detection> {
   const key = `${target.sourceId}\n${target.imageUrl}`;
   const existing = pendingDetectionRequests.get(key);
   if (existing) return existing;
@@ -44,12 +46,16 @@ function detectSourceImage(target: SourceImageOcclusionTarget): Promise<ImageOcc
   )
     .then(async (response) => {
       const body = (await response.json().catch(() => null)) as
-        | { occlusion_data?: ImageOcclusionData; error?: string }
+        | (Partial<Detection> & { error?: string })
         | null;
       if (!response.ok || !body?.occlusion_data) {
-        throw new Error(body?.error ?? "Could not detect image labels.");
+        throw new Error(body?.error ?? "Could not find labels in this picture.");
       }
-      return body.occlusion_data;
+      return {
+        occlusion_data: body.occlusion_data,
+        added: body.added ?? body.occlusion_data.rects.length,
+        engine: body.engine,
+      };
     })
     .finally(() => {
       pendingDetectionRequests.delete(key);
@@ -59,58 +65,52 @@ function detectSourceImage(target: SourceImageOcclusionTarget): Promise<ImageOcc
   return request;
 }
 
+/**
+ * Make an image-occlusion card from a picture in a source: the focus editor
+ * opens on the picture, labels are detected straight away, and the person
+ * checks them before creating the card.
+ */
 export function SourceImageOcclusionDialog({
   target,
   disabled = false,
   onClose,
   onCreate,
 }: Props) {
-  const [data, setData] = useState<ImageOcclusionData>({
-    imageUrl: target.imageUrl,
-    rects: [],
-  });
+  const [data, setData] = useState<ImageOcclusionData>({ imageUrl: target.imageUrl, rects: [] });
   const [title, setTitle] = useState(target.sourceRef ?? "");
   const [detecting, setDetecting] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const editor = useOcclusionEditor(data, setData);
+  const applyDetection = editor.applyDetection;
 
-  useEffect(() => {
-    let cancelled = false;
-    setData({ imageUrl: target.imageUrl, rects: [] });
-    setTitle(target.sourceRef ?? "");
+  const detect = useCallback(async () => {
     setDetecting(true);
     setError(null);
+    try {
+      const result = await detectSourceImage(target);
+      applyDetection(result.occlusion_data, result.added, result.engine);
+    } catch (cause) {
+      setError(
+        `${cause instanceof Error ? cause.message : "Could not find labels in this picture."} You can still draw boxes yourself.`,
+      );
+    } finally {
+      setDetecting(false);
+    }
+  }, [applyDetection, target]);
 
-    void (async () => {
-      try {
-        const occlusionData = await detectSourceImage(target);
-        if (!cancelled) setData(occlusionData);
-      } catch (cause) {
-        if (!cancelled) {
-          setError(
-            cause instanceof Error
-              ? `${cause.message} You can still draw regions manually.`
-              : "Could not detect image labels. You can still draw regions manually.",
-          );
-        }
-      } finally {
-        if (!cancelled) setDetecting(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+  useEffect(() => {
+    setData({ imageUrl: target.imageUrl, rects: [] });
+    setTitle(target.sourceRef ?? "");
+    void detect();
+    // Detect once per picture; `detect` changes identity with the editor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target.imageUrl, target.sourceId, target.sourceRef]);
 
-  const enabledRegionCount = useMemo(
-    () => data.rects.filter((rect) => rect.enabled !== false).length,
-    [data.rects],
-  );
-  const busy = disabled || detecting || creating;
+  const cardCount = editor.groups.length;
 
   async function createCard() {
-    if (busy || enabledRegionCount === 0) return;
+    if (creating || cardCount === 0) return;
     setCreating(true);
     setError(null);
     try {
@@ -122,113 +122,27 @@ export function SourceImageOcclusionDialog({
       });
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not create image-occlusion card.");
+      setError(cause instanceof Error ? cause.message : "Could not create the occlusion card.");
     } finally {
       setCreating(false);
     }
   }
 
   return (
-    <AnimatedModal
-      title="Create image occlusion"
-      onClose={busy ? () => undefined : onClose}
-      maxWidth={900}
-    >
-      <div style={s.body}>
-        <label style={s.field}>
-          <span className="field-label">Card title (optional)</span>
-          <input
-            className="input"
-            value={title}
-            disabled={busy}
-            placeholder="Shown above the image"
-            onChange={(event) => setTitle(event.target.value)}
-          />
-        </label>
-
-        {detecting ? (
-          <div style={s.detecting} role="status">
-            <i className="ri-loader-4-line icon-spin" aria-hidden />
-            Detecting labels…
-          </div>
-        ) : null}
-
-        <ImageOcclusionEditor
-          data={data}
-          disabled={disabled || creating}
-          onChange={setData}
-        />
-
-        {error ? (
-          <p style={s.error} role="alert">
-            {error}
-          </p>
-        ) : null}
-
-        <div style={s.footer}>
-          <span style={s.hint}>
-            {enabledRegionCount === 0
-              ? "Draw at least one region to create the card."
-              : `${enabledRegionCount} region${enabledRegionCount === 1 ? "" : "s"} ready`}
-          </span>
-          <div style={s.actions}>
-            <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void createCard()}
-              disabled={busy || enabledRegionCount === 0}
-            >
-              {creating ? <i className="ri-loader-4-line icon-spin" aria-hidden /> : null}
-              Create card
-            </button>
-          </div>
-        </div>
-      </div>
-    </AnimatedModal>
+    <OcclusionFocusEditor
+      editor={editor}
+      title={title}
+      onTitleChange={setTitle}
+      subtitle={target.sourceRef ? `From ${target.sourceRef} · New image occlusion` : "New image occlusion"}
+      onClose={onClose}
+      onDetect={() => void detect()}
+      detecting={detecting}
+      disabled={disabled || creating}
+      primaryLabel={cardCount === 0 ? "Create cards" : `Create ${cardCount} card${cardCount === 1 ? "" : "s"}`}
+      onPrimary={() => void createCard()}
+      primaryDisabled={disabled || cardCount === 0}
+      primaryBusy={creating}
+      error={error}
+    />
   );
 }
-
-const s: Record<string, React.CSSProperties> = {
-  body: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 14,
-  },
-  field: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 4,
-  },
-  detecting: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 8,
-    font: "500 13px/18px var(--font-sans)",
-    color: "var(--fg-secondary)",
-  },
-  error: {
-    margin: 0,
-    font: "400 13px/18px var(--font-sans)",
-    color: "var(--grade-again)",
-  },
-  footer: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-    flexWrap: "wrap",
-  },
-  hint: {
-    font: "400 12px/18px var(--font-sans)",
-    color: "var(--fg-4)",
-  },
-  actions: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    marginLeft: "auto",
-  },
-};

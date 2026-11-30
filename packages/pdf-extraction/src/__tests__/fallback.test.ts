@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { extractPdfHybrid } from "../hybrid.js";
+import { extractPdfHybrid, unreadablePagesMessage } from "../hybrid.js";
 
 function minimalPdf(text: string): Uint8Array {
   const stream = `BT /F1 12 Tf 72 720 Td (${text.replace(/[()\\]/g, "\\$&")}) Tj ET`;
@@ -73,5 +73,18 @@ describe("hybrid fallback", () => {
     expect(onOcrPlan).toHaveBeenCalledWith([1]);
     expect(result.pages[0]?.provider).toBe("mistral-ocr");
     fetchMock.mockRestore();
+  });
+});
+
+describe("unreadablePagesMessage", () => {
+  it("names a few pages and counts the rest", () => {
+    expect(unreadablePagesMessage([2])).toBe(
+      "OCR could not read page 2 of this PDF. Try a clearer scan, or a PDF with selectable text.",
+    );
+    expect(unreadablePagesMessage([1, 4, 36])).toContain("pages 1, 4, 36 of this PDF");
+    const many = Array.from({ length: 160 }, (_, index) => index * 3 + 1);
+    expect(unreadablePagesMessage(many)).toBe(
+      "OCR could not read 160 pages (1, 4, 7, 10, 13, 16 and 154 more) of this PDF. Try a clearer scan, or a PDF with selectable text.",
+    );
   });
 });

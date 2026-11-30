@@ -177,7 +177,7 @@ export function OfflineLibrarySettings() {
     <section className="dhs-sec" aria-label="Offline library">
       <h2>Offline downloads</h2>
       <p className="dhs-lede">
-        Keep card images and audio on this browser for studying without a connection. Downloads continue while you use DeepHaus.
+        Keep card images and audio on this browser for studying without a connection. Downloads continue while you use Dekki.
       </p>
       <div role="status" className="dhs-row dhs-row--flush">
         <div className="dhs-row__main">

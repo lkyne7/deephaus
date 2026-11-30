@@ -89,6 +89,8 @@ export const ICON_NAMES = {
   settings: "settings-outline",
   lightbulb: "bulb-outline",
   arrowUp: "arrow-up",
+  cursor: "hand-left-outline",
+  boxDraw: "scan-outline",
 } as const;
 
 export type IconName = keyof typeof ICON_NAMES;
@@ -182,4 +184,6 @@ export const SF_SYMBOLS: Partial<Record<IconName, string>> = {
   pause: "pause.circle",
   lightbulb: "lightbulb",
   arrowUp: "arrow.up",
+  cursor: "cursorarrow",
+  boxDraw: "rectangle.dashed",
 };

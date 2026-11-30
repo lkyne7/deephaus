@@ -23,7 +23,7 @@ export const POST = withApiTiming(async function POST() {
         examId: null,
         dedupeKey: `test:${randomUUID()}`,
         title: "Reminders are on",
-        body: "This is what a study reminder from DeepHaus looks like.",
+        body: "This is what a study reminder from Dekki looks like.",
       },
       "/dashboard",
       devices,

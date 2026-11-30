@@ -99,6 +99,10 @@ export type AnkiImportResult = {
   mediaImported: number;
   mediaSkipped: number;
   fsrsPresetsApplied: number;
+  /** Absent from servers that predate image-occlusion import. */
+  occlusionCardsImported?: number;
+  occlusionCardsSkipped?: number;
+  occlusionShapesSkipped?: number;
 };
 
 export type AnkiImportJob = {

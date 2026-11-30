@@ -3,10 +3,18 @@ export type {
   CollectionOptions,
   CollectionResult,
   ExportDeckOptions,
+  ExportCard,
   ExportResult,
   MediaFetcher,
 } from "./builder.js";
-export { detectAudioExt, detectImageExt, detectMediaExt, extensionFromUrl, mediaFilename } from "./media.js";
+export {
+  IMAGE_OCCLUSION_MODEL_ID,
+  imageOcclusionExportCard,
+  imageOcclusionModel,
+  isImageOcclusionExportCard,
+} from "./image-occlusion.js";
+export type { ImageOcclusionExportCard } from "./image-occlusion.js";
+export { detectAudioExt, detectImageExt, detectMediaExt, exportCardFields, extensionFromUrl, mediaFilename } from "./media.js";
 export {
   parseApkg,
   parseApkgFromZip,
@@ -24,6 +32,7 @@ export type {
   ApkgZipInput,
   ImportedDeck,
   ImportedCard,
+  ImportedOcclusion,
   ImportedReview,
   ImportedReviewHistory,
 } from "./importer.js";

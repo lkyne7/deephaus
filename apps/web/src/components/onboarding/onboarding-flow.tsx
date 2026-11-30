@@ -374,7 +374,7 @@ export function OnboardingFlow({
                 <CardStackIllustration />
               </div>
               <div style={{ marginBottom: 10 }}>
-                <span className="onboarding-badge">Welcome to DeepHaus</span>
+                <span className="onboarding-badge">Welcome to Dekki</span>
               </div>
               <h1 className="onboarding-h1 big">
                 Learn more,
@@ -382,7 +382,7 @@ export function OnboardingFlow({
                 study less.
               </h1>
               <p className="onboarding-lead" style={{ maxWidth: 410 }}>
-                Paste any notes, slides or textbook. DeepHaus turns them into flashcards that adapt to
+                Paste any notes, slides or textbook. Dekki turns them into flashcards that adapt to
                 how you remember.
               </p>
               <div style={{ marginTop: 32, width: "100%", display: "flex", flexDirection: "column", gap: 12 }}>
@@ -407,7 +407,7 @@ export function OnboardingFlow({
           <div className="onboarding-screen">
             <div className="onboarding-col wide">
               <h1 className="onboarding-h1">
-                What brings you to DeepHaus?
+                What brings you to Dekki?
               </h1>
               <p className="onboarding-lead">
                 This helps shape your first deck.
@@ -501,7 +501,7 @@ export function OnboardingFlow({
             <div className="onboarding-col wide">
               <h1 className="onboarding-h1">The right card at the right time</h1>
               <p className="onboarding-lead" style={{ maxWidth: 440, marginLeft: "auto", marginRight: "auto" }}>
-                After each card you grade how it went. DeepHaus schedules the next review: sooner if
+                After each card you grade how it went. Dekki schedules the next review: sooner if
                 it&apos;s slipping, later if it&apos;s stuck.
               </p>
               <div className="onboarding-how-panel">
@@ -746,7 +746,7 @@ export function OnboardingFlow({
                 Your first deck is ready
               </h1>
               <p className="onboarding-lead" style={{ maxWidth: 420 }}>
-                DeepHaus built {cardCount} cards. At {prefs.daily} a day, you&apos;ll be through the first
+                Dekki built {cardCount} cards. At {prefs.daily} a day, you&apos;ll be through the first
                 round soon.
               </p>
               <div style={{ margin: "24px 0 4px" }}>
