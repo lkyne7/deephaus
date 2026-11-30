@@ -66,6 +66,30 @@ async function loadPublicationCards(
   );
 }
 
+/**
+ * A publication's cards, only if they are the whole deck at `expected.version`.
+ * Null when the list doesn't match the listing's card count, or the version
+ * moved while the pages were read: the listing is mid-publish (or was before
+ * publishes became one transaction), and acting on it would record a version
+ * against cards it doesn't have.
+ */
+export async function loadPublicationSnapshot(
+  supabase: SupabaseClient,
+  publicationId: string,
+  expected: { version: number; card_count: number },
+): Promise<IncomingCard[] | null> {
+  const cards = await loadPublicationCards(supabase, publicationId);
+  if (cards.length === 0 || cards.length !== expected.card_count) return null;
+
+  const { data: after } = await supabase
+    .from("deck_publications")
+    .select("version, card_count")
+    .eq("id", publicationId)
+    .single();
+  if (!after || after.version !== expected.version || after.card_count !== expected.card_count) return null;
+  return cards;
+}
+
 /** Add a published deck to the user's own decks, as a copy that follows updates or stands alone. */
 export async function subscribeToPublication(
   supabase: SupabaseClient,
@@ -93,8 +117,9 @@ export async function subscribeToPublication(
 
   if (existing) throw new Error("Already in your decks");
 
-  const pubCards = await loadPublicationCards(supabase, publicationId);
-  if (pubCards.length === 0) throw new Error("This deck has no cards");
+  if (!publication.card_count) throw new Error("This deck has no cards");
+  const pubCards = await loadPublicationSnapshot(supabase, publicationId, publication);
+  if (!pubCards) throw new Error("This deck is being updated. Try again in a moment.");
 
   const { projectId, links } = await createProjectFromCards(
     supabase,
@@ -191,15 +216,17 @@ export async function syncFollowSubscriptionIfNeeded(
 
   const { data: publication } = await supabase
     .from("deck_publications")
-    .select("version")
+    .select("version, card_count")
     .eq("id", subscription.publication_id)
     .single();
 
   if (!publication || publication.version <= subscription.publication_version) return false;
 
-  const pubCards = await loadPublicationCards(supabase, subscription.publication_id as string);
-  // A republish rewrites the cards after bumping the version; never sync from the gap between.
-  if (pubCards.length === 0) return false;
+  // Never sync from a listing that is mid-publish: a short list would delete the
+  // learner's missing cards with their reviews, and the version would be marked
+  // current. The next open tries again.
+  const pubCards = await loadPublicationSnapshot(supabase, subscription.publication_id as string, publication);
+  if (!pubCards) return false;
 
   await syncProjectCards(supabase, subscription.id as string, localProjectId, pubCards);
 

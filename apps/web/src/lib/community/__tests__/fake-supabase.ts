@@ -35,6 +35,13 @@ export type FakeOptions = {
   missingTables?: string[];
   /** Columns that don't exist yet, per table. */
   missingColumns?: Record<string, string[]>;
+  /** Database functions that don't exist yet. */
+  missingFunctions?: string[];
+  /**
+   * Runs before each request is answered, named like "update deck_publications"
+   * or "rpc publish_deck", so a test can act between two of a caller's requests.
+   */
+  beforeRequest?: (request: string) => void | Promise<void>;
 };
 
 /** Top-level selected columns; embedded resources like `x!inner(...)` are skipped. */
@@ -191,6 +198,7 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
         return query;
       },
       single: async () => {
+        await options.beforeRequest?.(`${op} ${table}`);
         const { rows, error } = run();
         if (error) return { data: null, error };
         return rows.length === 1
@@ -198,11 +206,13 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
           : { data: null, error: { message: `expected one ${table} row` } };
       },
       maybeSingle: async () => {
+        await options.beforeRequest?.(`${op} ${table}`);
         const { rows, error } = run();
         return { data: error ? null : (rows[0] ?? null), error };
       },
       then: (onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) =>
         Promise.resolve()
+          .then(() => options.beforeRequest?.(`${op} ${table}`))
           .then(() => {
             const { rows, error } = run();
             return { data: error ? null : rows, error };
@@ -212,7 +222,60 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
     return query;
   }
 
-  return { from: (table: string) => builder(table) };
+  // Database functions, each applied in one step as its transaction would be.
+  const functions: Record<string, (args: Row) => { data: unknown; error: FakeError | null }> = {
+    publish_deck: (args) => {
+      const listing = (args.p_listing ?? {}) as Row;
+      const cards = (args.p_cards ?? []) as Row[];
+      if (cards.length === 0) return { data: null, error: { message: "Publish a deck with at least one card" } };
+      const now = new Date().toISOString();
+      tables.deck_publications ??= [];
+      tables.publication_cards ??= [];
+      let publication = tables.deck_publications.find((p) => p.source_project_id === args.p_project_id);
+      if (publication) {
+        Object.assign(publication, {
+          title: (listing.title as string | undefined) || publication.title,
+          ...("description" in listing ? { description: listing.description || null } : {}),
+          ...("subject" in listing ? { subject: listing.subject || null } : {}),
+          version: (publication.version as number) + 1,
+          card_count: cards.length,
+          updated_at: now,
+          content_updated_at: now,
+        });
+      } else {
+        publication = {
+          id: `deck_publications-${nextId++}`,
+          ...DEFAULTS.deck_publications,
+          // auth.uid(): only the deck's owner gets this far.
+          publisher_id: (tables.projects ?? []).find((p) => p.id === args.p_project_id)?.user_id,
+          source_project_id: args.p_project_id,
+          title: (listing.title as string | undefined) || args.p_default_title,
+          description: listing.description || null,
+          subject: listing.subject || null,
+          card_count: cards.length,
+          content_updated_at: now,
+        };
+        tables.deck_publications.push(publication);
+      }
+      const id = publication.id;
+      tables.publication_cards = tables.publication_cards.filter((c) => c.publication_id !== id);
+      tables.publication_cards.push(
+        ...cards.map((card) => ({ id: `publication_cards-${nextId++}`, publication_id: id, ...card })),
+      );
+      return { data: { ...publication }, error: null };
+    },
+  };
+
+  const rpc = async (name: string, args: Row = {}) => {
+    await options.beforeRequest?.(`rpc ${name}`);
+    const fn = functions[name];
+    if (!fn || options.missingFunctions?.includes(name)) {
+      return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${name}` } };
+    }
+    return fn(args);
+  };
+
+  return { from: (table: string) => builder(table), rpc };
 }
 
 /** The ids of a deck's cards, through its sources and jobs. */

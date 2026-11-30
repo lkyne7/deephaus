@@ -49,6 +49,57 @@ async function loadProjectCards(
   }));
 }
 
+function publicationCardRows(cards: ProjectCard[]) {
+  return cards.map((c) => ({
+    type: c.type,
+    front: c.front,
+    back: c.back,
+    cloze_text: c.cloze_text,
+    extra: c.extra,
+    occlusion_data: c.occlusion_data,
+    tags: c.tags,
+    sort_order: c.sort_order,
+    // Lets a learner's copy be updated card by card instead of replaced.
+    source_card_id: c.source_card_id,
+  }));
+}
+
+/** True when the database doesn't have the publish_deck function yet. */
+function isMissingFunction(error: { message?: string; code?: string }): boolean {
+  return error.code === "PGRST202" || error.code === "42883";
+}
+
+/**
+ * Publish through `publish_deck`, which writes the listing, its version and
+ * every card in one transaction. Null when the function isn't deployed yet.
+ */
+async function publishAtomically(
+  supabase: SupabaseClient,
+  projectId: string,
+  listing: Record<string, unknown>,
+  defaultTitle: string,
+  cards: ProjectCard[],
+): Promise<DeckPublication | null> {
+  const { data, error } = await supabase.rpc("publish_deck", {
+    p_project_id: projectId,
+    p_listing: listing,
+    p_default_title: defaultTitle,
+    p_cards: publicationCardRows(cards),
+  });
+  if (error) {
+    if (isMissingFunction(error)) return null;
+    throw new Error(error.message);
+  }
+  if (!data) throw new Error("Publish failed");
+  return (Array.isArray(data) ? data[0] : data) as DeckPublication;
+}
+
+/**
+ * Before the publish_deck migration: rewrite the cards one request at a time.
+ * Callers bump the version only after this returns, so a follower who is up to
+ * date never syncs from the gap, and one who is behind is stopped by the card
+ * count check in the sync.
+ */
 async function replacePublicationCards(
   supabase: SupabaseClient,
   publicationId: string,
@@ -61,19 +112,7 @@ async function replacePublicationCards(
 
   if (deleteError) throw new Error(deleteError.message);
 
-  const rows = cards.map((c) => ({
-    publication_id: publicationId,
-    type: c.type,
-    front: c.front,
-    back: c.back,
-    cloze_text: c.cloze_text,
-    extra: c.extra,
-    occlusion_data: c.occlusion_data,
-    tags: c.tags,
-    sort_order: c.sort_order,
-    // Lets a learner's copy be updated card by card instead of replaced.
-    source_card_id: c.source_card_id,
-  }));
+  const rows = publicationCardRows(cards).map((row) => ({ publication_id: publicationId, ...row }));
 
   for (const batch of chunk(rows, 500)) {
     let { error } = await supabase.from("publication_cards").insert(batch);
@@ -132,6 +171,16 @@ export async function publishProject(
   const cards = await loadProjectCards(supabase, projectId);
   if (cards.length === 0) throw new Error("Publish a deck with at least one card");
 
+  // The listing's words: a key that is present is applied, one left out is kept.
+  const listing: Record<string, unknown> = {};
+  if (opts.title?.trim()) listing.title = opts.title.trim();
+  if (opts.description !== undefined) listing.description = opts.description?.trim() || null;
+  if (opts.subject !== undefined) listing.subject = opts.subject || null;
+  const defaultTitle = project.deck_name || project.name;
+
+  const published = await publishAtomically(supabase, projectId, listing, defaultTitle, cards);
+  if (published) return published;
+
   const { data: existing } = await supabase
     .from("deck_publications")
     .select("*")
@@ -141,23 +190,22 @@ export async function publishProject(
   const now = new Date().toISOString();
 
   if (existing) {
-    // A republish refreshes the cards. The listing's own words only change when sent.
+    // Cards first, then the version: followers only act on a version bump.
+    await replacePublicationCards(supabase, existing.id, cards);
     const values: Record<string, unknown> = {
-      title: opts.title?.trim() || existing.title,
+      title: (listing.title as string | undefined) ?? existing.title,
       version: existing.version + 1,
       card_count: cards.length,
       updated_at: now,
       content_updated_at: now,
     };
-    if (opts.description !== undefined) values.description = opts.description?.trim() || null;
-    if (opts.subject !== undefined) values.subject = opts.subject || null;
+    if ("description" in listing) values.description = listing.description;
+    if ("subject" in listing) values.subject = listing.subject;
 
-    const updated = await writePublication(
+    return writePublication(
       (row) => supabase.from("deck_publications").update(row).eq("id", existing.id).select("*").single(),
       values,
     );
-    await replacePublicationCards(supabase, existing.id, cards);
-    return updated;
   }
 
   const created = await writePublication(
@@ -165,9 +213,9 @@ export async function publishProject(
     {
       publisher_id: userId,
       source_project_id: projectId,
-      title: opts.title?.trim() || project.deck_name || project.name,
-      description: opts.description?.trim() || null,
-      subject: opts.subject || null,
+      title: (listing.title as string | undefined) ?? defaultTitle,
+      description: (listing.description as string | null | undefined) ?? null,
+      subject: (listing.subject as string | null | undefined) ?? null,
       card_count: cards.length,
       content_updated_at: now,
     },

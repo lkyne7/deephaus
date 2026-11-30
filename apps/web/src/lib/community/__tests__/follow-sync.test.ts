@@ -143,6 +143,7 @@ describe("following a published deck", () => {
     delete tables.deck_subscription_cards;
     const { supabase, publication, localProjectId, byFront } = await follow(tables, {
       missingTables: ["deck_subscription_cards"],
+      missingFunctions: ["publish_deck"],
       missingColumns: {
         deck_publications: ["subject", "content_updated_at"],
         publication_cards: ["source_card_id"],
@@ -173,6 +174,91 @@ describe("following a published deck", () => {
     expect(projectCards(tables, localProjectId)).toHaveLength(3);
     await expect(convertSubscriptionToCopy(supabase, "someone-else", publication.id)).rejects.toThrow(
       "Not in your decks",
+    );
+  });
+});
+
+describe("syncing while the author republishes", () => {
+  const paths: Array<[string, FakeOptions]> = [
+    ["in one transaction", {}],
+    ["before the publish_deck migration", { missingFunctions: ["publish_deck"] }],
+  ];
+
+  /** A deck big enough that the cards go up in more than one batch. */
+  function bigDeck(): Tables {
+    const tables = seed();
+    tables.cards = Array.from({ length: 1200 }, (_, i) => card(`c${i}`, `Question ${i}?`, `Answer ${i}`, i));
+    return tables;
+  }
+
+  for (const [path, options] of paths) {
+    for (const behind of [false, true]) {
+      it(`never records a version against old or partial cards, ${behind ? "one version behind" : "up to date"} (${path})`, async () => {
+        const tables = bigDeck();
+        const { localProjectId, byFront } = await follow(tables, options);
+        const before = byFront();
+        const authorFronts = () => tables.cards.filter((c) => c.job_id === "job").map((c) => c.front as string);
+
+        if (behind) {
+          // A republish the learner hasn't opened yet.
+          authorCard(tables, "c1").back = "Answer 1, revised";
+          await publishProject(fakeSupabase(tables, options) as never, "author", "deck");
+        }
+
+        // The learner opens the deck between every two requests of the next publish.
+        const learner = fakeSupabase(tables, options) as never;
+        let syncs = 0;
+        const author = fakeSupabase(tables, {
+          ...options,
+          beforeRequest: async () => {
+            syncs += 1;
+            await syncFollowSubscriptionIfNeeded(learner, localProjectId, "learner");
+          },
+        }) as never;
+
+        authorCard(tables, "c5").back = "Answer 5, revised";
+        const removed = new Set(Array.from({ length: 100 }, (_, i) => `c${1100 + i}`));
+        tables.cards = tables.cards.filter((c) => !removed.has(c.id as string));
+        tables.cards.push(card("c-new", "Question new?", "Answer new", 2000));
+        const published = await publishProject(author, "author", "deck");
+        expect(syncs).toBeGreaterThan(3);
+
+        // No sync along the way removed a card the deck still has, or its reviews.
+        const kept = authorFronts().filter((front) => front !== "Question new?");
+        const reviewed = new Set(tables.card_reviews.map((review) => review.card_id));
+        for (const front of kept) expect(reviewed.has(before[front].id)).toBe(true);
+
+        await syncFollowSubscriptionIfNeeded(learner, localProjectId, "learner");
+        const after = byFront();
+        expect(Object.keys(after).sort()).toEqual(authorFronts().sort());
+        expect(after["Question 5?"].back).toBe("Answer 5, revised");
+        expect(after["Question 5?"].id).toBe(before["Question 5?"].id);
+        if (behind) expect(after["Question 1?"].back).toBe("Answer 1, revised");
+        expect(after["Question new?"]).toBeDefined();
+        expect(after["Question 1150?"]).toBeUndefined();
+        const subscription = tables.deck_subscriptions[0];
+        expect(subscription.publication_version).toBe(published.version);
+        expect(tables.card_reviews).toHaveLength(1100);
+      });
+    }
+  }
+
+  it("won't sync from a listing whose cards don't match its card count", async () => {
+    const tables = seed();
+    const { supabase, publication, localProjectId } = await follow(tables);
+    const listing = tables.deck_publications[0];
+
+    // As a republish left half-written would: a new version, a short card list.
+    listing.version = 2;
+    tables.publication_cards = tables.publication_cards.slice(0, 1);
+
+    expect(await syncFollowSubscriptionIfNeeded(supabase, localProjectId, "learner")).toBe(false);
+    expect(projectCards(tables, localProjectId)).toHaveLength(3);
+    expect(tables.card_reviews).toHaveLength(3);
+    expect(tables.deck_subscriptions[0].publication_version).toBe(1);
+
+    await expect(subscribeToPublication(supabase, "stranger", publication.id, "follow")).rejects.toThrow(
+      "This deck is being updated",
     );
   });
 });
