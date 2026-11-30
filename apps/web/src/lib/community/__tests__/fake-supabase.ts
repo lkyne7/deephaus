@@ -261,7 +261,7 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
         .map((profile) => ({ user_id: profile.user_id, username: profile.username }));
       return { data, error: null };
     }
-    // A deck's write lock, as in 20261205120000_shared_deck_write_lock.sql.
+    // A deck's write lock, as in 20261206120000_shared_deck_write_lock.sql.
     if (name === "claim_deck_write" && !options.missingFunctions?.includes(name)) {
       const deck = (tables.deck_publications ?? []).find((row) => row.id === args.p_publication_id);
       if (!deck) return { data: null, error: null };
