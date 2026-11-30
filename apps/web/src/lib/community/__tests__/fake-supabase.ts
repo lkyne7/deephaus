@@ -39,12 +39,12 @@ const SET_NULLS: Record<string, Array<{ table: string; key: string }>> = {
 type FakeError = { message: string; code?: string };
 
 export type FakeOptions = {
+  /** Database functions that don't exist yet. */
+  missingFunctions?: string[];
   /** Tables that don't exist yet, as before a migration is applied. */
   missingTables?: string[];
   /** Columns that don't exist yet, per table. */
   missingColumns?: Record<string, string[]>;
-  /** Database functions that don't exist yet. */
-  missingFunctions?: string[];
   /**
    * Runs before each request is answered, named like "update deck_publications"
    * or "rpc get_publication_authors", so a test can act between two of a caller's requests.
