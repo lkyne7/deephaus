@@ -50,10 +50,10 @@ function cleanLabel(raw: string): string {
   return raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").trim();
 }
 
-type QualifiedWord = { label: string; bbox: OcrBBox };
+export type QualifiedWord = { label: string; bbox: OcrBBox };
 
 /** Keep readable, label-like words (confidence, length, mostly alphabetic). */
-function qualifyWord(word: OcrWord): QualifiedWord | null {
+export function qualifyWord(word: OcrWord): QualifiedWord | null {
   const bbox = word.bbox;
   if (!bbox) return null;
   if ((word.confidence ?? 0) < MIN_CONFIDENCE) return null;
@@ -135,44 +135,66 @@ function groupToRect(
 }
 
 /** `pages[0]` is the sparse-text pass; later passes catch text it skips, such as words inside boxes. */
-type OcrRun = { pages: OcrPage[]; width: number; height: number; scale: number };
+export type OcrRun = { pages: OcrPage[]; width: number; height: number; scale: number };
 
-/** Run Tesseract on an image, enlarging small glyphs first. Boxes come back in `width`×`height` pixels. */
-async function runOcr(image: Buffer, passes: PSM[] = [PSM.SPARSE_TEXT]): Promise<OcrRun | null> {
-  const dims = imageSize(image);
-  const imgWidth = dims.width ?? 0;
-  const imgHeight = dims.height ?? 0;
-  if (!imgWidth || !imgHeight) return null;
+/**
+ * One Tesseract worker reused across images. Starting a worker costs more than
+ * reading a small diagram, so callers that read many images share one.
+ */
+export type OcrSession = {
+  /** Read an image, enlarging small glyphs first. Boxes come back in `width`×`height` pixels. */
+  run(image: Buffer, passes?: PSM[], maxSide?: number): Promise<OcrRun | null>;
+  close(): Promise<void>;
+};
 
-  // Enlarge small glyphs before recognition, bounded to limit memory use.
-  const scale = Math.min(2, 2400 / Math.max(imgWidth, imgHeight));
-  let ocrImage = image;
-  let ocrWidth = imgWidth;
-  let ocrHeight = imgHeight;
-  if (scale > 1) {
-    ocrWidth = Math.round(imgWidth * scale);
-    ocrHeight = Math.round(imgHeight * scale);
-    const canvas = createCanvas(ocrWidth, ocrHeight);
-    const context = canvas.getContext("2d");
-    context.fillStyle = "white";
-    context.fillRect(0, 0, ocrWidth, ocrHeight);
-    context.drawImage(await loadImage(image), 0, 0, ocrWidth, ocrHeight);
-    ocrImage = canvas.toBuffer("image/png");
-  }
-
+export async function createOcrSession(): Promise<OcrSession> {
   const worker = await createWorker("eng", undefined, { cachePath: os.tmpdir() });
+  return {
+    async run(image, passes = [PSM.SPARSE_TEXT], maxSide = 2400) {
+      const dims = imageSize(image);
+      const imgWidth = dims.width ?? 0;
+      const imgHeight = dims.height ?? 0;
+      if (!imgWidth || !imgHeight) return null;
+
+      // Enlarge small glyphs before recognition, bounded to limit memory use.
+      const scale = Math.min(2, maxSide / Math.max(imgWidth, imgHeight));
+      let ocrImage = image;
+      let ocrWidth = imgWidth;
+      let ocrHeight = imgHeight;
+      if (scale > 1) {
+        ocrWidth = Math.round(imgWidth * scale);
+        ocrHeight = Math.round(imgHeight * scale);
+        const canvas = createCanvas(ocrWidth, ocrHeight);
+        const context = canvas.getContext("2d");
+        context.fillStyle = "white";
+        context.fillRect(0, 0, ocrWidth, ocrHeight);
+        context.drawImage(await loadImage(image), 0, 0, ocrWidth, ocrHeight);
+        ocrImage = canvas.toBuffer("image/png");
+      }
+
+      // Sparse-text mode finds scattered labels (e.g. anatomy callouts) without
+      // forcing them into full-width column lines.
+      const pages: OcrPage[] = [];
+      for (const mode of passes) {
+        await worker.setParameters({ tessedit_pageseg_mode: mode });
+        const { data } = await worker.recognize(ocrImage, {}, { blocks: true });
+        pages.push(data as unknown as OcrPage);
+      }
+      return { pages, width: ocrWidth, height: ocrHeight, scale: Math.max(scale, 1) };
+    },
+    async close() {
+      await worker.terminate();
+    },
+  };
+}
+
+/** Run Tesseract once on an image with a worker of its own. */
+async function runOcr(image: Buffer, passes: PSM[] = [PSM.SPARSE_TEXT]): Promise<OcrRun | null> {
+  const session = await createOcrSession();
   try {
-    // Sparse-text mode finds scattered labels (e.g. anatomy callouts) without
-    // forcing them into full-width column lines.
-    const pages: OcrPage[] = [];
-    for (const mode of passes) {
-      await worker.setParameters({ tessedit_pageseg_mode: mode });
-      const { data } = await worker.recognize(ocrImage, {}, { blocks: true });
-      pages.push(data as unknown as OcrPage);
-    }
-    return { pages, width: ocrWidth, height: ocrHeight, scale: Math.max(scale, 1) };
+    return await session.run(image, passes);
   } finally {
-    await worker.terminate();
+    await session.close();
   }
 }
 
@@ -249,7 +271,11 @@ export async function recognizeOcrWords(image: Buffer): Promise<OcrWordsResult |
  */
 export async function detectOcclusionRectsByOcr(image: Buffer): Promise<OcclusionRect[]> {
   const run = await runOcr(image);
-  if (!run) return [];
+  return run ? heuristicRects(run) : [];
+}
+
+/** Label-like regions in an OCR run's first pass. */
+export function heuristicRects(run: OcrRun): OcclusionRect[] {
   const rects: OcclusionRect[] = [];
   for (const block of run.pages[0]?.blocks ?? []) {
     for (const paragraph of block.paragraphs ?? []) {

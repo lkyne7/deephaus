@@ -8,6 +8,7 @@ import { mergeAttributes, type NodeViewRendererProps } from "@tiptap/core";
 import Image, { type ImageOptions } from "@tiptap/extension-image";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { NodeView } from "@tiptap/pm/view";
+import { FIGURE_BADGE_SPEC, type FigureBadge } from "./figure-badges.js";
 
 export {
   MAX_IMAGE_DISPLAY_WIDTH,
@@ -150,11 +151,67 @@ function createActionButton(
   return button;
 }
 
+function badgeFrom(decorations: readonly { spec?: Record<string, unknown> }[] | undefined): FigureBadge | null {
+  for (const decoration of decorations ?? []) {
+    const badge = decoration.spec?.[FIGURE_BADGE_SPEC] as FigureBadge | undefined;
+    if (badge) return badge;
+  }
+  return null;
+}
+
+/** The pill on a picture the figure finder thinks is a labelled diagram. */
+function createFigureBadge(): HTMLButtonElement {
+  const badge = document.createElement("button");
+  badge.type = "button";
+  badge.dataset.figureBadge = "";
+  Object.assign(badge.style, {
+    position: "absolute",
+    top: "8px",
+    left: "8px",
+    display: "none",
+    alignItems: "center",
+    gap: "5px",
+    height: "26px",
+    padding: "0 10px 0 8px",
+    border: "1px solid var(--line, #e4e7ec)",
+    borderRadius: "999px",
+    background: "var(--bg-surface, #ffffff)",
+    boxShadow: "var(--shadow-sm, 0 1px 3px rgba(16, 24, 40, 0.12))",
+    color: "var(--fg-primary, #1f1e1b)",
+    font: "500 12px/1 system-ui, sans-serif",
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+    zIndex: "2",
+  });
+  const icon = document.createElement("i");
+  icon.className = "ri-image-edit-line";
+  icon.setAttribute("aria-hidden", "true");
+  icon.style.color = "var(--accent, #2c7a7b)";
+  icon.style.fontSize = "14px";
+  const text = document.createElement("span");
+  badge.append(icon, text);
+  return badge;
+}
+
+function updateFigureBadge(element: HTMLButtonElement, badge: FigureBadge | null): void {
+  if (!badge) {
+    element.style.display = "none";
+    return;
+  }
+  const count = `${badge.labels} label${badge.labels === 1 ? "" : "s"}`;
+  (element.lastChild as HTMLElement).textContent = `Image occlusion · ${count}`;
+  const sample = (badge.sample ?? []).filter(Boolean);
+  element.title = `Looks like a labelled diagram${sample.length ? ` (${sample.join(", ")}…)` : ""}. Make image occlusion cards from it.`;
+  element.setAttribute("aria-label", `Make image occlusion cards from this labelled diagram, ${count}`);
+  element.style.display = "inline-flex";
+}
+
 function createResizableImageNodeView({
   node: initialNode,
   view,
   getPos,
   editor,
+  decorations: initialDecorations,
 }: NodeViewRendererProps, actions: ResizableImageAction[]): NodeView {
   let node = initialNode;
   let selected = false;
@@ -231,7 +288,28 @@ function createResizableImageNodeView({
     });
     toolbar.append(button);
   }
-  frame.append(image, leftHandle, rightHandle, toolbar);
+  const dispatchAction = (action: ResizableImageAction) =>
+    dom.dispatchEvent(
+      new CustomEvent("deephaus:image-action", {
+        bubbles: true,
+        detail: { action, src: String(node.attrs.src ?? ""), pos: getPos() },
+      }),
+    );
+  // Badges only where the editor can make occlusion cards.
+  const figureBadge = actions.includes("occlusion") ? createFigureBadge() : null;
+  if (figureBadge) {
+    figureBadge.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    figureBadge.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dispatchAction("occlusion");
+    });
+    updateFigureBadge(figureBadge, badgeFrom(initialDecorations));
+  }
+  frame.append(image, leftHandle, rightHandle, toolbar, ...(figureBadge ? [figureBadge] : []));
   dom.append(frame);
 
   const updateSelectionUi = () => {
@@ -321,12 +399,13 @@ function createResizableImageNodeView({
       selected = false;
       updateSelectionUi();
     },
-    update(updatedNode) {
+    update(updatedNode, decorations) {
       if (updatedNode.type !== node.type) return false;
       node = updatedNode;
       updateImageElement(image, node);
       applyNodeViewSize(frame, image, node);
       updateSelectionUi();
+      if (figureBadge) updateFigureBadge(figureBadge, badgeFrom(decorations));
       return true;
     },
     stopEvent(event) {
@@ -334,6 +413,7 @@ function createResizableImageNodeView({
         event.target === leftHandle ||
         event.target === rightHandle ||
         toolbar.contains(event.target as Node) ||
+        (figureBadge?.contains(event.target as Node) ?? false) ||
         event.type === "dblclick"
       );
     },
