@@ -1143,3 +1143,17 @@ Release source: `ce04336` on `main`. Contents: #110. No API behaviour, migration
 **Desktop:** `apps/desktop/build/icon.png` is the cards icon; it ships with the next desktop build. The desktop product name is still DeepHaus.
 
 Rollback reference: web `dpl_2uKkAY1vgsePsNrLSZDUAV7jJQfH` (source `5239035`). No database change, so rolling back the web needs nothing else.
+
+
+## Phone merge — November 30, 2026: phone image occlusion editor
+
+Merged to `main` as `707a42c`. Contents: #111. Phone only (`apps/mobile`, plus an additive `@deephaus/api-client` change: `autoDetectOcclusion(id, draft?)` and the `added` / `engine` response fields). There is no web, API, migration, PowerSync, environment or worker change: `git diff ce04336 707a42c -- apps/web patches package.json pnpm-lock.yaml` is empty. Hosted staging (`ce04336`) and production (`ce04336`) already serve the auto-detect route that accepts the draft body (shipped in #109), so neither was redeployed.
+- Card editor: Title, Picture (numbered preview, one row per card, While studying, Change picture) and Back extra sections, with Edit masks and Detect labels.
+- Full-screen mask editor: Select / Box / Detect / Undo / Redo; tap to pick, drag to move, corner drag to resize; inline answer and hint fields; Own card / Join card menu. Cancel after Detect puts the old masks back on the server.
+- Study: the asked label is a solid accent mask with its hint or "?"; revealed, it becomes an outline with the answer below the picture and a Show all labels toggle. Masks now line up with the picture (the frame takes the picture's aspect ratio).
+
+**Validation:** mobile typecheck; mobile tests 181/181; checked in the iOS Simulator against staging data (select, draw, Done while typing, Detect and Undo, Cancel → Discard with the database checked, Delete, preview, dark mode). PR CI `checks` passed.
+
+**Phone:** a local Release Staging build of `test/phone-integration-1130-io` (main `707a42c` merged with open PR #105, the subscription page fix) was installed on Luke's iPhone with `devicectl`. No TestFlight build yet.
+
+Rollback reference: none needed for the web. On the phone, reinstall the previous local build.
