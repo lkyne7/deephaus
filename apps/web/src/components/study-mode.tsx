@@ -1,4 +1,6 @@
 "use client";
+
+import { useRouter } from "next/navigation";
 import {cardCountBucket,applyReviewToCounts,revertReviewFromCounts,removeCardFromCounts} from "@deephaus/scheduling";
 import {
   examStudyOverlap,
@@ -39,6 +41,7 @@ import {
   useStudyShortcuts,
 } from "@/components/study/use-study-session-controls";
 import { StudyFinish, type FinishExamInfo } from "@/components/study/study-finish";
+import { discussHref, FlagCardDialog, useDeckShared } from "@/components/shared-deck/study-share";
 import { useAiContext } from "@/lib/ai-assistant/context";
 import { invalidateStudyCaches } from "@/lib/client-cache/prefetch";
 import { cacheKeys } from "@/lib/client-cache/keys";
@@ -984,6 +987,9 @@ function StudyCardView({
   // The panel stays open from card to card until the student closes it.
   const [panelMode, setPanelMode, panelOpenedHere] = useStudyPanel(card.queue_key);
   const [editPrefill, setEditPrefill] = useState<CardFieldFix | null>(null);
+  const [flagOpen, setFlagOpen] = useState(false);
+  const deckShared = useDeckShared(card.deck_id);
+  const router = useRouter();
   useEffect(() => {
     if (!panelMode) setEditPrefill(null);
   }, [panelMode]);
@@ -1040,6 +1046,8 @@ function StudyCardView({
   const activeBucket = cardCountBucket(card);
 
   return (
+    <>
+    {flagOpen ? <FlagCardDialog cardId={card.id} onClose={() => setFlagOpen(false)} /> : null}
     <StudyFrame
       header={
         <StudyHeader
@@ -1059,6 +1067,15 @@ function StudyCardView({
               onTextScaleChange={onTextScaleChange}
               audioAutoplay={audioAutoplay}
               onAudioAutoplayChange={onAudioAutoplayChange}
+              onFlag={deckShared ? () => setFlagOpen(true) : undefined}
+              onDiscuss={
+                deckShared
+                  ? async () => {
+                      const href = await discussHref(card.id, card.type === "cloze" ? card.cloze_text : card.front);
+                      if (href) router.push(href);
+                    }
+                  : undefined
+              }
             />
           }
         />
@@ -1154,5 +1171,6 @@ function StudyCardView({
         ) : null
       }
     />
+    </>
   );
 }

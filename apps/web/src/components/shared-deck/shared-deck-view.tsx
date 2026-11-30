@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/workbench/confirm-dialog";
 import { countLabel, learnerLabel } from "@/lib/community/labels";
 import {
   actOnSuggestion,
+  addSharedDeck,
   answerInvitation,
   fetchJson,
   inviteMaintainer,
@@ -25,10 +26,13 @@ import { deckHref } from "@/lib/decks/deck-link";
 import { shortReviewedDate } from "@/lib/decks/deck-list";
 import { CardChange, cardQuestion } from "./card-change";
 import { ChangesDialog } from "./changes-dialog";
+import { DiscussionsTab } from "./discussions-tab";
+import { FlagsBench } from "./flags-bench";
+import { ShareDialog } from "./share-dialog";
 import "@/components/workbench/workbench.css";
 import "./shared-deck.css";
 
-const TABS = ["overview", "suggestions", "history", "people"] as const;
+const TABS = ["overview", "suggestions", "discussions", "history", "people"] as const;
 type Tab = (typeof TABS)[number];
 
 function initials(name: string | null | undefined) {
@@ -67,12 +71,25 @@ export function SharedDeckView({ publicationId }: { publicationId: string }) {
   const router = useRouter();
   const params = useSearchParams();
   const tab: Tab = TABS.includes(params.get("tab") as Tab) ? (params.get("tab") as Tab) : "overview";
-  const { data, error, mutate } = useSWR<SharedOverview>(sharedKeys.overview(publicationId), fetchJson);
+  // An unlisted deck opened from its link carries `?key=`.
+  const key = params.get("key");
+  const { data, error, mutate } = useSWR<SharedOverview>(
+    `${sharedKeys.overview(publicationId)}${key ? `?key=${encodeURIComponent(key)}` : ""}`,
+    fetchJson,
+  );
   const [changesOpen, setChangesOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const urlCard = params.get("card");
+  const [startCard, setStartCard] = useState<{ sourceCardId: string; question: string } | null>(
+    urlCard ? { sourceCardId: urlCard, question: params.get("q") ?? "This card" } : null,
+  );
 
   const setTab = (next: Tab) => {
     const search = new URLSearchParams(params.toString());
+    search.delete("card");
+    search.delete("q");
     if (next === "overview") search.delete("tab");
     else search.set("tab", next);
     router.replace(`/shared/${publicationId}${search.size ? `?${search}` : ""}`, { scroll: false });
@@ -131,6 +148,12 @@ export function SharedDeckView({ publicationId }: { publicationId: string }) {
               <span>{learnerLabel(publication.subscriber_count)}</span>
               <span>·</span>
               <span>{countLabel(publication.card_count, "card")}</span>
+              {publication.visibility && publication.visibility !== "public" ? (
+                <span className="dh-pill">
+                  <i className={publication.visibility === "private" ? "ri-lock-line" : "ri-links-line"} aria-hidden />
+                  {VISIBILITY_LABELS[publication.visibility]}
+                </span>
+              ) : null}
             </div>
           </div>
           <div className="dh-sd-head__actions">
@@ -140,14 +163,36 @@ export function SharedDeckView({ publicationId }: { publicationId: string }) {
                 {maintainer ? "Publish" : "Suggest"} {countLabel(counts.pending, "change")}
               </button>
             ) : null}
+            {access.role ? (
+              <button type="button" className="btn btn-secondary" onClick={() => setShareOpen(true)}>
+                <i className="ri-user-add-line" aria-hidden />
+                Share
+              </button>
+            ) : null}
             {access.localProjectId ? (
               <Link className="btn btn-secondary" href={deckHref(access.localProjectId)}>
                 Open {access.role === "owner" ? "your deck" : "your copy"}
               </Link>
             ) : (
-              <Link className="btn btn-secondary" href={`/community?deck=${publication.id}`}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={adding}
+                onClick={async () => {
+                  setAdding(true);
+                  try {
+                    await addSharedDeck(publication.id, key);
+                    setNotice("Added to your decks. You get every update and can suggest changes.");
+                    refresh();
+                  } catch (e) {
+                    setNotice(e instanceof Error ? e.message : "Could not add this deck");
+                  } finally {
+                    setAdding(false);
+                  }
+                }}
+              >
                 Add to my decks
-              </Link>
+              </button>
             )}
           </div>
         </div>
@@ -184,7 +229,23 @@ export function SharedDeckView({ publicationId }: { publicationId: string }) {
       <div className="dh-sd-body">
         {tab === "overview" ? <OverviewTab data={data} onOpenHistory={() => setTab("history")} /> : null}
         {tab === "suggestions" ? (
-          <SuggestionsTab publicationId={publicationId} maintainer={maintainer} onChanged={refresh} />
+          <SuggestionsTab
+            publicationId={publicationId}
+            maintainer={maintainer}
+            onChanged={refresh}
+            onDiscuss={(sourceCardId, question) => {
+              setStartCard({ sourceCardId, question });
+              setTab("discussions");
+            }}
+          />
+        ) : null}
+        {tab === "discussions" ? (
+          <DiscussionsTab
+            key={startCard?.sourceCardId ?? "all"}
+            publicationId={publicationId}
+            maintainer={maintainer}
+            startCard={startCard}
+          />
         ) : null}
         {tab === "history" ? (
           <HistoryTab publicationId={publicationId} maintainer={maintainer} onChanged={refresh} />
@@ -200,6 +261,16 @@ export function SharedDeckView({ publicationId }: { publicationId: string }) {
         ) : null}
       </div>
 
+      {shareOpen ? (
+        <ShareDialog
+          publicationId={publicationId}
+          title={publication.title}
+          role={access.role}
+          members={members}
+          onClose={() => setShareOpen(false)}
+          onChanged={refresh}
+        />
+      ) : null}
       {changesOpen ? (
         <ChangesDialog
           publicationId={publicationId}
@@ -217,9 +288,17 @@ export function SharedDeckView({ publicationId }: { publicationId: string }) {
   );
 }
 
+const VISIBILITY_LABELS = {
+  public: "Public",
+  unlisted: "Anyone with the link",
+  university: "Your university",
+  private: "Private",
+} as const;
+
 const TAB_LABELS: Record<Tab, string> = {
   overview: "Overview",
   suggestions: "Suggestions",
+  discussions: "Discussions",
   history: "History",
   people: "People",
 };
@@ -395,40 +474,53 @@ function SuggestionsTab({
   publicationId,
   maintainer,
   onChanged,
+  onDiscuss,
 }: {
   publicationId: string;
   maintainer: boolean;
   onChanged: () => void;
+  onDiscuss: (sourceCardId: string, question: string) => void;
 }) {
-  const [filter, setFilter] = useState<(typeof SUGGESTION_FILTERS)[number]["key"]>("open");
-  const key = sharedKeys.suggestions(publicationId, filter);
+  const [filter, setFilter] = useState<(typeof SUGGESTION_FILTERS)[number]["key"] | "flags">("open");
+  const key = sharedKeys.suggestions(publicationId, filter === "flags" ? "open" : filter);
   const { data, mutate } = useSWR<{ suggestions: Suggestion[] }>(key, fetchJson);
   const suggestions = data?.suggestions ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = suggestions.find((s) => s.id === selectedId) ?? suggestions[0] ?? null;
 
+  const filters = (
+    <div className="dh-bench-filters">
+      {SUGGESTION_FILTERS.map((option) => (
+        <button
+          key={option.key}
+          type="button"
+          className="dh-filter"
+          aria-pressed={filter === option.key}
+          onClick={() => {
+            setFilter(option.key);
+            setSelectedId(null);
+          }}
+        >
+          {option.label}
+        </button>
+      ))}
+      {maintainer ? (
+        <button type="button" className="dh-filter" aria-pressed={filter === "flags"} onClick={() => setFilter("flags")}>
+          <i className="ri-flag-line" aria-hidden />
+          Flags
+        </button>
+      ) : null}
+      <span className="dh-spacer" />
+      {!maintainer ? <span className="dh-bench-count">Your suggestions</span> : null}
+    </div>
+  );
+  if (filter === "flags") return <FlagsBench publicationId={publicationId} filters={filters} onDiscuss={onDiscuss} />;
+
   return (
     <div className="dh-bench">
       <section className="dh-bench-main" aria-label="Suggestions">
         <div className="dh-bench-top">
-          <div className="dh-bench-filters">
-            {SUGGESTION_FILTERS.map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                className="dh-filter"
-                aria-pressed={filter === option.key}
-                onClick={() => {
-                  setFilter(option.key);
-                  setSelectedId(null);
-                }}
-              >
-                {option.label}
-              </button>
-            ))}
-            <span className="dh-spacer" />
-            {!maintainer ? <span className="dh-bench-count">Your suggestions</span> : null}
-          </div>
+          {filters}
         </div>
         <div className="dh-bench-list" role="listbox" aria-label="Suggestions">
           {data && suggestions.length === 0 ? (

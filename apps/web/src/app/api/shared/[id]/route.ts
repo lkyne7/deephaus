@@ -19,7 +19,7 @@ export const GET = withApiTiming(async function GET(
     service
       .from("deck_publications")
       .select(
-        "id, publisher_id, source_project_id, title, description, subject, version, card_count, subscriber_count, avg_rating, rating_count, published_at, content_updated_at",
+        "*",
       )
       .eq("id", publicationId)
       .single(),

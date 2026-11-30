@@ -19,7 +19,7 @@ export const SUGGESTION_KIND_LABELS: Record<SuggestionKind, string> = {
 
 export type Member = {
   user_id: string;
-  role: "owner" | "maintainer";
+  role: "owner" | "maintainer" | "learner";
   status: "invited" | "active";
   username: string | null;
   created_at: string;
@@ -54,6 +54,7 @@ export type SharedOverview = {
     avg_rating: number;
     rating_count: number;
     content_updated_at: string | null;
+    visibility?: "public" | "unlisted" | "university" | "private";
   };
   access: { userId: string; role: DeckRole | null; invited: boolean; localProjectId: string | null; following: boolean };
   members: Member[];
@@ -241,5 +242,135 @@ export function markNotificationsRead(ids: string[] | "all") {
     "/api/notifications/read",
     { method: "POST", headers: json, body: JSON.stringify(ids === "all" ? { all: true } : { ids }) },
     "Could not mark read",
+  );
+}
+
+export type Visibility = "public" | "unlisted" | "university" | "private";
+
+export type ShareSettings = {
+  visibility: Visibility;
+  require_review: boolean;
+  university_domain: string | null;
+  link_token: string | null;
+};
+
+export type Thread = {
+  id: string;
+  source_card_id: string | null;
+  author: string | null;
+  mine: boolean;
+  title: string;
+  status: "open" | "resolved";
+  reply_count: number;
+  last_activity_at: string;
+  created_at: string;
+  card: PublicationCardContent | null;
+};
+
+export type ThreadComment = { id: string; author: string | null; body: string; created_at: string };
+
+export type FlagReason = "wrong" | "unclear" | "duplicate" | "outdated" | "other";
+
+export const FLAG_REASON_LABELS: Record<FlagReason, string> = {
+  wrong: "Wrong",
+  unclear: "Unclear",
+  duplicate: "Duplicate",
+  outdated: "Outdated",
+  other: "Other",
+};
+
+export type FlagGroup = {
+  source_card_id: string;
+  card: PublicationCardContent | null;
+  count: number;
+  reasons: Partial<Record<FlagReason, number>>;
+  notes: string[];
+  latest: string;
+};
+
+export type CardShare = { publicationId: string | null; sourceCardId?: string; title?: string };
+
+export const sharingKeys = {
+  settings: (id: string) => `/api/shared/${id}/settings`,
+  threads: (id: string, status: string, card?: string | null) =>
+    `/api/shared/${id}/threads?status=${status}${card ? `&card=${card}` : ""}`,
+  thread: (id: string, threadId: string) => `/api/shared/${id}/threads/${threadId}`,
+  flags: (id: string) => `/api/shared/${id}/flags`,
+  card: (localCardId: string) => `/api/shared/card/${localCardId}`,
+};
+
+/** A link to the deck's page: with its key when the deck is unlisted. */
+export function deckLink(publicationId: string, settings: Pick<ShareSettings, "visibility" | "link_token">): string {
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  const key = settings.visibility === "unlisted" && settings.link_token ? `?key=${settings.link_token}` : "";
+  return `${origin}/shared/${publicationId}${key}`;
+}
+
+export function updateShareSettings(publicationId: string, body: { visibility?: Visibility; require_review?: boolean }) {
+  return call<ShareSettings>(
+    sharingKeys.settings(publicationId),
+    { method: "PATCH", headers: json, body: JSON.stringify(body) },
+    "Could not change the sharing",
+  );
+}
+
+export function resetLink(publicationId: string) {
+  return call<{ link_token: string }>(sharingKeys.settings(publicationId), { method: "POST" }, "Could not make a new link");
+}
+
+export function inviteMember(publicationId: string, username: string, role: "maintainer" | "learner") {
+  return call<{ username: string }>(
+    `/api/shared/${publicationId}/members`,
+    { method: "POST", headers: json, body: JSON.stringify({ username, role }) },
+    "Could not send the invitation",
+  );
+}
+
+export function startThread(publicationId: string, body: { title: string; body: string; source_card_id?: string | null }) {
+  return call<{ id: string }>(
+    `/api/shared/${publicationId}/threads`,
+    { method: "POST", headers: json, body: JSON.stringify(body) },
+    "Could not start the discussion",
+  );
+}
+
+export function replyToThread(publicationId: string, threadId: string, body: string) {
+  return call<{ id: string }>(
+    sharingKeys.thread(publicationId, threadId),
+    { method: "POST", headers: json, body: JSON.stringify({ body }) },
+    "Could not post the reply",
+  );
+}
+
+export function setThreadStatus(publicationId: string, threadId: string, status: "open" | "resolved") {
+  return call<{ ok: true }>(
+    sharingKeys.thread(publicationId, threadId),
+    { method: "PATCH", headers: json, body: JSON.stringify({ status }) },
+    "Could not update the discussion",
+  );
+}
+
+export function flagMyCard(localCardId: string, reason: FlagReason, note: string | null) {
+  return call<{ openFlags: number }>(
+    sharingKeys.card(localCardId),
+    { method: "POST", headers: json, body: JSON.stringify({ reason, note }) },
+    "Could not flag the card",
+  );
+}
+
+export function resolveFlags(publicationId: string, sourceCardIds: string[]) {
+  return call<{ ok: true }>(
+    sharingKeys.flags(publicationId),
+    { method: "POST", headers: json, body: JSON.stringify({ source_card_ids: sourceCardIds }) },
+    "Could not close the flags",
+  );
+}
+
+/** Add a deck to the viewer's decks, following updates; `key` opens an unlisted deck. */
+export function addSharedDeck(publicationId: string, key?: string | null) {
+  return call<{ localProjectId: string }>(
+    `/api/community/decks/${publicationId}/subscribe`,
+    { method: "POST", headers: json, body: JSON.stringify({ sync_mode: "follow", ...(key ? { key } : {}) }) },
+    "Could not add this deck",
   );
 }
