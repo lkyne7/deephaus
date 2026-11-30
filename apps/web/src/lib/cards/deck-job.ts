@@ -7,17 +7,24 @@ export type DeckJob = { jobId: string } | { error: string };
  * into it. A card belongs to a deck through its job, so every deck needs one:
  * the most recent job is reused, and a deck with none gets an empty text source
  * and a finished job. With `sourceId`, only that source's jobs are considered,
- * which keeps a card with the source it was made from.
+ * which keeps a card with the source it was made from. With `handWritten`, a
+ * card without a source joins the deck's empty text source (the one hand-made
+ * cards live under) rather than whichever source ran last, so it isn't shown
+ * as coming from a document it wasn't made from.
  */
 export async function findOrCreateDeckJob(
   supabase: SupabaseClient,
   projectId: string,
   sourceId: string | null = null,
+  options: { handWritten?: boolean } = {},
 ): Promise<DeckJob> {
-  let jobQuery = supabase.from("generation_jobs").select("id, sources!inner(project_id)");
-  jobQuery = sourceId
-    ? jobQuery.eq("source_id", sourceId)
-    : jobQuery.eq("sources.project_id", projectId);
+  let jobQuery = supabase.from("generation_jobs").select("id, sources!inner(project_id, type, raw_text)");
+  if (sourceId) {
+    jobQuery = jobQuery.eq("source_id", sourceId);
+  } else {
+    jobQuery = jobQuery.eq("sources.project_id", projectId);
+    if (options.handWritten) jobQuery = jobQuery.eq("sources.type", "text").eq("sources.raw_text", "");
+  }
   const { data: jobRow } = await jobQuery
     .order("created_at", { ascending: false })
     .limit(1)

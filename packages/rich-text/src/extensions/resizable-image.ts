@@ -234,6 +234,10 @@ function createResizableImageNodeView({
   const image = document.createElement("img");
   image.draggable = false;
   image.style.display = "block";
+  // A long source holds hundreds of figures; fetch and decode them only as
+  // they come near the viewport, off the main thread.
+  image.loading = "lazy";
+  image.decoding = "async";
 
   const leftHandle = document.createElement("button");
   const rightHandle = document.createElement("button");
@@ -457,6 +461,10 @@ export const ResizableImage = Image.extend<ResizableImageOptions>({
     return [
       "img",
       mergeAttributes(
+        // Lazy here too, not just in the node view: the editor first draws every
+        // node from this template before node views attach, and a textbook's
+        // 1,300 images all started downloading at once.
+        { loading: "lazy", decoding: "async" },
         this.options.HTMLAttributes,
         HTMLAttributes,
         serializedImageAttributes(node.attrs),

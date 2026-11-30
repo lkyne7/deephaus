@@ -65,6 +65,25 @@ function countTableSignals(lines: Line[]): number {
   return aligned.length;
 }
 
+/**
+ * Lots of vector drawing alone doesn't make a prose page's text unreliable:
+ * textbook pages with rules and shaded boxes extract perfectly, and sending
+ * them to paid OCR cost credits and time for no better text (680 of one
+ * 1,713-page textbook's pages). A page that is mostly a drawn diagram, with
+ * little text for its drawing, still goes to OCR.
+ */
+const PROSE_MIN_CHARS = 600;
+const PROSE_MAX_VECTOR_OPS_PER_CHAR = 5;
+
+function vectorOnlyProse(reasons: string[], textChars: number, vectorOps: number): boolean {
+  return (
+    reasons.length === 1 &&
+    reasons[0] === "dense-vector-content" &&
+    textChars >= PROSE_MIN_CHARS &&
+    vectorOps <= textChars * PROSE_MAX_VECTOR_OPS_PER_CHAR
+  );
+}
+
 export function inspectPageSignals(input: PageInspectionInput): PdfPageInspection {
   const lines = pageLines(input.items);
   const text = input.items.map((item) => item.str).join(" ");
@@ -129,7 +148,10 @@ export function inspectPageSignals(input: PageInspectionInput): PdfPageInspectio
   qualityScore = Math.max(0, Math.min(1, qualityScore));
   return {
     pageNumber: input.pageNumber,
-    route: qualityScore >= 0.75 && reasons.length === 0 ? "local" : "ocr",
+    route:
+      qualityScore >= 0.75 && (reasons.length === 0 || vectorOnlyProse(reasons, textChars, input.vectorOps))
+        ? "local"
+        : "ocr",
     qualityScore,
     reasons,
     textChars,

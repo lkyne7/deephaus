@@ -19,6 +19,13 @@ export const GET = withApiTiming(async function GET(request: Request) {
   const limit = clampInt(url.searchParams.get("limit"), 50, 1, 200);
   const offset = clampInt(url.searchParams.get("offset"), 0, 0, 100_000);
   const includeFilters = url.searchParams.get("filters") === "1";
+  const sourceId = uuidOrNull(url.searchParams.get("source_id"));
+  const jobIds = (url.searchParams.get("job_ids") ?? "")
+    .split(",")
+    .map((id) => uuidOrNull(id.trim()))
+    .filter((id): id is string => Boolean(id))
+    .slice(0, MAX_JOB_IDS);
+  const origin = url.searchParams.get("origin") === "1";
 
   try {
     const [result, filters] = await Promise.all([
@@ -30,6 +37,9 @@ export const GET = withApiTiming(async function GET(request: Request) {
         sort,
         limit,
         offset,
+        sourceId,
+        jobIds,
+        origin,
       }),
       includeFilters
         ? loadBrowseFilters(supabase, user!.id, deckId)
@@ -42,6 +52,14 @@ export const GET = withApiTiming(async function GET(request: Request) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }, "GET /api/browse/cards");
+
+/** Most generation runs one request can filter by (the Create page's new-card batches). */
+const MAX_JOB_IDS = 50;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function uuidOrNull(value: string | null): string | null {
+  return value && UUID_PATTERN.test(value) ? value : null;
+}
 
 function clampInt(value: string | null, fallback: number, min: number, max: number) {
   if (value == null) return fallback;

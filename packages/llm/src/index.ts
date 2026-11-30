@@ -11,3 +11,5 @@ export * from "./edit-cards.js";
 export * from "./mnemonic.js";
 export * from "./regenerate-card.js";
 export * from "./helper-model.js";
+export * from "./deck-agent.js";
+export * from "./card-writer.js";

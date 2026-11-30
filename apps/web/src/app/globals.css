@@ -1390,120 +1390,7 @@ input[type="radio"] {
   line-height: 16px;
 }
 
-/* Sources dropdown — anchored to the button at the top-left of the source
-   pane. Hover peeks it; click pins it open (like the deck switcher).
-   Portaled to <body> so pane overflow can't clip it. */
-.create-sources-flyout {
-  position: fixed;
-  z-index: 1200;
-  width: 280px;
-  max-width: calc(100vw - 24px);
-  padding: 6px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-secondary);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-lg);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  box-sizing: border-box;
-  overflow: hidden;
-}
-
-.create-sources-flyout__title {
-  padding: 6px 10px 4px;
-  font: 400 12px/17px var(--font-sans);
-  color: var(--fg-quaternary);
-}
-
-.create-sources-flyout__divider {
-  height: 1px;
-  background: var(--border-secondary);
-  margin: 4px 0;
-  flex-shrink: 0;
-}
-
-.create-sources-flyout__list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.create-sources-flyout__empty {
-  margin: 0;
-  padding: 6px 10px 10px;
-  font: 400 13px/18px var(--font-sans);
-  color: var(--fg-quaternary);
-}
-
-/* Source rows pair a select item with a hover-revealed delete action. */
-.create-sources-flyout__row {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  width: 100%;
-}
-
-.create-sources-flyout__row .dh-menu-item {
-  flex: 1;
-  min-width: 0;
-}
-
-.create-sources-flyout__delete {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  margin-left: 2px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fg-tertiary);
-  opacity: 0;
-  cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
-  transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), opacity var(--motion-base) var(--motion-ease);
-}
-
-.create-sources-flyout__delete i {
-  font-size: 15px;
-  line-height: 1;
-}
-
-.create-sources-flyout__row:hover .create-sources-flyout__delete,
-.create-sources-flyout__row:focus-within .create-sources-flyout__delete {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .create-sources-flyout__delete {
-    opacity: 1;
-  }
-}
-
-.create-sources-flyout__delete:hover:not(:disabled) {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.create-sources-flyout__delete:focus-visible {
-  opacity: 1;
-  outline: none;
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.create-sources-flyout__delete:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
+/* Remove-source confirmation (Create page Sources list). */
 .create-sources-flyout__confirm {
   display: flex;
   flex-direction: column;
@@ -1631,8 +1518,7 @@ input[type="radio"] {
   flex-shrink: 0;
 }
 
-.create-deck-btn,
-.create-sources-flyout__btn {
+.create-deck-btn {
   max-width: 280px;
   min-width: 0;
   flex-shrink: 1;
@@ -1643,18 +1529,11 @@ input[type="radio"] {
 }
 
 .create-deck-btn:hover:not(:disabled),
-.create-deck-btn[aria-expanded="true"],
-.create-sources-flyout__btn:hover:not(:disabled),
-.create-sources-flyout__btn[aria-expanded="true"] {
+.create-deck-btn[aria-expanded="true"] {
   background: var(--hover);
 }
 
-.create-sources-flyout__btn {
-  max-width: 240px;
-}
-
-.create-deck-btn .create-topbar-control__label--strong,
-.create-sources-flyout__btn .create-topbar-control__label--strong {
+.create-deck-btn .create-topbar-control__label--strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
