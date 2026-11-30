@@ -39,6 +39,12 @@ export function StudyLookOver({
   };
   const next = () => (last ? onStop() : move(index + 1));
 
+  // A fix fills the Edit panel it was opened with, once. Opened again later,
+  // the panel starts from the card as saved, keeping any wording changed since.
+  useEffect(() => {
+    if (panelMode !== "edit") setEditPrefill(null);
+  }, [panelMode]);
+
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (ignoresStudyShortcuts(event.target)) return;

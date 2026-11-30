@@ -69,25 +69,35 @@ export function ImageOcclusionCardSection({ cardId, front, back, occlusionData, 
   const [editor, setEditor] = useState<EditorOpen | null>(null);
 
   const cardIdRef = useRef(cardId);
+  // The props this section's state already reflects. Props that differ from
+  // them came from outside (a draft restored after mount), so state follows.
+  const syncedRef = useRef<{ occlusionData: unknown; front: string; back: string }>({ occlusionData, front, back });
   useEffect(() => {
-    if (cardIdRef.current === cardId) return;
+    const synced = syncedRef.current;
+    const sameCard = cardIdRef.current === cardId;
+    if (sameCard && synced.occlusionData === occlusionData && synced.front === front && synced.back === back) return;
     cardIdRef.current = cardId;
+    syncedRef.current = { occlusionData, front, back };
     const parsed = parseImageOcclusionData(occlusionData);
     setData(parsed ?? (imageUrl ? { imageUrl, rects: [] } : null));
     setHeader(occlusionHeaderFromFront(front));
     setBackExtra(back);
+    if (sameCard) return;
     setUploadError(null);
     setEditor(null);
   }, [cardId, occlusionData, imageUrl, front, back]);
 
   const emit = useCallback(
     (next: ImageOcclusionData, nextHeader: string, nextBack: string) => {
-      onChangeRef.current({
-        type: "image-occlusion",
+      const patch = {
+        type: "image-occlusion" as const,
         front: buildOcclusionCardFront(next.imageUrl, nextHeader),
         back: nextBack.trim() ? nextBack : null,
         occlusion_data: next,
-      });
+      };
+      // The parent hands this patch straight back as props; that is not an outside change.
+      syncedRef.current = { occlusionData: next, front: patch.front, back: patch.back ?? "" };
+      onChangeRef.current(patch);
     },
     [],
   );

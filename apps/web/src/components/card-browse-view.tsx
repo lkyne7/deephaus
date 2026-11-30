@@ -146,6 +146,9 @@ export function CardBrowseView({ initialDecks }: Props) {
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const cardsLengthRef = useRef(0);
   const loadingMoreRef = useRef(false);
+  // Bumped by every fresh (non-append) load: a response from an older load, or
+  // a page appended to an older list, is dropped instead of replacing the list.
+  const listGenerationRef = useRef(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
@@ -187,8 +190,11 @@ export function CardBrowseView({ initialDecks }: Props) {
       loadingMoreRef.current = true;
       setLoadingMore(true);
     } else {
+      listGenerationRef.current++;
       setLoading(true);
     }
+    const generation = listGenerationRef.current;
+    const isStale = () => generation !== listGenerationRef.current;
     setError(null);
     try {
       const params = new URLSearchParams({
@@ -207,6 +213,7 @@ export function CardBrowseView({ initialDecks }: Props) {
         cards: BrowseCardRow[];
         total: number;
       };
+      if (isStale()) return;
       // Defensive: guarantee unique card ids so React row keys never collide,
       // even if a future query/join or a stale response yields a duplicate row.
       const seen = new Set<string>();
@@ -225,14 +232,14 @@ export function CardBrowseView({ initialDecks }: Props) {
       }
       setTotal(data.total);
     } catch (e) {
-      if (!append) {
+      if (!append && !isStale()) {
         setError(e instanceof Error ? e.message : "Failed to load cards");
       }
     } finally {
       if (append) {
         loadingMoreRef.current = false;
         setLoadingMore(false);
-      } else {
+      } else if (!isStale()) {
         setLoading(false);
       }
     }
@@ -481,7 +488,7 @@ export function CardBrowseView({ initialDecks }: Props) {
     });
   }, [focused, draft, parsedTags]);
 
-  const persistFocusedCard = useCallback(async (isCurrent:()=>boolean=()=>true) => {
+  const persistFocusedCard = useCallback(async () => {
     if (!focused) return;
     const cardType = (draft.type ?? focused.type) as "basic" | "cloze" | "image-occlusion";
     const body = buildCardUpdateBody({
@@ -497,7 +504,9 @@ export function CardBrowseView({ initialDecks }: Props) {
       tags: parsedTags,
     });
     const saved = await updateCardApi<BrowseCardRow>(focused.id, body);
-    if(!isCurrent()) return;
+    // Merge even when this save is no longer the latest edit (say, focus moved
+    // from A to B): the row must hold what was saved, or returning to A would
+    // rebuild the draft from stale text and the next edit would overwrite it.
     setCards((prev) =>
       prev.map((c) => (c.id === saved.id ? { ...c, ...saved } : c)),
     );
@@ -516,6 +525,7 @@ export function CardBrowseView({ initialDecks }: Props) {
       !batchBusy,
     onRestore: (value) => { const restored = JSON.parse(value); setDraft(previous=>({...previous,...restored})); setTagsInput((restored.tags ?? []).join(", ")); },
     save: persistFocusedCard,
+    updatedAt: focused?.updated_at ?? null,
   });
 
   const rewriteFields = useMemo<CardContentFields>(
@@ -539,6 +549,11 @@ export function CardBrowseView({ initialDecks }: Props) {
     },
     [focusedRowId],
   );
+  // A rewrite that finishes after the focus moved: the server saved it on that
+  // card, so only its list row changes.
+  const applyRewriteElsewhere = useCallback((cardId: string, fields: CardContentFields) => {
+    setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, ...fields } : c)));
+  }, []);
 
   const rewrite = useCardRewrite({
     cardId: focusedRowId ?? "",
@@ -546,6 +561,7 @@ export function CardBrowseView({ initialDecks }: Props) {
     current: rewriteFields,
     flush,
     apply: applyRewrite,
+    applyElsewhere: applyRewriteElsewhere,
     disabled: batchBusy || draft.id !== focusedId,
   });
 

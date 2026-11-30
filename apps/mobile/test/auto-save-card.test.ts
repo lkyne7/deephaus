@@ -2,21 +2,30 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const state = vi.hoisted(() => ({ drafts: new Map<string, string>(), userId: "account-a" }));
-vi.mock("@/lib/config", () => ({ supabase: { auth: {
-  getSession: async () => ({ data: { session: { user: { id: state.userId } } } }),
-} } }));
+const state = vi.hoisted(() => ({
+  drafts: new Map<string, string>(),
+  userId: "account-a",
+  sessionUserId: "account-a" as string | null,
+  holdGet: null as Promise<void> | null,
+}));
+vi.mock("@/lib/auth-session", () => ({
+  loadStoredSession: async () => (state.sessionUserId ? { user: { id: state.sessionUserId } } : null),
+}));
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: state.userId } }) }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
-  getItem: async (key: string) => state.drafts.get(key) ?? null,
+  getItem: async (key: string) => {
+    if (state.holdGet) await state.holdGet;
+    return state.drafts.get(key) ?? null;
+  },
   setItem: async (key: string, value: string) => { state.drafts.set(key, value); },
   removeItem: async (key: string) => { state.drafts.delete(key); },
 } }));
 import { useAutoSaveCard } from "../hooks/use-auto-save-card";
 type Props = { snapshot: string; save: () => Promise<void> };
 let root: Root;
+let hook: ReturnType<typeof useAutoSaveCard>;
 function Harness(props: Props) {
-  useAutoSaveCard({ cardId: "fixture", debounceMs: 20, ...props });
+  hook = useAutoSaveCard({ cardId: "fixture", debounceMs: 20, ...props });
   return null;
 }
 async function render(props: Props) {
@@ -25,6 +34,8 @@ async function render(props: Props) {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   state.drafts.clear();
+  state.sessionUserId = "account-a";
+  state.holdGet = null;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   root = createRoot(document.createElement("div"));
 });
@@ -53,4 +64,48 @@ it("does not keep a stale draft when undo happens before autosave starts", async
   await act(async () => { await vi.advanceTimersByTimeAsync(21); });
   expect(state.drafts.size).toBe(0);
   expect(save).toHaveBeenCalledTimes(1);
+});
+it("does not send the same save again when the screen re-renders after saving", async () => {
+  const first = vi.fn(async () => {});
+  const second = vi.fn(async () => {});
+  await render({ snapshot: "original", save: first });
+  await render({ snapshot: "edited", save: first });
+  let release!: () => void;
+  // Hold device storage, as a slow AsyncStorage would after the network save.
+  state.holdGet = new Promise<void>((resolve) => { release = resolve; });
+  await act(async () => { await vi.advanceTimersByTimeAsync(21); });
+  expect(first).toHaveBeenCalledTimes(1);
+  // Storing the saved card gives the screen a new save callback.
+  await render({ snapshot: "edited", save: second });
+  await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+  await act(async () => { release(); });
+  expect(second).not.toHaveBeenCalled();
+  expect(hook.status).toBe("saved");
+});
+it("saves with a stored session offline, but not into another account", async () => {
+  const save = vi.fn(async () => {});
+  await render({ snapshot: "original", save });
+  state.sessionUserId = "account-b";
+  await render({ snapshot: "edited", save });
+  await act(async () => { await vi.advanceTimersByTimeAsync(21); });
+  expect(save).not.toHaveBeenCalled();
+  expect(hook.status).toBe("error");
+  state.sessionUserId = "account-a";
+  await act(async () => { await hook.flush(); });
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(hook.status).toBe("saved");
+});
+it("discard drops a failing edit so leaving no longer retries it", async () => {
+  const save = vi.fn(async () => { throw new Error("Card not found"); });
+  await render({ snapshot: "original", save });
+  await render({ snapshot: "edited", save });
+  await act(async () => { await vi.advanceTimersByTimeAsync(21); });
+  expect(hook.status).toBe("error");
+  await expect(hook.flush()).rejects.toThrow("Card not found");
+  await act(async () => { await hook.discard(); });
+  expect(hook.status).toBe("idle");
+  expect(state.drafts.size).toBe(0);
+  save.mockClear();
+  await act(async () => { await hook.flush(); });
+  expect(save).not.toHaveBeenCalled();
 });

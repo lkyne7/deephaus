@@ -1,4 +1,5 @@
 import { createServerClient } from "@supabase/ssr";
+import { safeNextPath } from "@/lib/auth-next";
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { type NextRequest, NextResponse } from "next/server";
 import {
@@ -10,11 +11,8 @@ import {
 import { recordTermsAcceptance } from "@deephaus/shared";
 import { captureFirstSignIn } from "@/lib/posthog-server";
 
-function safeNextPath(next: string | null): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) {
-    return "/dashboard";
-  }
-  return next;
+function safeCallbackNext(next: string | null): string {
+  return safeNextPath(next) ?? "/dashboard";
 }
 
 export async function GET(request: NextRequest) {
@@ -23,7 +21,7 @@ export async function GET(request: NextRequest) {
   const tokenHash = searchParams.get("token_hash");
   const type = searchParams.get("type") as EmailOtpType | null;
   const recovery = isRecoveryCallback(searchParams);
-  const next = recovery ? RESET_PASSWORD_PATH : safeNextPath(searchParams.get("next"));
+  const next = recovery ? RESET_PASSWORD_PATH : safeCallbackNext(searchParams.get("next"));
 
   const redirectTo = `${origin}${next}`;
   const response = NextResponse.redirect(redirectTo);

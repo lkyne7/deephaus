@@ -14,9 +14,19 @@ function escapeHtmlAttribute(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/**
+ * Card text is Markdown that may carry raw HTML, so a typed `List<String>` would
+ * be read back as an unknown `<string>` tag and vanish on the next load. Only a
+ * `<` that could open a tag and a `&` that could start an entity are escaped;
+ * `a < b` and `AT&T` stay as typed. Code spans are literal and left alone.
+ */
+export function escapeCardText(text: string): string {
+  return text.replace(/&(?=#?[a-z0-9]+;)/gi, "&amp;").replace(/<(?=[a-z/!?])/gi, "&lt;");
+}
+
 function applyMarks(text: string, marks: JSONContent["marks"] = []): string {
-  let out = text;
   const has = (name: string) => marks.some((mark) => mark.type === name);
+  let out = has("code") ? text : escapeCardText(text);
 
   if (has("code")) out = `\`${out}\``;
   if (has("bold")) out = `**${out}**`;

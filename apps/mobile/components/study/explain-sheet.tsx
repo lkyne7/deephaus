@@ -77,20 +77,28 @@ export function ExplainSheet({
   const [question, setQuestion] = useState("");
   const [quoteOpen, setQuoteOpen] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
+  // Bumped when the sheet opens, closes or moves to another card, so a reply
+  // that lands later can't show one card's explanation on the next.
+  const sessionRef = useRef(0);
 
   async function write(rewrite = false) {
+    const session = sessionRef.current;
+    const current = () => sessionRef.current === session;
     setPhase("writing");
     setError(null);
     try {
-      setState(await writeExplanation(card, "explain", rewrite));
+      const next = await writeExplanation(card, "explain", rewrite);
+      if (current()) setState(next);
     } catch (err) {
-      setError(await explainErrorMessage(err, "write"));
+      const message = await explainErrorMessage(err, "write");
+      if (current()) setError(message);
     } finally {
-      setPhase(null);
+      if (current()) setPhase(null);
     }
   }
 
   useEffect(() => {
+    sessionRef.current++;
     if (!visible) return;
     let cancelled = false;
     setState(null);
@@ -107,6 +115,7 @@ export function ExplainSheet({
     })();
     return () => {
       cancelled = true;
+      sessionRef.current++;
     };
     // Re-read when the sheet opens or the card changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -116,28 +125,37 @@ export function ExplainSheet({
     const text = message.trim();
     if (!text || phase) return;
     haptics.selection();
+    const session = sessionRef.current;
+    const current = () => sessionRef.current === session;
     setPhase("asking");
     setError(null);
     try {
-      setState(await askAboutCard(card, text));
+      const next = await askAboutCard(card, text);
+      if (!current()) return;
+      setState(next);
       setQuestion("");
       requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
     } catch (err) {
-      setError(await explainErrorMessage(err, "ask"));
+      const message = await explainErrorMessage(err, "ask");
+      if (current()) setError(message);
     } finally {
-      setPhase(null);
+      if (current()) setPhase(null);
     }
   }
 
   async function apply(target: { from: "explanation" } | { message_index: number }) {
+    const session = sessionRef.current;
     setError(null);
     try {
       const result = await api.applyExplainSuggestion(card.id, target);
-      setState(result.state);
+      // The fix is saved either way; only this card's sheet shows it.
       if (result.card) onCardFixed?.(result.card);
+      if (sessionRef.current !== session) return;
+      setState(result.state);
       haptics.success();
     } catch (err) {
-      setError(await explainErrorMessage(err, "write"));
+      const message = await explainErrorMessage(err, "write");
+      if (sessionRef.current === session) setError(message);
     }
   }
 

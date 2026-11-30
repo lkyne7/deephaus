@@ -7,28 +7,48 @@ import {
   type ExportCardProgress,
   type MediaFetcher,
 } from "@deephaus/apkg";
-import { loadExportCards, loadExportProgress, resolveExportTarget } from "@deephaus/anki-export";
+import { fetchPublic, loadExportCards, loadExportProgress, resolveExportTarget } from "@deephaus/anki-export";
 import { extractCardMediaUrls, isAllowedImageSrc } from "@deephaus/shared";
 import { requireUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
 const MEDIA_FETCH_TIMEOUT_MS = 8_000;
 
+// Card images are capped at 5 MB in storage; hotlinked ones get more room but
+// stay bounded, since the inline export holds every image in memory.
+const MEDIA_MAX_BYTES = 20 * 1024 * 1024;
+
 async function fetchMediaBytes(url: string): Promise<Uint8Array | null> {
   if (!isAllowedImageSrc(url)) return null;
 
   try {
-    const response = await fetch(url, {
+    // Public addresses only: the URL comes from card text the user controls.
+    const response = await fetchPublic(url, {
       signal: AbortSignal.timeout(MEDIA_FETCH_TIMEOUT_MS),
     });
-    if (!response.ok) return null;
+    const contentType = response.contentType;
+    if (
+      response.status < 200 ||
+      response.status >= 300 ||
+      (contentType && !contentType.startsWith("image/")) ||
+      response.contentLength > MEDIA_MAX_BYTES
+    ) {
+      response.cancel();
+      return null;
+    }
 
-    const contentType = response.headers.get("content-type") ?? "";
-    if (contentType && !contentType.startsWith("image/")) return null;
-
-    const buffer = await response.arrayBuffer();
-    if (!buffer.byteLength) return null;
-    return new Uint8Array(buffer);
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    for await (const chunk of response.body) {
+      length += chunk.length;
+      if (length > MEDIA_MAX_BYTES) {
+        response.cancel();
+        return null;
+      }
+      chunks.push(chunk);
+    }
+    if (!length) return null;
+    return Buffer.concat(chunks, length);
   } catch {
     return null;
   }

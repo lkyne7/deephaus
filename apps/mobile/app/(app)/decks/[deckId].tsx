@@ -46,6 +46,11 @@ export default function DeckScreen() {
   const task = id ? getTaskForProject(id) : undefined;
   const run = id ? recentRuns[id] : undefined;
   const [published, setPublished] = useState(false);
+  // Added from Community: someone else's deck, which can't be published.
+  const [isCommunity, setIsCommunity] = useState(false);
+  // Responses for a deck this screen has since moved off are dropped.
+  const currentIdRef = useRef(id);
+  currentIdRef.current = id;
   const [deckName, setDeckName] = useState<string | null>(null);
   // undefined until the first stats load, so the header can wait for it.
   const [counts, setCounts] = useState<{ due: number; fresh: number } | null | undefined>(
@@ -88,6 +93,8 @@ export default function DeckScreen() {
     setCardTotal(0);
     setCounts(undefined);
     setDeckName(null);
+    setPublished(false);
+    setIsCommunity(false);
     setSelected(new Set());
     setCardsLoading(true);
   }, [id]);
@@ -96,11 +103,14 @@ export default function DeckScreen() {
     if (!id) return;
     void api
       .getPublication(id)
-      .then((pub) => setPublished(Boolean(pub)))
+      .then((pub) => {
+        if (currentIdRef.current === id) setPublished(Boolean(pub));
+      })
       .catch(() => undefined);
     void offlineData
       .listProjects()
       .then((projects) => {
+        if (currentIdRef.current !== id) return;
         const project = projects.find((item) => item.id === id);
         setDeckName(project ? formatDeckName(project.deck_name || project.name).title : null);
       })
@@ -158,10 +168,14 @@ export default function DeckScreen() {
       void offlineData
         .getDashboardStats()
         .then((stats) => {
+          if (currentIdRef.current !== id) return;
           const deck = stats.per_deck.find((item) => item.deck_id === id);
           setCounts(deck ? { due: deck.due, fresh: deck.new } : null);
+          setIsCommunity(deck?.is_community ?? false);
         })
-        .catch(() => setCounts((prev) => prev ?? null));
+        .catch(() => {
+          if (currentIdRef.current === id) setCounts((prev) => prev ?? null);
+        });
       return () => setFocused(false);
     }, [id, loadCards, loadDeckInfo]),
   );
@@ -317,6 +331,7 @@ export default function DeckScreen() {
                       title,
                       cardCount: cardTotal,
                       isPublished: published,
+                      isCommunity,
                     }),
                   },
                 ]

@@ -29,7 +29,8 @@ import {
   cancelExplicitSignOut,
 } from "@/lib/auth-session";
 import { configureBilling, logOutBilling } from "@/lib/billing";
-import { AUTH_SCHEME, supabase } from "@/lib/config";
+import { AUTH_SCHEME, SUPABASE_URL, authStorage, supabase } from "@/lib/config";
+import { signOutOrForgetSession } from "@/lib/sign-out";
 import { analyticsContext, posthog } from "@/lib/posthog";
 import { teardownPowerSync, waitForPowerSyncUploads } from "@/lib/powersync";
 
@@ -308,7 +309,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const completeSignOut = async () => {
       await prepareExplicitSignOut();
       try {
-        const { error } = await supabase.auth.signOut();
+        // Offline (the usual reason uploads can't drain) this signs out on the
+        // device alone, so "Discard and sign out" still clears the session and
+        // the local replica.
+        const { error } = await signOutOrForgetSession(supabase.auth, () =>
+          authStorage.removeItem(
+            `sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token`,
+          ),
+        );
         if (error) throw error;
       } catch (error) {
         cancelExplicitSignOut();

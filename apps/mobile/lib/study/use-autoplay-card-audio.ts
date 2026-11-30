@@ -22,32 +22,63 @@ function ensureAudioMode(): Promise<void> {
   return audioModeReady;
 }
 
+/** How long a clip may take to load before it's skipped. */
+export const CLIP_LOAD_TIMEOUT_MS = 10_000;
+/** Slack past a clip's length before a stalled clip is skipped. */
+const CLIP_END_GRACE_MS = 5_000;
+
 /** Play a list of clips one after another; stops early when `stop()` is called. */
-class ClipQueue {
+export class ClipQueue {
   private player: AudioPlayer | null = null;
   private stopped = false;
+  /** Settles the clip playing now; a clip that never loads must not hold up the rest. */
+  private finishCurrent: (() => void) | null = null;
 
   async play(urls: string[]): Promise<void> {
     await ensureAudioMode();
     for (const url of urls) {
       if (this.stopped) return;
       await new Promise<void>((resolve) => {
-        const player = createAudioPlayer({ uri: localMediaUri(url) ?? url });
-        this.player = player;
-        const subscription = player.addListener("playbackStatusUpdate", (status) => {
-          if (status.didJustFinish) {
-            subscription.remove();
-            player.remove();
-            if (this.player === player) this.player = null;
-            resolve();
+        let player: AudioPlayer | null = null;
+        let subscription: { remove: () => void } | null = null;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (timer) clearTimeout(timer);
+          try {
+            subscription?.remove();
+            player?.remove();
+          } catch {
+            // Already released.
           }
-        });
+          if (this.player === player) this.player = null;
+          if (this.finishCurrent === finish) this.finishCurrent = null;
+          resolve();
+        };
+        this.finishCurrent = finish;
+        const wait = (ms: number) => {
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(finish, ms);
+        };
         try {
+          wait(CLIP_LOAD_TIMEOUT_MS);
+          player = createAudioPlayer({ uri: localMediaUri(url) ?? url });
+          this.player = player;
+          let timedToLength = false;
+          subscription = player.addListener("playbackStatusUpdate", (status) => {
+            if (status.didJustFinish || /fail|error/i.test(status.playbackState ?? "")) {
+              finish();
+            } else if (!timedToLength && status.isLoaded && status.duration > 0) {
+              // Loaded: allow the clip's length, not the load timeout.
+              timedToLength = true;
+              wait(status.duration * 1000 + CLIP_END_GRACE_MS);
+            }
+          });
           player.play();
         } catch {
-          subscription.remove();
-          player.remove();
-          resolve();
+          finish();
         }
       });
     }
@@ -58,12 +89,12 @@ class ClipQueue {
     if (this.player) {
       try {
         this.player.pause();
-        this.player.remove();
       } catch {
         // Already released.
       }
-      this.player = null;
     }
+    // Releases the player and its listener, and lets play() return.
+    this.finishCurrent?.();
   }
 }
 

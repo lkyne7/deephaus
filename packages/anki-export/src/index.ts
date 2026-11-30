@@ -7,6 +7,7 @@ export {
 } from "./data.js";
 export type { ExportCardRow, ExportTarget } from "./data.js";
 export { fetchMediaBytes, writeApkgStream } from "./build.js";
+export { fetchPublic, isNonPublicAddress, NonPublicAddressError } from "./public-fetch.js";
 export type { MediaBytesFetcher, StreamExportOptions, StreamExportResult } from "./build.js";
 export { uploadExportFile } from "./upload.js";
 export type { UploadExportOptions } from "./upload.js";

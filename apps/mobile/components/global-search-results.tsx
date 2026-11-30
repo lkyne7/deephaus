@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -45,6 +46,10 @@ function navigateToHit(hit: GlobalSearchHit) {
     router.push(`/cards/${hit.id}`, { withAnchor: true });
   } else if (hit.kind === "deck") {
     openDeck(hit.id);
+  } else if (Platform.OS === "ios") {
+    // The iOS Community search lives in the header bar, which can't be
+    // prefilled, so a query handed over would filter the list invisibly.
+    router.push(`/community/${hit.id}`, { withAnchor: true });
   } else {
     router.navigate({
       pathname: "/community",

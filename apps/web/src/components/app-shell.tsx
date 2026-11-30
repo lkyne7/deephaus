@@ -9,28 +9,28 @@ type Props = {
   children: ReactNode;
 };
 
-/** App chrome (sidebar). Client-only mount avoids hydration mismatches from browser tooling. */
-export function AppShell({ sidebarUser, children }: Props) {
+/**
+ * App chrome. The sidebar mounts only after hydration (browser tooling can
+ * inject attributes into server HTML and cause mismatches), so until then a
+ * placeholder holds its width. Page content keeps the same place in the tree
+ * either way: swapping whole shells remounted every page once it hydrated,
+ * repeating its data fetches and dropping its state.
+ */
+export function AppShell({ sidebarUser, children, sidebarReady = true }: Props & { sidebarReady?: boolean }) {
   return (
     <div style={shell.root}>
-      <Sidebar user={sidebarUser} />
+      {sidebarReady ? (
+        <Sidebar user={sidebarUser} />
+      ) : (
+        <aside
+          style={shell.sidebarPlaceholder}
+          className="notion-sidebar dh-sidebar-placeholder"
+          aria-hidden
+        />
+      )}
       <main style={shell.main} className="dh-app-main">
         <AnimatedMain>{children}</AnimatedMain>
       </main>
-    </div>
-  );
-}
-
-/** Placeholder while AppShell loads — matches expanded sidebar width to limit layout shift. */
-export function AppShellFallback({ children }: { children?: ReactNode }) {
-  return (
-    <div style={shell.root}>
-      <aside
-        style={shell.sidebarPlaceholder}
-        className="notion-sidebar dh-sidebar-placeholder"
-        aria-hidden
-      />
-      <main style={shell.main} className="dh-app-main">{children}</main>
     </div>
   );
 }

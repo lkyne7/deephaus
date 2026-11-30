@@ -8,11 +8,12 @@ import { Field } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { UIText } from "@/components/ui/text";
 import { useAuth } from "@/lib/auth-context";
+import { verifyEmailCode } from "@/lib/auth-email-code";
 import { useTheme } from "@/lib/theme-context";
 import { goBackOrReplace } from "@/lib/navigation";
 
 export default function Reauthenticate() {
-  const { user, signInWithPassword, sendEmailCode, verifyEmailCode } = useAuth();
+  const { user, signInWithPassword, sendEmailCode } = useAuth();
   const { colors } = useTheme();
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,11 +38,15 @@ export default function Reauthenticate() {
         }
         return;
       }
+      // The code is checked directly, not through the auth context, whose
+      // verify sends you to Home rather than back where you were.
       const error = codeSent
-        ? await verifyEmailCode(user.email, password)
+        ? await verifyEmailCode(user.email, password).then((result) =>
+            "error" in result ? result.error : null,
+          )
         : await signInWithPassword(user.email, password);
       if (error) setMessage(error);
-      else if (!codeSent) {
+      else {
         setPassword("");
         // Back to whatever you were doing (a session, a deck), not a fresh Home.
         goBackOrReplace("/home");

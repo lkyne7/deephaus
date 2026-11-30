@@ -536,11 +536,9 @@ export async function restoreLocalReviewState(
       }
     }
 
-    if (input.logAction === "insert") {
-      await tx.execute(`UPDATE review_logs SET undone = 0 WHERE id = ?`, [
-        input.logId,
-      ]);
-    }
+    // Redo needs no second `undone = 0` here: the update above already wrote
+    // it, and a repeat queues an empty review_logs PATCH that keeps the upload
+    // off restore_card_review (the server's review event stays undone).
   });
 
   const [global, userWeights, deckRow, histories] = await Promise.all([

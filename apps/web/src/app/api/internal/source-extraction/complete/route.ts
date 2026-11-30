@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  GenerationCapacityError,
   runSourceGeneration,
   type SourceGenerationOptions,
 } from "@/lib/jobs/source-with-generation";
@@ -83,6 +84,16 @@ export async function POST(request: Request) {
   } catch (error) {
     if (isAiCreditsExhaustedError(error)) {
       return aiCreditsExhaustedResponse(error);
+    }
+    // The text is already extracted; only the follow-on run has to wait.
+    if (error instanceof GenerationCapacityError) {
+      return NextResponse.json(
+        {
+          error:
+            "Extraction completed, but generation could not start because 3 other generations are running. Generate from this source when one finishes.",
+        },
+        { status: 429 },
+      );
     }
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Could not start generation." },

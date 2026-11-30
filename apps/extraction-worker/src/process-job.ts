@@ -131,6 +131,13 @@ async function startRequestedGeneration(
         "Extraction completed, but generation could not start because AI credits are exhausted.",
     };
   }
+  if (response.status === 429) {
+    return {
+      quotaError:
+        payload.error ??
+        "Extraction completed, but generation could not start because too many generations are running.",
+    };
+  }
   if (!response.ok || !payload.generation_job_id) {
     throw new Error(payload.error ?? `Could not start generation (${response.status}).`);
   }

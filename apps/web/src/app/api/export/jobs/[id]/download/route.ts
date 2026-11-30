@@ -39,6 +39,11 @@ export const GET = withApiTiming(async function GET(
   if (job.status !== "ready" || !job.storage_path) {
     return NextResponse.json({ error: "Export is not ready yet." }, { status: 409 });
   }
+  // The row is client-writable and the URL is signed with the service role,
+  // so only a file under the caller's own folder is ever signed.
+  if (!job.storage_path.startsWith(`${user!.id}/`) || job.storage_path.includes("..")) {
+    return NextResponse.json({ error: "Export job not found" }, { status: 404 });
+  }
 
   try {
     const url = await createExportDownloadUrl(createServiceClient(), job.storage_path, job.filename);

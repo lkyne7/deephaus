@@ -36,22 +36,41 @@ export const GET = withApiTiming(async function GET() {
   if (response) return response;
 
   const supabase = createServiceClient();
-  const { data, error } = await supabase
-    .from("api_tokens")
-    .select("id, name, token_prefix, scopes, last_used_at, created_at, revoked_at, expires_at, kind, client_id")
-    .eq("user_id", user!.id)
-    .is("revoked_at", null)
-    // OAuth access tokens rotate hourly; hide the ones that lapsed without refresh.
-    .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
-    .order("created_at", { ascending: false });
+  const now = new Date().toISOString();
+  const [{ data, error }, { data: grants, error: grantsError }] = await Promise.all([
+    supabase
+      .from("api_tokens")
+      .select("id, name, token_prefix, scopes, last_used_at, created_at, revoked_at, expires_at, kind, client_id")
+      .eq("user_id", user!.id)
+      .is("revoked_at", null)
+      .order("created_at", { ascending: false }),
+    // A connected app keeps access through its refresh token long after its
+    // hourly access token lapses, so it must stay listed (and revocable).
+    supabase
+      .from("oauth_refresh_tokens")
+      .select("client_id")
+      .eq("user_id", user!.id)
+      .is("revoked_at", null)
+      .gt("expires_at", now),
+  ]);
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error || grantsError) {
+    return NextResponse.json({ error: (error ?? grantsError)!.message }, { status: 500 });
   }
 
-  return NextResponse.json({
-    tokens: (data ?? []).map((row) => serializeToken(row as TokenRowWithKind)),
+  const liveClients = new Set((grants ?? []).map((grant) => grant.client_id as string));
+  const listedClients = new Set<string>();
+  const tokens = ((data ?? []) as TokenRowWithKind[]).filter((row) => {
+    const live = !row.expires_at || row.expires_at > now;
+    if (row.kind !== "oauth" || !row.client_id) return live;
+    // One row per connected app: the newest access token stands for the grant.
+    if (listedClients.has(row.client_id)) return false;
+    if (!live && !liveClients.has(row.client_id)) return false;
+    listedClients.add(row.client_id);
+    return true;
   });
+
+  return NextResponse.json({ tokens: tokens.map(serializeToken) });
 }, "GET /api/tokens");
 
 export const POST = withApiTiming(async function POST(request: Request) {

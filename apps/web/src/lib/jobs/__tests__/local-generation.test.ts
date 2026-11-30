@@ -26,7 +26,7 @@ function mockSupabase(job: Row, options: { savedCards?: number; deckCards?: Row[
   const jobUpdates: Row[] = [];
   const chain = (result: unknown) => {
     const query: Record<string, unknown> = {};
-    for (const method of ["select", "eq", "neq", "order", "limit"]) {
+    for (const method of ["select", "eq", "neq", "order", "limit", "range"]) {
       query[method] = vi.fn(() => query);
     }
     query.single = vi.fn(async () => result);
