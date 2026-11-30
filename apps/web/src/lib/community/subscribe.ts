@@ -66,6 +66,34 @@ async function loadPublicationCards(
   );
 }
 
+/**
+ * A publication's cards, only if they are the whole deck at `expected.version`.
+ *
+ * A change writes the cards one request at a time and bumps the version last.
+ * While it runs, the listing's card count still describes the cards before it,
+ * and a write that failed part-way leaves the count wrong until the next
+ * publish. So a list whose length doesn't match the count, or a version that
+ * moved while the pages were read, is a deck mid-change: null, and the caller
+ * waits. (A change of edits alone keeps the count; a copy that reads it half
+ * done records the version before it, and catches up on the next sync.)
+ */
+export async function loadPublicationSnapshot(
+  supabase: SupabaseClient,
+  publicationId: string,
+  expected: { version: number; card_count: number },
+): Promise<IncomingCard[] | null> {
+  const cards = await loadPublicationCards(supabase, publicationId);
+  if (cards.length === 0 || cards.length !== expected.card_count) return null;
+
+  const { data: after } = await supabase
+    .from("deck_publications")
+    .select("version, card_count")
+    .eq("id", publicationId)
+    .single();
+  if (!after || after.version !== expected.version || after.card_count !== expected.card_count) return null;
+  return cards;
+}
+
 /** Add a published deck to the user's own decks, as a copy that follows updates or stands alone. */
 export async function subscribeToPublication(
   supabase: SupabaseClient,
@@ -93,8 +121,9 @@ export async function subscribeToPublication(
 
   if (existing) throw new Error("Already in your decks");
 
-  const pubCards = await loadPublicationCards(supabase, publicationId);
-  if (pubCards.length === 0) throw new Error("This deck has no cards");
+  if (!publication.card_count) throw new Error("This deck has no cards");
+  const pubCards = await loadPublicationSnapshot(supabase, publicationId, publication);
+  if (!pubCards) throw new Error("This deck is being updated. Try again in a moment.");
 
   const { projectId, links } = await createProjectFromCards(
     supabase,
@@ -213,15 +242,17 @@ export async function syncFollowSubscriptionIfNeeded(
 
   const { data: publication } = await supabase
     .from("deck_publications")
-    .select("version")
+    .select("version, card_count")
     .eq("id", subscription.publication_id)
     .single();
 
   if (!publication || publication.version <= subscription.publication_version) return false;
 
-  const pubCards = await loadPublicationCards(supabase, subscription.publication_id as string);
-  // An empty deck is never published; an empty read means the deck is mid-change.
-  if (pubCards.length === 0) return false;
+  // Never sync from a listing that is mid-change: a short list would delete the
+  // learner's missing linked cards with their reviews, and a version would be
+  // recorded against cards it doesn't have. The next open tries again.
+  const pubCards = await loadPublicationSnapshot(supabase, subscription.publication_id as string, publication);
+  if (!pubCards) return false;
 
   await syncSubscription(supabase, subscription as FollowSubscription, publication.version, pubCards);
   return true;
@@ -241,7 +272,7 @@ export async function syncFollowersOfPublication(
 ): Promise<FollowerSyncResult> {
   const { data: publication } = await service
     .from("deck_publications")
-    .select("version")
+    .select("version, card_count")
     .eq("id", publicationId)
     .maybeSingle();
   if (!publication) return { synced: 0, failed: 0 };
@@ -258,8 +289,10 @@ export async function syncFollowersOfPublication(
   const behind = subscriptions.filter((subscription) => subscription.publication_version < publication.version);
   if (behind.length === 0) return { synced: 0, failed: 0 };
 
-  const cards = await loadPublicationCards(service, publicationId);
-  if (cards.length === 0) return { synced: 0, failed: 0 };
+  // Another change landed meanwhile, or is half written: its own sync, or the
+  // learner's next open, catches these copies up.
+  const cards = await loadPublicationSnapshot(service, publicationId, publication);
+  if (!cards) return { synced: 0, failed: 0 };
 
   const result: FollowerSyncResult = { synced: 0, failed: 0 };
   for (const subscription of behind) {

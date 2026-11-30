@@ -43,6 +43,11 @@ export type FakeOptions = {
   missingTables?: string[];
   /** Columns that don't exist yet, per table. */
   missingColumns?: Record<string, string[]>;
+  /**
+   * Runs before each request is answered, named like "update deck_publications"
+   * or "rpc get_publication_authors", so a test can act between two of a caller's requests.
+   */
+  beforeRequest?: (request: string) => void | Promise<void>;
 };
 
 /** Top-level selected columns; embedded resources like `x!inner(...)` are skipped. */
@@ -71,8 +76,10 @@ function compare(a: unknown, b: unknown): number {
   return String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
 }
 
+// Shared by every client, so clients over the same tables never hand out one id twice.
+let nextId = 1;
+
 export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
-  let nextId = 1;
 
   const resolve = (table: string, row: Row, path: string): unknown => {
     const [head, ...rest] = path.split(".");
@@ -217,6 +224,7 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
         return query;
       },
       single: async () => {
+        await options.beforeRequest?.(`${op} ${table}`);
         const { rows, error } = run();
         if (error) return { data: null, error };
         return rows.length === 1
@@ -224,11 +232,13 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
           : { data: null, error: { message: `expected one ${table} row` } };
       },
       maybeSingle: async () => {
+        await options.beforeRequest?.(`${op} ${table}`);
         const { rows, error } = run();
         return { data: error ? null : (rows[0] ?? null), error };
       },
       then: (onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) =>
         Promise.resolve()
+          .then(() => options.beforeRequest?.(`${op} ${table}`))
           .then(() => {
             const { rows, error } = run();
             if (countOnly) return { data: null, count: error ? null : rows.length, error };
@@ -241,6 +251,7 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
 
   // The database functions the community lib calls.
   const rpc = async (name: string, args: Record<string, unknown>) => {
+    await options.beforeRequest?.(`rpc ${name}`);
     if (name === "get_publication_authors") {
       const ids = args.p_publisher_ids as string[];
       const data = (tables.user_profiles ?? [])
