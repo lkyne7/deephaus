@@ -162,12 +162,18 @@ export async function createSuggestion(
   if (input.publish && !canMaintain(access.role)) throw new Error("Only maintainers can publish changes");
   if (input.items.length === 0) throw new Error("Choose at least one change");
 
-  const { data: publication } = await service
+  let { data: publication } = await service
     .from("deck_publications")
-    .select("id, version")
+    .select("id, version, require_review")
     .eq("id", input.publicationId)
     .single();
+  if (!publication) {
+    // Before the sharing migration there is no review setting.
+    ({ data: publication } = await service.from("deck_publications").select("id, version").eq("id", input.publicationId).single());
+  }
   if (!publication) throw new Error("Deck not found");
+  // A deck can ask that a maintainer's own changes wait for a second maintainer.
+  const publish = Boolean(input.publish) && !(publication as { require_review?: boolean }).require_review;
 
   const pending = access.subscription
     ? await loadPendingEdits(service, input.publicationId, input.userId, access.subscription)
@@ -241,8 +247,8 @@ export async function createSuggestion(
     throw new Error(itemsError.message);
   }
 
-  if (input.publish) {
-    const accepted = await acceptSuggestion(service, { suggestionId, actorId: input.userId });
+  if (publish) {
+    const accepted = await acceptSuggestion(service, { suggestionId, actorId: input.userId, own: true });
     return { suggestionId, status: "accepted", changeId: accepted.changeId };
   }
 
@@ -304,10 +310,25 @@ const isActive = (status: SuggestionStatus) => status === "open" || status === "
  */
 export async function acceptSuggestion(
   service: SupabaseClient,
-  input: { suggestionId: string; actorId: string; edited?: Record<string, PublicationCardContent>; note?: string | null },
+  input: {
+    suggestionId: string;
+    actorId: string;
+    edited?: Record<string, PublicationCardContent>;
+    note?: string | null;
+    /** A maintainer publishing their own change, already allowed by the deck's settings. */
+    own?: boolean;
+  },
 ): Promise<{ changeId: string | null; publicationId: string }> {
   const { suggestion, items } = await loadSuggestion(service, input.suggestionId);
   if (!isActive(suggestion.status)) throw new Error("This suggestion was already closed");
+  if (!input.own && suggestion.author_id === input.actorId) {
+    const { data: deck } = await service
+      .from("deck_publications")
+      .select("require_review")
+      .eq("id", suggestion.publication_id)
+      .maybeSingle();
+    if (deck?.require_review) throw new Error("Another maintainer has to accept your own change");
+  }
 
   const edits: DeckEdit[] = items.map((item) => {
     const proposed = input.edited?.[item.id] ?? item.proposed;

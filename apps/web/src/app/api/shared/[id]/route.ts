@@ -8,10 +8,10 @@ import { listSuggestions, loadPendingEdits } from "@/lib/community/suggestions";
 
 /** A shared deck's overview: the listing, the viewer's role, its people and what's new. */
 export const GET = withApiTiming(async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { context, response } = await sharedDeckContext(params);
+  const { context, response } = await sharedDeckContext(params, request);
   if (response) return response;
   const { service, publicationId, access, userId } = context;
 

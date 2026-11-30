@@ -7,11 +7,11 @@ import { syncFollowersOfPublication } from "@/lib/community/subscribe";
 
 /** Undo a change, as a new change. Maintainers only. */
 export const POST = withApiTiming(async function POST(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string; changeId: string }> },
 ) {
   const { id, changeId } = await params;
-  const { context, response } = await sharedDeckContext(Promise.resolve({ id }));
+  const { context, response } = await sharedDeckContext(Promise.resolve({ id }), request);
   if (response) return response;
   const { service, publicationId, access, userId } = context;
   if (!canMaintain(access.role)) return forbidden();

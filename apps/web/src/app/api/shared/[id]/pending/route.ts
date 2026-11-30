@@ -5,10 +5,10 @@ import { loadPendingEdits } from "@/lib/community/suggestions";
 
 /** The shared cards the viewer changed in their copy and hasn't suggested yet. */
 export const GET = withApiTiming(async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { context, response } = await sharedDeckContext(params);
+  const { context, response } = await sharedDeckContext(params, request);
   if (response) return response;
   const { service, publicationId, access, userId } = context;
   if (!access.subscription) return NextResponse.json({ edits: [] });

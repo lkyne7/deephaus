@@ -6,23 +6,26 @@ import { answerInvitation, inviteMaintainer, listMembers, removeMember } from "@
 import { canMaintain } from "@/lib/community/roles";
 
 export const GET = withApiTiming(async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { context, response } = await sharedDeckContext(params);
+  const { context, response } = await sharedDeckContext(params, request);
   if (response) return response;
   const members = await listMembers(context.service, context.publicationId, context.access.role);
   return NextResponse.json({ members });
 }, "GET /api/shared/[id]/members");
 
-const inviteSchema = z.object({ username: z.string().trim().min(1).max(60) });
+const inviteSchema = z.object({
+  username: z.string().trim().min(1).max(60),
+  role: z.enum(["maintainer", "learner"]).optional(),
+});
 
-/** Invite someone, by username, to maintain the deck. Owner and maintainers only. */
+/** Invite someone, by username, to maintain the deck or to learn from it. Owner and maintainers only. */
 export const POST = withApiTiming(async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { context, response } = await sharedDeckContext(params);
+  const { context, response } = await sharedDeckContext(params, request);
   if (response) return response;
   if (!canMaintain(context.access.role)) return forbidden();
   const parsed = inviteSchema.safeParse(await request.json().catch(() => null));
@@ -32,6 +35,7 @@ export const POST = withApiTiming(async function POST(
       publicationId: context.publicationId,
       actorId: context.userId,
       username: parsed.data.username,
+      role: parsed.data.role,
     });
     return NextResponse.json(invited, { status: 201 });
   } catch (error) {
@@ -46,7 +50,7 @@ export const PATCH = withApiTiming(async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { context, response } = await sharedDeckContext(params);
+  const { context, response } = await sharedDeckContext(params, request);
   if (response) return response;
   const parsed = answerSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
@@ -67,7 +71,7 @@ export const DELETE = withApiTiming(async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { context, response } = await sharedDeckContext(params);
+  const { context, response } = await sharedDeckContext(params, request);
   if (response) return response;
   const userId = new URL(request.url).searchParams.get("user");
   if (!userId) return NextResponse.json({ error: "user required" }, { status: 400 });

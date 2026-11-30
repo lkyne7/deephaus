@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser } from "@/lib/auth";
 import { createServiceClient } from "@/lib/supabase/server";
 import { deckAccess, type DeckAccess } from "./roles";
+import { canReadDeck } from "./sharing";
 
 export type SharedDeckContext = {
   userId: string;
@@ -20,6 +21,8 @@ export type SharedDeckContext = {
  */
 export async function sharedDeckContext(
   params: Promise<{ id: string }>,
+  /** Its `?key=` opens an unlisted deck to someone who has the link. */
+  request?: Request,
 ): Promise<{ context: SharedDeckContext; response: null } | { context: null; response: NextResponse }> {
   const { user, response } = await requireUser();
   if (response) return { context: null, response };
@@ -30,6 +33,11 @@ export async function sharedDeckContext(
   const service = createServiceClient();
   const { data: publication } = await service.from("deck_publications").select("id").eq("id", id).maybeSingle();
   if (!publication) {
+    return { context: null, response: NextResponse.json({ error: "Deck not found" }, { status: 404 }) };
+  }
+  const key = request ? new URL(request.url).searchParams.get("key") : null;
+  if (!(await canReadDeck(service, id, user!.id, key))) {
+    // A private deck looks the same as no deck to someone who can't see it.
     return { context: null, response: NextResponse.json({ error: "Deck not found" }, { status: 404 }) };
   }
   const access = await deckAccess(service, id, user!.id);

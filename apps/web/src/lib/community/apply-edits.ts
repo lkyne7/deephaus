@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cardFields, MERGE_FIELDS, mergeCard, sameCard, sameField } from "./card-fields";
 import { chunk, fetchAllRows } from "./db";
+import { resolveFlags } from "./flags";
 import {
   applyCardDiff,
   loadPublishedCards,
@@ -212,6 +213,14 @@ export async function applyDeckEdits(service: SupabaseClient, input: ApplyEditsI
     diff,
     { kind: input.kind ?? "publish", suggestionId: input.suggestionId ?? null },
   );
+
+  // Flags on a card the change fixed or removed are dealt with.
+  const fixed = [...diff.edited.map(({ after }) => after.source_card_id), ...diff.removed.map((c) => c.source_card_id!)];
+  if (fixed.length > 0) {
+    await resolveFlags(service, { publicationId: input.publicationId, sourceCardIds: fixed, actorId: input.actorId }).catch(
+      (error: unknown) => console.warn("[community] could not close flags", error),
+    );
+  }
 
   return { publication: updated, changes, changeId, addedSourceIds };
 }

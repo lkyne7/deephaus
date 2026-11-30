@@ -43,7 +43,7 @@ export async function deckAccess(
 
   const active = member && member.status === "active";
   const role: DeckRole | null = active
-    ? (member.role as "owner" | "maintainer")
+    ? (member.role as DeckRole)
     : subscription
       ? "learner"
       : null;

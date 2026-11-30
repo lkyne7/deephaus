@@ -9,7 +9,7 @@ export const GET = withApiTiming(async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { context, response } = await sharedDeckContext(params);
+  const { context, response } = await sharedDeckContext(params, request);
   if (response) return response;
   const { service, publicationId } = context;
 

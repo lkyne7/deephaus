@@ -4,7 +4,7 @@ import type { DeckRole } from "./roles";
 
 export type DeckMember = {
   user_id: string;
-  role: "owner" | "maintainer";
+  role: "owner" | "maintainer" | "learner";
   status: "invited" | "active";
   username: string | null;
   created_at: string;
@@ -31,6 +31,8 @@ export async function loadUsernames(service: SupabaseClient, userIds: string[]):
   }
 }
 
+const ROLE_ORDER: Record<DeckMember["role"], number> = { owner: 0, maintainer: 1, learner: 2 };
+
 export async function listMembers(service: SupabaseClient, publicationId: string, viewerRole: DeckRole | null) {
   const { data, error } = await service
     .from("deck_members")
@@ -38,21 +40,26 @@ export async function listMembers(service: SupabaseClient, publicationId: string
     .eq("publication_id", publicationId)
     .order("created_at", { ascending: true });
   if (error) throw new Error(error.message);
+  const maintainerView = viewerRole === "owner" || viewerRole === "maintainer";
   const rows = ((data ?? []) as Array<Omit<DeckMember, "username">>).filter(
-    // Pending invitations are the maintainers' business.
-    (row) => row.status === "active" || viewerRole === "owner" || viewerRole === "maintainer",
+    // Invitations and invited learners are the maintainers' business.
+    (row) => maintainerView || (row.status === "active" && row.role !== "learner"),
   );
   const names = await loadUsernames(service, rows.map((row) => row.user_id));
   return rows
     .map((row) => ({ ...row, username: names.get(row.user_id) ?? null }))
-    .sort((a, b) => (a.role === b.role ? 0 : a.role === "owner" ? -1 : 1));
+    .sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role]);
 }
 
-/** Invite someone, by username, to maintain the deck. They become one when they accept. */
+/**
+ * Invite someone, by username, to maintain the deck, or to learn from it (for
+ * a private deck). They take the role when they accept.
+ */
 export async function inviteMaintainer(
   service: SupabaseClient,
-  input: { publicationId: string; actorId: string; username: string },
+  input: { publicationId: string; actorId: string; username: string; role?: "maintainer" | "learner" },
 ): Promise<{ user_id: string; username: string }> {
+  const role = input.role ?? "maintainer";
   const username = input.username.trim().replace(/^@/, "");
   if (!username) throw new Error("Enter a username");
   const { data: profile } = await service
@@ -69,12 +76,23 @@ export async function inviteMaintainer(
     .eq("publication_id", input.publicationId)
     .eq("user_id", profile.user_id)
     .maybeSingle();
-  if (existing?.status === "active") throw new Error(`@${profile.username} already helps keep this deck up`);
-  if (!existing) {
+  if (existing?.role === "owner") throw new Error("That's the deck's owner");
+  if (existing?.status === "active" && (existing.role === "maintainer" || role === "learner")) {
+    throw new Error(`@${profile.username} already has access`);
+  }
+  if (existing) {
+    // A learner invited to maintain, or a pending invitation for another role.
+    const { error } = await service
+      .from("deck_members")
+      .update({ role, status: "invited", invited_by: input.actorId })
+      .eq("publication_id", input.publicationId)
+      .eq("user_id", profile.user_id);
+    if (error) throw new Error(error.message);
+  } else {
     const { error } = await service.from("deck_members").insert({
       publication_id: input.publicationId,
       user_id: profile.user_id,
-      role: "maintainer",
+      role,
       status: "invited",
       invited_by: input.actorId,
     });
@@ -86,6 +104,7 @@ export async function inviteMaintainer(
       kind: "member_invited",
       publication_id: input.publicationId,
       actor_id: input.actorId,
+      data: { role },
     },
   ]);
   return { user_id: profile.user_id as string, username: profile.username as string };
@@ -121,8 +140,8 @@ export async function answerInvitation(
 }
 
 /**
- * Take someone off the deck's maintainers. The owner can remove anyone but
- * themself; a maintainer can only step down.
+ * Take someone off the deck. The owner can remove anyone but themself;
+ * maintainers can remove invited learners and step down themselves.
  */
 export async function removeMember(
   service: SupabaseClient,
@@ -136,7 +155,9 @@ export async function removeMember(
     .maybeSingle();
   if (!member) throw new Error("They don't maintain this deck");
   if (member.role === "owner") throw new Error("The owner can't be removed");
-  if (input.actorRole !== "owner" && input.actorId !== input.userId) {
+  const self = input.actorId === input.userId;
+  const maintainerRemovesLearner = input.actorRole === "maintainer" && member.role === "learner";
+  if (input.actorRole !== "owner" && !self && !maintainerRemovesLearner) {
     throw new Error("Only the owner can remove a maintainer");
   }
   const { error } = await service

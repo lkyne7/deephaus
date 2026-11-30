@@ -15,6 +15,9 @@ const RELATIONS: Record<string, Record<string, { table: string; key: string }>> 
 // Column defaults the real tables fill in.
 const DEFAULTS: Record<string, Row> = {
   deck_publications: { version: 1, subscriber_count: 0, avg_rating: 0, rating_count: 0 },
+  deck_flags: { status: "open" },
+  deck_threads: { status: "open", reply_count: 0 },
+  deck_members: { status: "active" },
 };
 
 // `on delete cascade` foreign keys that matter here: a deleted card takes its
@@ -236,7 +239,19 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
     return query;
   }
 
-  return { from: (table: string) => builder(table) };
+  // The database functions the community lib calls.
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    if (name === "get_publication_authors") {
+      const ids = args.p_publisher_ids as string[];
+      const data = (tables.user_profiles ?? [])
+        .filter((profile) => ids.includes(profile.user_id as string))
+        .map((profile) => ({ user_id: profile.user_id, username: profile.username }));
+      return { data, error: null };
+    }
+    return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${name}` } };
+  };
+
+  return { from: (table: string) => builder(table), rpc };
 }
 
 /** The ids of a deck's cards, through its sources and jobs. */

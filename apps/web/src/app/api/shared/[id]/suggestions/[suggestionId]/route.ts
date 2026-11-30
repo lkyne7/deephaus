@@ -36,7 +36,7 @@ export const POST = withApiTiming(async function POST(
   { params }: { params: Promise<{ id: string; suggestionId: string }> },
 ) {
   const { id, suggestionId } = await params;
-  const { context, response } = await sharedDeckContext(Promise.resolve({ id }));
+  const { context, response } = await sharedDeckContext(Promise.resolve({ id }), request);
   if (response) return response;
   const { service, publicationId, access, userId } = context;
 
