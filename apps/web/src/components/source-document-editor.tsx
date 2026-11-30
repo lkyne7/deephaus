@@ -29,6 +29,7 @@ import {
   prefetchSourceDocument,
   setCachedSourceDocument,
 } from "@/lib/sources/source-document-cache";
+import { useSourceFigures } from "@/lib/occlusion/use-source-figures";
 import { createSourceDocumentSaver } from "@/lib/sources/source-document-saver";
 import "@/components/rich-text/rich-text.css";
 import "./source-document-editor.css";
@@ -529,6 +530,9 @@ function SourceDocumentEditorInner({
   useEffect(() => {
     editorRef.current = editor ?? null;
   }, [editor]);
+
+  // Badge labelled diagrams, where this page can make occlusion cards from them.
+  useSourceFigures(editor, sourceId, Boolean(onCreateOcclusionFromImage));
 
   // Flush a pending (user) edit when unmounting (e.g. switching decks).
   useEffect(() => {

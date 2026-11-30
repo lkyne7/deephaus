@@ -16,6 +16,7 @@ import Underline from "@tiptap/extension-underline";
 import StarterKit from "@tiptap/starter-kit";
 import type { Extensions } from "@tiptap/core";
 import { Callout } from "./callout.js";
+import { FigureBadges } from "./figure-badges.js";
 import { LatexBlock, LatexInline } from "./latex.js";
 import { ResizableImage, type ResizableImageAction } from "./resizable-image.js";
 import { Toggle, ToggleContent, ToggleSummary } from "./toggle.js";
@@ -86,5 +87,7 @@ export function getSourceDocumentExtensions(
     }),
     LatexInline,
     LatexBlock,
+    // Labelled-diagram badges, where the page can make occlusion cards.
+    ...(options.imageActions?.includes("occlusion") ? [FigureBadges] : []),
   ];
 }
