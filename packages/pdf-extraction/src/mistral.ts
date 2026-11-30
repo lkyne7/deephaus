@@ -9,6 +9,21 @@ import type {
 // can override this through MISTRAL_OCR_MODEL after validating a newer model.
 const DEFAULT_MODEL = "mistral-ocr-4-1";
 class NonRetryableOcrError extends Error {}
+/**
+ * One OCR request's time limit. A batch normally takes 5-10 s; without a
+ * limit a stalled connection waited on Node's 5-minute default for every try,
+ * holding a long book's extraction for tens of minutes.
+ */
+const OCR_REQUEST_TIMEOUT_MS = 120_000;
+
+/** "fetch failed" plus the network error underneath it, for logs. */
+function describeFetchError(error: unknown): string {
+  if (!(error instanceof Error)) return "Mistral OCR request failed";
+  if (error.name === "TimeoutError") return `Mistral OCR timed out after ${OCR_REQUEST_TIMEOUT_MS / 1000}s`;
+  const cause = (error as { cause?: { code?: string; message?: string } }).cause;
+  const detail = cause?.code ?? cause?.message;
+  return detail ? `${error.message} (${detail})` : error.message;
+}
 
 type JsonObject = Record<string, unknown>;
 
@@ -111,9 +126,11 @@ function blocksFromMarkdown(markdown: string, pageNumber: number): ExtractedBloc
 function parseMistralPage(
   value: unknown,
   inspections: Map<number, PdfPageInspection>,
+  pageNumberForIndex?: (index: number) => number | undefined,
 ): ExtractedPage {
   const page = object(value);
-  const pageNumber = (number(page.index) ?? number(page.page_number) ?? 0) + 1;
+  const index = number(page.index) ?? number(page.page_number) ?? 0;
+  const pageNumber = pageNumberForIndex?.(index) ?? index + 1;
   const markdown = string(page.markdown) ?? "";
   const dimensions = object(page.dimensions);
   const rawBlocks = Array.isArray(page.blocks) ? page.blocks : [];
@@ -252,7 +269,7 @@ async function requestWithRetry(
   let lastError: Error | undefined;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
-      const response = await fetch(url, init);
+      const response = await fetch(url, { ...init, signal: AbortSignal.timeout(OCR_REQUEST_TIMEOUT_MS) });
       if (response.ok) return response;
       const body = await response.text();
       if (response.status !== 429 && response.status < 500) {
@@ -267,7 +284,7 @@ async function requestWithRetry(
       );
     } catch (error) {
       if (error instanceof NonRetryableOcrError) throw error;
-      lastError = error instanceof Error ? error : new Error("Mistral OCR request failed");
+      lastError = new Error(describeFetchError(error));
       if (attempt < retries) {
         await new Promise((resolve) => setTimeout(resolve, 750 * 2 ** attempt));
       }
@@ -283,6 +300,12 @@ export async function extractMistralPages(input: {
   apiKey: string;
   model?: string;
   retries?: number;
+  /**
+   * A data URL of a PDF holding exactly `pageNumbers`, in order (see
+   * pdfSubsetDataUrl). When given, it is sent instead of `documentUrl`, and
+   * its page indexes are mapped back to the original page numbers.
+   */
+  subsetDocument?: string;
 }): Promise<ExtractedPage[]> {
   if (!input.pageNumbers.length) return [];
   const response = await requestWithRetry(
@@ -295,8 +318,10 @@ export async function extractMistralPages(input: {
       },
       body: JSON.stringify({
         model: input.model ?? DEFAULT_MODEL,
-        document: { type: "document_url", document_url: input.documentUrl },
-        pages: input.pageNumbers.map((page) => page - 1),
+        document: { type: "document_url", document_url: input.subsetDocument ?? input.documentUrl },
+        pages: input.subsetDocument
+          ? input.pageNumbers.map((_, index) => index)
+          : input.pageNumbers.map((page) => page - 1),
         include_blocks: true,
         confidence_scores_granularity: "block",
         include_image_base64: true,
@@ -310,5 +335,8 @@ export async function extractMistralPages(input: {
   const payload = object(await response.json());
   const pages = Array.isArray(payload.pages) ? payload.pages : [];
   const inspections = new Map(input.inspections.map((item) => [item.pageNumber, item]));
-  return pages.map((page) => parseMistralPage(page, inspections));
+  const pageNumberForIndex = input.subsetDocument
+    ? (index: number) => input.pageNumbers[index]
+    : undefined;
+  return pages.map((page) => parseMistralPage(page, inspections, pageNumberForIndex));
 }

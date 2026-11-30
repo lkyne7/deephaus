@@ -27,41 +27,43 @@ function userIdFromSource(value: unknown): string | null {
   return typeof userId === "string" ? userId : null;
 }
 
+/** Page rows written per request. Rows hold text and image links, not image data. */
+const PAGE_WRITE_BATCH = 25;
+
 async function persistPages(
   supabase: SupabaseClient,
   job: ExtractionJobRow,
   document: ExtractedDocument,
 ): Promise<void> {
-  for (let index = 0; index < document.pages.length; index += 1) {
-    const page = document.pages[index]!;
-    const route =
-      page.provider === "mistral-ocr"
-        ? "ocr"
-        : page.provider === "local-fallback"
-          ? "fallback"
-          : "local";
-    const { error } = await supabase.from("source_extraction_pages").upsert(
-      {
-        job_id: job.id,
-        source_id: job.source_id,
-        page_number: page.pageNumber,
-        extractor: page.provider,
-        extractor_version: document.version,
-        route,
-        quality_score: page.qualityScore,
-        inspection: sanitizeForPostgres(page.inspection ?? null),
-        // NULs from PDF text break Postgres jsonb ("unsupported Unicode escape sequence").
-        normalized_blocks: sanitizeForPostgres(page.blocks),
-        markdown: sanitizeForPostgres(page.markdown),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "job_id,page_number" },
-    );
+  for (let start = 0; start < document.pages.length; start += PAGE_WRITE_BATCH) {
+    const rows = document.pages.slice(start, start + PAGE_WRITE_BATCH).map((page) => ({
+      job_id: job.id,
+      source_id: job.source_id,
+      page_number: page.pageNumber,
+      extractor: page.provider,
+      extractor_version: document.version,
+      route:
+        page.provider === "mistral-ocr"
+          ? "ocr"
+          : page.provider === "local-fallback"
+            ? "fallback"
+            : "local",
+      quality_score: page.qualityScore,
+      inspection: sanitizeForPostgres(page.inspection ?? null),
+      // NULs from PDF text break Postgres jsonb ("unsupported Unicode escape sequence").
+      normalized_blocks: sanitizeForPostgres(page.blocks),
+      markdown: sanitizeForPostgres(page.markdown),
+      updated_at: new Date().toISOString(),
+    }));
+    const { error } = await supabase
+      .from("source_extraction_pages")
+      .upsert(rows, { onConflict: "job_id,page_number" });
     if (error) throw new Error(error.message);
+    const saved = start + rows.length;
     await updateJob(supabase, job.id, {
       phase: "persisting",
-      pages_completed: index + 1,
-      progress: 82 + Math.round(((index + 1) / document.pages.length) * 10),
+      pages_completed: saved,
+      progress: 82 + Math.round((saved / document.pages.length) * 10),
       heartbeat_at: new Date().toISOString(),
     });
   }
@@ -162,12 +164,17 @@ export async function processJob(
   try {
     let document = await loadPersistedDocument(supabase, job);
     if (!document) {
-      document = await extractPdfHybrid({
+      const extracted = await extractPdfHybrid({
         data: downloaded.bytes,
         documentUrl: downloaded.signedUrl,
         mistralApiKey: config.mistralApiKey,
         mistralModel: config.mistralModel,
         includeImages: job.extract_images,
+        onOcrError: (pageNumbers, message) => {
+          console.warn(
+            `[extraction-worker] OCR batch failed for ${job.id} (pages ${pageNumbers[0]}–${pageNumbers[pageNumbers.length - 1]}): ${message.slice(0, 300)}`,
+          );
+        },
         onOcrPlan: async (pageNumbers) => {
           ocrCreditTransactionId = await reserveWorkerCredits(supabase, {
             userId,
@@ -197,26 +204,29 @@ export async function processJob(
         },
       });
 
-      // Persist raw OCR output before any downstream image/source/generation
-      // work. A transient retry can reconstruct the document from these rows
-      // without invoking the OCR vendor again.
+      // Images go to storage first, so page rows carry links instead of
+      // base64 data (a long textbook's inline images are hundreds of MB and
+      // time out the database). The rows are then saved once; a retry rebuilds
+      // the document from them without calling the OCR vendor again.
+      document = job.extract_images
+        ? await persistExtractedImages(supabase, userId, job.source_id, extracted)
+        : {
+            ...extracted,
+            pages: extracted.pages.map((page) => ({
+              ...page,
+              blocks: page.blocks.filter((block) => block.kind !== "image"),
+            })),
+          };
+      await persistPages(supabase, job, document);
+    } else if (
+      job.extract_images &&
+      document.pages.some((page) => page.blocks.some((block) => block.image?.dataUrl))
+    ) {
+      // Pages saved by an older worker still hold inline image data.
+      document = await persistExtractedImages(supabase, userId, job.source_id, document);
       await persistPages(supabase, job, document);
     }
 
-    if (job.extract_images) {
-      document = await persistExtractedImages(supabase, userId, job.source_id, document);
-    } else {
-      document = {
-        ...document,
-        pages: document.pages.map((page) => ({
-          ...page,
-          blocks: page.blocks.filter((block) => block.kind !== "image"),
-        })),
-      };
-    }
-
-    // Persist the final image-normalized form (an idempotent upsert).
-    await persistPages(supabase, job, document);
     const rawText = documentToPlainText(document);
     const imageCount = document.pages.reduce(
       (count, page) =>
