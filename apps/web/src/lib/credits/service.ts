@@ -151,6 +151,16 @@ function assertMatchingReservation(
   ) {
     throw new AiCreditIdempotencyError();
   }
+  // A key pays for one run of the work. Handing back a settled or released
+  // transaction would let the caller run the AI call again for free (the
+  // insert is the only place the allowance is enforced), so a reused key is
+  // refused once its transaction is final. An in-flight reservation is still
+  // returned so a retry of an interrupted request can finish it.
+  if (transaction.status !== "reserved") {
+    throw new AiCreditIdempotencyError(
+      "This request was already completed. Try again.",
+    );
+  }
 }
 
 export async function reserveAiCredits(

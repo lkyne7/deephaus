@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cardTypeLabel, type CardFieldFix, type ImageOcclusionData } from "@deephaus/shared";
 import { CardFieldEditor } from "@/components/card-field-editor";
 import { ImageOcclusionCardSection } from "@/components/image-occlusion/image-occlusion-card-section";
@@ -72,7 +72,9 @@ export function StudyCardPanel({
   editPrefill,
   onOpenEdit,
 }: Props) {
-  const [draft, setDraft] = useState<StudyCardData>(() => withPrefill(card, editPrefill));
+  // The card as stored. A suggested fix is applied below, once auto-save has
+  // taken this as its baseline, so the fix counts as an edit and is saved.
+  const [draft, setDraft] = useState<StudyCardData>(() => withPrefill(card, null));
   // Carried over from the last card: it was already on screen, so it doesn't fade in again.
   const carried = autoWrite ? undefined : "";
   // The kind the panel was opened for; only that one is written without asking.
@@ -84,10 +86,13 @@ export function StudyCardPanel({
   const [tagsInput, setTagsInput] = useState(() => (card.tags ?? []).join(", "));
   const tags = useMemo(() => (hasTags ? parseTagsInput(tagsInput) : undefined), [hasTags, tagsInput]);
 
+  // Start over only for another card. A save hands back a new object for the
+  // same card, and resetting then would undo typing done since the save.
+  const draftCardId = useRef(card.id);
   useEffect(() => {
-    setDraft(withPrefill(card, editPrefill));
-    // Prefill applies when the panel opens or the card changes, not on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (draftCardId.current === card.id) return;
+    draftCardId.current = card.id;
+    setDraft(withPrefill(card, null));
   }, [card]);
 
   const saveSnapshot = useMemo(
@@ -139,6 +144,15 @@ export function StudyCardPanel({
     },
     save: persistEdits,
   });
+
+  // After the auto-save effect above, so its baseline is the card as stored.
+  // Once per card: applied again, it would put back wording the student changed.
+  const prefilledCardId = useRef<string | null>(null);
+  useEffect(() => {
+    if (mode !== "edit" || !editPrefill || prefilledCardId.current === card.id) return;
+    prefilledCardId.current = card.id;
+    setDraft((d) => withPrefill(d, editPrefill));
+  }, [card.id, editPrefill, mode]);
 
   const rewriteFields = useMemo<CardContentFields>(
     () => ({ front: draft.front, back: draft.back, cloze_text: draft.cloze_text, extra: draft.extra }),

@@ -18,6 +18,7 @@ import {
   rewriteCardMediaForAnki,
 } from "@deephaus/shared";
 import type { ExportCardRow } from "./data.js";
+import { fetchPublic, NonPublicAddressError, type PublicFetchResponse } from "./public-fetch.js";
 
 /** Resolves to the whole image, or null to skip it. */
 export type MediaBytesFetcher = (url: string) => Promise<Uint8Array | null>;
@@ -66,20 +67,26 @@ function isRetryableStatus(status: number): boolean {
 }
 
 async function downloadImage(url: string): Promise<Uint8Array> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(MEDIA_FETCH_TIMEOUT_MS) });
-  if (!response.ok || !response.body) {
-    await response.body?.cancel().catch(() => undefined);
+  let response: PublicFetchResponse;
+  try {
+    response = await fetchPublic(url, { signal: AbortSignal.timeout(MEDIA_FETCH_TIMEOUT_MS) });
+  } catch (error) {
+    if (error instanceof NonPublicAddressError) throw new PermanentMediaError(error.message);
+    throw error;
+  }
+  if (response.status < 200 || response.status >= 300) {
+    response.cancel();
     const message = `HTTP ${response.status}`;
     throw isRetryableStatus(response.status) ? new Error(message) : new PermanentMediaError(message);
   }
-  const contentType = response.headers.get("content-type") ?? "";
+  const contentType = response.contentType;
   if (contentType && !contentType.startsWith("image/") && !contentType.startsWith("audio/")) {
-    await response.body.cancel().catch(() => undefined);
+    response.cancel();
     throw new PermanentMediaError(`not an image or audio clip (${contentType})`);
   }
-  const declared = Number(response.headers.get("content-length"));
+  const declared = response.contentLength;
   if (declared > MEDIA_MAX_BYTES) {
-    await response.body.cancel().catch(() => undefined);
+    response.cancel();
     throw new PermanentMediaError(`too large (${declared} bytes)`);
   }
 
@@ -87,13 +94,10 @@ async function downloadImage(url: string): Promise<Uint8Array> {
   // drops partway is retried instead of leaving a truncated entry.
   const chunks: Uint8Array[] = [];
   let length = 0;
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
+  for await (const value of response.body) {
     length += value.length;
     if (length > MEDIA_MAX_BYTES) {
-      await reader.cancel().catch(() => undefined);
+      response.cancel();
       throw new PermanentMediaError(`too large (over ${MEDIA_MAX_BYTES} bytes)`);
     }
     chunks.push(value);

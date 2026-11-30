@@ -175,6 +175,10 @@ export function ankiFieldToText(html: string | null | undefined): string {
   out = out.replace(/<[^>]+>/g, "");
 
   out = decodeEntities(out);
+  // Every tag is gone, so a `<` left now is text Anki had escaped (`&lt;`).
+  // Card text may carry raw HTML, so keep it escaped where it could read as a
+  // tag (`List&lt;String&gt;` would otherwise render as "List").
+  out = out.replace(/&(?=#?[a-z0-9]+;)/gi, "&amp;").replace(/<(?=[a-z/!?])/gi, "&lt;");
 
   // Restore media markers as canonical tags.
   out = out.replace(/\u0001IMG:([^\u0001]*)\u0001/g, (_m, src: string) => `<img src="${src}">`);

@@ -33,6 +33,7 @@ import {
   readJson,
   type GenerateResponse,
 } from "@/lib/background-tasks/api";
+import { goneAware, JOB_GONE_MESSAGE, jobGoneTracker } from "@/lib/background-tasks/job-gone";
 import { fitDeckName } from "@/lib/projects/deck-name";
 import { isAiCreditsExhaustedMessage } from "@/lib/credits/exhausted-message";
 import { selectedLocalEngine } from "@/lib/local-ai/preference";
@@ -40,6 +41,7 @@ import { runLocalGeneration } from "@/lib/local-ai/run";
 import { ANKG_IMPORTS_BUCKET } from "@/lib/import/apkg-import-constants";
 import { DIRECT_UPLOAD_MAX_BYTES } from "@/lib/sources/file-types";
 import { createClient } from "@/lib/supabase/client";
+import { useOptionalAppShellUser } from "@/lib/client-cache/user-context";
 
 /** Supabase resumable uploads require a fixed 6 MB chunk size. */
 const TUS_CHUNK_SIZE = 6 * 1024 * 1024;
@@ -339,7 +341,10 @@ function mapJobPhase(status: string): BackgroundTaskPhase {
 }
 
 export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
-  const [userId, setUserId] = useState<string | null>(null);
+  // Start from the account the server rendered for: starting signed out and
+  // switching the key once the session loaded remounted the whole app.
+  const shellUser = useOptionalAppShellUser();
+  const [userId, setUserId] = useState<string | null>(shellUser?.id ?? null);
   useEffect(() => {
     let alive = true;
     const client = createClient();
@@ -398,6 +403,8 @@ function AccountBackgroundTasks({
     },
     [accountSession],
   );
+  /** Job polls: a 403/404 throws JobGoneError so the poll can stop instead of spinning. */
+  const pollRequest = useMemo(() => goneAware(fetchWithDeadline), [fetchWithDeadline]);
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
   const pollTimers = useRef<Map<string, ReturnType<typeof setInterval>>>(
     new Map(),
@@ -442,6 +449,8 @@ function AccountBackgroundTasks({
   const stopHandlers = useRef(new Map<string, (cardCount: number) => void>());
   /** Runs asked to stop, in case the request lands between two sources. */
   const stoppedRuns = useRef(new Set<string>());
+  /** Tasks dismissed from the list; a multi-source run stops at its next source. */
+  const dismissedRuns = useRef(new Set<string>());
 
   const stopPolling = useCallback((taskId: string) => {
     const timer = pollTimers.current.get(taskId);
@@ -481,9 +490,11 @@ function AccountBackgroundTasks({
     ) => {
       if (!active.current) return;
       stopPolling(taskId);
+      const gone = jobGoneTracker();
       const tick = async () => {
         try {
-          const job = await fetchJob(jobId, fetchWithDeadline);
+          const job = await fetchJob(jobId, pollRequest);
+          gone.ok();
           if (job.status === "ready") {
             stopPolling(taskId);
             finishGeneration(taskId, job, job.card_count ?? 0);
@@ -516,26 +527,31 @@ function AccountBackgroundTasks({
               };
             }),
           );
-        } catch {
-          // Ignore transient poll errors.
+        } catch (error) {
+          // Transient errors retry; a job that's gone (deck deleted) ends the task.
+          if (!gone.failed(error)) return;
+          stopPolling(taskId);
+          updateTask(taskId, { status: "failed", error: JOB_GONE_MESSAGE });
         }
       };
       const interval = startSerialPolling(tick, 1000);
       pollTimers.current.set(taskId, interval);
     },
-    [ensureLocalRun, finishGeneration, stopPolling, updateTask, fetchWithDeadline],
+    [ensureLocalRun, finishGeneration, stopPolling, updateTask, pollRequest],
   );
 
   const startExtractionPolling = useCallback(
     (taskId: string, extractionJobId: string) => {
       if (!active.current) return;
       stopPolling(taskId);
+      const gone = jobGoneTracker();
       const tick = async () => {
         try {
           const job = await fetchSourceExtractionJob(
             extractionJobId,
-            fetchWithDeadline,
+            pollRequest,
           );
+          gone.ok();
           if (job.status === "failed") {
             stopPolling(taskId);
             updateTask(taskId, {
@@ -577,14 +593,16 @@ function AccountBackgroundTasks({
             pagesCompleted: job.pages_completed,
             pagesTotal: job.pages_total ?? undefined,
           });
-        } catch {
-          // Ignore transient poll errors.
+        } catch (error) {
+          if (!gone.failed(error)) return;
+          stopPolling(taskId);
+          updateTask(taskId, { status: "failed", error: JOB_GONE_MESSAGE });
         }
       };
       const interval = startSerialPolling(tick, 1000);
       pollTimers.current.set(taskId, interval);
     },
-    [startPolling, stopPolling, updateTask, fetchWithDeadline],
+    [startPolling, stopPolling, updateTask, pollRequest],
   );
 
   /** Terminal state for add-source tasks (kind "source", no generation). */
@@ -653,6 +671,10 @@ function AccountBackgroundTasks({
   const dismissTask = useCallback(
     (taskId: string) => {
       stopPolling(taskId);
+      // A multi-source run waiting on this job ends rather than hanging; its
+      // later sources don't start for a task nobody is following any more.
+      dismissedRuns.current.add(taskId);
+      stopHandlers.current.get(taskId)?.(0);
       setTasks((prev) => prev.filter((task) => task.id !== taskId));
     },
     [stopPolling],
@@ -1123,14 +1145,21 @@ function AccountBackgroundTasks({
     ) =>
       new Promise<{ cardCount: number; stopped?: boolean }>((resolve, reject) => {
         stopPolling(taskId);
+        // Dismissed while its previous source was starting: nothing waits for this one.
+        if (dismissedRuns.current.has(taskId)) {
+          resolve({ cardCount: 0, stopped: true });
+          return;
+        }
         stopHandlers.current.set(taskId, (cardCount) => {
           stopHandlers.current.delete(taskId);
           stopPolling(taskId);
           resolve({ cardCount, stopped: true });
         });
+        const gone = jobGoneTracker();
         const tick = async () => {
           try {
-            const job = await fetchJob(jobId, fetchWithDeadline);
+            const job = await fetchJob(jobId, pollRequest);
+            gone.ok();
             if (job.status === "ready") {
               stopHandlers.current.delete(taskId);
               stopPolling(taskId);
@@ -1162,14 +1191,17 @@ function AccountBackgroundTasks({
                 };
               }),
             );
-          } catch {
-            // Ignore transient poll errors.
+          } catch (error) {
+            if (!gone.failed(error)) return;
+            stopHandlers.current.delete(taskId);
+            stopPolling(taskId);
+            reject(error);
           }
         };
         const interval = startSerialPolling(tick, 1000);
         pollTimers.current.set(taskId, interval);
       }),
-    [ensureLocalRun, stopPolling, fetchWithDeadline],
+    [ensureLocalRun, stopPolling, pollRequest],
   );
 
   /**
@@ -1195,7 +1227,7 @@ function AccountBackgroundTasks({
         let totalCards = 0;
         try {
           for (let index = 0; index < input.sources.length; index += 1) {
-            if (stoppedRuns.current.has(taskId)) {
+            if (stoppedRuns.current.has(taskId) || dismissedRuns.current.has(taskId)) {
               updateTask(taskId, {
                 status: "ready",
                 phase: "generating",
@@ -1288,9 +1320,11 @@ function AccountBackgroundTasks({
   const startAnkiPolling = useCallback(
     (taskId: string, jobId: string) => {
       stopPolling(taskId);
+      const gone = jobGoneTracker();
       const interval = setInterval(async () => {
         try {
-          const job = await fetchAnkiImportJob(jobId, fetchWithDeadline);
+          const job = await fetchAnkiImportJob(jobId, pollRequest);
+          gone.ok();
           if (job.status === "ready") {
             stopPolling(taskId);
             posthog.capture("deck_imported", {
@@ -1321,24 +1355,41 @@ function AccountBackgroundTasks({
             phase: "importing",
             progress: Math.max(56, display),
           });
-        } catch {
-          // Ignore transient poll errors.
+        } catch (error) {
+          if (!gone.failed(error)) return;
+          stopPolling(taskId);
+          updateTask(taskId, { status: "failed", error: JOB_GONE_MESSAGE });
         }
       }, 1500);
       pollTimers.current.set(taskId, interval);
     },
-    [stopPolling, updateTask, fetchWithDeadline],
+    [stopPolling, updateTask, pollRequest],
   );
 
   const startAnkiExportPolling = useCallback(
     (taskId: string, jobId: string) => {
       stopPolling(taskId);
+      const gone = jobGoneTracker();
       const tick = async () => {
         try {
-          const job = await fetchAnkiExportJob(jobId, fetchWithDeadline);
+          const job = await fetchAnkiExportJob(jobId, pollRequest);
+          gone.ok();
           if (job.status === "ready") {
             stopPolling(taskId);
-            const download = await fetchAnkiExportDownload(jobId, fetchWithDeadline);
+            let download: Awaited<ReturnType<typeof fetchAnkiExportDownload>>;
+            try {
+              download = await fetchAnkiExportDownload(jobId, fetchWithDeadline);
+            } catch (error) {
+              // Polling has stopped, so the catch below could never fail the task.
+              updateTask(taskId, {
+                status: "failed",
+                error:
+                  error instanceof Error && error.message
+                    ? `Could not download the export: ${error.message}`
+                    : "Could not download the export. Export the deck again.",
+              });
+              return;
+            }
             triggerBrowserDownload(download.url, download.filename);
             updateTask(taskId, {
               status: "ready",
@@ -1363,14 +1414,16 @@ function AccountBackgroundTasks({
             exportPhase: job.phase ?? undefined,
             progress: Math.max(6, Math.min(99, job.progress ?? 0)),
           });
-        } catch {
-          // Ignore transient poll errors.
+        } catch (error) {
+          if (!gone.failed(error)) return;
+          stopPolling(taskId);
+          updateTask(taskId, { status: "failed", error: JOB_GONE_MESSAGE });
         }
       };
       const interval = startSerialPolling(tick, 1500);
       pollTimers.current.set(taskId, interval);
     },
-    [stopPolling, updateTask, fetchWithDeadline],
+    [stopPolling, updateTask, pollRequest, fetchWithDeadline],
   );
 
   const startAnkiExport = useCallback(

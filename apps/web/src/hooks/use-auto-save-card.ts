@@ -14,6 +14,12 @@ type Options = {
   debounceMs?: number;
   save: (isCurrent: () => boolean) => Promise<void>;
   onRestore?: (snapshot: string) => void;
+  /**
+   * When the loaded card was last saved (the server's `updated_at`). A device
+   * draft written before then is older than the card (say, a newer edit from
+   * the phone) and is discarded instead of restored over it.
+   */
+  updatedAt?: string | null;
 };
 type Edit = {
   revision: number;
@@ -22,6 +28,26 @@ type Edit = {
   snapshot: string;
   save: (isCurrent: () => boolean) => Promise<void>;
 };
+/** When a device draft was written, kept beside it (old drafts have none). */
+function savedAtKey(key: string) {
+  return `${key}:saved-at`;
+}
+
+async function removeDraftAndTime(key: string) {
+  await removeDraft(key);
+  await removeDraft(savedAtKey(key));
+}
+
+/** True when a draft is known to be older than the card's last save. */
+export function isDraftOlderThanCard(
+  savedAt: string | null,
+  updatedAt: string | null | undefined,
+): boolean {
+  const draftTime = savedAt ? Number(savedAt) : Number.NaN;
+  const cardTime = updatedAt ? Date.parse(updatedAt) : Number.NaN;
+  return Number.isFinite(draftTime) && Number.isFinite(cardTime) && draftTime <= cardTime;
+}
+
 export function useAutoSaveCard({
   cardId,
   snapshot,
@@ -29,6 +55,7 @@ export function useAutoSaveCard({
   debounceMs = 700,
   save,
   onRestore,
+  updatedAt,
 }: Options) {
   const shellUser = useOptionalAppShellUser();
   const [userId, setUserId] = useState<string | null>(shellUser?.id ?? null);
@@ -56,8 +83,16 @@ export function useAutoSaveCard({
   const latest = useRef<Edit | null>(null);
   const restoreRef = useRef(onRestore);
   restoreRef.current = onRestore;
+  const updatedAtRef = useRef(updatedAt);
+  updatedAtRef.current = updatedAt;
+  // A new `save` identity alone (the parent re-rendering after a save) is not an
+  // edit, so it must not queue another request; the latest one is used instead.
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  // One request per edit: a flush and an unmount flush of the same edit share it.
+  const inflight = useRef<{ key: string; revision: number; promise: Promise<void> } | null>(null);
   const key = userId && cardId ? `deephaus:draft:${userId}:${cardId}` : null;
-  const persist = useCallback(async (edit: Edit) => {
+  const persistNow = useCallback(async (edit: Edit) => {
     if (latest.current?.key === edit.key) {
       setStatus("saving");
       setError(null);
@@ -79,7 +114,7 @@ export function useAutoSaveCard({
         // Never remove a newer draft when an older request completes.
         await serializeSave(`storage:${edit.key}`, async () => {
           if (latestRevisionByKey.current.get(edit.key) === edit.revision && (await readDraft(edit.key)) === edit.snapshot)
-            await removeDraft(edit.key);
+            await removeDraftAndTime(edit.key);
         });
       });
       if (
@@ -102,6 +137,18 @@ export function useAutoSaveCard({
       throw failure;
     }
   }, []);
+  const persist = useCallback((edit: Edit): Promise<void> => {
+    const running = inflight.current;
+    if (running && running.key === edit.key && running.revision === edit.revision)
+      return running.promise;
+    const promise = persistNow(edit);
+    inflight.current = { key: edit.key, revision: edit.revision, promise };
+    const clear = () => {
+      if (inflight.current?.promise === promise) inflight.current = null;
+    };
+    promise.then(clear, clear);
+    return promise;
+  }, [persistNow]);
   const flush = useCallback(async () => {
     const edit = latest.current;
     if (
@@ -116,7 +163,7 @@ export function useAutoSaveCard({
   useEffect(() => {
     if (!key || !enabled) return;
     if (latest.current?.key !== key || latest.current.snapshot !== snapshot) revision.current++;
-    const edit = { key, userId: userId!, snapshot, save, revision: revision.current };
+    const edit = { key, userId: userId!, snapshot, save: saveRef.current, revision: revision.current };
     latestRevisionByKey.current.set(key, edit.revision);
     latest.current = edit;
     if (baseline.current?.key !== key) {
@@ -125,8 +172,11 @@ export function useAutoSaveCard({
       setStatus("idle");
       setError(null);
 
-      void serializeSave(`storage:${key}`, () => readDraft(key))
-        .then((stored) => {
+      void serializeSave(`storage:${key}`, async () => {
+        const [stored, savedAt] = await Promise.all([readDraft(key), readDraft(savedAtKey(key))]);
+        return { stored, savedAt };
+      })
+        .then(({ stored, savedAt }) => {
           if (
             latest.current?.key !== key ||
             !stored ||
@@ -134,6 +184,13 @@ export function useAutoSaveCard({
             latest.current?.snapshot !== snapshot
           )
             return;
+          if (isDraftOlderThanCard(savedAt, updatedAtRef.current)) {
+            // The card changed after this draft (another device saved it).
+            void serializeSave(`storage:${key}`, async () => {
+              if ((await readDraft(key)) === stored) await removeDraftAndTime(key);
+            }).catch(() => undefined);
+            return;
+          }
           if (restoreRef.current) {
             restoreRef.current(stored);
             setStatus("pending");
@@ -154,17 +211,30 @@ export function useAutoSaveCard({
     dirty.current = true;
     setStatus("pending");
     // Persist before the debounce/network request so closing the process doesn't lose edits.
-    void serializeSave(`storage:${key}`, () => writeDraft(key, snapshot)).catch(
+    // The time goes first: a crash between the writes leaves a newer time, never an older one.
+    void serializeSave(`storage:${key}`, async () => {
+      await writeDraft(savedAtKey(key), String(Date.now()));
+      await writeDraft(key, snapshot);
+    }).catch(
       () => {
         setError("Device storage is full. Keep this editor open until saved.");
         setStatus("error");
       },
     );
     const timer = setTimeout(() => {
+      // A flush may have saved this edit already.
+      const saved = baseline.current;
+      if (!dirty.current && saved?.key === edit.key && saved.snapshot === edit.snapshot) return;
       void persist(edit).catch(() => undefined);
     }, debounceMs);
     return () => clearTimeout(timer);
-  }, [key, userId, enabled, snapshot, save, debounceMs, persist]);
+  }, [key, userId, enabled, snapshot, debounceMs, persist]);
+
+  // Same edit, newer closure: the queued save uses the parent's latest `save`.
+  useEffect(() => {
+    const edit = latest.current;
+    if (edit && edit.key === key && edit.snapshot === snapshot) edit.save = save;
+  });
 
   useEffect(
     () => () => {

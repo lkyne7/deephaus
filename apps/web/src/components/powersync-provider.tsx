@@ -70,6 +70,13 @@ export function PowerSyncProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  if (!db) return <>{children}</>;
-  return <PowerSyncContext.Provider value={db}><SyncHealthReporter /><OfflineLibraryProvider>{children}</OfflineLibraryProvider></PowerSyncContext.Provider>;
+  // The same tree on the server (no PowerSync there) as in the browser, with
+  // the browser-only reporter as a trailing slot: a different tree above the
+  // app shifted every React id below it and broke hydration of aria links.
+  return (
+    <PowerSyncContext.Provider value={db as NonNullable<typeof db>}>
+      <OfflineLibraryProvider>{children}</OfflineLibraryProvider>
+      {db ? <SyncHealthReporter /> : null}
+    </PowerSyncContext.Provider>
+  );
 }

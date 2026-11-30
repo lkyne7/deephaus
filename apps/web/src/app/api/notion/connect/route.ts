@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { safeNextPath } from "@/lib/auth-next";
 import { requireUser } from "@/lib/auth";
 import { getEffectivePlan, planIncludes } from "@/lib/billing/access";
 import {
@@ -10,8 +11,7 @@ import {
 import { requestOrigin, requestIsSecure } from "@/lib/notion/request-origin";
 
 function safeReturnPath(value: string | null): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/create";
-  return value;
+  return safeNextPath(value) ?? "/create";
 }
 
 /**

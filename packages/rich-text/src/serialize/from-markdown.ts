@@ -56,7 +56,7 @@ function escapeAttr(value: string): string {
  * by `generateJSON` and the final output is allow-list sanitized anyway.
  */
 function clozeBodyToHtml(body: string): string {
-  if (!/[*_~<`]/.test(body)) return escapeHtml(body);
+  if (!/[*_~<`&]/.test(body)) return escapeHtml(body);
   return (marked.parseInline(body, { async: false }) as string).trim();
 }
 

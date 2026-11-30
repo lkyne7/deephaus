@@ -113,18 +113,27 @@ function avoidQuestionText(card: {
 
 /** What the deck already asks: an index to reject repeats, and questions per source chunk. */
 export async function loadDeckQuestions(supabase: SupabaseClient, projectId: string) {
-  const { data } = await supabase
-    .from("cards")
-    .select(
-      "type, front, back, cloze_text, source_chunk_id, generation_jobs!inner(sources!inner(project_id))",
-    )
-    .eq("generation_jobs.sources.project_id", projectId)
-    .order("created_at", { ascending: false })
-    .limit(MAX_EXISTING_QUESTIONS);
+  // The API returns at most 1,000 rows per request, so page up to the cap;
+  // otherwise a large deck is only checked against its newest 1,000 cards.
+  const data: unknown[] = [];
+  for (let offset = 0; offset < MAX_EXISTING_QUESTIONS; offset += 1000) {
+    const { data: page, error } = await supabase
+      .from("cards")
+      .select(
+        "type, front, back, cloze_text, source_chunk_id, generation_jobs!inner(sources!inner(project_id))",
+      )
+      .eq("generation_jobs.sources.project_id", projectId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(offset, Math.min(offset + 1000, MAX_EXISTING_QUESTIONS) - 1);
+    if (error || !page?.length) break;
+    data.push(...page);
+    if (page.length < Math.min(1000, MAX_EXISTING_QUESTIONS - offset)) break;
+  }
 
   const index = new CardQuestionIndex();
   const byChunkId = new Map<string, string[]>();
-  for (const card of (data ?? []) as Array<{
+  for (const card of data as Array<{
     type: string;
     front: string | null;
     back: string | null;
@@ -265,6 +274,7 @@ export async function processGenerationJob(
   let chargeLevel: QualityLevel = "medium";
   /** Cards already saved by this run, chunk by chunk. */
   const savedCards: Array<{ id: string; key: string }> = [];
+  let cardsRolledBack = false;
 
   const updateJob = async (
     status: string,
@@ -572,6 +582,9 @@ export async function processGenerationJob(
           });
         }
       } catch (settlementError) {
+        // The rollback deletes every card of this job, the chunk-saved ones too,
+        // so the failure path below must not charge for them.
+        cardsRolledBack = true;
         await rollbackPersistedCards(supabase, jobId, settlementError);
       }
     }
@@ -580,7 +593,7 @@ export async function processGenerationJob(
     await updateJob("ready", { progress: 100, token_usage: tokenUsage, error: null });
   } catch (error) {
     // Cards saved before the failure stay in the deck, so they're charged as usual.
-    const keptCards = savedCards.length;
+    const keptCards = cardsRolledBack ? 0 : savedCards.length;
     if (hasCreditReservation && creditOwnerId && creditIdempotencyKey) {
       try {
         if (keptCards > 0) {

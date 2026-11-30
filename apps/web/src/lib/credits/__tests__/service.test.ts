@@ -9,6 +9,7 @@ const { createServiceClient } = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/server", () => ({ createServiceClient }));
 
 import {
+  AiCreditIdempotencyError,
   AiCreditsExhaustedError,
   creditIdempotencyKey,
   parseAiCreditError,
@@ -102,6 +103,26 @@ describe("AI credit service", () => {
     ).resolves.toEqual(existing);
     expect(insert).not.toHaveBeenCalled();
   });
+
+  it.each(["settled", "released"] as const)(
+    "refuses to reuse a key whose transaction is %s",
+    async (status) => {
+      const { client, insert } = clientWithResults([
+        { data: transaction(status), error: null },
+      ]);
+      createServiceClient.mockReturnValue(client);
+
+      await expect(
+        reserveAiCredits({
+          userId: "user-1",
+          idempotencyKey: "test:key",
+          action: "test",
+          reservedCredits: 2,
+        }),
+      ).rejects.toBeInstanceOf(AiCreditIdempotencyError);
+      expect(insert).not.toHaveBeenCalled();
+    },
+  );
 
   it("surfaces an exhausted reservation as the typed error", async () => {
     const { client } = clientWithResults([

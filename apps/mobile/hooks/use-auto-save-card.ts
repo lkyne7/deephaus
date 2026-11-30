@@ -1,4 +1,4 @@
-import { supabase } from "@/lib/config";
+import { loadStoredSession } from "@/lib/auth-session";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuth } from "@/lib/auth-context";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -45,6 +45,10 @@ export function useAutoSaveCard({
   const latest = useRef<Edit | null>(null);
   const restoreRef = useRef(onRestore);
   restoreRef.current = onRestore;
+  // Read the latest save from a ref: its identity changes whenever the screen
+  // stores the saved card, which must not count as a new edit.
+  const saveRef = useRef(save);
+  saveRef.current = save;
   const key = userId && cardId ? `deephaus:draft:${userId}:${cardId}` : null;
   const persist = useCallback(async (edit: Edit) => {
     if (latest.current?.key === edit.key) {
@@ -53,9 +57,9 @@ export function useAutoSaveCard({
     }
     try {
       await serializeSave(edit.key, async () => {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
+        // The stored session survives an expired token offline, so offline
+        // edits still reach the local queue; only another account blocks them.
+        const session = await loadStoredSession();
         if (session?.user.id !== edit.userId)
           throw new Error(
             "Sign back into the original account to save this draft.",
@@ -65,6 +69,15 @@ export function useAutoSaveCard({
             latest.current?.key === edit.key &&
             latest.current.revision === edit.revision,
         );
+        // Mark it saved before awaiting storage, so a re-render meanwhile
+        // doesn't see the old baseline and send the same save again.
+        if (
+          latest.current?.key === edit.key &&
+          latest.current.revision === edit.revision
+        ) {
+          baseline.current = { key: edit.key, snapshot: edit.snapshot };
+          dirty.current = false;
+        }
         // Never remove a newer draft when an older request completes.
         await serializeSave(`storage:${edit.key}`, async () => {
           if (latestRevisionByKey.current.get(edit.key) === edit.revision && (await readDraft(edit.key)) === edit.snapshot)
@@ -101,11 +114,26 @@ export function useAutoSaveCard({
       return;
     await persist(edit);
   }, [persist]);
+  /** Drop unsaved edits (a save that keeps failing) so the editor can close. */
+  const discard = useCallback(async () => {
+    const edit = latest.current;
+    if (!edit) return;
+    revision.current++;
+    latest.current = { ...edit, revision: revision.current };
+    latestRevisionByKey.current.set(edit.key, revision.current);
+    baseline.current = { key: edit.key, snapshot: edit.snapshot };
+    dirty.current = false;
+    setStatus("idle");
+    setError(null);
+    await serializeSave(`storage:${edit.key}`, () => removeDraft(edit.key)).catch(
+      () => undefined,
+    );
+  }, []);
 
   useEffect(() => {
     if (!key || !enabled) return;
     if (latest.current?.key !== key || latest.current.snapshot !== snapshot) revision.current++;
-    const edit = { key, userId: userId!, snapshot, save, revision: revision.current };
+    const edit = { key, userId: userId!, snapshot, save: saveRef.current, revision: revision.current };
     latestRevisionByKey.current.set(key, edit.revision);
     latest.current = edit;
     if (baseline.current?.key !== key) {
@@ -153,7 +181,7 @@ export function useAutoSaveCard({
       void persist(edit).catch(() => undefined);
     }, debounceMs);
     return () => clearTimeout(timer);
-  }, [key, enabled, snapshot, save, debounceMs, persist]);
+  }, [key, enabled, snapshot, debounceMs, persist]);
 
   useEffect(
     () => () => {
@@ -161,5 +189,5 @@ export function useAutoSaveCard({
     },
     [flush, key],
   );
-  return { status, error, flush };
+  return { status, error, flush, discard };
 }

@@ -40,6 +40,7 @@ export const GET = withApiTiming(async function GET(request: Request) {
         sourceId,
         jobIds,
         origin,
+        updatedAt: true,
       }),
       includeFilters
         ? loadBrowseFilters(supabase, user!.id, deckId)

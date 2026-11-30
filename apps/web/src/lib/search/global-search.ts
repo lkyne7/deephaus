@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { cardPreviewText, loadBrowseCards } from "@/lib/browse/cards";
+import { cardPreviewText, filterSafeSearch, loadBrowseCards } from "@/lib/browse/cards";
 import { loadCommunityDecks } from "@/lib/community/load-community-decks";
 import { fetchStudyDeckSummaries } from "@/lib/study/deck-summaries";
 import { deckHref } from "@/lib/decks/deck-link";
@@ -26,9 +26,15 @@ export type GlobalSearchResponse = {
 
 const DEFAULT_PER_KIND = 4;
 
-function ilikePattern(query: string): string {
-  const escaped = query.replace(/[%_\\]/g, "\\$&");
-  return `%${escaped}%`;
+/**
+ * An ilike pattern safe inside a PostgREST `or=(…)` filter: commas, brackets,
+ * `%`, `*` and backslashes become spaces (as on the Cards page), so a query
+ * like "a, b (c)" can't break the filter. Null when nothing searchable is left.
+ */
+export function deckSearchPattern(query: string): string | null {
+  const term = filterSafeSearch(query);
+  // `_` is ilike's one-character wildcard; match it literally.
+  return term ? `%${term.replace(/_/g, "\\_")}%` : null;
 }
 
 function matchesNeedle(text: string | null | undefined, needle: string): boolean {
@@ -48,16 +54,18 @@ export async function runGlobalSearch(
   }
 
   const needle = trimmed.toLowerCase();
-  const pattern = ilikePattern(trimmed);
+  const pattern = deckSearchPattern(trimmed);
 
   const [projectsRes, cardsRes, communityAll, deckSummaries] = await Promise.all([
-    supabase
-      .from("projects")
-      .select("id, name, deck_name")
-      .eq("user_id", userId)
-      .or(`deck_name.ilike.${pattern},name.ilike.${pattern}`)
-      .order("updated_at", { ascending: false })
-      .limit(perKind + 1),
+    pattern
+      ? supabase
+          .from("projects")
+          .select("id, name, deck_name", { count: "exact" })
+          .eq("user_id", userId)
+          .or(`deck_name.ilike.${pattern},name.ilike.${pattern}`)
+          .order("updated_at", { ascending: false })
+          .limit(perKind)
+      : Promise.resolve({ data: [], count: 0, error: null }),
     loadBrowseCards(supabase, userId, { search: trimmed, limit: perKind + 1, offset: 0 }),
     loadCommunityDecks(supabase, userId),
     // Due counts are a nicety; search shouldn't fail without them.
@@ -66,8 +74,9 @@ export async function runGlobalSearch(
 
   if (projectsRes.error) throw new Error(projectsRes.error.message);
 
-  const deckRows = projectsRes.data ?? [];
-  const deckTotal = deckRows.length;
+  const deckRows = (projectsRes.data ?? []) as Array<{ id: string; name: string | null; deck_name: string | null }>;
+  // The exact count, not the rows fetched (which stop at perKind).
+  const deckTotal = projectsRes.count ?? deckRows.length;
   const deckHits: GlobalSearchHit[] = deckRows.slice(0, perKind).map((project) => {
     const title = project.deck_name || project.name || "Untitled deck";
     return {

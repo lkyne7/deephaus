@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { safeNextPath } from "@/lib/auth-next";
 import { requireUser } from "@/lib/auth";
 import {
   NOTION_STATE_COOKIE,
@@ -9,8 +10,7 @@ import {
 import { requestOrigin } from "@/lib/notion/request-origin";
 
 function safeReturnPath(value: string | null | undefined): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/create";
-  return value;
+  return safeNextPath(value) ?? "/create";
 }
 
 /**

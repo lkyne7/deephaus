@@ -96,6 +96,60 @@ function transformPayload(table: string, data: Record<string, unknown>) {
   return payload;
 }
 
+/**
+ * The undo's review log is gone from the server. Uploads run in order, so a
+ * review queued on this device reached the server before its undo did: the log
+ * only disappears when its card was deleted (review_logs cascade) or when the
+ * review itself was dropped as a permanent rejection.
+ */
+class ReviewLogGoneError extends Error {
+  readonly code = "PGRST116";
+  constructor() {
+    super("The review being undone is no longer on the server");
+  }
+}
+
+/**
+ * Rejections the server repeats on every retry because what the write is about
+ * no longer exists: apply_card_review / restore_card_review on a card deleted
+ * elsewhere ("Card not found"), a row whose parent was deleted (foreign key),
+ * or an undo whose review log went with its card. Uploads are FIFO and
+ * PowerSync applies no downloaded checkpoint while writes are pending, so one
+ * of these held in the queue freezes every later change and all server data.
+ *
+ * Auth failures are deliberately absent: an expired JWT (401, PGRST301/303) or
+ * a missing one ("Authentication required", RLS 42501) clears up once the
+ * session refreshes, so those keep retrying.
+ */
+export function isPermanentUploadRejection(error: unknown): boolean {
+  if (error instanceof ReviewLogGoneError) return true;
+  if (!error || typeof error !== "object") return false;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  if (code === "23503") return true;
+  return (
+    code === "42501" &&
+    typeof message === "string" &&
+    message.trim().toLowerCase() === "card not found"
+  );
+}
+
+function describeEntries(entries: readonly CrudEntry[]): string {
+  return entries.map((entry) => `${entry.op} ${entry.table}/${entry.id}`).join(", ");
+}
+
+/**
+ * A card_reviews row the phone created only to carry `suspended` (suspend with
+ * no local schedule): a new card with no review behind it.
+ */
+function isPlaceholderReview(payload: Record<string, unknown>): boolean {
+  return (
+    Number(payload.state ?? 0) === 0 &&
+    Number(payload.reps ?? 0) === 0 &&
+    payload.last_review == null &&
+    "suspended" in payload
+  );
+}
+
 /** A card_reviews write that sets `due` to null: an undo back to a new card. */
 function isUnscheduledReviewWrite(entry: CrudEntry): boolean {
   return (
@@ -107,6 +161,21 @@ function isUnscheduledReviewWrite(entry: CrudEntry): boolean {
   );
 }
 
+/**
+ * An UPDATE that changed nothing still queues a PATCH with no columns. Redo in
+ * builds before this fix wrote `undone = 0` twice in one transaction, and that
+ * empty second PATCH kept the undo off restore_card_review, leaving the
+ * server's review event undone.
+ */
+function isEmptyPatchOf(item: CrudEntry, entry: CrudEntry): boolean {
+  return (
+    item.table === entry.table &&
+    item.id === entry.id &&
+    item.op === UpdateType.PATCH &&
+    Object.keys(item.opData ?? {}).length === 0
+  );
+}
+
 export class SupabaseConnector implements PowerSyncBackendConnector {
   private client: SupabaseClient;
   private powersyncUrl: string;
@@ -115,6 +184,11 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
   private uploadFailures = 0;
   private uploadRetryAt = 0;
   private lastUploadError: unknown;
+  /** Local placeholder review ids whose suspend landed on the server's own row. */
+  private reviewAliases = new Map<
+    string,
+    { cardId: string; userId: string; clozeOrd: number }
+  >();
 
   constructor(options: SupabaseConnectorOptions) {
     this.client = options.client;
@@ -234,15 +308,55 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
         return;
       }
     } catch (error) {
-      // Never acknowledge a review that the server did not persist. Older
-      // servers may still return a version conflict during staged rollout.
-      throw error;
+      // Never acknowledge a review that the server did not persist, unless the
+      // server will never accept it. Older servers may still return a version
+      // conflict during staged rollout; that keeps retrying.
+      if (!(await this.isPermanentRejection(error))) throw error;
+      this.warnDiscarded(transaction.crud, error);
+      await transaction.complete();
+      return;
     }
 
     for (const entry of transaction.crud) {
-      await this.applyEntry(entry);
+      try {
+        await this.applyEntry(entry);
+      } catch (error) {
+        // Skip only the entry the server refuses for good; the rest of the
+        // transaction still has somewhere to go.
+        if (!(await this.isPermanentRejection(error))) throw error;
+        this.warnDiscarded([entry], error);
+      }
     }
     await transaction.complete();
+  }
+
+  /**
+   * Dropping a write is only safe when the rejection was judged under the
+   * account that made it. With uploadAuth, uploadData already pinned and
+   * checked that session; otherwise require a live session, so a signed-out
+   * client's anonymous requests (RLS hides every row) never discard anything.
+   */
+  private async isPermanentRejection(error: unknown): Promise<boolean> {
+    if (!isPermanentUploadRejection(error)) return false;
+    if (this.uploadAuth) return true;
+    try {
+      const {
+        data: { session },
+      } = await this.client.auth.getSession();
+      return !!session && (session.expires_at ?? 0) * 1000 > Date.now();
+    } catch {
+      return false;
+    }
+  }
+
+  private warnDiscarded(entries: readonly CrudEntry[], error: unknown) {
+    const { code, message } = (error ?? {}) as {
+      code?: unknown;
+      message?: unknown;
+    };
+    console.warn(
+      `[local-db] Discarding queued change the server will never accept (${String(code ?? "")} ${String(message ?? "")}): ${describeEntries(entries)}`,
+    );
   }
 
   private async applyUndoTransaction(
@@ -256,7 +370,12 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
     );
     if (
       !entry ||
-      entries.some((item) => item !== entry && item.table !== "card_reviews")
+      entries.some(
+        (item) =>
+          item !== entry &&
+          item.table !== "card_reviews" &&
+          !isEmptyPatchOf(item, entry),
+      )
     )
       return false;
     const { data, error } = await this.uploadClient
@@ -264,6 +383,7 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
       .select("card_id, cloze_ord")
       .eq("id", entry.id)
       .single();
+    if (error?.code === "PGRST116") throw new ReviewLogGoneError();
     if (error || !data) throw error ?? new Error("Review has not synced yet");
     const response = await this.uploadClient.rpc("restore_card_review", {
       p_card_id: data.card_id,
@@ -359,6 +479,52 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
     return true;
   }
 
+  /**
+   * Suspending a card with no local schedule creates a row under a fresh id,
+   * but the server may already hold one for (card_id, user_id, cloze_ord): the
+   * card was studied elsewhere before that row synced down. Carry the suspend
+   * onto the server's row instead of clobbering its schedule with the
+   * placeholder's. The orphan local id never reaches the server, so the next
+   * checkpoint drops it and brings down the server's row.
+   */
+  private async applySuspendToExistingReview(
+    localId: string,
+    payload: Record<string, unknown>,
+    conflict: unknown,
+  ): Promise<void> {
+    const { card_id: cardId, user_id: userId } = payload;
+    const clozeOrd = Number(payload.cloze_ord ?? 0);
+    if (
+      !isPlaceholderReview(payload) ||
+      typeof cardId !== "string" ||
+      typeof userId !== "string" ||
+      !Number.isInteger(clozeOrd)
+    )
+      throw conflict;
+    const key = { cardId, userId, clozeOrd };
+    await this.updateSuspendByKey(key, payload);
+    // A later toggle queued against the placeholder id (unsuspend before the
+    // checkpoint replaced the row) must reach the same server row.
+    this.reviewAliases.set(localId, key);
+  }
+
+  private async updateSuspendByKey(
+    key: { cardId: string; userId: string; clozeOrd: number },
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    const update: Record<string, unknown> = {};
+    if ("suspended" in payload) update.suspended = payload.suspended;
+    if (payload.updated_at != null) update.updated_at = payload.updated_at;
+    if (!("suspended" in update)) return;
+    const { error } = await this.uploadClient
+      .from("card_reviews")
+      .update(update)
+      .eq("card_id", key.cardId)
+      .eq("user_id", key.userId)
+      .eq("cloze_ord", key.clozeOrd);
+    if (error) throw error;
+  }
+
   private async applyEntry(entry: CrudEntry): Promise<void> {
     if (RETIRED_TABLES.has(entry.table)) return;
     if (!WRITABLE_TABLES.has(entry.table)) {
@@ -389,6 +555,10 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
       payload[idColumn] = entry.id;
       if (idColumn !== "id") delete payload.id;
       const { error } = await table.upsert(payload, { onConflict: idColumn });
+      if (error?.code === "23505" && entry.table === "card_reviews") {
+        await this.applySuspendToExistingReview(entry.id, payload, error);
+        return;
+      }
       if (error) throw error;
       return;
     }
@@ -397,6 +567,16 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
       if (!entry.opData || Object.keys(entry.opData).length === 0) return;
       const payload = transformPayload(entry.table, entry.opData);
       delete payload.id;
+      const alias =
+        entry.table === "card_reviews"
+          ? this.reviewAliases.get(entry.id)
+          : undefined;
+      if (alias) {
+        // Only the suspend flag belongs to the server's row; the placeholder's
+        // other columns describe a schedule that row never had.
+        await this.updateSuspendByKey(alias, payload);
+        return;
+      }
       const { error } = await table.update(payload).eq(idColumn, entry.id);
       if (error) throw error;
       return;

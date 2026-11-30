@@ -201,6 +201,7 @@ async function enqueuePdf(
         generate: input.generation.generate,
         settings: input.generation.options.settings,
         chunkIndices: input.generation.options.chunkIndices,
+        localEngine: input.generation.options.localEngine,
       },
     })
     .select()

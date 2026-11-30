@@ -36,11 +36,18 @@ export function useOfflineLibrary() { return useContext(LibraryContext); }
 
 // Own the download lifecycle at app scope; opening settings only displays it.
 export function OfflineLibraryProvider({ children }: { children: ReactNode }) {
-  return offlineEnabled && mediaDownloadsEnabled ? <Library>{children}</Library> : <>{children}</>;
+  // Always the same element: the server never has offline storage, so choosing
+  // the tree by `offlineEnabled` rendered a different one there than here.
+  return <Library enabled={offlineEnabled && mediaDownloadsEnabled}>{children}</Library>;
 }
-function Library({ children }: { children: ReactNode }) {
-  const [userId, setUserId] = useState<string | null>(getOfflineUserId);
+function Library({ enabled, children }: { enabled: boolean; children: ReactNode }) {
+  // Read the cached account after hydration: the server has no localStorage,
+  // so starting from it would render a different tree than the server did.
+  const [userId, setUserId] = useState<string | null>(null);
+  const [controls, setControls] = useState<LibraryControls | null>(null);
   useEffect(() => {
+    if (!enabled) return;
+    setUserId(getOfflineUserId());
     const client = createClient();
     let active = true;
     void client.auth.getSession().then(({ data }) => {
@@ -53,10 +60,24 @@ function Library({ children }: { children: ReactNode }) {
       active = false;
       data.subscription.unsubscribe();
     };
-  }, []);
-  return userId ? <AccountLibrary key={userId} userId={userId}>{children}</AccountLibrary> : <>{children}</>;
+  }, [enabled]);
+  // `children` keeps one position whatever the account state: wrapping it
+  // only once a user is known remounted the whole app (and refetched every
+  // page) each time the id was resolved during load.
+  return (
+    <LibraryContext.Provider value={userId ? controls : null}>
+      {userId ? <AccountLibrary key={userId} userId={userId} onControls={setControls} /> : null}
+      {children}
+    </LibraryContext.Provider>
+  );
 }
-function AccountLibrary({ userId, children }: { userId: string; children: ReactNode }) {
+function AccountLibrary({
+  userId,
+  onControls,
+}: {
+  userId: string;
+  onControls: (controls: LibraryControls | null) => void;
+}) {
   const status = useStatus(),
     online = useOnline();
   const { data: pending } = useQuery<{ count: number }>(
@@ -157,15 +178,17 @@ function AccountLibrary({ userId, children }: { userId: string; children: ReactN
       });
     reportedFailure.current = failed;
   }, [state]);
-  return (
-    <LibraryContext.Provider value={{
-      state, pending: Number(pending?.[0]?.count ?? 0), uploadError: !!status.uploadError,
+  const pendingCount = Number(pending?.[0]?.count ?? 0);
+  const uploadError = !!status.uploadError;
+  useEffect(() => {
+    onControls({
+      state, pending: pendingCount, uploadError,
       paused, togglePaused: () => setPaused(value => !value),
       retry: () => { void refresh.current().then(() => manager.current?.run(true)); },
-    }}>
-      {children}
-    </LibraryContext.Provider>
-  );
+    });
+  }, [onControls, state, pendingCount, uploadError, paused]);
+  useEffect(() => () => onControls(null), [onControls]);
+  return null;
 }
 
 export function OfflineLibrarySettings() {

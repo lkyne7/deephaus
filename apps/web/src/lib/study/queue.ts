@@ -22,6 +22,7 @@ import {
   type StudyReviewRow,
 } from "@deephaus/scheduling";
 import type { CardReviewRow } from "@/lib/fsrs/scheduler";
+import { fetchAllRows } from "@/lib/community/db";
 
 export {
   buildExpandedStudyQueue,
@@ -60,6 +61,26 @@ function unwrapProjectId(row: DueReviewRow): string | null {
   return src?.project_id ?? null;
 }
 
+const DUE_ROW_SELECT = `card_id, cloze_ord, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, learning_steps, stability_fast, fsrs_version, suspended,
+      cards!inner (
+        id, type, front, back, cloze_text, extra, occlusion_data, tags, sort_order,
+        generation_jobs!inner ( sources!inner ( project_id ) )
+      )`;
+
+/**
+ * A deck's unsuspended review rows with card content. Callers page through it
+ * with a stable order: PostgREST caps a response at 1,000 rows, and a large
+ * deck has more due than that.
+ */
+function dueRowsQuery(supabase: SupabaseClient, deckId: string, userId: string) {
+  return supabase
+    .from("card_reviews")
+    .select(DUE_ROW_SELECT)
+    .eq("user_id", userId)
+    .eq("suspended", false)
+    .eq("cards.generation_jobs.sources.project_id", deckId);
+}
+
 /** Due reviews for a deck with card content — one row per (card, cloze_ord). */
 export async function fetchDueStudyRows(
   supabase: SupabaseClient,
@@ -67,22 +88,14 @@ export async function fetchDueStudyRows(
   userId: string,
   nowIso: string,
 ) {
-  const { data, error } = await supabase
-    .from("card_reviews")
-    .select(
-      `card_id, cloze_ord, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, learning_steps, stability_fast, fsrs_version, suspended,
-      cards!inner (
-        id, type, front, back, cloze_text, extra, occlusion_data, tags, sort_order,
-        generation_jobs!inner ( sources!inner ( project_id ) )
-      )`,
-    )
-    .eq("user_id", userId)
-    .eq("suspended", false)
-    .lte("due", nowIso)
-    .neq("state", 0)
-    .eq("cards.generation_jobs.sources.project_id", deckId);
-
-  if (error) throw new Error(error.message);
+  const data = await fetchAllRows((from, to) =>
+    dueRowsQuery(supabase, deckId, userId)
+      .lte("due", nowIso)
+      .neq("state", 0)
+      .order("card_id")
+      .order("cloze_ord")
+      .range(from, to),
+  );
 
   return normalizeDueRows(data, deckId);
 }
@@ -102,23 +115,15 @@ export async function fetchLearnAheadStudyRows(
     new Date(nowIso).getTime() + learnAheadMinutes * 60_000,
   ).toISOString();
 
-  const { data, error } = await supabase
-    .from("card_reviews")
-    .select(
-      `card_id, cloze_ord, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, learning_steps, stability_fast, fsrs_version, suspended,
-      cards!inner (
-        id, type, front, back, cloze_text, extra, occlusion_data, tags, sort_order,
-        generation_jobs!inner ( sources!inner ( project_id ) )
-      )`,
-    )
-    .eq("user_id", userId)
-    .eq("suspended", false)
-    .gt("due", nowIso)
-    .lte("due", horizonIso)
-    .in("state", [1, 3])
-    .eq("cards.generation_jobs.sources.project_id", deckId);
-
-  if (error) throw new Error(error.message);
+  const data = await fetchAllRows((from, to) =>
+    dueRowsQuery(supabase, deckId, userId)
+      .gt("due", nowIso)
+      .lte("due", horizonIso)
+      .in("state", [1, 3])
+      .order("card_id")
+      .order("cloze_ord")
+      .range(from, to),
+  );
 
   return normalizeDueRows(data, deckId);
 }
@@ -131,24 +136,16 @@ export async function fetchUpcomingStudyRows(
   nowIso: string,
   untilIso: string,
 ) {
-  const { data, error } = await supabase
-    .from("card_reviews")
-    .select(
-      `card_id, cloze_ord, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, learning_steps, stability_fast, fsrs_version, suspended,
-      cards!inner (
-        id, type, front, back, cloze_text, extra, occlusion_data, tags, sort_order,
-        generation_jobs!inner ( sources!inner ( project_id ) )
-      )`,
-    )
-    .eq("user_id", userId)
-    .eq("suspended", false)
-    .eq("state", 2)
-    .gt("due", nowIso)
-    .lt("due", untilIso)
-    .order("due")
-    .eq("cards.generation_jobs.sources.project_id", deckId);
-
-  if (error) throw new Error(error.message);
+  const data = await fetchAllRows((from, to) =>
+    dueRowsQuery(supabase, deckId, userId)
+      .eq("state", 2)
+      .gt("due", nowIso)
+      .lt("due", untilIso)
+      .order("due")
+      .order("card_id")
+      .order("cloze_ord")
+      .range(from, to),
+  );
 
   return normalizeDueRows(data, deckId);
 }
@@ -184,17 +181,21 @@ export async function fetchDeckReviewsForProject(
   deckId: string,
   userId: string,
 ): Promise<StudyReviewRow[]> {
-  const { data, error } = await supabase
-    .from("card_reviews")
-    .select(
-      `card_id, cloze_ord, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, learning_steps, stability_fast, fsrs_version, suspended,
+  // Paged: PostgREST caps a response at 1,000 rows.
+  const data = await fetchAllRows((from, to) =>
+    supabase
+      .from("card_reviews")
+      .select(
+        `card_id, cloze_ord, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, learning_steps, stability_fast, fsrs_version, suspended,
       cards!inner ( generation_jobs!inner ( sources!inner ( project_id ) ) )`,
-    )
-    .eq("user_id", userId)
-    .eq("cards.generation_jobs.sources.project_id", deckId);
-
-  if (error) throw new Error(error.message);
-  return (data ?? []) as StudyReviewRow[];
+      )
+      .eq("user_id", userId)
+      .eq("cards.generation_jobs.sources.project_id", deckId)
+      .order("card_id")
+      .order("cloze_ord")
+      .range(from, to),
+  );
+  return data as unknown as StudyReviewRow[];
 }
 
 export async function fetchCardContentByIds(

@@ -384,9 +384,14 @@ export function useSettingsModel() {
     setBillingError(null);
     setBillingMessage(null);
     try {
-      await restoreBillingPurchases();
+      const info = await restoreBillingPurchases();
       await loadBilling(false);
-      setBillingMessage("Purchases restored.");
+      const restored =
+        Object.keys(info.entitlements.active).length > 0 ||
+        info.activeSubscriptions.length > 0;
+      setBillingMessage(
+        restored ? "Purchases restored." : "No purchases to restore for this store account.",
+      );
     } catch (error) {
       setBillingError(billingErrorMessage(error));
     } finally {

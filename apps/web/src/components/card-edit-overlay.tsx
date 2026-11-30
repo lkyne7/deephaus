@@ -34,6 +34,8 @@ export type OverlayCard = {
   source_ref?: string | null;
   /** Verbatim excerpt of the source passage this card was generated from. */
   source_quote?: string | null;
+  /** When the card was last saved; an older device draft is not restored over it. */
+  updated_at?: string;
 };
 
 type Props = {
@@ -189,10 +191,13 @@ export function CardEditorContent({
     enabled: !busy,
     onRestore: (value) => { const restored = JSON.parse(value); setDraft(previous=>({...previous,...restored})); setTagsInput((restored.tags ?? []).join(", ")); },
     save: persist,
+    updatedAt: card.updated_at ?? null,
   });
 
+  // Saving now, before the sheet's exit animation; the unmount flush of the same
+  // edit reuses this request rather than sending a second PUT.
   const handleClose = useCallback(() => {
-    void flush();
+    void flush().catch(() => undefined);
     onClose?.();
   }, [flush, onClose]);
 

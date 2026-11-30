@@ -99,6 +99,13 @@ export function useStudyShortcuts({
       if (ignoresStudyShortcuts(event.target)) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const key = event.key;
+      // A held key repeats: holding Space would reveal and grade card after
+      // card unseen. Only the text size keys may repeat.
+      if (event.repeat && key !== STUDY_ACTION_SHORTCUTS.zoomOut && key !== STUDY_ACTION_SHORTCUTS.zoomIn) {
+        // Space still mustn't scroll the page.
+        if (key === " " || key === "Enter") event.preventDefault();
+        return;
+      }
 
       if (onUndo && key === STUDY_ACTION_SHORTCUTS.undo) {
         event.preventDefault();

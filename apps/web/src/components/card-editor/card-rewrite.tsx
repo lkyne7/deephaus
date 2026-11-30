@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { generateCardMnemonicApi, regenerateCardApi } from "@/lib/cards/card-ai-actions-client";
 import { supportsCardAiActions } from "@/lib/cards/mnemonic";
 
@@ -46,6 +46,11 @@ type Options = {
   flush: () => Promise<unknown>;
   /** Put rewritten (or restored) fields into the editor's draft. */
   apply: (fields: CardContentFields, source: "rewrite" | "undo") => void;
+  /**
+   * A rewrite finished after the editor moved to another card. The server saved
+   * it on `cardId`; the editor's draft (now another card's) is left alone.
+   */
+  applyElsewhere?: (cardId: string, fields: CardContentFields) => void;
   disabled?: boolean;
 };
 
@@ -54,11 +59,14 @@ type Options = {
  * editor swaps them in and keeps the old ones so the change can be undone
  * (restoring the draft changes the snapshot, so auto-save persists the revert).
  */
-export function useCardRewrite({ cardId, cardType, current, flush, apply, disabled }: Options) {
+export function useCardRewrite({ cardId, cardType, current, flush, apply, applyElsewhere, disabled }: Options) {
   const supported = supportsCardAiActions(cardType);
   const [rewriting, setRewriting] = useState<RewriteAction | null>(null);
   const [undo, setUndo] = useState<{ action: RewriteAction; previous: CardContentFields } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The card the editor shows now, read when a rewrite comes back.
+  const currentCardId = useRef(cardId);
+  currentCardId.current = cardId;
 
   // A notice belongs to the card it was made on.
   useEffect(() => {
@@ -72,22 +80,26 @@ export function useCardRewrite({ cardId, cardType, current, flush, apply, disabl
       setRewriting(action);
       setError(null);
       const previous = { ...current };
+      const startedOn = cardId;
       try {
         await flush();
         const next =
-          action === "mnemonic" ? await generateCardMnemonicApi(cardId) : await regenerateCardApi(cardId);
-        apply(
-          { front: next.front, back: next.back, cloze_text: next.cloze_text, extra: next.extra },
-          "rewrite",
-        );
+          action === "mnemonic" ? await generateCardMnemonicApi(startedOn) : await regenerateCardApi(startedOn);
+        const fields = { front: next.front, back: next.back, cloze_text: next.cloze_text, extra: next.extra };
+        if (currentCardId.current !== startedOn) {
+          applyElsewhere?.(startedOn, fields);
+          return;
+        }
+        apply(fields, "rewrite");
         setUndo({ action, previous });
       } catch (err) {
+        if (currentCardId.current !== startedOn) return;
         setError(err instanceof Error ? err.message : REWRITE_COPY[action].failed);
       } finally {
         setRewriting(null);
       }
     },
-    [apply, cardId, current, disabled, flush, rewriting, supported],
+    [apply, applyElsewhere, cardId, current, disabled, flush, rewriting, supported],
   );
 
   const undoRewrite = useCallback(() => {

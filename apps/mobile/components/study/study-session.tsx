@@ -887,6 +887,9 @@ export function StudySession({
     const lastOnPage = suspendedIndex >= queue.length - 1;
     try {
       await offlineData.suspendCard(suspendedCard.id, true);
+      // Redo entries point at queue positions from here on, and the top one is
+      // the card just suspended: redoing it would grade the next card instead.
+      setRedoStack([]);
       setRevealed(false);
       updateCounts(suspendedCard.source_id, (c) =>
         removeCardFromCounts(c, cardCountBucket(suspendedCard)),

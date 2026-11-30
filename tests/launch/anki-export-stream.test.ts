@@ -4,7 +4,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fetchMediaBytes, writeApkgStream } from "../../packages/anki-export/src/build";
 import type { ExportCardRow } from "../../packages/anki-export/src/data";
 import { parseApkg } from "../../packages/apkg/src/importer";
@@ -93,6 +93,36 @@ describe("fetchMediaBytes", () => {
     return { base: `http://127.0.0.1:${port}`, close: () => new Promise((resolve) => server.close(resolve)) };
   }
   const image = Buffer.concat([Buffer.from(PNG), Buffer.alloc(512 * 1024, 7)]);
+  // The test servers listen on loopback, which exports refuse by default.
+  beforeEach(() => {
+    process.env.ANKI_EXPORT_ALLOW_PRIVATE_MEDIA = "true";
+  });
+  afterEach(() => {
+    delete process.env.ANKI_EXPORT_ALLOW_PRIVATE_MEDIA;
+  });
+
+  it("refuses card media on private addresses, directly or through a redirect", async () => {
+    let calls = 0;
+    const { base, close } = await serve((req, res) => {
+      calls += 1;
+      if (req.url === "/hop") {
+        res.writeHead(302, { location: `${base}/img.png` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "image/png" });
+      res.end(image);
+    });
+    delete process.env.ANKI_EXPORT_ALLOW_PRIVATE_MEDIA;
+    try {
+      expect(await fetchMediaBytes(`${base}/img.png`)).toBeNull();
+      expect(await fetchMediaBytes(base.replace("127.0.0.1", "localhost") + "/img.png")).toBeNull();
+      expect(await fetchMediaBytes("http://169.254.169.254/latest/meta-data")).toBeNull();
+      expect(calls).toBe(0);
+    } finally {
+      await close();
+    }
+  });
 
   it("keeps prefetched bodies intact when their responses are garbage-collected", async () => {
     // Node's fetch cancels an unlocked body once its Response is collected.

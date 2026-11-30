@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { AppShell, AppShellFallback } from "@/components/app-shell";
+import { AppShell } from "@/components/app-shell";
 import type { SidebarUser } from "@/components/sidebar";
 
 type Props = {
@@ -22,9 +22,9 @@ export function AppShellLoader({ sidebarUser, children }: Props) {
     setMounted(true);
   }, []);
 
-  if (!mounted) {
-    return <AppShellFallback>{children}</AppShellFallback>;
-  }
-
-  return <AppShell sidebarUser={sidebarUser}>{children}</AppShell>;
+  return (
+    <AppShell sidebarUser={sidebarUser} sidebarReady={mounted}>
+      {children}
+    </AppShell>
+  );
 }

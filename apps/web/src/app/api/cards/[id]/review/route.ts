@@ -161,6 +161,8 @@ export const POST = withApiTiming(async function POST(
     review: log.review,
     raw_review: body.raw_answered_at ?? body.answered_at ?? log.review,
     context: body.context ?? "study",
+    // Not checked here: the review_logs trigger clear_unknown_review_exam nulls
+    // an id that isn't one of this user's exams (20261109130000_exams.sql).
     exam_id: body.exam_id ?? null,
     response_ms: normalizeResponseMs(body.response_ms),
   };
