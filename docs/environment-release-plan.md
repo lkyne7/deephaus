@@ -1223,3 +1223,45 @@ Release source: `8183aaf` on `main`. Contents: #113. Since `1e67032` the only ot
 **Phone and desktop:** no change in `apps/mobile` or `apps/desktop`. `@deephaus/rich-text` changed (the badge only appears where the occlusion image action is enabled, i.e. the web Create page).
 
 Rollback reference: web `dpl_HdP2eu2We6mBe1f7jhLPpkis5Tcu` (source `1e67032`). The `source_figures` table can stay in place, since nothing else reads it.
+
+## Web release — November 30, 2026: exam page fixes and layout
+
+Release source: `9362c14` on `main`. Contents: #114. It sits directly on `8183aaf` (#113) and its release records, so nothing else unreleased went out. No migration, PowerSync, environment or worker change.
+- Fixes:
+  - A study sitting keeps its answers when the tab becomes visible again. Supabase sends `SIGNED_IN` on visibility, and the review cache is now cleared only when the account changes.
+  - The plan's typical and busiest days round the same way as each day's minutes.
+  - Any calendar day with reviews shows at least 1 minute.
+  - The content picker opens below its field.
+  - Exam date errors say what to change.
+  - Single-day plans drop "a day" and "Busiest day".
+- Layout:
+  - One hero card with the expected score at the exam against the target, "if the exam were now", and today's study job.
+  - The daily time list collapses when every option scores the same.
+  - The calendar has an exam-day legend that jumps to the exam's month.
+  - The deck table has a key and shows "Not started" for unstudied decks.
+  - Section titles are real headings, the More actions menu works from the keyboard, and the load error links back to Exams.
+  - Home's exam link and the exam study header show the countdown.
+
+**Validation:** after merging main into the branch, every Launch checks step passed locally:
+- web and mobile typecheck, web lint, web tests, `test:launch` and `typecheck:e2e`;
+- scheduling 98 passed (6 skipped), including a new planner rounding test.
+
+PR CI `checks` was still running at merge.
+
+**Staging:** `dpl_Cy83TYwNHgBXDHEczEAhnfRWgK1e`, release ID `9362c14`.
+- Scripts carry the release ID, and `/api/health` reports the database ok (the Anki worker is down, as usual on staging).
+- A read-only check signed in with a session cookie, using the test account, opened the Exams list (Upcoming and Completed headings) and all three exams:
+  - An active exam showed "55% Expected at the exam / Below your 81% target" with "Ready to study 169 cards · 15 min" inside the hero, plus the curve, the "Exam day, Sat, Dec 5" legend and the deck key.
+  - A finished exam showed its score form.
+  - An exam with no cards showed "No cards match this exam yet".
+- Home showed "Test Mode · 5 days left".
+- There were no page errors and no 5xx responses.
+
+**Web/API:** `dpl_H8CmhPykFeFrFFqU2xMoXkQHp3cM`, release ID `9362c14`, offline media disabled, promoted to https://www.deephaus.ai on November 30.
+- Scripts carry the release ID; `/` and `/pricing` return 200.
+- `/api/health` is ok, with the database and both workers ok.
+- Request logs for the first minutes show 78 × 200 and 2 × 307 (sign-in redirects) on the new deployment, with no 5xx. Signed-in pages were not opened on production.
+
+**Phone and desktop:** no change in `apps/mobile` or `apps/desktop`. The `@deephaus/scheduling` planner change reaches the phone only with its next build.
+
+Rollback reference: web `dpl_GPS1tkybzwKU2id3dHXmF1PzGrtU` (source `8183aaf`). No database change, so rolling back needs nothing else.
