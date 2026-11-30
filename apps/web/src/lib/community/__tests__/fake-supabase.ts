@@ -15,17 +15,25 @@ const RELATIONS: Record<string, Record<string, { table: string; key: string }>> 
 // Column defaults the real tables fill in.
 const DEFAULTS: Record<string, Row> = {
   deck_publications: { version: 1, subscriber_count: 0, avg_rating: 0, rating_count: 0 },
+  deck_flags: { status: "open" },
+  deck_threads: { status: "open", reply_count: 0 },
+  deck_members: { status: "active" },
 };
 
 // `on delete cascade` foreign keys that matter here: a deleted card takes its
-// review history and its link to a published card with it.
+// review history with it.
 const CASCADES: Record<string, Array<{ table: string; key: string }>> = {
   cards: [
     { table: "card_reviews", key: "card_id" },
     { table: "review_logs", key: "card_id" },
-    { table: "deck_subscription_cards", key: "local_card_id" },
   ],
   deck_subscriptions: [{ table: "deck_subscription_cards", key: "subscription_id" }],
+};
+
+// `on delete set null` foreign keys: a deleted card empties its link to a
+// published card, so an update knows the learner deleted it.
+const SET_NULLS: Record<string, Array<{ table: string; key: string }>> = {
+  cards: [{ table: "deck_subscription_cards", key: "local_card_id" }],
 };
 
 type FakeError = { message: string; code?: string };
@@ -78,12 +86,15 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
   const remove = (table: string, rows: Row[]) => {
     if (rows.length === 0) return;
     tables[table] = (tables[table] ?? []).filter((row) => !rows.includes(row));
+    const ids = rows.map((row) => row.id);
     for (const cascade of CASCADES[table] ?? []) {
-      const ids = rows.map((row) => row.id);
       remove(
         cascade.table,
         (tables[cascade.table] ?? []).filter((row) => ids.includes(row[cascade.key])),
       );
+    }
+    for (const link of SET_NULLS[table] ?? []) {
+      for (const row of tables[link.table] ?? []) if (ids.includes(row[link.key])) row[link.key] = null;
     }
   };
 
@@ -145,9 +156,11 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
       };
     };
 
+    let countOnly = false;
     const query: Record<string, unknown> = {
-      select: (select = "*") => {
+      select: (select = "*", opts?: { count?: string; head?: boolean }) => {
         columns = selectedColumns(select);
+        countOnly = !!opts?.head;
         return query;
       },
       insert: (rows: Row | Row[]) => {
@@ -178,6 +191,19 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
         filters.push((row) => values.includes(resolve(table, row, path)));
         return query;
       },
+      is: (path: string, value: null) => {
+        filters.push((row) => (resolve(table, row, path) ?? null) === value);
+        return query;
+      },
+      lt: (path: string, value: number | string) => {
+        filters.push((row) => compare(resolve(table, row, path), value) < 0);
+        return query;
+      },
+      ilike: (path: string, pattern: string) => {
+        const plain = pattern.replace(/\\(.)/g, "$1").toLowerCase();
+        filters.push((row) => String(resolve(table, row, path) ?? "").toLowerCase() === plain);
+        return query;
+      },
       order: (column: string, opts?: { ascending?: boolean }) => {
         orders.push({ column, ascending: opts?.ascending ?? true });
         return query;
@@ -205,6 +231,7 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
         Promise.resolve()
           .then(() => {
             const { rows, error } = run();
+            if (countOnly) return { data: null, count: error ? null : rows.length, error };
             return { data: error ? null : rows, error };
           })
           .then(onFulfilled, onRejected),
@@ -212,7 +239,19 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
     return query;
   }
 
-  return { from: (table: string) => builder(table) };
+  // The database functions the community lib calls.
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    if (name === "get_publication_authors") {
+      const ids = args.p_publisher_ids as string[];
+      const data = (tables.user_profiles ?? [])
+        .filter((profile) => ids.includes(profile.user_id as string))
+        .map((profile) => ({ user_id: profile.user_id, username: profile.username }));
+      return { data, error: null };
+    }
+    return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${name}` } };
+  };
+
+  return { from: (table: string) => builder(table), rpc };
 }
 
 /** The ids of a deck's cards, through its sources and jobs. */

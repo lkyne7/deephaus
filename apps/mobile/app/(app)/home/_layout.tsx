@@ -16,6 +16,7 @@ export default function HomeLayout() {
       <Stack.Screen name="import" options={{ title: "Import deck" }} />
       <Stack.Screen name="review" options={{ title: "New cards" }} />
       <Stack.Screen name="card/[cardId]" options={{ title: "Card" }} />
+      <Stack.Screen name="inbox" options={{ title: "Inbox" }} />
     </Stack>
   );
 }

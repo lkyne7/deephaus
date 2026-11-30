@@ -740,3 +740,99 @@ export type PlanUpgradeRequiredResponse = {
   requiredPlan: Exclude<BillingPlanKey, "basic">;
   feature: string;
 };
+
+/** A card as a shared deck holds it, for showing a change. */
+export type SharedCardFields = {
+  type: "basic" | "cloze" | "image-occlusion";
+  front: string | null;
+  back: string | null;
+  cloze_text: string | null;
+  extra: string | null;
+  occlusion_data?: unknown;
+  tags: string[];
+  sort_order: number;
+};
+
+export type InboxKind =
+  | "suggestion_received"
+  | "suggestion_accepted"
+  | "suggestion_rejected"
+  | "changes_requested"
+  | "deck_updated"
+  | "member_invited"
+  | "member_joined"
+  | "mention"
+  | "discussion_reply";
+
+export type InboxEntry = {
+  id: string;
+  kind: InboxKind;
+  publication_id: string | null;
+  suggestion_id: string | null;
+  change_id: string | null;
+  actor: string | null;
+  deck_title: string | null;
+  data: Record<string, unknown>;
+  suggestion: { note: string | null; count: number; status: string; first: string | null } | null;
+  read_at: string | null;
+  created_at: string;
+};
+
+/** The shared deck behind one of the viewer's own decks. */
+export type DeckShareState = {
+  publicationId: string | null;
+  role?: "owner" | "maintainer" | "learner" | null;
+  isSource?: boolean;
+  canPublish?: boolean;
+  pending?: number;
+};
+
+/** The shared card behind one of the viewer's own cards. */
+export type CardShareState = { publicationId: string | null; sourceCardId?: string; title?: string };
+
+export type SharedPendingEdit = {
+  source_card_id: string;
+  local_card_id: string;
+  base: SharedCardFields;
+  base_revision: number | null;
+  local: SharedCardFields;
+  fields: string[];
+};
+
+export type SuggestionKind = "content_error" | "adds_detail" | "clearer_wording" | "typo" | "duplicate" | "other";
+export type SuggestionStatus = "open" | "changes_requested" | "accepted" | "rejected" | "withdrawn";
+
+export type SharedAiVerdict = "looks_right" | "check" | "likely_wrong";
+export type SharedAiCheck = {
+  verdict: SharedAiVerdict;
+  summary: string;
+  items: Array<{ verdict: SharedAiVerdict; notes: string[] }>;
+};
+
+export type SharedSuggestion = {
+  id: string;
+  /** The AI's advice, for maintainers, once one of them asked. */
+  ai_check?: SharedAiCheck | null;
+  author: string | null;
+  mine: boolean;
+  status: SuggestionStatus;
+  note: string | null;
+  created_at: string;
+  resolved_by_name: string | null;
+  resolution_note: string | null;
+  items: Array<{
+    id: string;
+    op: "edit" | "add" | "remove";
+    source_card_id: string | null;
+    kind: SuggestionKind;
+    reason: string | null;
+    source_url: string | null;
+    base: SharedCardFields | null;
+    base_revision: number | null;
+    proposed: SharedCardFields | null;
+    current: SharedCardFields | null;
+    current_revision: number | null;
+  }>;
+};
+
+export type FlagReason = "wrong" | "unclear" | "duplicate" | "outdated" | "other";

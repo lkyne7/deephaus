@@ -91,10 +91,22 @@ export async function rateCommunityDeck(
   return res.json();
 }
 
-export type ListingFields = { title?: string; description?: string | null; subject?: string | null };
+export type ListingFields = {
+  title?: string;
+  description?: string | null;
+  subject?: string | null;
+  /** What changed, for the deck's history. Used by a publish only. */
+  summary?: string | null;
+};
 
-/** Publish a deck, or republish it so people who follow it get the current cards. */
-export async function publishDeck(projectId: string, listing: ListingFields): Promise<DeckPublication> {
+/** What a publish changed in the deck's cards. Absent from servers older than shared decks. */
+export type PublishChanges = { added: number; edited: number; removed: number };
+
+/** Publish a deck, or publish its changes so people who follow it get them. */
+export async function publishDeck(
+  projectId: string,
+  listing: ListingFields,
+): Promise<DeckPublication & { changes?: PublishChanges }> {
   const res = await fetch("/api/community/publish", {
     method: "POST",
     credentials: "include",
