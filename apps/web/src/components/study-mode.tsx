@@ -442,7 +442,9 @@ export function StudyMode({
         recallStart: previous?.recallStart ?? exam.snapshot.recall_now,
         recallNow: exam.snapshot.recall_now,
         skipped: page.skipped ?? 0,
-        nextAt: page.next_ready_at ?? exam.next_session_at,
+        // The exam's next session, as its page names it; the queue's next
+        // ready card is only a fallback, since one card is not a session.
+        nextAt: exam.next_session_at ?? page.next_ready_at ?? null,
       }));
     }
     setMediaDeferredByDeck((prev) => ({ ...prev, [deck]: page.offline_media_deferred ?? 0 }));

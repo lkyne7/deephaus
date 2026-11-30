@@ -5,8 +5,10 @@ import {
   applyReview,
   buildBatch,
   nextStudyDayStartMs,
+  sessionReadyCount,
   startNewStudyDay,
   studyDayStartMs,
+  studyNightStartMs,
   type PlannerState,
   type PlannerUnit,
 } from "./planner.js";
@@ -87,6 +89,41 @@ export interface SimulationOptions {
   batchSize?: number;
   /** How long the student will wait in-session for a repeat to come due. */
   learnAheadMs?: number;
+  /**
+   * Sit down only once a session is worth opening ({@link sessionReadyCount}),
+   * as the app's next-session time suggests, rather than for any ready card.
+   * A sitting with too little ready waits for a session to open before the
+   * next sitting; the last pass before the exam always goes ahead.
+   */
+  waitForSession?: boolean;
+}
+
+/** How often a waiting student checks whether a session has opened. */
+const OPENING_STEP_MS = 30 * MINUTE_MS;
+
+/**
+ * When a session has a worth-opening batch ready: `fromMs` itself, or a
+ * check before `untilMs` (half-hourly, plus the last minute, as the
+ * next-session time checks the end of the evening). Null when none opens.
+ * Ready cards only pile up while nobody studies, so a day with too little
+ * ready at its last minute is ruled out in one check and the first opening
+ * is found by halving.
+ */
+function sessionOpening(state: PlannerState, fromMs: number, untilMs: number): number | null {
+  const opens = (atMs: number) => sessionReadyCount(state, atMs) > 0;
+  if (opens(fromMs)) return fromMs;
+  const last = untilMs - MINUTE_MS;
+  if (last <= fromMs || !opens(last)) return null;
+  const steps = Math.ceil((last - fromMs) / OPENING_STEP_MS);
+  let low = 0; // not open at fromMs + low steps
+  let high = steps; // open at min(fromMs + high steps, last)
+  const at = (step: number) => Math.min(fromMs + step * OPENING_STEP_MS, last);
+  while (high - low > 1) {
+    const mid = (low + high) >> 1;
+    if (opens(at(mid))) high = mid;
+    else low = mid;
+  }
+  return at(high);
 }
 
 export function meanRecallAtExam(state: PlannerState): number {
@@ -121,8 +158,21 @@ export function simulateToExam(state: PlannerState, options: SimulationOptions):
     let dayReviews = 0;
     let dayNew = 0;
 
-    for (const sessionStart of sessions) {
-      clock = Math.max(clock, sessionStart);
+    const examDay = nextDay >= state.examMs;
+    for (let index = 0; index < sessions.length; index++) {
+      let sessionStart = Math.max(clock, sessions[index]!);
+      const finalPass = examDay && index === sessions.length - 1;
+      if (options.waitForSession && !finalPass) {
+        // Wait no later than the next sitting, the small hours or the exam.
+        const until = Math.min(
+          sessions[index + 1] ?? studyNightStartMs(state, dayStartMs),
+          state.examMs,
+        );
+        const opening = sessionOpening(state, sessionStart, until);
+        if (opening === null) continue;
+        sessionStart = opening;
+      }
+      clock = sessionStart;
       // A session ends when nothing is ready and nothing will be within the
       // learn-ahead window; the guard only stops a misbehaving policy.
       for (let guard = 0; guard < 10_000 && clock < state.examMs; guard++) {
