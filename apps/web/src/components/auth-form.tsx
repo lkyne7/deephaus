@@ -87,7 +87,7 @@ export function AuthForm({ mode, next }: { mode: Mode; next?: string }) {
         setError(oauthError.message);
       } else if (desktop && data?.url) {
         await desktop.openExternal(data.url);
-        setNotice("Finish signing in using your browser, then return to DeepHaus.");
+        setNotice("Finish signing in using your browser, then return to Dekki.");
       }
     } catch {
       setError(`Could not continue with ${provider === "google" ? "Google" : "Apple"}.`);

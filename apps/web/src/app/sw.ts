@@ -74,7 +74,7 @@ self.addEventListener("push", (event) => {
     // A push with no readable payload still has to show something.
   }
   event.waitUntil(
-    self.registration.showNotification(reminder.title || "DeepHaus", {
+    self.registration.showNotification(reminder.title || "Dekki", {
       body: reminder.body ?? "",
       icon: "/icon-192.png",
       badge: "/icon-192.png",

@@ -5,7 +5,7 @@ import { AnimatePresence, m, useReducedMotion, type Transition } from "motion/re
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { formatShortcut, isTypingTarget, useModKeyLabel } from "@/lib/keyboard-shortcuts";
-import { BrandMark } from "@/components/brand-mark";
+import { BrandLockup } from "@/components/brand-mark";
 import { SidebarPanelIcon } from "@/components/ui/sidebar-panel-icon";
 import { useCardSearch } from "@/lib/card-search/context";
 import { prefetchRouteData } from "@/lib/client-cache/prefetch";
@@ -354,11 +354,8 @@ export function Sidebar({ user }: { user: SidebarUser }) {
         <div
           className={`notion-sidebar-header${collapsed ? " notion-sidebar-header--collapsed" : ""}`}
         >
-          <Link href="/dashboard" className="notion-sidebar-workspace dh-eq dh-eq-hover" title="DeepHaus">
-            <span className="notion-sidebar-workspace-icon" aria-hidden>
-              <BrandMark size={24} style={{ color: "var(--fg-primary)" }} title={null} />
-            </span>
-            <span className="notion-sidebar-workspace-name dh-wordmark">DeepHaus</span>
+          <Link href="/dashboard" className="notion-sidebar-workspace dk-mark-hover" title="Dekki">
+            <BrandLockup markSize={24} />
           </Link>
           <button
             type="button"

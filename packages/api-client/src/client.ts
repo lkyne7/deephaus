@@ -1,4 +1,4 @@
-import { studyNow, studyQueueQuery } from "@deephaus/shared";
+import { studyNow, studyQueueQuery, type ImageOcclusionData } from "@deephaus/shared";
 import type {
   AdvancedStats,
   AnkiExportDownloadResponse,
@@ -195,12 +195,14 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
         method: "POST",
         body: JSON.stringify(target),
       }),
-    autoDetectOcclusion: (id: string) =>
+    /** Detect labels on a card's picture. `draft` supplies unsaved image and mode. */
+    autoDetectOcclusion: (id: string, draft?: { occlusion_data: ImageOcclusionData }) =>
       apiRequest<AutoDetectOcclusionResponse>(
         c,
         `/api/cards/${id}/occlusion/auto-detect`,
         {
           method: "POST",
+          ...(draft ? { body: JSON.stringify(draft) } : {}),
         },
       ),
     getStudyQueue: (

@@ -45,7 +45,7 @@ export function PlatformCards({ webHref }: { webHref: string }) {
           Nothing to install. Chat your sources into a deck, edit cards and review from any computer.
         </p>
         <div className="lp-apps-actions">
-          <Link href={webHref} className="btn btn-secondary">Open DeepHaus</Link>
+          <Link href={webHref} className="btn btn-secondary">Open Dekki</Link>
         </div>
       </article>
 

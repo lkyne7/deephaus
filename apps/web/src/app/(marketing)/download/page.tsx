@@ -11,9 +11,9 @@ import "@/components/landing/download.css";
 
 export const metadata = {
   alternates: { canonical: "/download" },
-  title: "Download | DeepHaus",
+  title: "Download | Dekki",
   description:
-    "Get DeepHaus for macOS, Windows and Linux, on the web, and soon on iPhone. Study offline with decks that sync everywhere.",
+    "Get Dekki for macOS, Windows and Linux, on the web, and soon on iPhone. Study offline with decks that sync everywhere.",
 };
 
 const highlights = [
@@ -65,7 +65,7 @@ export default async function DownloadPage() {
           </div>
         </header>
 
-        <section className="lp-container" aria-label="Download DeepHaus">
+        <section className="lp-container" aria-label="Download Dekki">
           <DownloadCards />
           <p className="download-note">
             Looking for an older build or release notes? See{" "}
@@ -94,7 +94,7 @@ export default async function DownloadPage() {
                 <p>Nothing to install, in any modern browser.</p>
               </div>
               <Link href={user ? "/dashboard" : "/signup"} className="btn btn-secondary btn-sm">
-                Open DeepHaus
+                Open Dekki
               </Link>
             </article>
             <article className="download-elsewhere-card">

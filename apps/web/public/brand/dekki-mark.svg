@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-0.5 0 28 28">
+  <style>
+    .ink { fill: #1E1E1E; } .face { fill: #FFFFFF; stroke: #1E1E1E; } .back { fill: #C5C5C5; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #F2F2F2; } .face { fill: #1E1E1E; stroke: #F2F2F2; } .back { fill: #6B6B6B; }
+    }
+  </style>
+  <path class="back" d="M1.495 8.777C1.253 6.763 2.679 4.934 4.691 4.677L14.241 3.459C16.221 3.206 18.049 4.57 18.372 6.54L20.807 21.399C21.138 23.415 19.771 25.313 17.753 25.638L8.738 27.089C6.041 27.522 3.52 25.622 3.194 22.91L1.495 8.777Z"/>
+  <path class="ink" d="M4.259 6.375C4.051 4.343 5.53 2.529 7.563 2.324L18.744 1.199C20.64 1.008 22.374 2.289 22.749 4.159L25.871 19.716C26.305 21.882 24.757 23.94 22.556 24.123L10.135 25.156C7.961 25.336 6.039 23.741 5.817 21.571L4.259 6.375Z"/>
+  <rect class="face" x="8.7" y="1" width="17" height="21.78" rx="4" stroke-width="2"/>
+  <rect class="ink" x="12.2" y="16.84" width="10" height="1.98" rx="0.99"/>
+</svg>

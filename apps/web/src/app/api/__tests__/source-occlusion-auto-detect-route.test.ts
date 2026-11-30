@@ -165,11 +165,12 @@ describe("POST /api/sources/[id]/occlusion/auto-detect", () => {
         ],
       },
       added: 1,
+      engine: "ocr",
     });
     expect(from).toHaveBeenCalledTimes(1);
   });
 
-  it("gives each detected region its own cloze group, capped at C9", async () => {
+  it("keeps every detected region, sharing the 9 groups in reading order beyond 9", async () => {
     detectOcclusionRectsByOcr.mockResolvedValue(
       Array.from({ length: 11 }, (_, i) => ({
         id: `region-${i + 1}`,
@@ -192,9 +193,9 @@ describe("POST /api/sources/[id]/occlusion/auto-detect", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.occlusion_data.rects.map((rect: { ord: number }) => rect.ord)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9,
+      1, 1, 2, 3, 4, 5, 5, 6, 7, 8, 9,
     ]);
-    expect(body.added).toBe(9);
+    expect(body.added).toBe(11);
   });
 
   it("rejects oversized image responses before OCR", async () => {

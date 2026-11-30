@@ -7,14 +7,15 @@ import {
   detectMediaExt,
   draftCardsToGenerated,
   extensionFromUrl,
+  isImageOcclusionExportCard,
   mediaFilename,
+  type ExportCard,
   type ExportCardProgress,
 } from "@deephaus/apkg";
 import {
   extractAllCardMediaUrls,
   isAllowedMediaSrc,
   rewriteCardMediaForAnki,
-  type GeneratedCard,
 } from "@deephaus/shared";
 import type { ExportCardRow } from "./data.js";
 
@@ -123,11 +124,20 @@ export const fetchMediaBytes: MediaBytesFetcher = async (url) => {
   return null;
 };
 
-function cardFields(card: GeneratedCard): Array<string | null | undefined> {
+function cardFields(card: ExportCard): Array<string | null | undefined> {
+  if (isImageOcclusionExportCard(card)) return [card.image, card.header, card.backExtra];
   return card.type === "basic" ? [card.front, card.back, card.extra] : [card.clozeText, card.extra];
 }
 
-function rewriteMedia(card: GeneratedCard, urlToFilename: ReadonlyMap<string, string>): GeneratedCard {
+function rewriteMedia(card: ExportCard, urlToFilename: ReadonlyMap<string, string>): ExportCard {
+  if (isImageOcclusionExportCard(card)) {
+    return {
+      ...card,
+      image: rewriteCardMediaForAnki(card.image, urlToFilename) ?? "",
+      header: rewriteCardMediaForAnki(card.header, urlToFilename),
+      backExtra: rewriteCardMediaForAnki(card.backExtra, urlToFilename),
+    };
+  }
   if (card.type === "basic") {
     return {
       ...card,

@@ -217,7 +217,7 @@ export default function ProfileScreen() {
 
         <Section title="Appearance">
           <UIText variant="muted">
-            Choose how DeepHaus looks. Match your system or pick a fixed theme.
+            Choose how Dekki looks. Match your system or pick a fixed theme.
           </UIText>
           <View style={styles.themeGrid}>
             {THEME_OPTIONS.map((option) => {
@@ -305,7 +305,7 @@ export default function ProfileScreen() {
 
         <Section title="Adaptive learning">
           <UIText variant="muted">
-            DeepHaus uses the FSRS-7 algorithm to schedule reviews. Once you've
+            Dekki uses the FSRS-7 algorithm to schedule reviews. Once you've
             graded enough cards, the scheduler can be tuned to your memory.
           </UIText>
           <ProgressBar value={fsrsProgress / FSRS_TARGET} />
@@ -455,7 +455,7 @@ export default function ProfileScreen() {
           )}
         </Section>
 
-        <Text style={styles.version}>DeepHaus mobile · v1.0.0</Text>
+        <Text style={styles.version}>Dekki mobile · v1.0.0</Text>
       </ScrollView>
       </KeyboardScreen>
     </View>

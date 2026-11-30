@@ -211,7 +211,7 @@ export function GoogleDrivePicker({
 
   const disconnect = useCallback(async () => {
     const confirmed = window.confirm(
-      "Disconnect Google Drive? Existing imported sources and flashcards will stay in DeepHaus.",
+      "Disconnect Google Drive? Existing imported sources and flashcards will stay in Dekki.",
     );
     if (!confirmed) return;
 
@@ -244,7 +244,7 @@ export function GoogleDrivePicker({
       <div style={s.state}>
         <i className="ri-cloud-line" style={s.stateIcon} aria-hidden />
         <strong>Connect Google Drive</strong>
-        <span style={s.hint}>DeepHaus can only access files you explicitly choose.</span>
+        <span style={s.hint}>Dekki can only access files you explicitly choose.</span>
         <a className="btn btn-primary btn-sm" href={connectHref}>
           Connect Google Drive
         </a>

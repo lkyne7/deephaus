@@ -36,7 +36,7 @@ function usePageHeaderContext() {
   return ctx;
 }
 
-const ROOT_CRUMB: Breadcrumb = { label: "DeepHaus", href: "/dashboard" };
+const ROOT_CRUMB: Breadcrumb = { label: "Dekki", href: "/dashboard" };
 
 function resolveRouteBreadcrumbs(pathname: string): Breadcrumb[] | null {
   if (pathname === "/dashboard" || pathname === "/") {
@@ -96,7 +96,7 @@ function resolveRouteBreadcrumbs(pathname: string): Breadcrumb[] | null {
     ];
   }
 
-  return [{ label: "DeepHaus" }];
+  return [{ label: "Dekki" }];
 }
 
 const NEW_DECK_ITEM: TopbarMenuItem = {

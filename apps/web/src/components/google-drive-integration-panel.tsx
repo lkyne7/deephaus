@@ -108,7 +108,7 @@ function PanelInner({ returnTo: returnToProp }: { returnTo?: string }) {
 
   const disconnect = useCallback(async () => {
     const confirmed = window.confirm(
-      "Disconnect Google Drive? Existing imported sources and flashcards will stay in DeepHaus.",
+      "Disconnect Google Drive? Existing imported sources and flashcards will stay in Dekki.",
     );
     if (!confirmed) return;
 

@@ -124,7 +124,7 @@ export function FsrsSettingsFields({
         >
           {inheritedFromGlobal
             ? "Using your global profile default for how many unseen cards are introduced each day."
-            : "How many never-seen cards DeepHaus introduces from this deck each day."}
+            : "How many never-seen cards Dekki introduces from this deck each day."}
         </p>}
       </div>
     </div>

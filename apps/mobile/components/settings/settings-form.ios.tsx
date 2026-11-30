@@ -328,7 +328,7 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
             modifiers={row}
             footer={
               <Text modifiers={footnote}>
-                DeepHaus uses the FSRS-7 algorithm to schedule reviews. Once you've graded enough
+                Dekki uses the FSRS-7 algorithm to schedule reviews. Once you've graded enough
                 cards, the scheduler can be tuned to your memory.
               </Text>
             }
@@ -470,7 +470,7 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
 
           <Section
             modifiers={row}
-            footer={<Text modifiers={footnote}>DeepHaus mobile · v1.0.0</Text>}
+            footer={<Text modifiers={footnote}>Dekki mobile · v1.0.0</Text>}
           >
             <Button
               label="Sign out"

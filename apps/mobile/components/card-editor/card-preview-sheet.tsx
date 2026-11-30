@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { occlusionCardGroups, parseImageOcclusionData } from "@deephaus/shared";
+import { useEffect, useMemo, useState } from "react";
 import { ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { StudyCardContent } from "@/components/study/study-card-content";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,13 @@ export function CardPreviewSheet({
 }) {
   const { fontScale } = useWindowDimensions();
   const [revealed, setRevealed] = useState(false);
+  // An image occlusion card previews as its first card, with that label asked.
+  const previewCard = useMemo(() => {
+    if (card.type !== "image-occlusion") return card;
+    const data = parseImageOcclusionData(card.occlusion_data);
+    const first = data ? occlusionCardGroups(data)[0]?.ord : undefined;
+    return { ...card, cloze_ord: first ?? null };
+  }, [card]);
   // Each opening starts on the question.
   useEffect(() => {
     if (visible) setRevealed(false);
@@ -38,7 +46,7 @@ export function CardPreviewSheet({
       <View style={styles.root}>
         <ScrollView contentContainerStyle={styles.body}>
           {visible ? (
-            <StudyCardContent card={card} revealed={revealed} fontScale={fontScale} />
+            <StudyCardContent card={previewCard} revealed={revealed} fontScale={fontScale} />
           ) : null}
         </ScrollView>
         <View style={styles.dock}>
