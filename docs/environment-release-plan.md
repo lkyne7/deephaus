@@ -1197,3 +1197,29 @@ Merged to `main` as `7661ce6`. Contents: #105. Phone only (`apps/mobile`): no we
 **Phone:** already on Luke's iPhone in the local Release Staging builds `test/phone-integration-1126-rc11` and `test/phone-integration-1130-io`, which both merged the open PR. No TestFlight build yet.
 
 Rollback reference: none needed for the web. On the phone, reinstall the previous local build.
+
+
+## Web release — November 30, 2026: image occlusion suggestions in the source reader
+
+Release source: `8183aaf` on `main`. Contents: #113. Since `1e67032` the only other `main` commits are #105 (phone only) and release records, so the web build matches `main` at `a62fba5`. No PowerSync, environment or worker change.
+- A free figure finder reads each picture in a source document once with local OCR (Tesseract, no model, no credits). A picture counts as a labelled diagram when it has at least 3 short labels, few words in long lines, and something drawn outside its text.
+- New `GET/POST /api/sources/[id]/figures`. POST reads unseen pictures for up to 40 seconds, on-screen pictures first, and stores the results in `source_figures`.
+- On the Create page, the source reader runs the finder while a source is open and shows an "Image occlusion · N labels" badge on each diagram. Clicking it opens the existing occlusion dialog, where label detection still costs 1 credit. Card generation is unchanged.
+
+**Migration:** `source_figures` (repo file `20261130000000_source_figures.sql`) was applied through the Supabase MCP to staging during development and to production just before this deploy. It is additive (new table, owner-only RLS, account-deletion write fence), so the ledger versions are the MCP's apply times rather than the file name.
+
+**Validation:** web typecheck; web tests 780/780; rich-text 52/52, after merging #112 into the branch. PR CI `checks` passed. New tests cover the OCR score (a labelled drawing passes; text-only, prose and blank pictures are rejected), the storage URL guard and the badge. Real staging images: psych PDF 12 badges for 45 pictures (9 real diagrams, 3 photos with text), Tintinalli index and text pages rejected.
+
+**Staging:** `dpl_JEAHQXSubN7W2cB4Sumsr7vzhagy`, release ID `8183aaf`.
+- Scripts carry the release ID; `/`, `/login`, `/pricing` 200; `/api/health` database ok (Anki worker down, as usual on staging); the figures route answers 401 signed out.
+- Signed in with a bearer token on a throwaway copy of the psych source: two POSTs (41 s and 37 s) read all 45 pictures and found the same 12 diagrams as the local run, about 1.7 s per picture inside the Vercel function.
+- With a session cookie, the Create page showed 12 badges on that source, with no page errors. The only 404 was the copied source's missing extraction row. The copy was deleted.
+
+**Web/API:** `dpl_GPS1tkybzwKU2id3dHXmF1PzGrtU`, release ID `8183aaf`, offline media disabled, promoted to https://www.deephaus.ai on November 30.
+- Scripts carry the release ID; `/`, `/login`, `/pricing` 200; the figures route answers 401 signed out.
+- `/api/health` ok, database and both workers ok.
+- Request logs for the first minutes: 62 × 200 on the new deployment, no 5xx. Signed-in pages were not opened on production.
+
+**Phone and desktop:** no change in `apps/mobile` or `apps/desktop`. `@deephaus/rich-text` changed (the badge only appears where the occlusion image action is enabled, i.e. the web Create page).
+
+Rollback reference: web `dpl_HdP2eu2We6mBe1f7jhLPpkis5Tcu` (source `1e67032`). The `source_figures` table can stay in place, since nothing else reads it.
