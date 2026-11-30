@@ -1299,3 +1299,36 @@ Release source: `50c459c` on `main`. Contents: #115. It sits directly on `9362c1
 **Phone:** a local Release Staging build of `50c459c` (branch `test/phone-integration-1130-adaptive`) is installed on Luke's iPhone and launches. The toggle was not checked on the device. No TestFlight build. Desktop: no change in `apps/desktop`; local-engine runs pick the style up from the web API.
 
 Rollback reference: web `dpl_H8CmhPykFeFrFFqU2xMoXkQHp3cM` (source `9362c14`). The migration is additive and older builds never read the new tables or column, so rolling back the web needs nothing else; the trigger would keep recording until dropped.
+
+## Web release — November 30, 2026: shared Community decks, and the exam next-session fix
+
+Release source: `ac95c33` on `main`. Contents: #117 (shared Community decks, merge `024f7fb`) and #118 (exam next session matches the plan calendar, merge `ac95c33`, released here at the exam session's request). It sits directly on `50c459c` (#115) and its record `72dd65d`. Five migrations; no PowerSync, environment or worker change.
+- Published decks become living decks: cards keep their identity across publishes, every publish lands in the deck's history with per-card revisions, and copies of people who added a deck merge updates field by field, keeping their own edits.
+- Owners and maintainers; anyone who added a deck can suggest edits, additions and removals, reviewed item by item and published through one Publish changes; history with revert.
+- Who sees a deck (public, unlisted with a link, university, private with invitations), discussions with mentions, flags from study, contributor counts in Community, and an inbox behind a bell on web and phone, with web push.
+- AI help on the maintainer's credits: a check of a suggestion and a drafted fix for a flagged card, 1 credit each.
+- #118: the exam hero's next session and the plan calendar now agree.
+
+**Migrations** (applied with the Supabase migration tool):
+- Staging, before the end-to-end run the same day: `shared_deck_foundations`, `shared_deck_collaboration`, `shared_deck_sharing`, `shared_deck_ai_checks` (ledger `20261130073536`–`20261130073653`) and `shared_deck_read_own_insert` (`20261130165535`).
+- Production, before the production build, after Luke's yes: ledger `20261130193145` to `20261130193254` for the first four, and `shared_deck_read_own_insert` just after. The first try of the last one clashed with the previous one's ledger second and rolled back cleanly; the retry applied. Afterwards all 1,393 published cards have a `source_card_id`, and each of the 16 decks has its owner, its link and an opening history entry.
+- The repository file for the first migration is `20261130130000_shared_deck_foundations.sql` (renamed in the PR from `20261130120000`, which `adaptive_generation` also uses).
+- Legacy published cards got random source ids, so each old deck's first republish logs every card as replaced; learners' copies without card links are matched by content, so no duplicates.
+
+**Validation:** on the merged branch, typecheck (28 tasks), the web suite (827 tests), phone (187), `test:launch` (node tests plus 365 vitest tests), web lint (0 errors), extraction-worker tests and `typecheck:e2e` passed locally. PR CI `checks` was still running at the merge. Before the PR, a 57-step end-to-end run of the shared-deck flows against the staging database passed (three throwaway users, deleted afterwards).
+
+**Staging:** `dpl_CLUKFa59qZzsgmUXMJhtQppyTGGu`, release ID `ac95c33`.
+- Signed in with a session cookie: Community lists both decks, the inbox bell shows, `/api/notifications` and its unread count return 200, both shared decks open with Overview, Suggestions, Discussions, History and People, and `/api/community/decks/:id` returns 200; no page errors or 5xx.
+- The exam session's read-only exam check passed on every exam page. On the Dec 5 exam the hero reads "Ready to study · 240 cards · 20 min" and the calendar has 20 min today, so they agree.
+- Staging moved on to `ec16845` (#116) afterwards, deployed by the bug audit session.
+
+**Web/API:** `dpl_HSmEV7cgyG8eLWp2PVwo5GuE8DJT`, release ID `ac95c33`, offline media disabled, promoted to https://www.deephaus.ai on November 30.
+- Scripts carry the release ID.
+- `/api/health` is ok, with the database and both workers ok.
+- `/api/notifications` and `/api/community/decks` return 401 signed out.
+- Request logs for the first minutes show 85 × 200 and 2 × 401 on the new deployment, with no 5xx.
+- Signed-in pages were not opened on production.
+
+**Phone:** a local Release Staging build of `ac95c33` (branch `test/phone-integration-1130-shared`) is installed on Luke's iPhone and launches. The shared-deck phone screens were not exercised on the device. No TestFlight build. Desktop: no change in `apps/desktop`.
+
+Rollback reference: web `dpl_H2yQ27Mg7gvqCENCN5aSewFH67RH` (source `50c459c`). The migrations are additive, but `shared_deck_sharing` replaces the read policies on `deck_publications`, `publication_cards` and `publication_ratings` with ones that follow `visibility`; every existing deck is public, so older builds read the same rows.
