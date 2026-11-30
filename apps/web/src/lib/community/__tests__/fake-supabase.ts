@@ -15,17 +15,25 @@ const RELATIONS: Record<string, Record<string, { table: string; key: string }>> 
 // Column defaults the real tables fill in.
 const DEFAULTS: Record<string, Row> = {
   deck_publications: { version: 1, subscriber_count: 0, avg_rating: 0, rating_count: 0 },
+  deck_flags: { status: "open" },
+  deck_threads: { status: "open", reply_count: 0 },
+  deck_members: { status: "active" },
 };
 
 // `on delete cascade` foreign keys that matter here: a deleted card takes its
-// review history and its link to a published card with it.
+// review history with it.
 const CASCADES: Record<string, Array<{ table: string; key: string }>> = {
   cards: [
     { table: "card_reviews", key: "card_id" },
     { table: "review_logs", key: "card_id" },
-    { table: "deck_subscription_cards", key: "local_card_id" },
   ],
   deck_subscriptions: [{ table: "deck_subscription_cards", key: "subscription_id" }],
+};
+
+// `on delete set null` foreign keys: a deleted card empties its link to a
+// published card, so an update knows the learner deleted it.
+const SET_NULLS: Record<string, Array<{ table: string; key: string }>> = {
+  cards: [{ table: "deck_subscription_cards", key: "local_card_id" }],
 };
 
 type FakeError = { message: string; code?: string };
@@ -35,11 +43,9 @@ export type FakeOptions = {
   missingTables?: string[];
   /** Columns that don't exist yet, per table. */
   missingColumns?: Record<string, string[]>;
-  /** Database functions that don't exist yet. */
-  missingFunctions?: string[];
   /**
    * Runs before each request is answered, named like "update deck_publications"
-   * or "rpc publish_deck", so a test can act between two of a caller's requests.
+   * or "rpc get_publication_authors", so a test can act between two of a caller's requests.
    */
   beforeRequest?: (request: string) => void | Promise<void>;
 };
@@ -70,8 +76,10 @@ function compare(a: unknown, b: unknown): number {
   return String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
 }
 
+// Shared by every client, so clients over the same tables never hand out one id twice.
+let nextId = 1;
+
 export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
-  let nextId = 1;
 
   const resolve = (table: string, row: Row, path: string): unknown => {
     const [head, ...rest] = path.split(".");
@@ -85,12 +93,15 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
   const remove = (table: string, rows: Row[]) => {
     if (rows.length === 0) return;
     tables[table] = (tables[table] ?? []).filter((row) => !rows.includes(row));
+    const ids = rows.map((row) => row.id);
     for (const cascade of CASCADES[table] ?? []) {
-      const ids = rows.map((row) => row.id);
       remove(
         cascade.table,
         (tables[cascade.table] ?? []).filter((row) => ids.includes(row[cascade.key])),
       );
+    }
+    for (const link of SET_NULLS[table] ?? []) {
+      for (const row of tables[link.table] ?? []) if (ids.includes(row[link.key])) row[link.key] = null;
     }
   };
 
@@ -152,9 +163,11 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
       };
     };
 
+    let countOnly = false;
     const query: Record<string, unknown> = {
-      select: (select = "*") => {
+      select: (select = "*", opts?: { count?: string; head?: boolean }) => {
         columns = selectedColumns(select);
+        countOnly = !!opts?.head;
         return query;
       },
       insert: (rows: Row | Row[]) => {
@@ -183,6 +196,19 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
       },
       in: (path: string, values: unknown[]) => {
         filters.push((row) => values.includes(resolve(table, row, path)));
+        return query;
+      },
+      is: (path: string, value: null) => {
+        filters.push((row) => (resolve(table, row, path) ?? null) === value);
+        return query;
+      },
+      lt: (path: string, value: number | string) => {
+        filters.push((row) => compare(resolve(table, row, path), value) < 0);
+        return query;
+      },
+      ilike: (path: string, pattern: string) => {
+        const plain = pattern.replace(/\\(.)/g, "$1").toLowerCase();
+        filters.push((row) => String(resolve(table, row, path) ?? "").toLowerCase() === plain);
         return query;
       },
       order: (column: string, opts?: { ascending?: boolean }) => {
@@ -215,6 +241,7 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
           .then(() => options.beforeRequest?.(`${op} ${table}`))
           .then(() => {
             const { rows, error } = run();
+            if (countOnly) return { data: null, count: error ? null : rows.length, error };
             return { data: error ? null : rows, error };
           })
           .then(onFulfilled, onRejected),
@@ -222,57 +249,17 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
     return query;
   }
 
-  // Database functions, each applied in one step as its transaction would be.
-  const functions: Record<string, (args: Row) => { data: unknown; error: FakeError | null }> = {
-    publish_deck: (args) => {
-      const listing = (args.p_listing ?? {}) as Row;
-      const cards = (args.p_cards ?? []) as Row[];
-      if (cards.length === 0) return { data: null, error: { message: "Publish a deck with at least one card" } };
-      const now = new Date().toISOString();
-      tables.deck_publications ??= [];
-      tables.publication_cards ??= [];
-      let publication = tables.deck_publications.find((p) => p.source_project_id === args.p_project_id);
-      if (publication) {
-        Object.assign(publication, {
-          title: (listing.title as string | undefined) || publication.title,
-          ...("description" in listing ? { description: listing.description || null } : {}),
-          ...("subject" in listing ? { subject: listing.subject || null } : {}),
-          version: (publication.version as number) + 1,
-          card_count: cards.length,
-          updated_at: now,
-          content_updated_at: now,
-        });
-      } else {
-        publication = {
-          id: `deck_publications-${nextId++}`,
-          ...DEFAULTS.deck_publications,
-          // auth.uid(): only the deck's owner gets this far.
-          publisher_id: (tables.projects ?? []).find((p) => p.id === args.p_project_id)?.user_id,
-          source_project_id: args.p_project_id,
-          title: (listing.title as string | undefined) || args.p_default_title,
-          description: listing.description || null,
-          subject: listing.subject || null,
-          card_count: cards.length,
-          content_updated_at: now,
-        };
-        tables.deck_publications.push(publication);
-      }
-      const id = publication.id;
-      tables.publication_cards = tables.publication_cards.filter((c) => c.publication_id !== id);
-      tables.publication_cards.push(
-        ...cards.map((card) => ({ id: `publication_cards-${nextId++}`, publication_id: id, ...card })),
-      );
-      return { data: { ...publication }, error: null };
-    },
-  };
-
-  const rpc = async (name: string, args: Row = {}) => {
+  // The database functions the community lib calls.
+  const rpc = async (name: string, args: Record<string, unknown>) => {
     await options.beforeRequest?.(`rpc ${name}`);
-    const fn = functions[name];
-    if (!fn || options.missingFunctions?.includes(name)) {
-      return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${name}` } };
+    if (name === "get_publication_authors") {
+      const ids = args.p_publisher_ids as string[];
+      const data = (tables.user_profiles ?? [])
+        .filter((profile) => ids.includes(profile.user_id as string))
+        .map((profile) => ({ user_id: profile.user_id, username: profile.username }));
+      return { data, error: null };
     }
-    return fn(args);
+    return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${name}` } };
   };
 
   return { from: (table: string) => builder(table), rpc };

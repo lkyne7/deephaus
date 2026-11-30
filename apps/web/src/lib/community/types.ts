@@ -14,6 +14,9 @@ export type PublicationCard = {
   sort_order: number;
   /** The publisher's own card behind this one; the same across republishes. */
   source_card_id?: string | null;
+  /** Goes up each time a publish changes this card. */
+  revision?: number;
+  updated_at?: string;
 };
 
 /** Card content copied between a deck and its publication. */
@@ -43,6 +46,9 @@ export type DeckPublication = {
   subject?: string | null;
   /** When the cards last changed. `updated_at` also moves on adds and ratings. */
   content_updated_at?: string | null;
+  /** Who can find the deck; public before the sharing migration. */
+  visibility?: "public" | "unlisted" | "university" | "private";
+  require_review?: boolean;
 };
 
 /** What a published deck holds, for the preview. */
@@ -61,4 +67,8 @@ export type CommunityDeckRow = DeckPublication & {
   local_project_id: string | null;
   is_owner: boolean;
   my_rating: number | null;
+  /** The deck's owner and maintainers. */
+  maintainers?: number;
+  /** Everyone who has shaped the deck: maintainers and authors of published changes. */
+  contributors?: number;
 };

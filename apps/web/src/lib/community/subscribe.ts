@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createProjectFromCards, saveCardLinks, syncProjectCards, type IncomingCard } from "./clone";
+import { createProjectFromCards, saveCardLinks, syncProjectCards, type IncomingCard, type SyncResult } from "./clone";
 import { fetchAllRows } from "./db";
 import type { PublicationCard, PublicationFacts, SyncMode } from "./types";
 
@@ -68,10 +68,14 @@ async function loadPublicationCards(
 
 /**
  * A publication's cards, only if they are the whole deck at `expected.version`.
- * Null when the list doesn't match the listing's card count, or the version
- * moved while the pages were read: the listing is mid-publish (or was before
- * publishes became one transaction), and acting on it would record a version
- * against cards it doesn't have.
+ *
+ * A change writes the cards one request at a time and bumps the version last.
+ * While it runs, the listing's card count still describes the cards before it,
+ * and a write that failed part-way leaves the count wrong until the next
+ * publish. So a list whose length doesn't match the count, or a version that
+ * moved while the pages were read, is a deck mid-change: null, and the caller
+ * waits. (A change of edits alone keeps the count; a copy that reads it half
+ * done records the version before it, and catches up on the next sync.)
  */
 export async function loadPublicationSnapshot(
   supabase: SupabaseClient,
@@ -200,6 +204,28 @@ export async function convertSubscriptionToCopy(
   return { localProjectId: subscription.local_project_id as string, syncMode: "fork" };
 }
 
+type FollowSubscription = {
+  id: string;
+  local_project_id: string;
+  publication_version: number;
+};
+
+/** Bring one followed copy up to date with the cards given, then record the version it is at. */
+async function syncSubscription(
+  supabase: SupabaseClient,
+  subscription: FollowSubscription,
+  version: number,
+  cards: IncomingCard[],
+): Promise<SyncResult> {
+  const result = await syncProjectCards(supabase, subscription.id, subscription.local_project_id, cards);
+  await supabase
+    .from("deck_subscriptions")
+    .update({ publication_version: version, updated_at: new Date().toISOString() })
+    .eq("id", subscription.id);
+  return result;
+}
+
+/** Catch one learner's copy up, if the deck has changed since. Run as the learner. */
 export async function syncFollowSubscriptionIfNeeded(
   supabase: SupabaseClient,
   localProjectId: string,
@@ -207,7 +233,7 @@ export async function syncFollowSubscriptionIfNeeded(
 ): Promise<boolean> {
   const { data: subscription } = await supabase
     .from("deck_subscriptions")
-    .select("id, sync_mode, publication_id, publication_version")
+    .select("id, sync_mode, publication_id, publication_version, local_project_id")
     .eq("local_project_id", localProjectId)
     .eq("subscriber_id", userId)
     .maybeSingle();
@@ -222,21 +248,64 @@ export async function syncFollowSubscriptionIfNeeded(
 
   if (!publication || publication.version <= subscription.publication_version) return false;
 
-  // Never sync from a listing that is mid-publish: a short list would delete the
-  // learner's missing cards with their reviews, and the version would be marked
-  // current. The next open tries again.
+  // Never sync from a listing that is mid-change: a short list would delete the
+  // learner's missing linked cards with their reviews, and a version would be
+  // recorded against cards it doesn't have. The next open tries again.
   const pubCards = await loadPublicationSnapshot(supabase, subscription.publication_id as string, publication);
   if (!pubCards) return false;
 
-  await syncProjectCards(supabase, subscription.id as string, localProjectId, pubCards);
-
-  await supabase
-    .from("deck_subscriptions")
-    .update({
-      publication_version: publication.version,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", subscription.id);
-
+  await syncSubscription(supabase, subscription as FollowSubscription, publication.version, pubCards);
   return true;
+}
+
+export type FollowerSyncResult = { synced: number; failed: number };
+
+/**
+ * After a publish, update every followed copy that is behind, so learners get
+ * the change on every device (their phone included) without opening the deck
+ * on the web first. Needs a service-role client: the copies belong to other
+ * people. A copy that fails is caught up later, when its owner opens the deck.
+ */
+export async function syncFollowersOfPublication(
+  service: SupabaseClient,
+  publicationId: string,
+): Promise<FollowerSyncResult> {
+  const { data: publication } = await service
+    .from("deck_publications")
+    .select("version, card_count")
+    .eq("id", publicationId)
+    .maybeSingle();
+  if (!publication) return { synced: 0, failed: 0 };
+
+  const subscriptions = await fetchAllRows<FollowSubscription>((from, to) =>
+    service
+      .from("deck_subscriptions")
+      .select("id, local_project_id, publication_version")
+      .eq("publication_id", publicationId)
+      .eq("sync_mode", "follow")
+      .order("id", { ascending: true })
+      .range(from, to),
+  );
+  const behind = subscriptions.filter((subscription) => subscription.publication_version < publication.version);
+  if (behind.length === 0) return { synced: 0, failed: 0 };
+
+  // Another change landed meanwhile, or is half written: its own sync, or the
+  // learner's next open, catches these copies up.
+  const cards = await loadPublicationSnapshot(service, publicationId, publication);
+  if (!cards) return { synced: 0, failed: 0 };
+
+  const result: FollowerSyncResult = { synced: 0, failed: 0 };
+  for (const subscription of behind) {
+    try {
+      await syncSubscription(service, subscription, publication.version, cards);
+      result.synced += 1;
+    } catch (error) {
+      result.failed += 1;
+      console.warn("[community] could not update a followed copy", {
+        subscriptionId: subscription.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return result;
 }

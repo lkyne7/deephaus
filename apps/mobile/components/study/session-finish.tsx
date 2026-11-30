@@ -215,7 +215,9 @@ export function SessionFinish({
 
   const over = exam != null && exam.status !== "active";
   const nextAt =
-    [nextReadyAt, exam?.next_session_at ?? null].find(
+    // The exam's next session first, as its page names it; one ready card
+    // is not a session.
+    [exam?.next_session_at ?? null, nextReadyAt].find(
       (at): at is string => at != null && Date.parse(at) > Date.now() + 60_000,
     ) ?? null;
   const copy = over

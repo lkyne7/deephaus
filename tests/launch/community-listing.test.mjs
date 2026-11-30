@@ -79,7 +79,7 @@ test('publisher usernames are readable by the server only, and nothing else come
   } finally { await db.close(); }
 });
 
-test('card links belong to the subscriber and go with the card or the subscription', async () => {
+test('card links belong to the subscriber and outlive a deleted card, emptied', async () => {
   const { db } = await fullSchema();
   try {
     await seed(db);
@@ -97,77 +97,12 @@ test('card links belong to the subscriber and go with the card or the subscripti
     await asUser(db, author);
     assert.equal((await db.query('select * from deck_subscription_cards')).rows.length, 0);
 
-    // Deleting the learner's card removes its link; the published card is untouched.
+    // Deleting the learner's card empties its link, so an update won't bring the
+    // card back; the published card is untouched.
     await db.exec('reset role');
     await db.exec(`delete from cards where id='${learnerDeck}'`);
-    assert.equal((await db.query('select * from deck_subscription_cards')).rows.length, 0);
+    const links = (await db.query('select local_card_id from deck_subscription_cards')).rows;
+    assert.deepEqual(links, [{ local_card_id: null }]);
     assert.equal((await db.query('select * from publication_cards')).rows.length, 3);
-  } finally { await db.close(); }
-});
-
-const card = (front, sortOrder, source = null) => ({
-  type: 'basic', front, back: `${front} answer`, cloze_text: null, extra: null,
-  occlusion_data: null, tags: ['t'], sort_order: sortOrder, source_card_id: source,
-});
-
-test('publish_deck replaces the cards and bumps the version in one step, keeping unsent listing words', async () => {
-  const { db } = await fullSchema();
-  try {
-    await seed(db);
-    await asUser(db, author);
-    const cards = [card('New 1', 0, sourceCard), card('New 2', 1), card('New 3', 2), card('New 4', 3)];
-    const row = (await db.query('select * from publish_deck($1, $2, $3, $4)',
-      [authorDeck, { description: '  Fresh words  ' }, 'Anatomy', JSON.stringify(cards)])).rows[0];
-    assert.equal(row.id, publication);
-    assert.equal(row.version, 2);
-    assert.equal(row.card_count, 4);
-    assert.equal(row.title, 'Anatomy');
-    assert.equal(row.description, 'Fresh words');
-    assert.equal(row.subject, 'medicine');
-
-    const stored = (await db.query(
-      'select front, tags, sort_order, source_card_id from publication_cards where publication_id = $1 order by sort_order',
-      [publication])).rows;
-    assert.deepEqual(stored.map(c => c.front), ['New 1', 'New 2', 'New 3', 'New 4']);
-    assert.deepEqual(stored[0].tags, ['t']);
-    assert.equal(stored[0].source_card_id, sourceCard);
-
-    // A failure part-way changes nothing: the version, count and cards stay as they were.
-    const bad = [card('Kept?', 0), { ...card('Broken', 1), type: 'not-a-type' }];
-    await assert.rejects(db.query('select publish_deck($1, $2, $3, $4)',
-      [authorDeck, { subject: null }, 'Anatomy', JSON.stringify(bad)]), /publication_cards_type_check/);
-    const after = (await db.query('select version, card_count, subject from deck_publications where id = $1', [publication])).rows[0];
-    assert.deepEqual(after, { version: 2, card_count: 4, subject: 'medicine' });
-    assert.equal((await db.query('select count(*)::int n from publication_cards where publication_id = $1', [publication])).rows[0].n, 4);
-
-    await assert.rejects(db.query('select publish_deck($1, $2, $3, $4)', [authorDeck, {}, 'Anatomy', '[]']), /at least one card/);
-  } finally { await db.close(); }
-});
-
-test('publish_deck creates a first listing for the deck owner and no one else', async () => {
-  const { db } = await fullSchema();
-  try {
-    await seed(db);
-    await asUser(db, learner);
-    const row = (await db.query('select * from publish_deck($1, $2, $3, $4)',
-      [learnerDeck, { subject: 'medicine' }, 'My anatomy', JSON.stringify([card('Q', 0)])])).rows[0];
-    assert.equal(row.publisher_id, learner);
-    assert.equal(row.title, 'My anatomy');
-    assert.equal(row.version, 1);
-    assert.equal(row.card_count, 1);
-    assert.equal(row.subject, 'medicine');
-
-    // Someone else's deck: neither its listing nor its cards can be touched.
-    await assert.rejects(db.query('select publish_deck($1, $2, $3, $4)',
-      [authorDeck, {}, 'Anatomy', JSON.stringify([card('Hijack', 0)])]), /row-level security/);
-    await db.exec('reset role;');
-    const original = (await db.query('select version, card_count from deck_publications where id = $1', [publication])).rows[0];
-    assert.deepEqual(original, { version: 1, card_count: 3 });
-    assert.equal((await db.query('select count(*)::int n from publication_cards where publication_id = $1', [publication])).rows[0].n, 3);
-
-    await asUser(db, stranger);
-    await db.exec(`select set_config('request.jwt.claim.sub','',false)`);
-    await assert.rejects(db.query('select publish_deck($1, $2, $3, $4)',
-      [learnerDeck, {}, 'x', JSON.stringify([card('Q', 0)])]), /Not authorized/);
   } finally { await db.close(); }
 });

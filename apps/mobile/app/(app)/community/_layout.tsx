@@ -14,6 +14,7 @@ export default function CommunityLayout() {
     <Stack screenOptions={sectionStackOptions(colors)}>
       <Stack.Screen name="index" options={{ title: "Community" }} />
       <Stack.Screen name="[publicationId]" options={{ title: "Deck preview" }} />
+      <Stack.Screen name="review/[publicationId]" options={{ title: "Suggestions" }} />
     </Stack>
   );
 }
