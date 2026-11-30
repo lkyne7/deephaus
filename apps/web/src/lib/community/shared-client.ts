@@ -98,6 +98,8 @@ export type Suggestion = {
   updated_at: string;
   resolved_by_name: string | null;
   resolution_note: string | null;
+  /** The AI's advice, for maintainers, when one of them asked. */
+  ai_check?: AiCheck | null;
   items: SuggestionItem[];
 };
 
@@ -372,5 +374,46 @@ export function addSharedDeck(publicationId: string, key?: string | null) {
     `/api/community/decks/${publicationId}/subscribe`,
     { method: "POST", headers: json, body: JSON.stringify({ sync_mode: "follow", ...(key ? { key } : {}) }) },
     "Could not add this deck",
+  );
+}
+
+export type AiVerdict = "looks_right" | "check" | "likely_wrong";
+export type AiCheck = { verdict: AiVerdict; summary: string; items: Array<{ verdict: AiVerdict; notes: string[] }> };
+
+export const AI_VERDICT_LABELS: Record<AiVerdict, string> = {
+  looks_right: "Looks right",
+  check: "Worth a closer look",
+  likely_wrong: "Probably wrong",
+};
+
+/** Check a suggestion with AI: one credit, free if it was checked already. */
+export function checkSuggestionWithAi(publicationId: string, suggestionId: string) {
+  return call<{ check: AiCheck; cached: boolean }>(
+    `/api/shared/${publicationId}/suggestions/${suggestionId}/check`,
+    { method: "POST" },
+    "Could not check it",
+  );
+}
+
+export type DraftedFix = {
+  current: PublicationCardContent;
+  draft: PublicationCardContent | null;
+  explanation: string;
+};
+
+/** Draft a fix for a flagged card with AI: one credit. Nothing is saved. */
+export function draftFixWithAi(publicationId: string, sourceCardId: string) {
+  return call<DraftedFix>(
+    `/api/shared/${publicationId}/flags/draft`,
+    { method: "POST", headers: json, body: JSON.stringify({ source_card_id: sourceCardId }) },
+    "Could not draft a fix",
+  );
+}
+
+export function publishFlagFix(publicationId: string, sourceCardId: string, card: PublicationCardContent, summary: string | null) {
+  return call<{ changeId: string | null }>(
+    `/api/shared/${publicationId}/flags/fix`,
+    { method: "POST", headers: json, body: JSON.stringify({ source_card_id: sourceCardId, card, summary }) },
+    "Could not publish the fix",
   );
 }

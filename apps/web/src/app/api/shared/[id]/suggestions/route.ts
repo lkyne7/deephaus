@@ -43,8 +43,10 @@ export const GET = withApiTiming(async function GET(
     suggestions.flatMap((s) => [s.author_id ?? "", s.resolved_by ?? ""]),
   );
   return NextResponse.json({
-    suggestions: suggestions.map((s) => ({
+    suggestions: suggestions.map(({ ai_check, ai_checked_at, ...s }) => ({
       ...s,
+      // AI advice is for the maintainers.
+      ...(canMaintain(access.role) ? { ai_check: ai_check ?? null, ai_checked_at: ai_checked_at ?? null } : {}),
       author: s.author_id ? (names.get(s.author_id) ?? null) : null,
       resolved_by_name: s.resolved_by ? (names.get(s.resolved_by) ?? null) : null,
       mine: s.author_id === userId,

@@ -786,8 +786,17 @@ export type SharedPendingEdit = {
 export type SuggestionKind = "content_error" | "adds_detail" | "clearer_wording" | "typo" | "duplicate" | "other";
 export type SuggestionStatus = "open" | "changes_requested" | "accepted" | "rejected" | "withdrawn";
 
+export type SharedAiVerdict = "looks_right" | "check" | "likely_wrong";
+export type SharedAiCheck = {
+  verdict: SharedAiVerdict;
+  summary: string;
+  items: Array<{ verdict: SharedAiVerdict; notes: string[] }>;
+};
+
 export type SharedSuggestion = {
   id: string;
+  /** The AI's advice, for maintainers, once one of them asked. */
+  ai_check?: SharedAiCheck | null;
   author: string | null;
   mine: boolean;
   status: SuggestionStatus;

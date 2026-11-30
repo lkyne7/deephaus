@@ -496,6 +496,9 @@ export type SuggestionView = {
   updated_at: string;
   resolved_by: string | null;
   resolution_note: string | null;
+  /** The AI's advice, when a maintainer asked for it. For maintainers only. */
+  ai_check?: unknown;
+  ai_checked_at?: string | null;
   items: Array<
     ItemRow & {
       kind: SuggestionKind;
@@ -516,7 +519,7 @@ export async function listSuggestions(
 ): Promise<SuggestionView[]> {
   let query = service
     .from("deck_suggestions")
-    .select("id, author_id, status, note, base_version, created_at, updated_at, resolved_by, resolution_note")
+    .select("*")
     .eq("publication_id", publicationId);
   if (filter.statuses?.length) query = query.in("status", filter.statuses);
   if (filter.authorId) query = query.eq("author_id", filter.authorId);

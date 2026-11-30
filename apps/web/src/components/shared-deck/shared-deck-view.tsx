@@ -9,6 +9,9 @@ import { countLabel, learnerLabel } from "@/lib/community/labels";
 import {
   actOnSuggestion,
   addSharedDeck,
+  AI_VERDICT_LABELS,
+  checkSuggestionWithAi,
+  type AiCheck,
   answerInvitation,
   fetchJson,
   inviteMaintainer,
@@ -597,7 +600,22 @@ function SuggestionPanel({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [check, setCheck] = useState<AiCheck | null>(suggestion.ai_check ?? null);
+  const [checking, setChecking] = useState(false);
   const active = suggestion.status === "open" || suggestion.status === "changes_requested";
+
+  const runCheck = async () => {
+    setChecking(true);
+    setError(null);
+    try {
+      const result = await checkSuggestionWithAi(publicationId, suggestion.id);
+      setCheck(result.check);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not check it");
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const act = async (action: "accept" | "reject" | "request_changes" | "withdraw" | "resubmit") => {
     setBusy(true);
@@ -629,8 +647,27 @@ function SuggestionPanel({
           </span>
           {statusBadge(suggestion.status)}
         </div>
-        {suggestion.items.map((item) => {
+        {maintainer && active && !check ? (
+          <button type="button" className="btn btn-secondary btn-sm" style={{ alignSelf: "flex-start" }} disabled={checking} onClick={runCheck}>
+            <i className={checking ? "ri-loader-4-line icon-spin" : "ri-sparkling-line"} aria-hidden />
+            {checking ? "Checking…" : "Check with AI · 1 credit"}
+          </button>
+        ) : null}
+        {check ? (
+          <div className="dh-sd-card" style={{ gap: 6, padding: "12px 14px", background: "var(--bg-surface-2)" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <i className="ri-sparkling-line" aria-hidden style={{ color: "var(--fg-tertiary)" }} />
+              <span className={`dh-sd-badge${check.verdict === "looks_right" ? " dh-sd-badge--new" : check.verdict === "likely_wrong" ? " dh-sd-badge--danger" : " dh-sd-badge--mine"}`}>
+                {AI_VERDICT_LABELS[check.verdict]}
+              </span>
+              <span className="dh-sd-quiet">AI check · advice, not a decision</span>
+            </span>
+            <p className="dh-sd-muted">{check.summary}</p>
+          </div>
+        ) : null}
+        {suggestion.items.map((item, itemIndex) => {
           const stale = item.op === "edit" && item.base_revision != null && item.current_revision !== item.base_revision;
+          const aiNotes = check?.items[itemIndex]?.notes ?? [];
           return (
             <div key={item.id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <CardChange
@@ -655,6 +692,13 @@ function SuggestionPanel({
                   ) : null
                 }
               />
+              {aiNotes.length > 0 ? (
+                <ul className="dh-sd-quiet" style={{ margin: 0, paddingLeft: 18 }}>
+                  {aiNotes.map((text, noteIndex) => (
+                    <li key={noteIndex}>{text}</li>
+                  ))}
+                </ul>
+              ) : null}
               {stale && item.current ? (
                 <p className="dh-sd-quiet">
                   The deck now says: &quot;{cardQuestion(item.current)}&quot;. Accepting applies only the fields this suggestion

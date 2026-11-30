@@ -1,4 +1,4 @@
-import type { SharedSuggestion } from "@deephaus/api-client";
+import type { SharedAiCheck, SharedSuggestion } from "@deephaus/api-client";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -45,6 +45,8 @@ export default function ReviewSuggestionsScreen() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [checks, setChecks] = useState<Record<string, SharedAiCheck>>({});
+  const [checking, setChecking] = useState(false);
 
   const load = useCallback(async () => {
     if (!online || !publicationId) {
@@ -84,7 +86,25 @@ export default function ReviewSuggestionsScreen() {
     }
   };
 
+  const check = current ? (checks[current.id] ?? current.ai_check ?? null) : null;
+
+  const runCheck = async () => {
+    if (!current || !publicationId) return;
+    setChecking(true);
+    try {
+      const result = await api.checkSuggestionWithAi(publicationId, current.id);
+      setChecks((all) => ({ ...all, [current.id]: result.check }));
+    } catch (error) {
+      Alert.alert("Couldn't check it", error instanceof Error ? error.message : "Try again in a moment.");
+    } finally {
+      setChecking(false);
+    }
+  };
+
   const menuItems: NativeMenuEntry[] = [
+    ...(check
+      ? []
+      : [{ label: checking ? "Checking…" : "Check with AI · 1 credit", sfIcon: "sparkles" as const, disabled: checking, onPress: () => void runCheck() }]),
     { label: "Ask for changes", sfIcon: "arrow.uturn.backward", onPress: () => void act("request_changes") },
   ];
   if (index > 0) menuItems.push({ label: "Previous", sfIcon: "chevron.left", onPress: () => setIndex((i) => i - 1) });
@@ -140,7 +160,15 @@ export default function ReviewSuggestionsScreen() {
               {current.author ? `@${current.author}` : "Someone"} ·{" "}
               {new Date(current.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
             </Text>
-            {current.items.map((item) => {
+            {check ? (
+              <View style={styles.check}>
+                <Text style={styles.checkVerdict}>
+                  AI check: {check.verdict === "looks_right" ? "looks right" : check.verdict === "likely_wrong" ? "probably wrong" : "worth a closer look"}
+                </Text>
+                <Text style={styles.checkSummary}>{check.summary}</Text>
+              </View>
+            ) : null}
+            {current.items.map((item, itemIndex) => {
               const stale = item.op === "edit" && item.base_revision != null && item.current_revision !== item.base_revision;
               return (
                 <View key={item.id} style={styles.item}>
@@ -155,6 +183,11 @@ export default function ReviewSuggestionsScreen() {
                     }
                   />
                   {item.source_url ? <Text style={styles.source}>Source: {item.source_url}</Text> : null}
+                  {(check?.items[itemIndex]?.notes ?? []).map((text, noteIndex) => (
+                    <Text key={noteIndex} style={styles.source}>
+                      • {text}
+                    </Text>
+                  ))}
                 </View>
               );
             })}
@@ -193,6 +226,9 @@ function createStyles(colors: ThemeColors) {
     reason: { fontSize: 16, lineHeight: 22, color: colors.fgSecondary },
     stale: { fontSize: 13, lineHeight: 18, color: colors.fgBrand },
     source: { fontSize: 13, lineHeight: 18, color: colors.fgTertiary },
+    check: { gap: 4, padding: 14, borderRadius: 14, backgroundColor: colors.bgSurface },
+    checkVerdict: { fontSize: 15, lineHeight: 20, fontWeight: "600", color: colors.fgPrimary },
+    checkSummary: { fontSize: 15, lineHeight: 20, color: colors.fgSecondary },
     note: {
       minHeight: 72,
       padding: 12,

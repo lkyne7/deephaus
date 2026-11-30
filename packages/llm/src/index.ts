@@ -10,4 +10,5 @@ export * from "./occlusion.js";
 export * from "./edit-cards.js";
 export * from "./mnemonic.js";
 export * from "./regenerate-card.js";
+export * from "./shared-deck-review.js";
 export * from "./helper-model.js";

@@ -108,3 +108,16 @@ test('people read and mark only their own notifications', async () => {
     assert.ok((await db.query('select read_at from notifications')).rows[0].read_at);
   } finally { await db.close(); }
 });
+
+test('a suggestion can keep its AI check', async () => {
+  const { db } = await fullSchema();
+  try {
+    await seed(db);
+    await db.query(`update deck_suggestions set ai_check = $1, ai_checked_at = now() where id = $2`, [
+      JSON.stringify({ verdict: 'looks_right', summary: 'Fine', items: [] }),
+      suggestion,
+    ]);
+    const [row] = (await db.query('select ai_check from deck_suggestions')).rows;
+    assert.equal(row.ai_check.verdict, 'looks_right');
+  } finally { await db.close(); }
+});

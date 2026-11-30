@@ -21,6 +21,7 @@ import type {
   DeckShareState,
   FlagReason,
   InboxEntry,
+  SharedAiCheck,
   SharedPendingEdit,
   SharedSuggestion,
   SuggestionKind,
@@ -649,6 +650,13 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
         method: "POST",
         body: JSON.stringify(body),
       }),
+    /** Check a suggestion with AI: one credit from the maintainer, free once checked. */
+    checkSuggestionWithAi: (publicationId: string, suggestionId: string) =>
+      apiRequest<{ check: SharedAiCheck; cached: boolean }>(
+        c,
+        `/api/shared/${publicationId}/suggestions/${suggestionId}/check`,
+        { method: "POST" },
+      ),
     answerDeckInvitation: (publicationId: string, accept: boolean) =>
       apiRequest<{ ok: true }>(c, `/api/shared/${publicationId}/members`, {
         method: "PATCH",

@@ -5,14 +5,17 @@ import useSWR from "swr";
 import { shortReviewedDate } from "@/lib/decks/deck-list";
 import {
   FLAG_REASON_LABELS,
+  draftFixWithAi,
   fetchJson,
+  publishFlagFix,
   resolveFlags,
+  type DraftedFix,
   sharingKeys,
   type FlagGroup,
   type FlagReason,
 } from "@/lib/community/shared-client";
 import { plainText } from "@/lib/community/text-diff";
-import { cardQuestion } from "./card-change";
+import { CardChange, cardQuestion } from "./card-change";
 import "./shared-deck.css";
 
 function reasonLine(group: FlagGroup) {
@@ -41,6 +44,39 @@ export function FlagsBench({
   const selected = groups.find((g) => g.source_card_id === selectedId) ?? groups[0] ?? null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [drafted, setDrafted] = useState<(DraftedFix & { sourceCardId: string }) | null>(null);
+  const [summary, setSummary] = useState("");
+  const draftFor = drafted && selected && drafted.sourceCardId === selected.source_card_id ? drafted : null;
+
+  const draft = async (group: FlagGroup) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await draftFixWithAi(publicationId, group.source_card_id);
+      setDrafted({ ...result, sourceCardId: group.source_card_id });
+      setSummary(result.explanation.slice(0, 500));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not draft a fix");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const publishDraft = async () => {
+    if (!draftFor?.draft) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await publishFlagFix(publicationId, draftFor.sourceCardId, draftFor.draft, summary.trim() || null);
+      setDrafted(null);
+      setSelectedId(null);
+      await mutate();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not publish the fix");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const close = async (group: FlagGroup) => {
     setBusy(true);
@@ -121,9 +157,38 @@ export function FlagsBench({
                   &ldquo;{note}&rdquo;
                 </p>
               ))}
-              <p className="dh-sd-quiet">
-                Publishing a fix to this card closes these flags. To fix it yourself, edit it in your copy and publish.
-              </p>
+              {draftFor ? (
+                draftFor.draft ? (
+                  <>
+                    <CardChange
+                      before={draftFor.current}
+                      after={draftFor.draft}
+                      head={
+                        <span className="dh-pill dh-pill--accent">
+                          <i className="ri-sparkling-line" aria-hidden />
+                          AI draft
+                        </span>
+                      }
+                    />
+                    <textarea
+                      className="dh-sd-textarea"
+                      rows={2}
+                      value={summary}
+                      maxLength={500}
+                      onChange={(e) => setSummary(e.target.value)}
+                      aria-label="What changed"
+                      placeholder="What changed, for the deck's history"
+                    />
+                    <p className="dh-sd-quiet">Check it before you publish: it goes to every copy, and closes these flags.</p>
+                  </>
+                ) : (
+                  <p className="dh-sd-muted">The AI thinks the card is right as it is: {draftFor.explanation}</p>
+                )
+              ) : (
+                <p className="dh-sd-quiet">
+                  Publishing a fix to this card closes these flags. Fix it yourself in your copy, or draft one with AI.
+                </p>
+              )}
               {error ? <p className="dh-sd-error">{error}</p> : null}
             </div>
             <div className="dh-panel__foot dh-bench-panel__foot" style={{ display: "flex", gap: 8 }}>
@@ -134,10 +199,25 @@ export function FlagsBench({
               {selected.card ? (
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
+                  className="btn btn-ghost btn-sm"
                   onClick={() => onDiscuss(selected.source_card_id, cardQuestion(selected.card))}
                 >
                   Discuss
+                </button>
+              ) : null}
+              {draftFor?.draft ? (
+                <>
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setDrafted(null)}>
+                    Discard
+                  </button>
+                  <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={publishDraft}>
+                    Publish fix
+                  </button>
+                </>
+              ) : selected.card && (selected.card.type === "basic" || selected.card.type === "cloze") ? (
+                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => draft(selected)}>
+                  <i className={busy ? "ri-loader-4-line icon-spin" : "ri-sparkling-line"} aria-hidden />
+                  Draft a fix · 1 credit
                 </button>
               ) : null}
             </div>
