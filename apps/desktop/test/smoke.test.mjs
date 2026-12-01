@@ -71,6 +71,33 @@ test("exposes the desktop bridge on app pages with a tagged user agent", async (
   }
 });
 
+test(
+  "a window reopened from the Dock loads the app and tags the user agent once",
+  // Only macOS keeps the app running with no window.
+  { skip: process.platform !== "darwin" },
+  async () => {
+    const { app, page } = await launch();
+    try {
+      await page.waitForSelector("#app");
+      const reopened = app.waitForEvent("window");
+      await app.evaluate(async ({ app: electronApp, BrowserWindow }) => {
+        const [window] = BrowserWindow.getAllWindows();
+        await new Promise((resolve) => {
+          window.once("closed", resolve);
+          window.close();
+        });
+        electronApp.emit("activate");
+      });
+      const next = await reopened;
+      await next.waitForSelector("#app");
+      const tags = await next.evaluate(() => navigator.userAgent.match(/DeepHausDesktop\//g)?.length);
+      assert.equal(tags, 1);
+    } finally {
+      await app.close();
+    }
+  },
+);
+
 test("menu navigation reaches the page through the bridge", async () => {
   const { app, page } = await launch();
   try {

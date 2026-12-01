@@ -1,5 +1,6 @@
 import { BrowserWindow, net, screen, session, shell, type Session } from "electron";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { DesktopConfig } from "./config";
 import { IPC } from "./ipc";
 import { saveState, type DesktopState } from "./state";
@@ -27,6 +28,16 @@ function isAppUrl(config: DesktopConfig, url: string): boolean {
   }
 }
 
+/** The bundled offline page is the only local file the window may show. */
+function isOfflinePage(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "file:" && fileURLToPath(parsed) === OFFLINE_PAGE;
+  } catch {
+    return false;
+  }
+}
+
 function appPathFromUrl(config: DesktopConfig, url: string): string | null {
   try {
     const parsed = new URL(url);
@@ -37,7 +48,14 @@ function appPathFromUrl(config: DesktopConfig, url: string): string | null {
   }
 }
 
+/** Sessions already set up: a window reopened from the Dock reuses its session. */
+const configuredSessions = new WeakSet<Session>();
+
 function configureSession(config: DesktopConfig, appSession: Session): void {
+  // Once per session, or each reopened window would add the tag to the user agent again.
+  if (configuredSessions.has(appSession)) return;
+  configuredSessions.add(appSession);
+
   // Lets the web app recognise the shell even before the bridge is read.
   appSession.setUserAgent(`${appSession.getUserAgent()} DeepHausDesktop/${config.version}`);
 
@@ -55,9 +73,13 @@ function configureSession(config: DesktopConfig, appSession: Session): void {
     ]);
     callback(requestingApp && allowed.has(permission));
   });
-  appSession.setPermissionCheckHandler((webContents, permission) => {
-    const url = webContents?.getURL() ?? "";
-    return isAppUrl(config, url) && ["persistent-storage", "notifications", "clipboard-read", "media"].includes(permission);
+  appSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+    // Checks from the service worker and the sync worker carry no window.
+    const url = webContents?.getURL() || requestingOrigin;
+    return (
+      isAppUrl(config, url) &&
+      ["persistent-storage", "notifications", "clipboard-read", "clipboard-sanitized-write", "fullscreen", "media"].includes(permission)
+    );
   });
 }
 
@@ -130,7 +152,7 @@ export function createAppWindow(config: DesktopConfig, state: DesktopState): App
 
   // Everything outside the app origin opens in the system browser.
   contents.on("will-navigate", (event, url) => {
-    if (isAppUrl(config, url) || url.startsWith("file:")) return;
+    if (isAppUrl(config, url) || isOfflinePage(url)) return;
     event.preventDefault();
     void shell.openExternal(url);
   });

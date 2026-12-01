@@ -74,10 +74,18 @@ function main(): void {
     if (app.isReady()) void handleDeepLink(url);
     else queuedLink = url;
   });
+  /** True when there is no window, so the next one opened starts blank. */
+  function needsWindow(): boolean {
+    return !appWindow || appWindow.window.isDestroyed();
+  }
+
   app.on("second-instance", (_event, argv) => {
     const link = findDeepLinkArgument(config, argv);
+    // On macOS the app outlives its window; a new one has to be given a page.
+    const fresh = needsWindow();
     focusWindow();
-    if (link) void handleDeepLink(link);
+    if (link && resolveDeepLink(config, link).kind !== "ignore") void handleDeepLink(link);
+    else if (fresh) void openWindow().loadApp();
   });
 
   ipcMain.on(IPC.bootstrap, (event) => {
@@ -105,8 +113,10 @@ function main(): void {
     if (typeof title !== "string" || !title) return;
     const notification = new Notification({ title, body: typeof body === "string" ? body : undefined });
     notification.on("click", () => {
+      const fresh = needsWindow();
       focusWindow();
       if (typeof appPath === "string") void openWindow().navigate(safeAppPath(appPath));
+      else if (fresh) void openWindow().loadApp();
     });
     notification.show();
   });

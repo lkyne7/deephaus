@@ -52,12 +52,38 @@ export type MediaReadiness = {
   dataReady: boolean;
   error: string | null;
 };
+export type OfflineMediaOptions = {
+  /**
+   * Files fetched at the same time. One by default, which suits a phone; the
+   * desktop app asks for more, since a large imported collection can need tens
+   * of thousands of images.
+   */
+  concurrency?: number;
+  /** How long a failed file waits before a later pass tries it again. */
+  retryWaitMs?: number;
+};
+/**
+ * How many times a file is tried before it waits for a manual retry. A failure
+ * is often passing (a rate limit, a dropped connection), so later passes try
+ * again by themselves; a file that is really gone stops being asked for.
+ */
+export const MAX_AUTOMATIC_MEDIA_ATTEMPTS = 4;
+const RETRY_WAIT_MS = 30_000;
+/**
+ * This many failures in a row end the pass: the connection or the file store
+ * is down, and going on would only spend every remaining file's attempts.
+ */
+const FAILURES_THAT_END_A_PASS = 8;
 /** Account-local queue. Completed items survive restarts; interrupted items are retried. */
 export class OfflineMediaLibrary {
   private entries = new Map<string, MediaEntry>();
   private controller = new AbortController();
   private running: Promise<void> | null = null;
-  private downloadController: AbortController | null = null;
+  private downloads = new Set<AbortController>();
+  private concurrency: number;
+  private retryWaitMs: number;
+  /** When each failed file last failed; kept in memory, so a restart retries at once. */
+  private failedAt = new Map<string, number>();
   private loaded = false;
   private initializing: Promise<void> | null = null;
   private paused = false;
@@ -67,7 +93,14 @@ export class OfflineMediaLibrary {
   constructor(
     private storage: MediaStorage,
     private changed: (state: MediaReadiness, entries: MediaEntry[]) => void,
-  ) {}
+    options: OfflineMediaOptions = {},
+  ) {
+    this.concurrency = Math.max(1, Math.floor(options.concurrency ?? 1));
+    this.retryWaitMs = options.retryWaitMs ?? RETRY_WAIT_MS;
+  }
+  private abortDownloads() {
+    for (const download of this.downloads) download.abort();
+  }
   private publish(force = true) {
     const now = Date.now();
     if (!force && now - this.lastPublishedAt < 250) return;
@@ -173,12 +206,12 @@ export class OfflineMediaLibrary {
   }
   setPaused(paused: boolean) {
     this.paused = paused;
-    if (paused) this.downloadController?.abort();
+    if (paused) this.abortDownloads();
     this.publish();
   }
   stop() {
     this.controller.abort();
-    this.downloadController?.abort();
+    this.abortDownloads();
   }
   async run(retry = false): Promise<void> {
     if (this.running) return this.running;
@@ -192,33 +225,75 @@ export class OfflineMediaLibrary {
     if (!this.loaded || this.controller.signal.aborted) return;
     if (retry) {
       this.failure = null;
-      for (const e of this.entries.values()) delete e.error;
+      for (const e of this.entries.values()) {
+        if (e.error) e.attempts = 0;
+        delete e.error;
+      }
+      this.failedAt.clear();
     }
-    try {
-      for (const entry of this.entries.values()) {
-        if (this.paused || this.controller.signal.aborted) break;
-        if (entry.localUri || entry.error) continue;
+    // A failed file is tried again on later passes, after a wait, until it
+    // has had its share of attempts.
+    const now = Date.now();
+    const queue = [...this.entries.values()].filter(
+      (entry) =>
+        !entry.localUri &&
+        (!entry.error ||
+          (entry.attempts < MAX_AUTOMATIC_MEDIA_ATTEMPTS &&
+            now - (this.failedAt.get(entry.url) ?? 0) >= this.retryWaitMs)),
+    );
+    let next = 0;
+    let storageFailed = false;
+    let failuresInARow = 0;
+    const stopped = () =>
+      this.paused ||
+      storageFailed ||
+      failuresInARow >= FAILURES_THAT_END_A_PASS ||
+      this.controller.signal.aborted;
+    const worker = async () => {
+      while (!stopped()) {
+        const entry = queue[next++];
+        if (!entry) return;
+        // Dropped from the library (its card was deleted) while it waited.
+        if (this.entries.get(entry.url) !== entry) continue;
         entry.attempts++;
+        const download = new AbortController();
+        this.downloads.add(download);
         try {
-          this.downloadController = new AbortController();
           const downloaded = await this.storage.download(
             entry.url,
-            this.downloadController.signal,
+            download.signal,
           );
-          if (this.controller.signal.aborted) break;
+          if (this.controller.signal.aborted) return;
+          if (this.entries.get(entry.url) !== entry) {
+            await this.storage.remove({ ...entry, ...downloaded });
+            continue;
+          }
           Object.assign(entry, downloaded);
           delete entry.error;
+          this.failedAt.delete(entry.url);
+          failuresInARow = 0;
         } catch {
-          if (this.controller.signal.aborted || this.paused) break;
+          if (this.controller.signal.aborted || this.paused) return;
           entry.error = "Download failed";
+          this.failedAt.set(entry.url, Date.now());
+          failuresInARow++;
         } finally {
-          this.downloadController = null;
+          this.downloads.delete(download);
         }
         if (this.storage.saveEntry) await this.storage.saveEntry(entry);
         else await this.storage.save([...this.entries.values()]);
         this.publish(false);
       }
-    } catch {
+    };
+    const results = await Promise.allSettled(
+      Array.from({ length: Math.min(this.concurrency, queue.length) }, () =>
+        worker().catch((error) => {
+          storageFailed = true;
+          throw error;
+        }),
+      ),
+    );
+    if (results.some((result) => result.status === "rejected")) {
       this.failure =
         "Device storage is full or unavailable. Free space and retry.";
     }
