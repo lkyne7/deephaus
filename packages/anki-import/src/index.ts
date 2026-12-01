@@ -61,6 +61,8 @@ export interface AnkiImportOptions {
   mediaReader?: MediaReader;
   /** Coarse progress reporting (0-100) for durable job tracking. */
   onProgress?: (progress: number, phase: AnkiImportPhase) => void | Promise<void>;
+  /** How many media files upload at once. Defaults to {@link DEFAULT_MEDIA_UPLOAD_CONCURRENCY}. */
+  mediaUploadConcurrency?: number;
 }
 
 const MEDIA_CONTENT_TYPES: Record<string, string> = {
@@ -85,6 +87,18 @@ const MEDIA_CONTENT_TYPES: Record<string, string> = {
 };
 
 const CARD_INSERT_CHUNK = 500;
+
+/**
+ * Media files uploaded at once. One at a time, a package with tens of
+ * thousands of images spends hours here (about 200 ms a file).
+ */
+export const DEFAULT_MEDIA_UPLOAD_CONCURRENCY = 16;
+const MAX_MEDIA_UPLOAD_CONCURRENCY = 64;
+/** Tries per file before a failed upload is given up on. */
+const MEDIA_UPLOAD_ATTEMPTS = 3;
+const MEDIA_UPLOAD_RETRY_MS = 500;
+/** Media progress is written at most this often, however many files finish. */
+const MEDIA_PROGRESS_INTERVAL_MS = 2000;
 
 /** Media upload occupies this slice of the 0-100 progress range. */
 const MEDIA_PROGRESS_START = 12;
@@ -120,10 +134,77 @@ function referencedMedia(decks: ImportedDeck[]): Set<string> {
   return refs;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
- * Upload referenced image media to the public card-media bucket and return a
- * filename -> hosted URL map. Files the bucket rejects are skipped (cards still
- * import; the broken ref is dropped on rewrite).
+ * The codes on a Storage error. Storage reports its own code in `statusCode`
+ * and does not always repeat it as the HTTP status, so both are read.
+ */
+function uploadErrorCodes(error: unknown): number[] {
+  const fields = error as { status?: unknown; statusCode?: unknown } | null;
+  return [Number(fields?.status), Number(fields?.statusCode)].filter((code) => Number.isFinite(code) && code > 0);
+}
+
+/**
+ * True when trying again cannot help: the bucket turned the file down (too
+ * large, type not allowed, bad name). Server errors, rate limits and network
+ * failures are worth another try.
+ */
+function isPermanentUploadError(error: unknown): boolean {
+  const codes = uploadErrorCodes(error);
+  if (codes.length === 0) return false;
+  return !codes.some((code) => code >= 500 || code === 408 || code === 429);
+}
+
+function isDuplicateUploadError(error: unknown): boolean {
+  return uploadErrorCodes(error).includes(409);
+}
+
+/**
+ * Upload one media file and return its public URL, or null when the bucket
+ * will not take it. A failure that could pass (rate limit, server error,
+ * dropped connection) is tried again before the file is given up on.
+ */
+async function uploadMediaFile(
+  supabase: SupabaseClient,
+  userId: string,
+  filename: string,
+  bytes: Uint8Array,
+  contentType: string,
+): Promise<string | null> {
+  const storagePath = `${userId}/anki/${randomUUID()}-${safeFileName(filename)}`;
+  const bucket = supabase.storage.from("card-media");
+
+  for (let attempt = 1; attempt <= MEDIA_UPLOAD_ATTEMPTS; attempt += 1) {
+    const lastAttempt = attempt === MEDIA_UPLOAD_ATTEMPTS;
+    try {
+      const { error } = await bucket.upload(storagePath, bytes, {
+        contentType,
+        upsert: false,
+        // Each import writes to fresh paths that never change — cache aggressively
+        // so images load instantly on repeat views instead of refetching every hour.
+        cacheControl: "31536000",
+      });
+      // "Already exists" on a retry means the earlier try landed after all.
+      if (!error || (attempt > 1 && isDuplicateUploadError(error))) {
+        return bucket.getPublicUrl(storagePath).data.publicUrl;
+      }
+      if (lastAttempt || isPermanentUploadError(error)) return null;
+    } catch (error) {
+      if (lastAttempt) throw error;
+    }
+    await sleep(MEDIA_UPLOAD_RETRY_MS * attempt);
+  }
+  return null;
+}
+
+/**
+ * Upload referenced image and audio media to the public card-media bucket and
+ * return a filename -> hosted URL map. Several files upload at once. Files the
+ * bucket rejects are skipped (cards still import; the broken ref is dropped on
+ * rewrite).
  */
 async function uploadMedia(
   supabase: SupabaseClient,
@@ -136,41 +217,55 @@ async function uploadMedia(
   let imported = 0;
   let skipped = 0;
   let processed = 0;
+  let next = 0;
+  let failure: { error: unknown } | null = null;
+  let lastProgressAt = Date.now();
 
-  for (const filename of refs) {
-    const bytes = options.mediaReader
-      ? await options.mediaReader(filename)
-      : parsed.media.get(filename) ?? null;
-    const contentType = contentTypeFor(filename);
-    processed += 1;
-    if (!bytes || !contentType) {
-      skipped += 1;
-    } else {
-      const storagePath = `${userId}/anki/${randomUUID()}-${safeFileName(filename)}`;
-      const { error } = await supabase.storage.from("card-media").upload(storagePath, bytes, {
-        contentType,
-        upsert: false,
-        // Content-addressed paths never change — cache aggressively so images
-        // load instantly on repeat views instead of refetching every hour.
-        cacheControl: "31536000",
-      });
-      if (error) {
-        skipped += 1;
-      } else {
-        const { data } = supabase.storage.from("card-media").getPublicUrl(storagePath);
-        map.set(filename, data.publicUrl);
-        imported += 1;
+  const reportProgress = async () => {
+    if (!options.onProgress) return;
+    const now = Date.now();
+    if (now - lastProgressAt < MEDIA_PROGRESS_INTERVAL_MS) return;
+    // Claimed before awaiting, so one uploader reports per interval.
+    lastProgressAt = now;
+    const frac = processed / refs.length;
+    await options.onProgress(
+      Math.round(MEDIA_PROGRESS_START + frac * (MEDIA_PROGRESS_END - MEDIA_PROGRESS_START)),
+      "media",
+    );
+  };
+
+  const uploadNext = async () => {
+    while (!failure && next < refs.length) {
+      const filename = refs[next]!;
+      next += 1;
+      try {
+        const bytes = options.mediaReader
+          ? await options.mediaReader(filename)
+          : parsed.media.get(filename) ?? null;
+        const contentType = contentTypeFor(filename);
+        const url = bytes && contentType
+          ? await uploadMediaFile(supabase, userId, filename, bytes, contentType)
+          : null;
+        if (url) {
+          map.set(filename, url);
+          imported += 1;
+        } else {
+          skipped += 1;
+        }
+        processed += 1;
+        await reportProgress();
+      } catch (error) {
+        // Stop the other uploaders taking new files; the import fails as it
+        // did when a single upload threw.
+        failure ??= { error };
       }
     }
+  };
 
-    if (options.onProgress && refs.length > 0 && processed % 10 === 0) {
-      const frac = processed / refs.length;
-      await options.onProgress(
-        Math.round(MEDIA_PROGRESS_START + frac * (MEDIA_PROGRESS_END - MEDIA_PROGRESS_START)),
-        "media",
-      );
-    }
-  }
+  const requested = Math.floor(options.mediaUploadConcurrency ?? DEFAULT_MEDIA_UPLOAD_CONCURRENCY);
+  const concurrency = Math.max(1, Math.min(MAX_MEDIA_UPLOAD_CONCURRENCY, requested || 1, refs.length));
+  await Promise.all(Array.from({ length: concurrency }, uploadNext));
+  if (failure) throw (failure as { error: unknown }).error;
 
   return { map, imported, skipped };
 }
