@@ -16,7 +16,7 @@ import {
 import {
   type BrowseCardRow,
   type BrowseCardState,
-  type BrowseCardTarget,
+  type BrowseSelectAll,
   type BrowseFilters,
   cardAnswerText,
   cardPreviewText,
@@ -368,7 +368,7 @@ export function CardBrowseView({ initialDecks }: Props) {
   }, [router]);
   // "Select all" with more cards than are loaded: the loaded rows are checked at
   // once, and every matching card's id is fetched so bulk actions reach them all.
-  const [allMatching, setAllMatching] = useState<{ cards: BrowseCardTarget[]; truncated: boolean } | null>(null);
+  const [allMatching, setAllMatching] = useState<BrowseSelectAll | null>(null);
   const [selectingAll, setSelectingAll] = useState(false);
   const selectAllGenerationRef = useRef(0);
   const selectAll = useCallback(async () => {
@@ -381,11 +381,11 @@ export function CardBrowseView({ initialDecks }: Props) {
       params.set("select_all", "1");
       const res = await apiFetch(`/api/browse/cards?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error(await errorText(res));
-      const data = (await res.json()) as { cards: BrowseCardTarget[]; truncated: boolean };
+      const data = (await res.json()) as BrowseSelectAll;
       if (generation !== selectAllGenerationRef.current) return;
-      setAllMatching({ cards: data.cards, truncated: data.truncated });
+      setAllMatching(data);
       if (data.truncated) {
-        setNotice(`Selected the first ${cardsNoun(data.cards.length)}; that's the most one selection can hold.`);
+        setNotice(`Selected the first ${cardsNoun(data.ids.length)}; that's the most one selection can hold.`);
       }
     } catch (e) {
       if (generation !== selectAllGenerationRef.current) return;
@@ -420,8 +420,11 @@ export function CardBrowseView({ initialDecks }: Props) {
   }, [cards.length, allMatching, selectAllOnPage]);
 
   /** What bulk actions act on: every matching card once "Select all" has them, else the checked rows. */
-  const bulkTargets: BrowseCardTarget[] = allMatching ? allMatching.cards : actionTargets;
-  const selectedCount = allMatching ? allMatching.cards.length : checkedIds.size;
+  const bulkIds = useMemo(
+    () => (allMatching ? allMatching.ids : actionTargets.map((card) => card.id)),
+    [allMatching, actionTargets],
+  );
+  const selectedCount = allMatching ? allMatching.ids.length : checkedIds.size;
   const everySelected = Boolean(allMatching) || (allChecked && !hasMore);
   const selectAllLabel = selectingAll ? "Selecting all…" : `Select all ${total.toLocaleString()}`;
 
@@ -432,11 +435,10 @@ export function CardBrowseView({ initialDecks }: Props) {
 
   async function runBatch(
     request: BatchAction | BatchAction["action"],
-    targets: BrowseCardTarget[] = bulkTargets,
+    ids: string[] = bulkIds,
   ) {
     const batch: BatchAction =
       typeof request === "string" ? ({ action: request } as BatchAction) : request;
-    const ids = targets.map((c) => c.id);
     if (ids.length === 0) return;
 
     if (batch.action === "delete") {
@@ -474,9 +476,8 @@ export function CardBrowseView({ initialDecks }: Props) {
             ? tags.includes(tag) ? tags : [...tags, tag]
             : tags.filter((value) => value !== tag);
         setCards((prev) => prev.map((c) => (target.has(c.id) ? { ...c, tags: retag(c.tags) } : c)));
-        setAllMatching((all) =>
-          all ? { ...all, cards: all.cards.map((c) => (target.has(c.id) ? { ...c, tags: retag(c.tags) } : c)) } : all,
-        );
+        // The remove-tag menu after "Select all" lists the selection's tags.
+        setAllMatching((all) => (all ? { ...all, tags: retag(all.tags) } : all));
         // The focused card's editor holds its own copy of the tags.
         if (focusedId && target.has(focusedId)) {
           setTagsInput((current) => retag(parseTagsInput(current)).join(", "));
@@ -536,16 +537,18 @@ export function CardBrowseView({ initialDecks }: Props) {
   }
 
   async function toggleSuspendForTargets() {
-    if (bulkTargets.length === 0) return;
-    const allSuspended = bulkTargets.every((c) => c.suspended);
+    if (bulkIds.length === 0) return;
+    const allSuspended = allMatching
+      ? allMatching.suspended === allMatching.ids.length
+      : actionTargets.every((c) => c.suspended);
     await runBatch(allSuspended ? "unsuspend" : "suspend");
   }
 
   const selectionTags = useMemo(() => {
-    const seen = new Set<string>();
-    for (const card of bulkTargets) for (const value of card.tags) seen.add(value);
+    const seen = new Set<string>(allMatching ? allMatching.tags : []);
+    if (!allMatching) for (const card of actionTargets) for (const value of card.tags) seen.add(value);
     return [...seen].sort((a, b) => a.localeCompare(b));
-  }, [bulkTargets]);
+  }, [allMatching, actionTargets]);
 
   // How the focused card is doing, once the focus has settled on it.
   const settledFocusId = useSettled(focusedId, 160);
@@ -937,14 +940,14 @@ export function CardBrowseView({ initialDecks }: Props) {
             <MoveCardsMenu
               // Filtered to one deck, every card is already in it.
               decks={deckId ? decks.filter((deck) => deck.id !== deckId) : decks}
-              count={bulkTargets.length}
+              count={bulkIds.length}
               disabled={batchBusy}
               onMove={(deck) => void runBatch({ action: "move", deck_id: deck.id, deckName: deck.name })}
             />
             <TagCardsMenu
               knownTags={tags}
               selectionTags={selectionTags}
-              count={bulkTargets.length}
+              count={bulkIds.length}
               disabled={batchBusy}
               onApply={(action, value) => void runBatch({ action, tag: value })}
             />
@@ -1017,7 +1020,7 @@ export function CardBrowseView({ initialDecks }: Props) {
               <CardPanelMenu
                 disabled={batchBusy}
                 rewrite={rewrite.supported ? rewrite : undefined}
-                onDelete={() => void runBatch("delete", [focused])}
+                onDelete={() => void runBatch("delete", [focused.id])}
               />
               <BenchPanelClose />
             </div>

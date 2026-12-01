@@ -38,8 +38,6 @@ export type BrowseFilters = {
 
 export type BrowseCardState = "active" | "suspended";
 
-const STATE_SCAN_CHUNK = 1000;
-
 export type BrowseResult = {
   cards: BrowseCardRow[];
   total: number;
@@ -252,6 +250,7 @@ async function fetchBrowsePage(
   query: BrowseQuery,
   limit: number,
   offset: number,
+  state: BrowseCardState | null = null,
 ): Promise<{ cards: BrowseCardRow[]; total: number }> {
   const { data, error } = await supabase.rpc("browse_cards", {
     p_user_id: userId,
@@ -261,6 +260,9 @@ async function fetchBrowsePage(
     p_limit: limit,
     p_offset: offset,
     p_sort: query.sort ?? DEFAULT_CARD_SORT,
+    // Only sent when filtering, so this also works against a database from
+    // before p_state existed (20261212120000_browse_cards_large_collections).
+    ...(state ? { p_state: state } : {}),
   });
 
   if (error) throw new Error(error.message);
@@ -270,31 +272,6 @@ async function fetchBrowsePage(
     cards: rows.map(({ total_count: _total, ...card }) => card),
     total: rows.length > 0 ? Number(rows[0].total_count) : 0,
   };
-}
-
-/**
- * browse_cards has no suspended argument, so a state filter walks the scoped
- * rows here to keep paging and the total exact. Cost grows with the scope; move
- * this into the RPC if large libraries make it slow.
- */
-async function fetchBrowsePageByState(
-  supabase: SupabaseClient,
-  userId: string,
-  query: BrowseQuery,
-  state: BrowseCardState,
-  limit: number,
-  offset: number,
-): Promise<{ cards: BrowseCardRow[]; total: number }> {
-  const wanted = state === "suspended";
-  const matches: BrowseCardRow[] = [];
-  let scanned = 0;
-  for (;;) {
-    const page = await fetchBrowsePage(supabase, userId, query, STATE_SCAN_CHUNK, scanned);
-    matches.push(...page.cards.filter((card) => card.suspended === wanted));
-    scanned += page.cards.length;
-    if (page.cards.length === 0 || scanned >= page.total) break;
-  }
-  return { cards: matches.slice(offset, offset + limit), total: matches.length };
 }
 
 export async function loadBrowseCards(
@@ -316,9 +293,7 @@ export async function loadBrowseCards(
 
   const { cards, total } = scoped
     ? await fetchScopedPage(supabase, userId, opts, limit, offset)
-    : opts.state
-      ? await fetchBrowsePageByState(supabase, userId, opts, opts.state, limit, offset)
-      : await fetchBrowsePage(supabase, userId, opts, limit, offset);
+    : await fetchBrowsePage(supabase, userId, opts, limit, offset, opts.state ?? null);
   if (opts.origin && !scoped) await addCardOrigins(supabase, cards);
   if (opts.updatedAt && !scoped) await addUpdatedAt(supabase, cards);
 
@@ -343,36 +318,50 @@ export async function loadBrowseCards(
 }
 
 /** Most cards one "Select all" can cover. */
-export const MAX_SELECT_ALL = 20_000;
+export const MAX_SELECT_ALL = 50_000;
+/** Most of the selection's tags sent for the remove-tag menu, most used first. */
+export const MAX_SELECTION_TAGS = 300;
 
-/** What a bulk action needs of a card: which one, and enough to label Suspend and the tag menu. */
-export type BrowseCardTarget = Pick<BrowseCardRow, "id" | "suspended" | "tags">;
+/** What "Select all" needs to act on every card the Cards page's filters match. */
+export type BrowseSelectAll = {
+  /** The matching cards' ids, in deck order, at most MAX_SELECT_ALL. */
+  ids: string[];
+  /** How many of those are suspended (Suspend or Unsuspend). */
+  suspended: number;
+  /** How many cards match in all. */
+  total: number;
+  /** Their most used tags, at most MAX_SELECTION_TAGS. */
+  tags: string[];
+  truncated: boolean;
+};
 
-/**
- * Every card the Cards page's filters match (not just the loaded page), for
- * "Select all". Walks browse_cards a chunk at a time, up to MAX_SELECT_ALL.
- */
-export async function loadBrowseCardTargets(
+/** Every card the Cards page's filters match (not just the loaded page), for "Select all". */
+export async function loadBrowseSelectAll(
   supabase: SupabaseClient,
   userId: string,
   opts: BrowseQuery & { state?: BrowseCardState | null },
-): Promise<{ cards: BrowseCardTarget[]; total: number; truncated: boolean }> {
-  const wanted = opts.state ? opts.state === "suspended" : null;
-  const cards: BrowseCardTarget[] = [];
-  let scanned = 0;
-  let scopeTotal = 0;
-  for (;;) {
-    const page = await fetchBrowsePage(supabase, userId, opts, STATE_SCAN_CHUNK, scanned);
-    scopeTotal = page.total;
-    for (const card of page.cards) {
-      if (wanted !== null && card.suspended !== wanted) continue;
-      cards.push({ id: card.id, suspended: card.suspended, tags: card.tags });
-    }
-    scanned += page.cards.length;
-    if (page.cards.length === 0 || scanned >= page.total || cards.length >= MAX_SELECT_ALL) break;
-  }
-  const truncated = cards.length > MAX_SELECT_ALL || (cards.length >= MAX_SELECT_ALL && scanned < scopeTotal);
-  return { cards: cards.slice(0, MAX_SELECT_ALL), total: cards.length, truncated };
+): Promise<BrowseSelectAll> {
+  const { data, error } = await supabase
+    .rpc("browse_card_targets", {
+      p_user_id: userId,
+      p_deck_id: opts.deckId ?? null,
+      p_tag: opts.tag ?? null,
+      p_search: opts.search?.trim() || null,
+      p_state: opts.state ?? null,
+      p_limit: MAX_SELECT_ALL,
+      p_tag_limit: MAX_SELECTION_TAGS,
+    })
+    .single();
+  if (error) throw new Error(error.message);
+  const row = data as { ids: string[] | null; suspended: number; total: number; tags: string[] | null };
+  const ids = row.ids ?? [];
+  return {
+    ids,
+    suspended: Number(row.suspended ?? 0),
+    total: Number(row.total ?? ids.length),
+    tags: row.tags ?? [],
+    truncated: Number(row.total ?? 0) > ids.length,
+  };
 }
 
 export function cardPreviewText(card: Pick<BrowseCardRow, "type" | "front" | "cloze_text" | "back">) {
