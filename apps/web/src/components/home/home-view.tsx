@@ -286,10 +286,15 @@ function TodayCard({ stats }: { stats: DashboardStats }) {
           forExams > 0 ? `, ${forExams} more for exams` : ""
         }`}
       >
-        <i className="is-done" style={{ flexGrow: reviewed }} title={`${reviewed} reviewed`} />
-        <i className="is-due" style={{ flexGrow: due }} title={`${due} due`} />
-        <i style={{ flexGrow: fresh }} title={`${fresh} new`} />
-        <i className="is-exam" style={{ flexGrow: forExams }} title={`${forExams} more for exams`} />
+        {/* Empty segments are left out: their gaps would stop the end segments short of the rounded ends. */}
+        {reviewed > 0 ? <i className="is-done" style={{ flexGrow: reviewed }} title={`${reviewed} reviewed`} /> : null}
+        {due > 0 ? <i className="is-due" style={{ flexGrow: due }} title={`${due} due`} /> : null}
+        {fresh > 0 || reviewed + due + forExams === 0 ? (
+          <i style={{ flexGrow: Math.max(fresh, 1) }} title={`${fresh} new`} />
+        ) : null}
+        {forExams > 0 ? (
+          <i className="is-exam" style={{ flexGrow: forExams }} title={`${forExams} more for exams`} />
+        ) : null}
       </div>
       <div key={deckId ?? "all"} className="dh-home-today__legend dh-home-today__swap">
         {deck ? null : (

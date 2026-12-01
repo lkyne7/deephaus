@@ -31,6 +31,7 @@ import {
   setCachedSourceDocument,
 } from "@/lib/sources/source-document-cache";
 import { useSourceFigures } from "@/lib/occlusion/use-source-figures";
+import { useBlockWindow } from "@/lib/sources/use-block-window";
 import { createSourceDocumentSaver } from "@/lib/sources/source-document-saver";
 import "@/components/rich-text/rich-text.css";
 import "./source-document-editor.css";
@@ -560,6 +561,8 @@ function SourceDocumentEditorInner({
 
   // Badge labelled diagrams, where this page can make occlusion cards from them.
   useSourceFigures(editor, sourceId, Boolean(onCreateOcclusionFromImage));
+  const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
+  useBlockWindow(contentEl, editor);
 
   // Flush a pending (user) edit when unmounting (e.g. switching decks).
   useEffect(() => {
@@ -805,7 +808,8 @@ function SourceDocumentEditorInner({
           </button>
         </div>
       ) : null}
-      <div className="dh-source-doc__content">
+      <div ref={setContentEl} className="dh-source-doc__content">
+        <div className="dh-source-doc__scroll-shield" aria-hidden />
         {editor ? <EditorContent editor={editor} /> : null}
       </div>
       {cropTarget ? (

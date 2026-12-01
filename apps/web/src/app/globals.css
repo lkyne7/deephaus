@@ -17,7 +17,8 @@
      and menus. slow: modals and progress fills. Ease for movement between two
      states, ease-out for things arriving.
      Loading: skeletons for page content, `.icon-spin` for a button or inline
-     action, the animated BrandMark or `.dh-eq-bars` while AI works. */
+     action. While AI works: `.dh-shimmer-text` on the status line, and
+     `.dh-spinner` where a small mark is needed. */
   --motion-fast: 0.1s;
   --motion-base: 0.16s;
   --motion-slow: 0.22s;
@@ -591,6 +592,45 @@ html, body {
   background: var(--bg-canvas);
 }
 
+/* Scrollbars: slim, on a clear track so the page background shows through, and
+   only drawn while the pointer is over the area that scrolls (as in the Claude
+   desktop app). Where macOS uses overlay scrollbars they still fade on their own.
+   Chrome, Safari and the desktop app take the ::-webkit-scrollbar rules, which go
+   narrower than `scrollbar-width: thin`; other browsers take the standard ones. */
+:root {
+  --scrollbar-thumb: color-mix(in srgb, var(--fg-quaternary) 45%, transparent);
+}
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+  background: transparent;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  background-clip: padding-box;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+}
+*:hover::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--fg-quaternary) 70%, transparent);
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  *:hover {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+}
+
 /* Always reserve the scrollbar gutter on BOTH inline edges of the scrolling
    main column so content-height changes don't reflow the layout — and so left
    and right page margins stay visually even (unlike gutter-only-on-the-right). */
@@ -1064,7 +1104,8 @@ button.notion-sidebar-item:focus-visible {
 .notion-sidebar--collapsed .notion-sidebar-item:hover .notion-sidebar-hover-label,
 .notion-sidebar--collapsed .notion-sidebar-icon-btn:hover .notion-sidebar-hover-label,
 .notion-sidebar--collapsed .dh-account-trigger[aria-expanded="false"]:hover .notion-sidebar-hover-label,
-.notion-sidebar-collapse-btn:hover .notion-sidebar-hover-label--always {
+.notion-sidebar-collapse-btn:hover .notion-sidebar-hover-label--always,
+.notion-sidebar-header:not(.notion-sidebar-header--collapsed) .dh-inbox-bell:hover .notion-sidebar-hover-label--always {
   opacity: 1;
   visibility: visible;
   transform: translateY(-50%) translateX(0);
@@ -2261,25 +2302,43 @@ input[type="radio"] {
   scale: 0.98;
 }
 
-/* The compact "working" indicator, for rows too small for the BrandMark. */
-.dh-eq-bars {
-  display: inline-flex;
-  align-items: center;
-  gap: 2.5px;
-  height: 18px;
+/* AI at work, the way chat apps show it: a highlight sweeps across the status
+   text. Set --shimmer-base and --shimmer-peak to tune it to a heading. */
+.dh-shimmer-text {
+  --shimmer-base: var(--fg-quaternary);
+  --shimmer-peak: var(--fg-primary);
+  color: var(--shimmer-base);
+  background: linear-gradient(
+    90deg,
+    var(--shimmer-base) 0%,
+    var(--shimmer-base) 40%,
+    var(--shimmer-peak) 50%,
+    var(--shimmer-base) 60%,
+    var(--shimmer-base) 100%
+  );
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: dh-shimmer-text 2.2s linear infinite;
+}
+@keyframes dh-shimmer-text {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
+}
+
+/* A plain ring spinner, sized by font-size. */
+.dh-spinner {
+  display: inline-block;
   flex-shrink: 0;
+  width: 1em;
+  height: 1em;
+  box-sizing: border-box;
+  border: 0.14em solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
 }
-.dh-eq-bars > i {
-  width: 3px;
-  border-radius: 9px;
-  background: var(--accent);
-  animation: dh-eq-bars 1s ease-in-out infinite;
-}
-.dh-eq-bars > i:nth-child(1) { height: 8px; }
-.dh-eq-bars > i:nth-child(2) { height: 16px; animation-delay: 0.15s; }
-.dh-eq-bars > i:nth-child(3) { height: 11px; animation-delay: 0.3s; }
-.dh-eq-bars > i:nth-child(4) { height: 6px; animation-delay: 0.45s; }
-@keyframes dh-eq-bars { 50% { transform: scaleY(0.45); } }
 
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -2293,6 +2352,12 @@ input[type="radio"] {
 
   .icon-spin {
     animation: none;
+  }
+
+  .dh-shimmer-text {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentColor;
   }
 }
 

@@ -75,12 +75,7 @@ export function BackgroundTasksBanner() {
     <div className="dh-task-host" role="status" aria-live="polite">
       <div className="dh-task">
         {running ? (
-          <span className="dh-eq-bars" aria-hidden>
-            <i />
-            <i />
-            <i />
-            <i />
-          </span>
+          <span className="dh-spinner dh-task__spinner" aria-hidden />
         ) : (
           <i
             className={`dh-task__icon ${

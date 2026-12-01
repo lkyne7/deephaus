@@ -140,7 +140,7 @@ export async function scanSourceFigures(
   supabase: SupabaseClient,
   sourceId: string,
   userId: string,
-  options: { budgetMs: number; prefer?: string[]; supabaseUrl: string },
+  options: { budgetMs: number; prefer?: string[]; supabaseUrl: string; signal?: AbortSignal },
 ): Promise<SourceFiguresResult | null> {
   const started = Date.now();
   const source = await loadSource(supabase, sourceId, userId);
@@ -157,7 +157,8 @@ export async function scanSourceFigures(
   try {
     session = await createOcrSession();
     for (const url of queue) {
-      if (Date.now() - started > options.budgetMs) break;
+      // Out of time, or nobody is waiting for the answer any more.
+      if (Date.now() - started > options.budgetMs || options.signal?.aborted) break;
       let row: Record<string, unknown>;
       try {
         const downloadUrl = ownedImageDownloadUrl(url, userId, options.supabaseUrl);

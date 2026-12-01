@@ -14,7 +14,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { BrandMark } from "@/components/brand-mark";
 import { useDraftText, type DraftStore } from "@/components/create/draft-store";
 import { AnkiLogo, QuizletLogo } from "@/components/brand-logos";
 import { DeckMenu } from "@/components/create/deck-menu";
@@ -471,7 +470,7 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
           className="dhc-composer__input"
           rows={1}
           value={text}
-          placeholder={placeholder}
+          placeholder={attachments.length > 0 && !scope ? "Optional: what to focus on…" : placeholder}
           aria-label="Message"
           onChange={(e) => {
             setError(null);
@@ -610,6 +609,17 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
             </div>
           ) : null}
 
+          {attachments.length > 0 && onAddSourcesOnly && !working ? (
+            <button
+              type="button"
+              className="dhc-tool dhc-tool--add-only"
+              title="Add to your sources without generating cards"
+              onClick={onAddSourcesOnly}
+            >
+              <span className="dhc-tool__label">Add only</span>
+            </button>
+          ) : null}
+
           {voice.supported ? (
             <VoicePromptButton
               className="dhc-tool"
@@ -634,8 +644,13 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
               <i className="ri-stop-fill" aria-hidden />
             </button>
           ) : working ? (
-            <span className="dhc-working" role="status" title={workingLabel ?? "Working…"}>
-              <BrandMark size={32} animated title={workingLabel ?? "Working"} />
+            <span
+              className="dhc-send dhc-working"
+              role="status"
+              aria-label={workingLabel ?? "Working…"}
+              title={workingLabel ?? "Working…"}
+            >
+              <span className="dh-spinner" aria-hidden />
             </span>
           ) : (
             <button
@@ -647,8 +662,8 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
                 // This button is about to be swapped out; keep the cursor in the message box.
                 inputRef.current?.focus();
               }}
-              aria-label="Send"
-              title="Send (Enter)"
+              aria-label={attachments.length > 0 ? "Generate cards" : "Send"}
+              title={attachments.length > 0 ? "Generate cards (Enter)" : "Send (Enter)"}
             >
               <i className="ri-arrow-up-line" aria-hidden />
             </button>
@@ -660,17 +675,6 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
         <div className="notice notice-error dhc-notice" role="alert">
           <i className="ri-error-warning-line" aria-hidden />
           <span>{error ?? voice.error}</span>
-        </div>
-      ) : null}
-
-      {attachments.length > 0 && onAddSourcesOnly && !working ? (
-        <div className="dhc-composer__aside">
-          <span>
-            Sending generates cards from {attachments.length === 1 ? "this source" : "these sources"}.
-          </span>
-          <button type="button" className="dhc-link" onClick={onAddSourcesOnly}>
-            Add without generating
-          </button>
         </div>
       ) : null}
 

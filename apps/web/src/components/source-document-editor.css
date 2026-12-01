@@ -236,6 +236,31 @@
   contain-intrinsic-size: auto 1.65em;
 }
 
+/* Very long sources: only the blocks near the screen stay `auto` (a rule added
+   by useBlockWindow); the rest are `hidden`, which the browser doesn't re-check
+   on every frame. Each block keeps the size it last had on screen. */
+.dh-source-doc__content[data-block-window] .ProseMirror > * {
+  content-visibility: hidden;
+}
+
+/* While the text scrolls, a clear shield covers the visible area (useBlockWindow
+   sets its height), so the pointer lands on it: the browser stops there instead
+   of hit-testing the whole book and firing hover events at every scroll step.
+   It takes no room (its negative margin cancels its height) and lets the pointer
+   through when not scrolling. */
+.dh-source-doc__scroll-shield {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: var(--dh-scroll-shield-height, 0px);
+  margin-bottom: calc(-1 * var(--dh-scroll-shield-height, 0px));
+  pointer-events: none;
+}
+
+.dh-source-doc__content[data-scrolling] > .dh-source-doc__scroll-shield {
+  pointer-events: auto;
+}
+
 .dh-source-doc__content .ProseMirror h1 {
   font: 700 26px/1.3 var(--font-sans);
   margin: 1.2em 0 0.4em;
