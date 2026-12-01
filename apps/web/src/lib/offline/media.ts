@@ -19,6 +19,35 @@ function isAudioMedia(url: string, contentType: string | null): boolean {
   return /\.(mp3|m4a|aac|ogg|oga|opus|wav|webm|flac)(?:$|[?#])/i.test(url);
 }
 
+/**
+ * Check that a downloaded image decodes. It is decoded off the page and
+ * released at once: loading each file into an <img> left every decoded image
+ * in the renderer's image cache, which filled to its 512 MB limit while a
+ * library downloaded.
+ */
+async function assertReadableImage(blob: Blob): Promise<void> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      const readable = bitmap.width > 0 && bitmap.height > 0;
+      bitmap.close();
+      if (readable) return;
+    } catch {
+      // SVG cannot be read this way; an <img> has the last word below.
+    }
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    image.src = objectUrl;
+    await image.decode();
+    if (!image.naturalWidth || !image.naturalHeight)
+      throw new Error("Unreadable card image");
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export function browserMediaStorage(userId: string): MediaStorage {
   const name = `deephaus-media-${userId}`;
   const manifest = browserMediaManifest(userId);
@@ -47,7 +76,8 @@ export function browserMediaStorage(userId: string): MediaStorage {
       );
       if (!response.ok || response.type === "opaque")
         throw new Error("Media unavailable");
-      const blob = await response.clone().blob();
+      // Read once: a clone only adds a second copy of the file to release.
+      const blob = await response.blob();
       const bytes = blob.size;
       if (bytes === 0) throw new Error("Empty media");
       if (isAudioMedia(url, response.headers.get("content-type"))) {
@@ -55,16 +85,7 @@ export function browserMediaStorage(userId: string): MediaStorage {
         if (!/^audio\//i.test(blob.type) && !/^audio\//i.test(response.headers.get("content-type") ?? ""))
           throw new Error("Unreadable card audio");
       } else {
-        const objectUrl = URL.createObjectURL(blob);
-        try {
-          const image = new Image();
-          image.src = objectUrl;
-          await image.decode();
-          if (!image.naturalWidth || !image.naturalHeight)
-            throw new Error("Unreadable card image");
-        } finally {
-          URL.revokeObjectURL(objectUrl);
-        }
+        await assertReadableImage(blob);
       }
       const headers = new Headers(response.headers);
       headers.set("x-deephaus-media-bytes", String(bytes));

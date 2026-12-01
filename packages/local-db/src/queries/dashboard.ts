@@ -56,10 +56,10 @@ export async function getLocalDeckSummaries(
     reviews_today?: number;
   };
 
-  // Grades since the day began, for spacing siblings (mirrors studied_today).
-  const studiedToday = `
-    SELECT DISTINCT rl.card_id, rl.cloze_ord FROM review_logs rl
-    WHERE COALESCE(rl.undone, 0) = 0 AND rl.review >= ?`;
+  // A grade since the day began, for spacing siblings (mirrors studied_today).
+  // Looked up per card through the review log's card index: as a subquery in
+  // FROM it was rebuilt from the whole log for every due row.
+  const studiedToday = `COALESCE(rl.undone, 0) = 0 AND rl.review >= ?`;
 
   const [rows, cardRows, reviewRows, lastReviewRows, dueRows, newSpacedRows, todayRows] =
     await Promise.all([
@@ -75,6 +75,12 @@ export async function getLocalDeckSummaries(
        JOIN sources s ON s.id = gj.source_id
        GROUP BY s.project_id`,
     ),
+    // Read from the review rows, not as `cards LEFT JOIN card_reviews`:
+    // SQLite cannot use the review index for a replicated table on the right
+    // of a LEFT JOIN, so every card was compared with every review row
+    // (minutes on an Anki-sized collection, with all other local reads
+    // waiting behind it). A deck whose cards have no review rows has no row
+    // here and reads as zero.
     db.getAll<CountRow>(
       `SELECT
          s.project_id,
@@ -87,10 +93,10 @@ export async function getLocalDeckSummaries(
          COUNT(DISTINCT CASE
            WHEN cr.suspended = 0 AND cr.due <= ? AND cr.state != 0 THEN c.id
          END) AS due_card_count
-       FROM cards c
+       FROM card_reviews cr
+       JOIN cards c ON c.id = cr.card_id
        JOIN generation_jobs gj ON gj.id = c.job_id
        JOIN sources s ON s.id = gj.source_id
-       LEFT JOIN card_reviews cr ON cr.card_id = c.id
        GROUP BY s.project_id`,
       [nowIso, nowIso],
     ),
@@ -109,8 +115,9 @@ export async function getLocalDeckSummaries(
          SUM(CASE WHEN cr.state = 2 THEN 1 ELSE 0 END) AS review_due_count,
          COUNT(DISTINCT CASE
            WHEN cr.state = 2 AND NOT EXISTS (
-             SELECT 1 FROM (${studiedToday}) st
-             WHERE st.card_id = cr.card_id AND st.cloze_ord != cr.cloze_ord
+             SELECT 1 FROM review_logs rl
+             WHERE rl.card_id = cr.card_id AND rl.cloze_ord != cr.cloze_ord
+               AND ${studiedToday}
            ) THEN cr.card_id
          END) AS review_due_cards_spaced
        FROM card_reviews cr
@@ -122,25 +129,37 @@ export async function getLocalDeckSummaries(
     ),
     // Per card, as get_study_deck_summaries counts them: new (the queue's
     // HAS_NEW_ORDINAL), new less what spacing holds back today, and
-    // suspended as a whole (review rows, every one suspended).
+    // suspended as a whole (review rows, every one suspended). The new-card
+    // rule reads each card's text, so it is worked out once per card and kept
+    // (MATERIALIZED stops SQLite folding it back into both sums that use it).
     db.getAll<CountRow>(
-      `SELECT
-         s.project_id,
-         SUM(CASE WHEN ${HAS_NEW_ORDINAL} THEN 1 ELSE 0 END) AS new_count,
-         SUM(CASE WHEN ${HAS_NEW_ORDINAL}
-           AND NOT EXISTS (SELECT 1 FROM (${studiedToday}) st WHERE st.card_id = c.id)
+      `WITH card AS MATERIALIZED (
+         SELECT
+           c.id AS card_id,
+           s.project_id AS project_id,
+           (${HAS_NEW_ORDINAL}) AS is_new,
+           (
+             EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) != 0)
+             AND NOT EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) = 0)
+           ) AS is_suspended
+         FROM cards c
+         ${DECK_JOIN}
+       )
+       SELECT
+         card.project_id AS project_id,
+         SUM(card.is_new) AS new_count,
+         SUM(CASE WHEN card.is_new
+           AND NOT EXISTS (
+             SELECT 1 FROM review_logs rl WHERE rl.card_id = card.card_id AND ${studiedToday}
+           )
            AND NOT EXISTS (
              SELECT 1 FROM card_reviews dr
-             WHERE dr.card_id = c.id AND COALESCE(dr.suspended, 0) = 0
+             WHERE dr.card_id = card.card_id AND COALESCE(dr.suspended, 0) = 0
                AND dr.state = 2 AND dr.due <= ?
            ) THEN 1 ELSE 0 END) AS new_cards_spaced,
-         SUM(CASE WHEN
-           EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) != 0)
-           AND NOT EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) = 0)
-           THEN 1 ELSE 0 END) AS suspended_count
-       FROM cards c
-       ${DECK_JOIN}
-       GROUP BY s.project_id`,
+         SUM(card.is_suspended) AS suspended_count
+       FROM card
+       GROUP BY card.project_id`,
       [startOfDayIso, nowIso],
     ),
     db.getAll<CountRow>(
@@ -207,17 +226,22 @@ export async function getLocalCardStateBreakdown(
   // its primary review row (lowest cloze_ord), so multi-ordinal cloze and
   // occlusion cards count once instead of once per ordinal.
   const row = await db.get<Record<string, number>>(
+    // Cards with a review row and cards with none are read separately: a
+    // `cards LEFT JOIN card_reviews` cannot use the review index (see
+    // getLocalDeckSummaries) and took minutes on a large collection.
     `WITH primary_review AS (
-       SELECT c.id AS card_id,
-              cr.state AS state,
+       SELECT cr.state AS state,
               COALESCE(cr.suspended, 0) AS suspended
-       FROM cards c
-       LEFT JOIN card_reviews cr ON cr.card_id = c.id
-       WHERE cr.id IS NULL
-          OR cr.cloze_ord = (
+       FROM card_reviews cr
+       JOIN cards c ON c.id = cr.card_id
+       WHERE cr.cloze_ord = (
                SELECT MIN(cr2.cloze_ord) FROM card_reviews cr2
-               WHERE cr2.card_id = c.id
+               WHERE cr2.card_id = cr.card_id
              )
+       UNION ALL
+       SELECT NULL AS state, 0 AS suspended
+       FROM cards c
+       WHERE NOT EXISTS (SELECT 1 FROM card_reviews cr WHERE cr.card_id = c.id)
      )
      SELECT
        SUM(CASE WHEN COALESCE(state, 0) = 0 THEN 1 ELSE 0 END) AS new_count,

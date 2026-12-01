@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { useQuery, useStatus } from "@powersync/react";
 import { getLibraryMedia } from "@deephaus/local-db";
 import {
+  isDesktopApp,
   OfflineMediaLibrary,
   setActiveMediaVerifier,
   setActiveMedia,
@@ -23,6 +24,7 @@ import {
 } from "@/lib/offline/db";
 import { createClient } from "@/lib/supabase/client";
 import { useOnline } from "@/lib/offline/use-online";
+import { useDesktopBridge } from "@/components/desktop/use-desktop-bridge";
 type LibraryControls = {
   state: MediaReadiness | null;
   pending: number;
@@ -31,6 +33,8 @@ type LibraryControls = {
   togglePaused: () => void;
   retry: () => void;
 };
+/** Files the desktop app downloads at once. */
+const DESKTOP_MEDIA_DOWNLOADS = 4;
 const LibraryContext = createContext<LibraryControls | null>(null);
 export function useOfflineLibrary() { return useContext(LibraryContext); }
 
@@ -100,6 +104,9 @@ function AccountLibrary({
           setActiveMedia(entries);
         }
       },
+      // The desktop app keeps the whole collection on disk by default, and an
+      // imported one can need tens of thousands of images.
+      { concurrency: isDesktopApp() ? DESKTOP_MEDIA_DOWNLOADS : 1 },
     );
     manager.current = library;
     setActiveMediaVerifier((urls) => library.verify(urls));
@@ -193,6 +200,10 @@ function AccountLibrary({
 
 export function OfflineLibrarySettings() {
   const library = useOfflineLibrary();
+  // The same on the server as in the browser's first render; the desktop
+  // wording follows once the bridge is read.
+  const desktop = useDesktopBridge() !== null;
+  const place = desktop ? "this computer" : "this browser";
   if (!library) return null;
   const { state, paused, pending, uploadError, togglePaused, retry } = library;
   const label = paused ? "Downloads paused" : state?.state === "Ready offline" ? "Downloaded" : state?.state ?? "Checking downloads…";
@@ -200,13 +211,13 @@ export function OfflineLibrarySettings() {
     <section className="dhs-sec" aria-label="Offline library">
       <h2>Offline downloads</h2>
       <p className="dhs-lede">
-        Keep card images and audio on this browser for studying without a connection. Downloads continue while you use Dekki.
+        Keep card images and audio on {place} for studying without a connection. Downloads continue while you use Dekki.
       </p>
       <div role="status" className="dhs-row dhs-row--flush">
         <div className="dhs-row__main">
           <div className="dhs-row__title">{label}</div>
           <div className="dhs-muted">
-            {state?.downloaded ?? 0}/{state?.total ?? 0} files · {((state?.bytes ?? 0) / 1048576).toFixed(1)} MB on this browser
+            {state?.downloaded ?? 0}/{state?.total ?? 0} files · {((state?.bytes ?? 0) / 1048576).toFixed(1)} MB on {place}
           </div>
           <div className="dhs-muted">
             {pending === 0 ? "All changes synced" : `${pending} changes waiting to sync`}
@@ -219,7 +230,7 @@ export function OfflineLibrarySettings() {
         <div className="dh-meter dhs-meter-gap"><span style={{ width: `${Math.min(100, ((state?.downloaded ?? 0) / (state?.total ?? 1)) * 100)}%` }} /></div>
       ) : null}
       {state?.error && <p role="alert" className="dhs-error">{state.error}</p>}
-      {uploadError && <p role="alert" className="dhs-help">Your changes are saved on this browser. <a href="/login">Sign in again to sync</a>.</p>}
+      {uploadError && <p role="alert" className="dhs-help">Your changes are saved on {place}. <a href="/login">Sign in again to sync</a>.</p>}
     </section>
   );
 }

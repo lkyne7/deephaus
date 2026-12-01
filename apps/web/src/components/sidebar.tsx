@@ -236,7 +236,8 @@ function SidebarRecents({ transition }: { transition: Transition }) {
       transition={transition}
     >
       <div className="notion-sidebar-section-label">Recents</div>
-      {decks.length === 0 ? (
+      {/* Nothing until the decks are known: "no decks yet" is wrong while they load. */}
+      {!stats ? null : decks.length === 0 ? (
         <p className="notion-sidebar-recents-empty">Your decks will show up here.</p>
       ) : (
         decks.map((deck) => {
