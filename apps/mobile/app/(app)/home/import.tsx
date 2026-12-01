@@ -335,6 +335,13 @@ export default function ImportDeckScreen() {
               {result.mediaImported > 0 && (
                 <Text style={styles.stat}>{result.mediaImported} images imported</Text>
               )}
+              {(result.mediaFailed ?? 0) > 0 && (
+                <Text style={styles.stat}>
+                  {result.mediaFailed} {result.mediaFailed === 1 ? "image" : "images"} could not be uploaded, so{" "}
+                  {result.mediaFailed === 1 ? "its card shows" : "their cards show"} without{" "}
+                  {result.mediaFailed === 1 ? "it" : "them"}
+                </Text>
+              )}
               {(result.occlusionShapesSkipped ?? 0) > 0 && (
                 <Text style={styles.stat}>
                   {result.occlusionShapesSkipped} occlusion masks above group 9 left out
