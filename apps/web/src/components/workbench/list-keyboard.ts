@@ -51,6 +51,11 @@ type ListKeyActions = {
   toggleFocused: () => void;
   selectAll: () => void;
   clearSelection: () => void;
+  /**
+   * Whether there is a selection for Escape to clear. When false, Escape is left
+   * for the page, which closes the side panel; when omitted, Escape always clears.
+   */
+  hasSelection?: boolean;
   /** Delete / Backspace. */
   onDelete?: () => void;
   /** Enter on the focused row. */
@@ -84,6 +89,7 @@ export function handleListKeyDown(e: ReactKeyboardEvent<HTMLElement>, actions: L
   }
 
   if (e.key === "Escape") {
+    if (actions.hasSelection === false) return;
     e.preventDefault();
     actions.clearSelection();
     return;

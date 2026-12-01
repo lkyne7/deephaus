@@ -145,6 +145,26 @@ async function shouldWriteLocally(): Promise<boolean> {
   }
 }
 
+/** Most cards a bulk action does locally while online; more go to the server. */
+const LOCAL_BULK_MAX = 25;
+/** Cards per bulk request (the route's limit is 500). */
+const BULK_REQUEST_SIZE = 200;
+
+/**
+ * Whether a big bulk action can go to the server now: online, and with no
+ * local writes queued, which must reach the server first to keep their order.
+ */
+async function canSendBulkToServer(): Promise<boolean> {
+  if (!offlineEnabled) return true;
+  if (await hasPendingPowerSyncWrites()) return false;
+  try {
+    const state = await getCachedNetworkState();
+    return state.isConnected !== false && state.isInternetReachable !== false;
+  } catch {
+    return false;
+  }
+}
+
 async function readWithOfflineFallback<T>(
   remote: () => Promise<T>,
   local: () => Promise<T>,
@@ -438,21 +458,41 @@ export const offlineData = {
     action: "suspend" | "unsuspend" | "delete";
     card_ids: string[];
   }): Promise<{ ok: boolean }> {
-    return writeWithOfflineFallback(
-      async () => {
-        await api.browseBatch(body);
-        return { ok: true };
-      },
-      async () => {
-        const userId = await requireUserId();
-        await batchLocalCardAction(getPowerSync(), {
-          userId,
-          action: body.action,
-          cardIds: body.card_ids,
+    // The route takes up to 500 cards a request, so a big selection goes in parts.
+    const remote = async () => {
+      for (let start = 0; start < body.card_ids.length; start += BULK_REQUEST_SIZE) {
+        await api.browseBatch({
+          ...body,
+          card_ids: body.card_ids.slice(start, start + BULK_REQUEST_SIZE),
         });
-        return { ok: true };
-      },
-    );
+      }
+      return { ok: true };
+    };
+    const local = async () => {
+      const userId = await requireUserId();
+      await batchLocalCardAction(getPowerSync(), {
+        userId,
+        action: body.action,
+        cardIds: body.card_ids,
+      });
+      return { ok: true };
+    };
+    // Locally, every card is its own write and its own upload: a few hundred
+    // cards take minutes to reach the server and other devices. Online, with
+    // nothing queued ahead of it, a big selection goes straight to the server
+    // and the replica catches up from sync; a small one stays instant.
+    if (body.card_ids.length > LOCAL_BULK_MAX && (await canSendBulkToServer())) {
+      try {
+        const result = await remote();
+        markPowerSyncServerWrite();
+        return result;
+      } catch (error) {
+        // Some parts may have gone through; the local path repeats them harmlessly.
+        if (isApiError(error) || !replicaIsUsable()) throw error;
+        return local();
+      }
+    }
+    return writeWithOfflineFallback(remote, local);
   },
 
   async listProjects(): Promise<Project[]> {

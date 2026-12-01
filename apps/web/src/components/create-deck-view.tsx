@@ -124,8 +124,8 @@ const SIDE_WIDTH = { initial: 380, min: 320, max: 820 };
 const NARROW_WIDTH = 720;
 /** Narrowest the card list gets before the open card floats over it to make room. */
 const CARDS_MIN_WIDTH = 280;
-/** How long the card panel takes to slide in or out (matches --dhc-panel-motion). */
-const CARD_PANEL_MOTION_MS = 300;
+/** How long the card panel takes to slide in or out (matches --motion-panel in globals.css). */
+const CARD_PANEL_MOTION_MS = 180;
 const LEFT_OPEN_KEY = "dh-create-chat-open";
 /** Pause after typing before a card search runs. */
 const SEARCH_DELAY_MS = 250;

@@ -1,3 +1,5 @@
+import { BenchPanelClose } from "@/components/workbench/bench-resizer";
+
 /** The head of a view in the deck's side pane: back to the summary, then what this view is. */
 export function DeckPaneHead({
   title,
@@ -25,6 +27,8 @@ export function DeckPaneHead({
           {deckName}
         </div>
       </div>
+      <span className="dh-spacer" />
+      <BenchPanelClose />
     </div>
   );
 }

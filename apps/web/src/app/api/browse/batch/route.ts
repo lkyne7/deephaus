@@ -52,6 +52,8 @@ export const POST = withApiTiming(async function POST(request: Request) {
       const { error } = await supabase.from("cards").delete().in("id", ids);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     }
+    // Deck card counts and due counts changed.
+    invalidateUserStudyCaches(user!.id);
     return NextResponse.json({ updated: allowedIds.length });
   }
 
@@ -67,6 +69,8 @@ export const POST = withApiTiming(async function POST(request: Request) {
     }
     const suspended = body.action === "suspend";
     await suspendCards(supabase, user!.id, allowedIds, suspended);
+    // Suspended cards leave the due and new counts.
+    invalidateUserStudyCaches(user!.id);
     return NextResponse.json({ updated: allowedIds.length, suspended });
   } catch (e) {
     if (e instanceof CardBatchError) {
