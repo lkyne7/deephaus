@@ -1508,3 +1508,30 @@ Release source: `6e2cf05` on `main` (#125). Database only; no web, worker, Power
 **Production:** migration ledger `20261201175318`, applied after staging on December 1. All four functions are `security definer` and byte-identical to staging (`pg_get_functiondef` md5); anon cannot execute, authenticated can. No Postgres ERROR/FATAL in the minutes after; `/api/health` ok with the database and both workers ok. Not measured on production: the speed-up on its large decks (reading user data there is blocked for Claude sessions); compare `pg_stat_statements` means for these functions after a few days.
 
 Rollback reference: re-run the four function definitions from `20261019120000_per_ordinal_new_study_cards.sql` and `20260602120000_count_due_study_cards.sql` / `20260910163605_launch_active_review_metrics.sql` (security invoker).
+
+## Web and worker release — December 1, 2026: large Anki imports no longer stall
+
+Release source: `3ad0cba` on `main` (#126, merged on top of the #125 database release `6e2cf05`; live production before it was `380e7ab`). No migration, PowerSync, environment or phone change.
+- **Problem:** an AnKing-sized package (about 41,000 images, 5.5 GB) could not finish importing. Production `anki_import_jobs` held six rows, all failed. The one run of that size (June 8) uploaded 40,930 images one at a time at about 200 ms each (2h17m, from `storage.objects` timestamps), then spent 34 minutes in the card phase before failing with `fetch failed`.
+- **Filename cleanup** (`packages/apkg/src/anki-html.ts`): `rewriteMediaRefs` checked every card field against every image name in the package, compiling a regex per name per line. Measured 0.84 s per card at 41,000 images, roughly 8 hours for 35,000 cards. The names are now indexed once per import and only the end of each line is looked up: about 0.01 ms per card.
+- **Image upload** (`packages/anki-import/src/index.ts`): 16 uploads at once (`ANKI_MEDIA_UPLOAD_CONCURRENCY` on the worker), media progress written every 2 seconds instead of after every 10 files.
+- Behaviour changes: an upload that fails with a server error, rate limit or dropped connection is tried up to three times (before, the image was left off the card after one failure); a line ending in several image names loses all of them, and where one name is the tail of another the longer one is removed.
+
+**Validation:** on the PR branch (`bb308ee`): package builds, web typecheck, web tests 1,039, launch tests 124 node + 421 vitest, anki-import 23 (18 new), typecheck for apkg, anki-import and the Anki worker. New cleanup output compared with a copy of the old logic on 300,000 random inputs: identical except the two cases above. Upload throughput on staging with a throwaway user and 2 KB files: 167 ms per file one at a time, 14.4 ms at 16 at once, 10.1 ms at 32, no failures (test data removed). PR CI was still running at the merge.
+
+**Staging:** `dpl_7gWit4jXxZ5xraTouqX4JErPPTCR`, release ID `3ad0cba`.
+- Scripts carry the release ID. `/api/health` reports the database ok.
+- Signed in as the staging test account (bearer token): `POST /api/import/anki` with a 12-note package, one image per note and the filename left as text beside each image, returned 201 in 1.9 s with 12 cards and 12 images imported, none skipped. Every card front reads `Smoke front N ![image](…smoke-N.png)` with its own hosted image and no leftover filename; a hosted image loads as `image/png`. The test deck and its 12 images were removed afterwards.
+
+**Web/API:** `dpl_HGb7y1vUAJ1oKdVo3LddGGeAq8hd`, release ID `3ad0cba`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects.
+- The first 93 requests to the new deployment: 92 at 200 and one 307, no 5xx. Signed-in pages were not opened on production.
+
+**Worker:** the Render Anki worker deployed `380e7ab` → `3ad0cba` from the dashboard (`dep-dc7h14uc6qcc73dbl4a0`, 53 s); no import or export job was pending or processing at the time. It logged its Supabase connection and polling line, and production `/api/health` reports both workers ok afterwards. The extraction worker is unchanged.
+
+**Not tested:** a real AnKing-sized import end to end, on staging or production, and the resumable-upload job path (the staging check used the direct upload route, which runs the same import code). At the staging rate 40,930 images would take about 10 minutes; that is an extrapolation from small files.
+
+**Known and left as it was:** the cleanup also removes an image's name without its extension from the end of a line, so with `heart.jpg` in a package a line ending in the word "heart" loses that word.
+
+Rollback reference: web `dpl_6e1TUNSrgHpCBTtYhu8cbvyi3UQW` (source `380e7ab`); Anki worker: roll back to the `380e7ab` deploy in Render.
