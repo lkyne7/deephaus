@@ -1458,3 +1458,39 @@ Release source: `82df8cc` on `main` (#123, merged on top of the #121 release `0c
 **Phone and desktop:** no change.
 
 Rollback reference: web `dpl_7ncZV17YMw1hGnEvxa5rgVBtP5F9` (source `0c19f7d`). Nothing in the database changed.
+
+## Web release — December 1, 2026: whole-app bug audit and the review-conflict sync freeze
+
+Release source: `380e7ab` on `main` (#124, merged on top of the #123 release `82df8cc`). About 100 web and phone fixes across study, Create, decks and cards, shared decks, account and settings, file extraction, and the phone's study, sync and screens; the PR description lists them.
+- **Sync freeze:** a review whose base version no longer matched the server was refused with SQLSTATE `40001`. PostgREST reruns `40001` without end, so the request never answered (gateway 504), pooled connections spun, and the device's first-in-first-out upload queue froze behind it. Any account outside the `review_reconciliation` rollout hit it by grading one card on two devices before they synced. A stale review now goes through the reconciliation path (the later answer sets the schedule), and every remaining application conflict raises `PT409` (HTTP 409 at once). Seen on staging before the fix: 198 changes held in one browser since November 26 and 17 connections retrying; after it, the queue drained and the retries stopped.
+- Behaviour changes: sign out ends only the current device's session (`scope: "local"`); onboarding's daily goal sets new cards per day; the browser or phone saves its timezone once when none is saved (that account's day boundary moves from 04:00 UTC to 04:00 local); videos over 25 MB are refused up front.
+
+**Database (applied to staging, then production, before the web deploy; signatures unchanged):**
+
+| Migration | Staging ledger | Production ledger |
+|---|---|---|
+| `20261207120000_review_conflicts_answer_instead_of_retrying` | `20261201085259` | `20261201165336` |
+| `20261208120000_fail_exhausted_extraction_jobs` | `20261201165229` | `20261201165356` |
+| `20261209120000_shared_deck_subscription_access` | `20261201165243` | `20261201165410` |
+| `20261210120000_review_heatmap_user_days` | `20261201165244` | `20261201165357` |
+
+Checked on both after applying: no function in `public`/`private` raises `40001`; `apply_card_review`, `apply_card_review_legacy` and `restore_card_review` are byte-identical on staging and production (production's two rewritten functions matched staging's before the rewrite); the claim fails exhausted jobs; both `deck_subscriptions` write policies require `can_read_publication`; anon cannot execute `publication_contributor_counts`; `review_counts_by_day` groups by study day. No PowerSync or environment change.
+
+**Validation:** on the PR branch (`a2289c6`, same tree as `380e7ab`): typecheck 28/28, web tests 1,039, launch tests 124 node + 421 vitest (including PGlite tests for each migration), local-db 69, rich-text 89, scheduling 131, pdf-extraction 48, extraction-worker 16, mcp 8, anki-import 5, lint 0 errors. PR CI passed before the merge.
+
+**Staging:** `dpl_2aqUaLV8gXXjjP9drFsNpY3B5CXd`, release ID `380e7ab`.
+- Scripts carry the release ID. `/api/health` reports the database ok (the Anki worker is down, as usual on staging).
+- Signed in with a session cookie (staging test account): `/api/tokens`, `/api/search`, `/api/browse/cards`, `/api/study/decks`, `/api/stats/dashboard`, `/api/stats/advanced`, `/api/notifications`, `/api/fsrs/settings` and `/api/stats/heatmap` all 200 (the heatmap now returns `today`); `/dashboard`, `/decks`, `/cards`, `/create`, `/exams`, `/community`, `/settings`, `/settings/billing`, `/insights` and `/inbox` load with no page errors or hydration warnings and no repeated API calls; crafted `next` redirects stay on the host.
+- In one of four runs `/dashboard` logged React error #418 (hydration mismatch); none of this release's changes touch Home or its data loading, and two runs on the previous staging build were clean. Likely cause: Home's "all caught up" line uses heatmap data the browser can have before hydration and the server never has. Left as a follow-up.
+
+**Web/API:** `dpl_6e1TUNSrgHpCBTtYhu8cbvyi3UQW`, release ID `380e7ab`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID.
+- `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects.
+- The first 84 requests to the new deployment: all 200, no 5xx. Signed-in pages were not opened on production.
+
+**Workers:** both Render workers deployed to `380e7ab` from the dashboard (extraction: job claim, protected PDFs, Mistral page batches, video limit; Anki: import and export field conversion). Both show Live on the merge commit; production `/api/health` reports both workers ok afterwards.
+
+**Phone and desktop:** the phone fixes need a TestFlight build; none was made. No desktop change.
+
+Rollback reference: web `dpl_TnBmVX9EKTY5tDfHyoSYe7XnjyYs` (source `82df8cc`). The migrations stay: every function kept its signature, so the previous build works against them.
