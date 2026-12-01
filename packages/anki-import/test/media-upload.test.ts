@@ -15,6 +15,7 @@ function fakeSupabase(upload: (path: string, attempt: number) => Promise<UploadO
   let nextId = 0;
   let running = 0;
   const stats = { maxRunning: 0, uploads: 0 };
+  const removed: string[] = [];
 
   const from = (table: string) => ({
     insert(input: Record<string, unknown> | Array<Record<string, unknown>>) {
@@ -50,10 +51,14 @@ function fakeSupabase(upload: (path: string, attempt: number) => Promise<UploadO
         }
       },
       getPublicUrl: (path: string) => ({ data: { publicUrl: `https://cdn.test/${path.split("-").pop()}` } }),
+      async remove(paths: string[]) {
+        removed.push(...paths);
+        return { data: paths.map((name) => ({ name })), error: null };
+      },
     }),
   };
 
-  return { client: { from, storage } as unknown as SupabaseClient, tables, stats };
+  return { client: { from, storage } as unknown as SupabaseClient, tables, stats, removed, attempts };
 }
 
 function imageCard(index: number, filename: string): ImportedCard {
@@ -128,8 +133,10 @@ describe("uploading a package's media", () => {
     const result = await importAnkiPackage(client, "user-1", packageWith(files(3)), {
       mediaReader: bytes,
       importScheduling: false,
+      mediaUploadRetryMs: 1,
     });
     expect(result.mediaImported).toBe(3);
+    expect(result.mediaFailed).toBe(0);
     expect(stats.uploads).toBe(6);
   });
 
@@ -142,6 +149,7 @@ describe("uploading a package's media", () => {
     const result = await importAnkiPackage(client, "user-1", packageWith(files(2)), {
       mediaReader: bytes,
       importScheduling: false,
+      mediaUploadRetryMs: 1,
     });
     expect(result.mediaImported).toBe(2);
   });
@@ -158,6 +166,7 @@ describe("uploading a package's media", () => {
     });
     expect(result.mediaImported).toBe(2);
     expect(result.mediaSkipped).toBe(1);
+    expect(result.mediaFailed).toBe(0);
     expect(stats.uploads).toBe(3);
     expect(tables.cards!.map((row) => row.front)[1]).toBe("Card 1");
   });
@@ -183,9 +192,79 @@ describe("uploading a package's media", () => {
         mediaReader: bytes,
         importScheduling: false,
         mediaUploadConcurrency: 2,
+        mediaUploadRetryMs: 1,
       }),
     ).rejects.toThrow("fetch failed");
     expect(tables.cards).toBeUndefined();
+  });
+
+  it("rides out an outage that outlasts a file's first tries", async () => {
+    // Every upload fails for the first 8 tries overall, as when the network
+    // drops for a few seconds with 16 uploads in flight.
+    let calls = 0;
+    const { client, tables, removed } = fakeSupabase(() => {
+      calls += 1;
+      return calls <= 8 ? { error: { message: "fetch failed" } } : { error: null };
+    });
+    const result = await importAnkiPackage(client, "user-1", packageWith(files(6)), {
+      mediaReader: bytes,
+      importScheduling: false,
+      mediaUploadConcurrency: 1,
+      mediaUploadRetryMs: 1,
+    });
+    expect(result).toMatchObject({ mediaImported: 6, mediaSkipped: 0, mediaFailed: 0 });
+    expect(tables.cards!.every((row) => String(row.front).includes("![image]("))).toBe(true);
+    expect(removed).toEqual([]);
+  });
+
+  it("gives a file that failed its first tries another round once the rest are done", async () => {
+    // img1 fails all six tries of its first round, then goes through.
+    const { client, tables, attempts } = fakeSupabase((path, attempt) =>
+      path.endsWith("img1.png") && attempt <= 6 ? { error: { status: 503, message: "Service unavailable" } } : { error: null },
+    );
+    const result = await importAnkiPackage(client, "user-1", packageWith(files(3)), {
+      mediaReader: bytes,
+      importScheduling: false,
+      mediaUploadRetryMs: 1,
+    });
+    expect(result).toMatchObject({ mediaImported: 3, mediaFailed: 0 });
+    expect(tables.cards!.map((row) => row.front)[1]).toBe("Card 1 ![image](https://cdn.test/img1.png)");
+    // The later round used the same storage path, not a second copy.
+    expect([...attempts.keys()].filter((path) => path.endsWith("img1.png"))).toHaveLength(1);
+  });
+
+  it("keeps a file that landed in an earlier round when the later round finds it there", async () => {
+    // Round one: the file is stored but every reply is lost. Round two: "already exists".
+    const { client, tables } = fakeSupabase((path, attempt) => {
+      if (!path.endsWith("img0.png")) return { error: null };
+      return attempt <= 6
+        ? { error: { message: "fetch failed" } }
+        : { error: { status: 400, statusCode: "409", message: "The resource already exists" } };
+    });
+    const result = await importAnkiPackage(client, "user-1", packageWith(files(2)), {
+      mediaReader: bytes,
+      importScheduling: false,
+      mediaUploadRetryMs: 1,
+    });
+    expect(result).toMatchObject({ mediaImported: 2, mediaFailed: 0 });
+    expect(tables.cards!.map((row) => row.front)[0]).toBe("Card 0 ![image](https://cdn.test/img0.png)");
+  });
+
+  it("reports a file that never uploads as failed, apart from skipped ones, and clears its leftover", async () => {
+    const { client, tables, removed, stats } = fakeSupabase((path) =>
+      path.endsWith("img2.png") ? { error: { message: "fetch failed" } } : { error: null },
+    );
+    const result = await importAnkiPackage(client, "user-1", packageWith([...files(3), "clip.mov"]), {
+      mediaReader: bytes,
+      importScheduling: false,
+      mediaUploadRetryMs: 1,
+    });
+    expect(result).toMatchObject({ mediaImported: 2, mediaSkipped: 1, mediaFailed: 1, cardsImported: 4 });
+    // Two files in one try each, the failing one in three rounds of six tries.
+    expect(stats.uploads).toBe(2 + 18);
+    expect(tables.cards!.map((row) => row.front)[2]).toBe("Card 2");
+    expect(removed).toHaveLength(1);
+    expect(removed[0]).toMatch(/^user-1\/anki\/.+-img2\.png$/);
   });
 
   it("writes media progress on a timer, not once per file", async () => {
