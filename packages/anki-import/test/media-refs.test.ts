@@ -5,10 +5,10 @@ import { rewriteMediaRefs, stripAnkiMediaFilenameArtifacts } from "../../apkg/sr
 const names = (...list: string[]) => new Set(list);
 
 describe("removing leftover Anki media filenames", () => {
-  it("drops a line that is only a known filename, with or without its extension", () => {
+  it("drops a line that is only a known filename", () => {
     const known = names("heart.jpg", "Crohn's disease.png");
     expect(stripAnkiMediaFilenameArtifacts("Front\nheart.jpg\nBack", known)).toBe("Front\nBack");
-    expect(stripAnkiMediaFilenameArtifacts("Front\n  heart  \nBack", known)).toBe("Front\nBack");
+    expect(stripAnkiMediaFilenameArtifacts("Front\n  heart.jpg  \nBack", known)).toBe("Front\nBack");
     expect(stripAnkiMediaFilenameArtifacts("Front\nCrohn's disease.png", known)).toBe("Front");
   });
 
@@ -19,8 +19,17 @@ describe("removing leftover Anki media filenames", () => {
     expect(stripAnkiMediaFilenameArtifacts("Seen in Crohn's disease.png", known)).toBe("Seen in");
   });
 
-  it("also removes a trailing name written without its extension", () => {
-    expect(stripAnkiMediaFilenameArtifacts("Label heart", names("heart.jpg"))).toBe("Label");
+  it("keeps a word that matches an image's name without its extension", () => {
+    const known = names("heart.jpg", "Insulin.png", "Crohn's disease.png");
+    expect(stripAnkiMediaFilenameArtifacts("Blood returns to the heart", known)).toBe("Blood returns to the heart");
+    expect(stripAnkiMediaFilenameArtifacts("Which hormone lowers glucose?\nInsulin", known)).toBe(
+      "Which hormone lowers glucose?\nInsulin",
+    );
+    expect(stripAnkiMediaFilenameArtifacts("Skip lesions are seen in Crohn's disease", known)).toBe(
+      "Skip lesions are seen in Crohn's disease",
+    );
+    // The filename itself still goes, and the word before it stays.
+    expect(stripAnkiMediaFilenameArtifacts("The heart heart.jpg", known)).toBe("The heart");
   });
 
   it("removes several trailing filenames", () => {
@@ -64,6 +73,12 @@ describe("rewriting media references", () => {
     );
     expect(rewriteMediaRefs('Sound <audio src="lub dub.mp3"></audio>\nlub dub.mp3', media)).toBe(
       'Sound <audio src="https://cdn.test/lub.mp3"></audio>',
+    );
+  });
+
+  it("keeps the card's own words when they match an image's name", () => {
+    expect(rewriteMediaRefs('<img src="heart.jpg">\nDeoxygenated blood returns to the heart', media)).toBe(
+      "![image](https://cdn.test/heart.jpg)\nDeoxygenated blood returns to the heart",
     );
   });
 
