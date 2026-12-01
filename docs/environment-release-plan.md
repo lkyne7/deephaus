@@ -1434,3 +1434,27 @@ Release source: `0c19f7d` on `main` (#121, merged on top of the #122 release `a1
 **Phone and desktop:** no change; publishing and accepting suggestions run on the web API.
 
 Rollback reference: web `dpl_HgiDdn2hEgrKByZnVQZz4sYyhhfz` (source `a1306ee`). The migration only adds two nullable columns and two functions, so the rolled-back web keeps working against it (without the lock, as before).
+
+## Web release — December 1, 2026: Create page polish, smoother large sources, figure-scan fix
+
+Release source: `82df8cc` on `main` (#123, merged on top of the #121 release `0c19f7d`). No migration, PowerSync, environment or worker change.
+- Sidebar and Home: the inbox bell shows the sidebar's "Inbox" hover label; Create's icon is the circled plus; Home's split bar leaves out empty segments so its ends stay rounded; scrollbars are slim, on a clear track and drawn only while hovered.
+- Create page: with a source attached, "Add only" sits beside Send (the two lines under the composer are gone) and Send reads "Generate cards"; working indicators are shimmering status text and a ring spinner instead of the animated logo and bars; the card count is in the list's search box; the card panel opens only for an open card, closes with X or Esc and slides in and out, with no line between it and the list; the left pane has one header bar (deck / source breadcrumb on Source); the task popup and toasts move above a list's selection bar.
+- Performance: in long sources only blocks near the screen keep `content-visibility: auto` (the rest are `hidden`), and a shield stops hit-testing the book while it scrolls. Scrolling the 11,610-block Tintinalli source in a visible Chrome window (dev build): main thread 2.64 s → 1.25 s, visibility checks 1.27 s → 0.08 s, slow hover events 427 → 24; card list scroll 2.44 s → 0.44 s. Card rows memoize their content.
+- Fix: `POST /api/sources/[id]/figures` runs one scan per source per server instance and stops once no request is waiting. Overlapping 40-second scans had exhausted staging's database connection pool on November 30 (`PGRST003` on unrelated requests); staging's `launch-staging` branch was restarted from the Supabase dashboard to clear it.
+
+**Validation:** locally on the PR branch (`c74f431`, same tree as `82df8cc`): packages build, web typecheck, mobile typecheck, web lint (0 errors, 5 warnings), web tests (889, including 5 new for the shared scan), launch tests (377), e2e typecheck. Desktop and worker suites not run (no change there). PR CI was still running at the merge.
+
+**Staging:** `dpl_81tBTor8kPEdXqGLwdneLBkQ3Pu6`, release ID `82df8cc`.
+- Scripts carry the release ID. `/api/health` reports the database ok (the Anki worker is down, as usual on staging).
+- Signed in with a session cookie (staging test account), Create on "Textbook trial: psych-ch1-2": one header bar with the Tintinalli source in the breadcrumb, no second row, "Search 2,683 cards"; the textbook opened in 6.6 s with the block window on (first block `auto`, last `hidden`, scroll shield present); a jump to the middle renders text; a card click opens the panel and Esc closes it; no sideways scroll, page errors or 5xx.
+
+**Web/API:** `dpl_TnBmVX9EKTY5tDfHyoSYe7XnjyYs`, release ID `82df8cc`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID.
+- `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/` and `/login` return 200; `/create` and `/dashboard` redirect.
+- The first 89 requests to the new deployment: 87 × 200, 2 × 307, no 5xx. Signed-in pages were not opened on production.
+
+**Phone and desktop:** no change.
+
+Rollback reference: web `dpl_7ncZV17YMw1hGnEvxa5rgVBtP5F9` (source `0c19f7d`). Nothing in the database changed.
