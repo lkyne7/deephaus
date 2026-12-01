@@ -1647,3 +1647,40 @@ Release source: `fa21ac3` on `main` (#130, merged on top of the #129 release `04
 - The Tag filter list is capped at 1,000 rows by the API; that account has 45,478 distinct tags.
 
 Rollback reference: web `dpl_Bc27rBijQsFKQRF1MVVVAcYykYpR` (source `04abc42`). The `04abc42` build also works with the new functions, so the migration can stay in place.
+
+## Web, database and worker release — December 1, 2026: very large decks answer quickly; imported subdecks named properly
+
+Release source: `e7f941d` on `main` (#133, merged on top of the #130 release `fa21ac3`). No PowerSync, environment or phone change.
+- **Found by:** the AnKing import on staging recorded with #129 (28,653 cards, 33,968 schedules, 20,487 review logs in one deck). Deck stats and search took 7–8 s, the study queue about 5 s, the forecast 22–26 s, and the subdeck came in as `AnKing␟Instructions`. Production's database is the same size as staging's (`shared_buffers` 224 MB against 256 MB).
+- **Deck summaries:** `get_study_deck_summaries` ran as the caller, so row security re-proved ownership for every card, schedule and log row. It now runs as its owner and checks once that the caller is `p_user_id` and owns the sources, as #125 did for the per-deck counts. 5 s → 0.9 s as called by the app.
+- **Forecast:** new `get_deck_scheduled_reviews(p_deck_id, p_user_id)` returns a deck's scheduled reviews as one JSON array; the route used to page through every schedule, 1,000 per request. About 20 s → 0.3 s for the read.
+- **Study queue:** due rows are selected without card content (1,000 AnKing cards are about 5 MB of it) and content is loaded only for the cards a response returns.
+- **New-card check:** `count_new_study_cards`, `fetch_new_study_cards` and the summaries' `new_cards_spaced` now ask whether a card is suspended before reading its text, and lower-case the text once. 0.7 s → 0.14 s as called. The predicate is unchanged and still mirrored by `packages/local-db`.
+- **Import:** a subdeck stored as `Parent␟Child` is named `Parent::Child`. Decks already imported keep their name.
+
+**Database:** `20261213120000_study_reads_without_row_security` (renumbered from `20261212120000` before the merge, because #130's migration took that version). Same names, arguments and results for the three existing functions, so earlier builds work against it. Execute is revoked from `public` and `anon` on all four.
+
+| | Staging | Production |
+|---|---|---|
+| Ledger version | `20261201200447` | `20261201202249` |
+| Applied | before the staging deploy | after staging passed, before the production deploy |
+
+Both were applied by patching the live definitions and then comparing `md5(prosrc)` with the migration file; production's step was one `DO` block that raises unless all four match. Both databases: `get_study_deck_summaries` `33bbbd0a…`, `count_new_study_cards` `009e9381…`, `fetch_new_study_cards` `db50c156…`, `get_deck_scheduled_reviews` `96a31eaa…`, all `security definer`; anon cannot execute, authenticated and the service role can.
+
+**Validation:** on the PR branch (`bd6c9fe`, with `main` merged in): package builds, web typecheck, web tests 1,042, launch tests 136 node (seven new in `study-reads-access.test.mjs`: owner, another user, service role, signed out) + 427 vitest, anki-import 29, local-db 69, web lint 0 errors. On staging, before and after the migration: summaries, new-card counts and new-card lists identical for the AnKing account and the trial account (65 decks). PR CI was still running at the merge.
+
+**Staging:** `dpl_FYUYwovZAppJ9chPe1NuTcqsfQKk`, release ID `e7f941d`.
+- Scripts carry the release ID. `/api/health` reports the database ok.
+- Signed-in import of a 12-note package whose deck is stored as `Import smoke␟e7f941d`: 201, deck named `Import smoke::e7f941d`, 12 cards and 12 images, 0 skipped, 0 failed. The test deck and images were removed afterwards.
+- AnKing deck, three runs each, signed in as its owner: deck stats 1.3–1.5 s (was 7–8), search 1.7–2.7 s (was 7–8), study queue 1.9–2.1 s (was about 5; 50 cards, all with their text), forecast 3.2–5.1 s (was 22–26; 3,661 scheduled reviews), Cards list 0.4–0.5 s. Counts unchanged (2,694 due, 1,002 new, 28,653 cards).
+
+**Web/API:** `dpl_DyvWt3P18vzuQbuoq2DtmNhpRQkb`, release ID `e7f941d`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects.
+- The first 95 requests to the new deployment: 94 at 200 and one 307, no 5xx. No Postgres ERROR or FATAL after the migration. Signed-in pages were not opened on production by the release checks.
+
+**Worker:** the Render Anki worker deployed `04abc42` → `405f411` from the dashboard (`dep-dc7iqv40916s73ai0l20`, 57 s). `405f411` is #135, merged by another session minutes after this release; it contains `e7f941d` and changes no worker or package code. The worker log showed no job since the previous restart.
+
+**Left for later:** `get_study_deck_summaries` still takes about 0.9 s on a 28,000-card deck (its card list is materialised with each card's text); the forecast's remaining seconds on hosted are the simulation itself.
+
+Rollback reference: web `dpl_3utwagEuXBbky2EC8nCNner1p5NF` (source `fa21ac3`), which works against the migrated functions except that nothing needs `get_deck_scheduled_reviews`. Database: re-run the definitions from `20261211120000_study_counts_without_row_security.sql` and `20261112150000_review_order_settings.sql`.
