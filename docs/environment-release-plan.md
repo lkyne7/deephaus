@@ -1588,3 +1588,35 @@ Release source: `2402eb8` on `main` (#128, merged on top of the #127 release `03
 **Not tested:** the phone change on a device; the hosted UI (panels, Escape, progress line) beyond the dev site.
 
 Rollback reference: web `dpl_HxkWCoahGiM3P9As9Y28qybrjhiK` (source `03970fe`).
+
+## Web and worker release — December 1, 2026: Anki imports no longer lose images to a brief network outage
+
+Release source: `04abc42` on `main` (#129, merged on top of the #128 release `2402eb8`). No migration, PowerSync or environment change.
+- **Found by:** the first real AnKing import on staging (below). It finished as ready but 38 of 41,011 images were missing: each upload gave up after three tries inside 1.5 seconds, a few seconds of network trouble outlasted that, the import still reported success, and 19 of the 38 had been stored with no card pointing at them.
+- **Fix** (`packages/anki-import/src/index.ts`): six tries per image with doubling waits (about 15 seconds); an image that still fails is tried again for up to two more rounds after the rest have uploaded; every round uses the same storage path, so a file that landed while its reply was lost is recognised and used; anything left by a final failure is removed.
+- **Reporting:** new result field `mediaFailed`, apart from `mediaSkipped`; the web and phone import summaries show how many images could not be uploaded.
+- Limits: an outage longer than the retries cover still leaves images off cards (now reported, not silent); an upload that throws an unexpected error on its last try still fails the whole import.
+
+**AnKing end-to-end run on staging (December 1, on the #127 build `03970fe`):** a 5.49 GB package with review history (28,654 notes, 41,011 referenced images), resumable upload under a throwaway account, queued through the hosted API, imported by the worker's job code run from a laptop against staging (staging has no worker).
+- Times: upload 634 s; worker 1,362 s (download 630 s, parse 15 s, images 611 s at about 15 ms each, cards with schedules and history 109 s). The download and image phases were limited by a home connection. Peak worker memory about 1 GB.
+- Result against a local parse of the same package: 28,654 cards with identical text on every card, 33,968 schedules with matching states and 30,307 suspended (all FSRS-7), 20,487 review-log rows, tags on every card, 150 sampled images all loading, the uploaded package removed afterwards. The hosted job API reported each phase and finished as ready.
+- Also seen, not fixed here: the subdeck came in as `AnKing␟Instructions` (Anki's separator character kept in the name); on the 28,653-card deck staging answered slowly (deck stats 7–8 s, search 7–8 s, review queue about 5 s, forecast 22–26 s; not measured on production).
+
+**Validation:** on the PR branch (`736bcdd`): package builds, typecheck for web, phone, the Anki worker and anki-import, web lint 0 errors, web tests 1,040, launch tests 129 node + 427 vitest, anki-import 28 (four new outage cases). Staging storage with a client that fails every upload for a window, half of them after the file was stored: with a 6 s outage and with a 25 s outage, 1,600 of 1,600 images imported, 0 failed, no unused objects (test data removed). PR CI was still running at the merge.
+
+**Staging:** `dpl_6Avj9QWvjgDgmnSrRv9bpr8eZWGf`, release ID `04abc42`.
+- Scripts carry the release ID. `/api/health` reports the database ok.
+- Signed in as the staging test account (bearer token): `POST /api/import/anki` with a 12-note package returned 201 in 2.2 s with 12 cards, 12 images imported, 0 skipped and `mediaFailed: 0`; every card has its own hosted image and its full text. The test deck and images were removed afterwards.
+
+**Web/API:** `dpl_Bc27rBijQsFKQRF1MVVVAcYykYpR`, release ID `04abc42`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects.
+- The first 93 requests to the new deployment: 92 at 200 and one 307, no 5xx. Signed-in pages were not opened on production.
+
+**Worker:** the Render Anki worker deployed `03970fe` → `04abc42` from the dashboard (`dep-dc7i5ss0916s73ag2cag`, 51 s). Its log showed no job since the previous restart. It logged its Supabase connection and polling line, and production `/api/health` reports both workers ok afterwards. The extraction worker is unchanged.
+
+**Phone:** the summary line for failed images needs a TestFlight build; none was made.
+
+**Not tested:** an AnKing-sized import on production or on the Render worker itself; an upload slower than the one-hour sign-in token.
+
+Rollback reference: web `dpl_Az2pQZcHANKZtX7ztLE5XRg4hCNW` (source `2402eb8`); Anki worker: roll back to the `03970fe` deploy in Render.
