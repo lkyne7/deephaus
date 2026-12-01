@@ -8,9 +8,14 @@ export type StudyDeckSummaryRow = {
   project_id: string;
   card_count: number;
   due_count: number;
+  /** Cards the queue can still serve as new (count_new_study_cards' rule). */
   new_card_count: number;
   new_studied_today: number;
   last_review: string | null;
+  /** Cards whose review rows are all suspended; missing before the 20261212 migration. */
+  suspended_card_count?: number;
+  /** due_count in cards rather than per cloze gap; missing before the 20261212 migration. */
+  due_card_count?: number;
   /** The split below is missing until the review-order migration runs. */
   learning_due_count?: number;
   review_due_count?: number;
@@ -61,6 +66,8 @@ export async function fetchStudyDeckSummaries(
     ...optionalCount(row, "review_due_cards_spaced"),
     ...optionalCount(row, "new_cards_spaced"),
     ...optionalCount(row, "reviews_today"),
+    ...optionalCount(row, "suspended_card_count"),
+    ...optionalCount(row, "due_card_count"),
   }));
 }
 

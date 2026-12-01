@@ -118,4 +118,29 @@ describe("deck status, filters and paused decks", () => {
     expect(row.onTrackCount).toBe(0);
     expect(toDeckRow(deck({ deck_id: "y", total: 10, due: 2, new_card_count: 3 })).onTrackCount).toBe(5);
   });
+
+  it("keeps suspended cards out of on track and the seen share", () => {
+    // The imported AnKing deck on staging: mostly suspended, due counted per cloze.
+    const row = toDeckRow(
+      deck({
+        deck_id: "anking",
+        total: 28_653,
+        due: 3_343,
+        due_card_count: 2_694,
+        new_card_count: 1_002,
+        suspended_card_count: 24_740,
+      }),
+    );
+    expect(row.unseenCount).toBe(1_002);
+    expect(row.suspendedCount).toBe(24_740);
+    expect(row.onTrackCount).toBe(217);
+    expect(row.progress).toBeCloseTo(2_911 / 28_653);
+  });
+
+  it("reads an older server without suspended or due-card counts as before", () => {
+    const row = toDeckRow(deck({ deck_id: "x", total: 10, due: 2, new_card_count: 3 }));
+    expect(row.suspendedCount).toBe(0);
+    expect(row.onTrackCount).toBe(5);
+    expect(row.progress).toBe(0.7);
+  });
 });
