@@ -1731,3 +1731,31 @@ Release source: `f4d112a` on `main` (#132, on top of #133 `e7f941d` and #135 `40
 **Left for later:** `get_dashboard_metrics`' own per-deck `new_card_count` (used only when the summaries call fails) still counts rows. Re-imports store their images again.
 
 Rollback reference: web `dpl_7uu6KjrCMhfs1uViZRm3V3vkueYv` (source `405f411`), which reads the summaries' columns by name and ignores the new ones. Database: re-run `get_study_deck_summaries` from `20261213120000_study_reads_without_row_security.sql` (drop the four-argument function first; its columns differ). Worker: Render rollback to `405f411`.
+
+## Database and web release — December 1, 2026: a searchable Tag filter on the Cards page
+
+Release source: `ea98273` on `main` (#136, merged on top of the #132 release `f4d112a`). Migration `20261215120000_browse_tag_search.sql` was applied to staging and then production before the web deploys; it was renumbered from `20261214120000` after #132 took that number. No PowerSync, environment, worker or phone change.
+- **Problem:** the Tag filter listed every tag from `browse_card_tags` in one dropdown, and the API returns at most 1,000 rows. On the staging test account (45,478 tags, mostly AnKing `#AK_…::` tags), only the alphabetically first 1,000 were offered, so a tag like "Cardiology" couldn't be chosen. The page also cleared any chosen tag missing from that list.
+- **Fix:**
+  - `browse_tag_options` (owner-run, same caller check as `browse_card_tags`) returns tags containing a query, with card counts: exact match first, then prefix matches, then the most used. It returns at most 500, plus the total number of matches.
+  - `GET /api/browse/tags` searches it, 200 per call.
+  - The Tag menu (`components/browse/tag-filter-menu.tsx`) has a search box and shows the most used tags before typing, with counts, an "N more" note, and Enter for the best match.
+  - After a deck change, the chosen tag is checked against the server.
+
+**Validation:** dev site against staging: the menu opened in 1.4 s with the top tags; "cardio" + Enter filtered to 139 cards and stayed selected; switching to Chapter 1 kept the tag, and to Boneology (which doesn't have it) cleared it. As the signed-in user, the function took about 1 s across the whole collection and 3 ms within a deck. An exact match came first and `%_` was treated literally; another user's tags came back empty. After rebasing on `f4d112a`: package builds, web typecheck, lint, 1,058 web tests.
+
+**Migration:** production `browse_tag_options` is security definer, granted to `authenticated` and `service_role` only. On production's largest collection (1,635 tags): 55 ms without a query, 48 ms with one.
+
+**Staging:** `dpl_BSpuEw2mb8ThxuHZTKtQiLu9Z6QE`, release ID `ea98273`.
+- Scripts carry the release ID. `/api/health` reports the database and both workers ok.
+- Signed in as the staging test account (bearer token):
+  - `/api/browse/tags` returned the top 200 of 45,478 in 0.7 s; "cardio" returned Cardiology (139) first in 1.2 s; the Chapter 1 deck returned 25 in 0.13 s; a query with no matches returned empty.
+  - `/api/browse/cards?tag=Cardiology` returned 139 cards.
+  - The #130 checks still pass: pages 0.4–1.0 s, Select all 1.5 s for 31,968, and a Chapter 1 suspend/unsuspend round trip that ended at 0.
+- Signed out, `/api/browse/tags` returns 401.
+
+**Web/API:** `dpl_2juLr4aAyKFnPawRfaiYBwGLcBc3`, release ID `ea98273`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects; `/api/browse/tags` returns 401. Signed-in pages were not opened on production.
+
+Rollback reference: web `dpl_C1SrDqwxS7K8t5HsTdrGv5M7CnJB` (source `f4d112a`, the #132 release). The migration only adds a function, so it can stay in place.
