@@ -1784,3 +1784,29 @@ Release source: `83bb0af` on `main` (#137, merged on top of the #136 release `ea
 **Not tested:** real 8-second stalls (the staging timeouts were injected); a worker killed outright still leaves its partial deck and images. The production AnKing import is to be run again on this build.
 
 Rollback reference: web `dpl_2juLr4aAyKFnPawRfaiYBwGLcBc3` (source `ea98273`); Anki worker: the previous deploy in Render.
+
+## Web release — December 1, 2026: the desktop app's local copy works on a large collection
+
+Release source: `e09dae0` on `main` (#131, merged on top of another session's #137 release `83bb0af`). No migration, no PowerSync, environment, worker or phone-build change. The desktop shell's own changes (`apps/desktop`) reach users only with the next desktop release; everything below that runs in the web app reaches the desktop app with this deploy.
+- **Problem:** the desktop app keeps the whole collection on disk, but on the staging test account (31,968 cards, 40,836 images) nothing could be read from it. After a reload with no connection, Home, Decks and Cards stayed on loading skeletons: the local deck counts joined cards to reviews with a `LEFT JOIN`, which SQLite cannot index on a replicated table (still running after 8 minutes), and local queries run one at a time. Images downloaded one at a time (about 4.5 hours for this library), a failed image was never retried, and the window used about 1 GB.
+- **Fix:**
+  - Local deck counts and the card state breakdown (`packages/local-db`, shared with the phone) use indexed shapes: inner joins on the review rows plus `NOT EXISTS` for cards without one, today's grades looked up through the review log's card index, and the new-card rule worked out once per card in a materialized CTE. They count what #132 made them count.
+  - The desktop app gives SQLite a 256 MB page cache (128 MB at 4 GB of memory; browsers keep 50 MB), so passes over the cards stop re-reading them from IndexedDB.
+  - Image downloads: four at a time on desktop, a failed file retried on later passes after 30 s (up to four tries), a run of eight failures ends the pass. Each image is checked with `createImageBitmap` and released, instead of an `<img>` whose decoded copy stayed in Chromium's 512 MB image cache.
+  - The sidebar no longer says "Your decks will show up here" while decks load; Downloads settings say "this computer" in the desktop app.
+
+**Validation:** on the merge commit in a clean checkout: package builds, web, phone and desktop typecheck, 1,065 web tests, 77 local-db tests (including a comparison of the rewritten queries with #132's versions on mixed collections), media and Anki import tests. PR CI passed on the branch. In the unpackaged desktop shell against a local production build on the 32k-card account: local deck list 7.0 → 1.1 s, dashboard 8.0 → 1.4 s, a 28,653-card deck's study queue 9.1 → 0.7 s; window footprint (vmmap, no tooling attached) 1,024 → 393 MB; image downloads 2.5 → 9.6 a second.
+
+**Staging:** `dpl_HtWdgshmkUHV8GM2zp9M2ZF1oob4`, release ID `e09dae0`.
+- Scripts carry the release ID. `/api/health` reports the database and extraction worker ok (no Anki worker runs against staging).
+- Signed out, `/`, `/login`, `/pricing` and `/download` return 200; `/api/study/decks` returns 401.
+- In the desktop shell itself (staging variant, session cookie for the staging test account): the full collection (31,968 cards) synced in 30 s; `PRAGMA cache_size` -262144; local `/api/study/decks` 1.1 s, `/api/stats/dashboard` 1.4 s, `/api/study/finish` 1.1 s; local and server agree on 2,923 cards waiting; Downloads read "this computer" and were downloading; with the connection cut, Home reloaded in 4.6 s and Decks in 4.9 s; no page errors.
+
+**Web/API:** `dpl_C6X9ymegwuCg66D3288HK7cAEDvg`, release ID `e09dae0`, offline media disabled, promoted to https://www.deephaus.ai on December 1, after #137's production deploy (`dpl_27Y1oz7hzrM38eUrKtyS2WqfYv53`) finished.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login`, `/pricing` and `/download` return 200; `/community` redirects; `/api/study/decks` returns 401.
+- The first 99 requests to the new deployment: 97 at 200, one 307, one 401, no 5xx. Signed-in pages were not opened on production.
+
+**Not tested:** the phone (the shared query and retry changes were typechecked only); the image check in a browser tab (measured in the desktop shell only); local reads in a browser tab on a collection this size still take about 7 s with the 50 MB cache.
+
+Rollback reference: web `dpl_27Y1oz7hzrM38eUrKtyS2WqfYv53` (source `83bb0af`, the #137 release). No database change to undo.
