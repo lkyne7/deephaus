@@ -13,7 +13,7 @@ import { updateJob, type AnkiImportJobRow } from "./jobs.js";
  * Stream a stored package to disk, parse the collection, import cards, review
  * history and referenced media, and write progress/result back to the job.
  * Media never accumulates in memory: only the SQLite collection, its parsed
- * cards and history, and one media image at a time are held.
+ * cards and history, and the few media files uploading at once are held.
  */
 export async function processJob(
   supabase: SupabaseClient,
@@ -52,6 +52,7 @@ export async function processJob(
       deckNameOverride: job.deck_name_override ?? undefined,
       importScheduling: job.scheduling,
       mediaReader,
+      mediaUploadConcurrency: Number(process.env.ANKI_MEDIA_UPLOAD_CONCURRENCY) || undefined,
       onProgress: (progress, phase) => updateJob(supabase, job.id, { progress, phase }),
     });
 

@@ -51,10 +51,6 @@ function safeFromCodePoint(code: number): string {
   }
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function normalizeCardTextWhitespace(text: string): string {
   return text
     .replace(/[ \t]+\n/g, "\n")
@@ -71,6 +67,84 @@ function mediaFilenameTokens(filename: string): string[] {
   return base === trimmed ? [trimmed] : [trimmed, base];
 }
 
+const TRAILING_UUID_MEDIA_FILENAME = new RegExp(
+  `\\s+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.${IMAGE_EXT_GROUP})?\\s*$`,
+  "i",
+);
+const WHITESPACE_CHAR = /\s/;
+
+/** A package's media names (with and without extension), indexed for lookup. */
+interface MediaFilenameLookup {
+  /** Size of the source collection when this was built, to notice additions. */
+  sourceSize: number;
+  exact: Set<string>;
+  lower: Set<string>;
+  /** Longest name, so only the tail of a line needs checking. */
+  maxLength: number;
+}
+
+const NO_MEDIA_FILENAMES: MediaFilenameLookup = {
+  sourceSize: 0,
+  exact: new Set(),
+  lower: new Set(),
+  maxLength: 0,
+};
+
+/**
+ * One lookup per filename collection. A large package has tens of thousands of
+ * names and every card field is checked against them, so the index is built
+ * once and reused instead of once per field.
+ */
+const lookupCache = new WeakMap<object, MediaFilenameLookup>();
+
+function mediaFilenameLookup(
+  source: { readonly size: number; keys(): Iterable<string> } | undefined,
+): MediaFilenameLookup {
+  if (!source || source.size === 0) return NO_MEDIA_FILENAMES;
+  const cached = lookupCache.get(source);
+  if (cached && cached.sourceSize === source.size) return cached;
+
+  const lookup: MediaFilenameLookup = {
+    sourceSize: source.size,
+    exact: new Set(),
+    lower: new Set(),
+    maxLength: 0,
+  };
+  for (const name of source.keys()) {
+    for (const token of mediaFilenameTokens(name)) {
+      if (!token) continue;
+      lookup.exact.add(token);
+      lookup.lower.add(token.toLowerCase());
+      if (token.length > lookup.maxLength) lookup.maxLength = token.length;
+    }
+  }
+  lookupCache.set(source, lookup);
+  return lookup;
+}
+
+/**
+ * Remove known media names from the end of a line: a name counts when
+ * whitespace comes before it and nothing but whitespace after it. Names may
+ * hold spaces, so every word boundary in the line's tail is tried, longest
+ * candidate first.
+ */
+function stripTrailingMediaFilenames(line: string, lookup: MediaFilenameLookup): string {
+  let cleaned = line;
+  for (;;) {
+    const end = cleaned.trimEnd().length;
+    let cut = -1;
+    for (let start = Math.max(1, end - lookup.maxLength); start < end; start += 1) {
+      if (!WHITESPACE_CHAR.test(cleaned[start - 1]!) || WHITESPACE_CHAR.test(cleaned[start]!)) continue;
+      if (lookup.lower.has(cleaned.slice(start, end).toLowerCase())) {
+        cut = start;
+        break;
+      }
+    }
+    if (cut < 0) return cleaned;
+    cleaned = cleaned.slice(0, cut).trimEnd();
+  }
+}
+
 /**
  * Remove bare Anki media filenames left as plain text after HTML conversion.
  * Anki often duplicates the bundled filename next to `<img>` tags.
@@ -79,14 +153,11 @@ export function stripAnkiMediaFilenameArtifacts(
   text: string,
   knownFilenames?: ReadonlySet<string>,
 ): string {
-  if (!text) return "";
+  return stripMediaFilenameArtifacts(text, mediaFilenameLookup(knownFilenames));
+}
 
-  const dangling = new Set<string>();
-  for (const name of knownFilenames ?? []) {
-    for (const token of mediaFilenameTokens(name)) {
-      dangling.add(token);
-    }
-  }
+function stripMediaFilenameArtifacts(text: string, lookup: MediaFilenameLookup): string {
+  if (!text) return "";
 
   const lines = text.split("\n");
   const kept: string[] = [];
@@ -98,25 +169,12 @@ export function stripAnkiMediaFilenameArtifacts(
       continue;
     }
 
-    if (UUID_MEDIA_FILENAME.test(trimmed) || dangling.has(trimmed)) {
+    if (UUID_MEDIA_FILENAME.test(trimmed) || lookup.exact.has(trimmed)) {
       continue;
     }
 
-    let cleaned = line;
-    if (dangling.size > 0) {
-      for (const token of dangling) {
-        if (!token) continue;
-        const re = new RegExp(`\\s+${escapeRegExp(token)}\\s*$`, "i");
-        cleaned = cleaned.replace(re, "");
-      }
-    }
-    cleaned = cleaned.replace(
-      new RegExp(
-        `\\s+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.${IMAGE_EXT_GROUP})?\\s*$`,
-        "i",
-      ),
-      "",
-    );
+    let cleaned = lookup.maxLength > 0 ? stripTrailingMediaFilenames(line, lookup) : line;
+    cleaned = cleaned.replace(TRAILING_UUID_MEDIA_FILENAME, "");
 
     if (cleaned.trim()) kept.push(cleaned);
   }
@@ -280,5 +338,5 @@ export function rewriteMediaRefs(
       return tag.toLowerCase() === "audio" ? `<audio src="${url}"></audio>` : `![image](${url})`;
     },
   );
-  return stripAnkiMediaFilenameArtifacts(rewritten, new Set(filenameToUrl.keys()));
+  return stripMediaFilenameArtifacts(rewritten, mediaFilenameLookup(filenameToUrl));
 }
