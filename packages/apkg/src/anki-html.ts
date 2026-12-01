@@ -51,10 +51,6 @@ function safeFromCodePoint(code: number): string {
   }
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function normalizeCardTextWhitespace(text: string): string {
   return text
     .replace(/[ \t]+\n/g, "\n")
@@ -71,6 +67,63 @@ function mediaFilenameTokens(filename: string): string[] {
   return base === trimmed ? [trimmed] : [trimmed, base];
 }
 
+const TRAILING_UUID_FILENAME = new RegExp(
+  `\\s+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.${IMAGE_EXT_GROUP})?\\s*$`,
+  "i",
+);
+
+interface FilenameTokens {
+  /** Every filename, with and without its extension. */
+  exact: Set<string>;
+  /** The same, lowercased, for case-insensitive trailing matches. */
+  lower: Set<string>;
+}
+
+/**
+ * A package's filename tokens, built once per filename collection: an import
+ * rewrites every field of every card against the same 40k-name map.
+ */
+const tokenCache = new WeakMap<object, FilenameTokens>();
+
+function filenameTokens(names: Iterable<string> & object): FilenameTokens {
+  const cached = tokenCache.get(names);
+  if (cached) return cached;
+  const exact = new Set<string>();
+  const lower = new Set<string>();
+  for (const name of names) {
+    for (const token of mediaFilenameTokens(name)) {
+      exact.add(token);
+      lower.add(token.toLowerCase());
+    }
+  }
+  const tokens = { exact, lower };
+  tokenCache.set(names, tokens);
+  return tokens;
+}
+
+/**
+ * Strip known filenames from the end of a line, each after whitespace (a name
+ * may itself hold spaces). Checks only the line's own word boundaries, so the
+ * cost doesn't grow with the number of known files.
+ */
+function stripTrailingFilenames(line: string, lower: Set<string>): string {
+  let current = line;
+  for (;;) {
+    const end = current.trimEnd();
+    let stripped: string | null = null;
+    // Each whitespace run is where a trailing filename could begin.
+    for (const match of end.matchAll(/\s+/g)) {
+      const start = match.index! + match[0].length;
+      if (lower.has(end.slice(start).toLowerCase())) {
+        stripped = end.slice(0, match.index);
+        break;
+      }
+    }
+    if (stripped === null) return current;
+    current = stripped;
+  }
+}
+
 /**
  * Remove bare Anki media filenames left as plain text after HTML conversion.
  * Anki often duplicates the bundled filename next to `<img>` tags.
@@ -81,13 +134,7 @@ export function stripAnkiMediaFilenameArtifacts(
 ): string {
   if (!text) return "";
 
-  const dangling = new Set<string>();
-  for (const name of knownFilenames ?? []) {
-    for (const token of mediaFilenameTokens(name)) {
-      dangling.add(token);
-    }
-  }
-
+  const tokens = knownFilenames && knownFilenames.size > 0 ? filenameTokens(knownFilenames) : null;
   const lines = text.split("\n");
   const kept: string[] = [];
 
@@ -98,25 +145,12 @@ export function stripAnkiMediaFilenameArtifacts(
       continue;
     }
 
-    if (UUID_MEDIA_FILENAME.test(trimmed) || dangling.has(trimmed)) {
+    if (UUID_MEDIA_FILENAME.test(trimmed) || tokens?.exact.has(trimmed)) {
       continue;
     }
 
-    let cleaned = line;
-    if (dangling.size > 0) {
-      for (const token of dangling) {
-        if (!token) continue;
-        const re = new RegExp(`\\s+${escapeRegExp(token)}\\s*$`, "i");
-        cleaned = cleaned.replace(re, "");
-      }
-    }
-    cleaned = cleaned.replace(
-      new RegExp(
-        `\\s+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.${IMAGE_EXT_GROUP})?\\s*$`,
-        "i",
-      ),
-      "",
-    );
+    let cleaned = tokens ? stripTrailingFilenames(line, tokens.lower) : line;
+    cleaned = cleaned.replace(TRAILING_UUID_FILENAME, "");
 
     if (cleaned.trim()) kept.push(cleaned);
   }
@@ -265,6 +299,17 @@ export function extractMediaFilenames(...fields: Array<string | null | undefined
 }
 
 /** Rewrite local `<img>`/`<audio>` filename refs to hosted URLs (images in markdown form). */
+/** The map's filenames as a set, made once per map (it is reused for every field). */
+const filenameSets = new WeakMap<ReadonlyMap<string, string>, Set<string>>();
+function filenameSet(map: ReadonlyMap<string, string>): Set<string> {
+  let set = filenameSets.get(map);
+  if (!set) {
+    set = new Set(map.keys());
+    filenameSets.set(map, set);
+  }
+  return set;
+}
+
 export function rewriteMediaRefs(
   text: string | null | undefined,
   filenameToUrl: ReadonlyMap<string, string>,
@@ -280,5 +325,5 @@ export function rewriteMediaRefs(
       return tag.toLowerCase() === "audio" ? `<audio src="${url}"></audio>` : `![image](${url})`;
     },
   );
-  return stripAnkiMediaFilenameArtifacts(rewritten, new Set(filenameToUrl.keys()));
+  return stripAnkiMediaFilenameArtifacts(rewritten, filenameSet(filenameToUrl));
 }

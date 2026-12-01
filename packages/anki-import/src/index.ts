@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   rewriteMediaRefs,
   extractMediaFilenames,
@@ -61,6 +61,24 @@ export interface AnkiImportOptions {
   mediaReader?: MediaReader;
   /** Coarse progress reporting (0-100) for durable job tracking. */
   onProgress?: (progress: number, phase: AnkiImportPhase) => void | Promise<void>;
+  /**
+   * Stops the import between media files and card batches (a worker shutting
+   * down). The decks created so far are removed and {@link ImportAbortedError}
+   * is thrown; uploaded media is kept so a retry finds it already there.
+   */
+  signal?: AbortSignal;
+}
+
+/** Thrown when {@link AnkiImportOptions.signal} stops an import partway. */
+export class ImportAbortedError extends Error {
+  constructor() {
+    super("The import was stopped before it finished.");
+    this.name = "ImportAbortedError";
+  }
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new ImportAbortedError();
 }
 
 const MEDIA_CONTENT_TYPES: Record<string, string> = {
@@ -85,6 +103,10 @@ const MEDIA_CONTENT_TYPES: Record<string, string> = {
 };
 
 const CARD_INSERT_CHUNK = 500;
+/** Media files uploaded at once. One at a time took ~2.4 h for AnKing's 41k images. */
+const MEDIA_UPLOAD_CONCURRENCY = 8;
+/** Storage removes at most this many paths per call. */
+const STORAGE_REMOVE_CHUNK = 1000;
 
 /** Media upload occupies this slice of the 0-100 progress range. */
 const MEDIA_PROGRESS_START = 12;
@@ -121,58 +143,131 @@ function referencedMedia(decks: ImportedDeck[]): Set<string> {
 }
 
 /**
- * Upload referenced image media to the public card-media bucket and return a
- * filename -> hosted URL map. Files the bucket rejects are skipped (cards still
- * import; the broken ref is dropped on rewrite).
+ * Where an imported media file is stored: its content hash plus its name, so
+ * importing the same package again reuses the files already uploaded instead
+ * of storing every image twice.
+ */
+export function mediaStoragePath(userId: string, filename: string, bytes: Uint8Array): string {
+  const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 32);
+  return `${userId}/anki/${hash}-${safeFileName(filename).slice(0, 100)}`;
+}
+
+/** A storage error worth retrying: overload (429, 5xx) or a dropped connection (no status). */
+function isTransientStorageError(error: { status?: number; statusCode?: string | number }): boolean {
+  const status = error.status ?? Number(error.statusCode);
+  return !status || Number.isNaN(status) || status === 429 || status >= 500;
+}
+
+/** Waits before upload retries; storage drops ~1% of uploads at this concurrency. */
+const MEDIA_RETRY_DELAYS_MS = [500, 2_000, 6_000];
+/** Failed media files logged per import, so a worker log says why images are missing. */
+const MEDIA_FAILURES_LOGGED = 5;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isAlreadyStored(error: { message?: string; status?: number; statusCode?: string | number }): boolean {
+  return (
+    error.status === 409 ||
+    String(error.statusCode ?? "") === "409" ||
+    /already exists|duplicate/i.test(error.message ?? "")
+  );
+}
+
+/**
+ * Upload referenced media to the public card-media bucket, several files at a
+ * time, and return a filename -> hosted URL map. Files the bucket rejects are
+ * skipped (cards still import; the broken ref is dropped on rewrite). Paths
+ * this import newly created are pushed to `created` as they land, so a failed
+ * import can remove them.
  */
 async function uploadMedia(
   supabase: SupabaseClient,
   userId: string,
   parsed: ParsedApkg,
   options: AnkiImportOptions,
+  created: string[],
 ): Promise<{ map: Map<string, string>; imported: number; skipped: number }> {
   const refs = [...referencedMedia(parsed.decks)];
   const map = new Map<string, string>();
   let imported = 0;
   let skipped = 0;
+  let failed = 0;
   let processed = 0;
+  let next = 0;
+  let lastReported = -1;
 
-  for (const filename of refs) {
+  const uploadOne = async (filename: string) => {
     const bytes = options.mediaReader
       ? await options.mediaReader(filename)
       : parsed.media.get(filename) ?? null;
     const contentType = contentTypeFor(filename);
-    processed += 1;
     if (!bytes || !contentType) {
       skipped += 1;
-    } else {
-      const storagePath = `${userId}/anki/${randomUUID()}-${safeFileName(filename)}`;
-      const { error } = await supabase.storage.from("card-media").upload(storagePath, bytes, {
+      return;
+    }
+    const storagePath = mediaStoragePath(userId, filename, bytes);
+    let error: { message: string; status?: number; statusCode?: string } | null = null;
+    for (let attempt = 0; ; attempt += 1) {
+      ({ error } = await supabase.storage.from("card-media").upload(storagePath, bytes, {
         contentType,
         upsert: false,
         // Content-addressed paths never change — cache aggressively so images
         // load instantly on repeat views instead of refetching every hour.
         cacheControl: "31536000",
-      });
-      if (error) {
-        skipped += 1;
-      } else {
-        const { data } = supabase.storage.from("card-media").getPublicUrl(storagePath);
-        map.set(filename, data.publicUrl);
-        imported += 1;
+      }));
+      // A retry after a 500 that did store the file answers "already exists".
+      if (!error || isAlreadyStored(error)) break;
+      const delay = MEDIA_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || !isTransientStorageError(error)) break;
+      await sleep(delay + Math.random() * delay);
+    }
+    if (error && !isAlreadyStored(error)) {
+      skipped += 1;
+      failed += 1;
+      if (failed <= MEDIA_FAILURES_LOGGED) {
+        console.warn(`[anki-import] media "${filename}" not imported: ${error.message}`);
+      }
+      return;
+    }
+    if (!error) created.push(storagePath);
+    const { data } = supabase.storage.from("card-media").getPublicUrl(storagePath);
+    map.set(filename, data.publicUrl);
+    imported += 1;
+  };
+
+  const lane = async () => {
+    while (next < refs.length) {
+      throwIfAborted(options.signal);
+      const filename = refs[next++]!;
+      await uploadOne(filename);
+      processed += 1;
+      if (!options.onProgress) continue;
+      const progress = Math.round(
+        MEDIA_PROGRESS_START + (processed / refs.length) * (MEDIA_PROGRESS_END - MEDIA_PROGRESS_START),
+      );
+      // Lanes finish out of order; only ever move the reported progress forward.
+      if (progress > lastReported) {
+        lastReported = progress;
+        await options.onProgress(progress, "media");
       }
     }
+  };
 
-    if (options.onProgress && refs.length > 0 && processed % 10 === 0) {
-      const frac = processed / refs.length;
-      await options.onProgress(
-        Math.round(MEDIA_PROGRESS_START + frac * (MEDIA_PROGRESS_END - MEDIA_PROGRESS_START)),
-        "media",
-      );
-    }
-  }
+  await Promise.all(
+    Array.from({ length: Math.min(MEDIA_UPLOAD_CONCURRENCY, refs.length) }, () => lane()),
+  );
 
   return { map, imported, skipped };
+}
+
+/** Best-effort removal of media a failed import uploaded. */
+async function removeMedia(supabase: SupabaseClient, paths: string[]): Promise<void> {
+  for (const batch of chunk(paths, STORAGE_REMOVE_CHUNK)) {
+    const { error } = await supabase.storage.from("card-media").remove(batch);
+    if (error) console.error("[anki-import] could not remove uploaded media", error.message);
+  }
 }
 
 function deckSettings(deck: ImportedDeck, importScheduling: boolean) {
@@ -246,6 +341,7 @@ async function createDeck(
   fsrs7Weights: number[] | undefined,
   onCardsInserted?: (count: number) => void | Promise<void>,
   onDeckCreated?: (projectId: string) => void,
+  signal?: AbortSignal,
 ): Promise<{
   id: string;
   name: string;
@@ -295,6 +391,7 @@ async function createDeck(
   let occlusionCards = 0;
 
   for (const batch of chunk(deck.cards, CARD_INSERT_CHUNK)) {
+    throwIfAborted(signal);
     const rows: CardInsert[] = batch.map((card) => cardInsertRow(card, job.id, mediaMap));
     occlusionCards += rows.filter((row) => row.occlusion_data).length;
 
@@ -459,12 +556,16 @@ export async function importAnkiPackage(
   parsed: ParsedApkg,
   options: AnkiImportOptions = {},
 ): Promise<AnkiImportResult> {
-  const { map: mediaMap, imported: mediaImported, skipped: mediaSkipped } = await uploadMedia(
-    supabase,
-    userId,
-    parsed,
-    options,
-  );
+  const createdMedia: string[] = [];
+  let uploaded: Awaited<ReturnType<typeof uploadMedia>>;
+  try {
+    uploaded = await uploadMedia(supabase, userId, parsed, options, createdMedia);
+  } catch (error) {
+    // A stopped import keeps its media for the retry; a failed one removes it.
+    if (!(error instanceof ImportAbortedError)) await removeMedia(supabase, createdMedia);
+    throw error;
+  }
+  const { map: mediaMap, imported: mediaImported, skipped: mediaSkipped } = uploaded;
 
   const importScheduling = options.importScheduling ?? true;
   const fsrs7Weights = importScheduling ? await loadFsrs7Weights(supabase, userId) : undefined;
@@ -524,6 +625,7 @@ export async function importAnkiPackage(
         }
       },
       (projectId) => createdDeckIds.push(projectId),
+      options.signal,
     );
     result.decks.push({ id: created.id, name: created.name, cardCount: created.cardCount });
     result.cardsImported += created.cardCount;
@@ -542,6 +644,7 @@ export async function importAnkiPackage(
         .in("id", createdDeckIds);
       if (cleanupError) console.error("[anki-import] could not remove partial decks", cleanupError.message);
     }
+    if (!(error instanceof ImportAbortedError)) await removeMedia(supabase, createdMedia);
     throw error;
   }
 

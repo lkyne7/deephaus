@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseApkgCollectionBytes, type ParsedApkg } from "@deephaus/apkg";
-import { importAnkiPackage } from "@deephaus/anki-import";
+import { ImportAbortedError, importAnkiPackage } from "@deephaus/anki-import";
 import {
   ApkgArchive,
   createArchiveMediaReader,
@@ -13,11 +13,15 @@ import { updateJob, type AnkiImportJobRow } from "./jobs.js";
  * Stream a stored package to disk, parse the collection, import cards, review
  * history and referenced media, and write progress/result back to the job.
  * Media never accumulates in memory: only the SQLite collection, its parsed
- * cards and history, and one media image at a time are held.
+ * cards and history, and the few media images being uploaded are held.
+ *
+ * `signal` stops the job early (the worker is shutting down): it throws
+ * {@link ImportAbortedError} and leaves the stored package for a retry.
  */
 export async function processJob(
   supabase: SupabaseClient,
   job: AnkiImportJobRow,
+  signal?: AbortSignal,
 ): Promise<void> {
   // Job rows are client-writable, and this worker reads storage with the
   // service role, so only a package under the job owner's own folder is read.
@@ -25,7 +29,14 @@ export async function processJob(
     throw new Error("Invalid import path.");
   }
   await updateJob(supabase, job.id, { phase: "downloading", progress: 3 });
-  const { path, cleanup } = await downloadToTempFile(supabase, job.storage_path);
+  let downloaded: Awaited<ReturnType<typeof downloadToTempFile>>;
+  try {
+    downloaded = await downloadToTempFile(supabase, job.storage_path, signal);
+  } catch (error) {
+    if (signal?.aborted) throw new ImportAbortedError();
+    throw error;
+  }
+  const { path, cleanup } = downloaded;
 
   let archive: ApkgArchive | undefined;
   try {
@@ -39,6 +50,7 @@ export async function processJob(
     if (parsedCollection.decks.length === 0 || parsedCollection.stats.cardCount === 0) {
       throw new Error("No importable cards were found in this package.");
     }
+    if (signal?.aborted) throw new ImportAbortedError();
 
     const mediaReader = await createArchiveMediaReader(archive);
 
@@ -53,6 +65,7 @@ export async function processJob(
       importScheduling: job.scheduling,
       mediaReader,
       onProgress: (progress, phase) => updateJob(supabase, job.id, { progress, phase }),
+      signal,
     });
 
     await updateJob(supabase, job.id, {

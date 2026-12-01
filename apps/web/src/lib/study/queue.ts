@@ -176,6 +176,12 @@ export async function fetchDeckCardMetadata(
 }
 
 /** All review rows for a deck via join — avoids loading every card id first. */
+/**
+ * A deck's started, unsuspended review rows: the ones a workload forecast
+ * simulates. Suspended and new rows are left out in the query, since an
+ * imported deck can hold tens of thousands of them (AnKing: 34k rows, 3.7k
+ * scheduled), and paging through all of them took over a minute.
+ */
 export async function fetchDeckReviewsForProject(
   supabase: SupabaseClient,
   deckId: string,
@@ -190,6 +196,8 @@ export async function fetchDeckReviewsForProject(
       cards!inner ( generation_jobs!inner ( sources!inner ( project_id ) ) )`,
       )
       .eq("user_id", userId)
+      .eq("suspended", false)
+      .neq("state", 0)
       .eq("cards.generation_jobs.sources.project_id", deckId)
       .order("card_id")
       .order("cloze_ord")

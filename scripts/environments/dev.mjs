@@ -8,9 +8,11 @@ import { developmentEnvironment } from './development.mjs';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = file => existsSync(path.join(root, file)) ? parseEnv(readFileSync(path.join(root, file), 'utf8')) : {};
 const mode = process.argv[2];
+// DEV_WEB_PORT runs a second web dev server beside one already on 3000 (another worktree, say).
+const webPort = process.env.DEV_WEB_PORT || '3000';
 const commands = {
-  web: ['@deephaus/web', 'next', 'dev', '--turbopack', '--port', '3000'],
-  'web-clean': ['@deephaus/web', 'next', 'dev', '--turbopack', '--port', '3000'],
+  web: ['@deephaus/web', 'next', 'dev', '--turbopack', '--port', webPort],
+  'web-clean': ['@deephaus/web', 'next', 'dev', '--turbopack', '--port', webPort],
   mobile: ['@deephaus/mobile', 'expo', 'start'],
   android: ['@deephaus/mobile', 'expo', 'run:android'],
   ios: ['@deephaus/mobile', 'expo', 'run:ios', '--scheme', 'DeepHaus Staging'],
@@ -30,9 +32,10 @@ const env = developmentEnvironment(read('.env.launch-staging.local'), process.en
 // `--hosted` makes a local worker report back to hosted staging instead of localhost:3000,
 // so this Mac can stand in for the staging workers that are not deployed on Render.
 const hosted = process.argv.includes('--hosted');
+if (!mobile && webPort !== '3000') env.NEXT_PUBLIC_APP_URL = env.APP_BASE_URL = `http://localhost:${webPort}`;
 if (hosted) env.APP_BASE_URL = 'https://deephaus-staging.vercel.app';
 if (mode === 'web-clean') rmSync(path.join(root, 'apps/web/.next'), { recursive: true, force: true });
-console.log(`Development: staging Supabase and PowerSync; API ${hosted ? env.APP_BASE_URL : 'http://localhost:3000'} (${mode}).`);
+console.log(`Development: staging Supabase and PowerSync; API ${hosted ? env.APP_BASE_URL : `http://localhost:${webPort}`} (${mode}).`);
 const [workspace, ...args] = commands[mode];
 const child = spawn('pnpm', ['--filter', workspace, 'exec', ...args, ...process.argv.slice(3).filter(arg => arg !== '--hosted')], { cwd: root, env, stdio: 'inherit' });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
