@@ -342,6 +342,39 @@ export async function loadBrowseCards(
   return { cards, total, limit, offset };
 }
 
+/** Most cards one "Select all" can cover. */
+export const MAX_SELECT_ALL = 20_000;
+
+/** What a bulk action needs of a card: which one, and enough to label Suspend and the tag menu. */
+export type BrowseCardTarget = Pick<BrowseCardRow, "id" | "suspended" | "tags">;
+
+/**
+ * Every card the Cards page's filters match (not just the loaded page), for
+ * "Select all". Walks browse_cards a chunk at a time, up to MAX_SELECT_ALL.
+ */
+export async function loadBrowseCardTargets(
+  supabase: SupabaseClient,
+  userId: string,
+  opts: BrowseQuery & { state?: BrowseCardState | null },
+): Promise<{ cards: BrowseCardTarget[]; total: number; truncated: boolean }> {
+  const wanted = opts.state ? opts.state === "suspended" : null;
+  const cards: BrowseCardTarget[] = [];
+  let scanned = 0;
+  let scopeTotal = 0;
+  for (;;) {
+    const page = await fetchBrowsePage(supabase, userId, opts, STATE_SCAN_CHUNK, scanned);
+    scopeTotal = page.total;
+    for (const card of page.cards) {
+      if (wanted !== null && card.suspended !== wanted) continue;
+      cards.push({ id: card.id, suspended: card.suspended, tags: card.tags });
+    }
+    scanned += page.cards.length;
+    if (page.cards.length === 0 || scanned >= page.total || cards.length >= MAX_SELECT_ALL) break;
+  }
+  const truncated = cards.length > MAX_SELECT_ALL || (cards.length >= MAX_SELECT_ALL && scanned < scopeTotal);
+  return { cards: cards.slice(0, MAX_SELECT_ALL), total: cards.length, truncated };
+}
+
 export function cardPreviewText(card: Pick<BrowseCardRow, "type" | "front" | "cloze_text" | "back">) {
   if (card.type === "image-occlusion") {
     return occlusionCardPreviewText(card.front, card.back);

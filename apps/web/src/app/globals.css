@@ -24,6 +24,10 @@
   --motion-slow: 0.22s;
   --motion-ease: cubic-bezier(0.4, 0, 0.2, 1);
   --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* A side panel sliding open or shut (Create's card panel, Study's side panel):
+     quick off the mark and settling gently. Create's CARD_PANEL_MOTION_MS matches it. */
+  --motion-panel: 0.18s;
+  --motion-panel-ease: cubic-bezier(0.2, 0, 0, 1);
   color-scheme: light;
 
   /* Neutral spine — warm gray ramp */

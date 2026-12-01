@@ -1,5 +1,6 @@
 "use client";
 
+import { BenchPanelClose } from "@/components/workbench/bench-resizer";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
@@ -102,6 +103,8 @@ export function DeckSummaryPanel({
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (document.querySelector("[role='dialog']")) return;
       if ((event.target as Element | null)?.closest?.("[role='list']")) return;
+      // Claimed, so the same Escape doesn't also close the panel.
+      event.preventDefault();
       onViewChange?.(null);
     }
     document.addEventListener("keydown", onKey);
@@ -246,6 +249,7 @@ export function DeckSummaryPanel({
               onPublish={() => openView("sharing")}
             />
           ) : null}
+          <BenchPanelClose />
         </div>
 
         <div className="dh-panel__body dhk-panel__body">

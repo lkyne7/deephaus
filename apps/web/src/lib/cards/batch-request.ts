@@ -29,6 +29,8 @@ export class CardBatchRequestError extends Error {
 export async function sendCardBatch(
   ids: string[],
   send: (ids: string[]) => Promise<CardBatchResult>,
+  /** Called after each request with how many cards are done so far. */
+  onProgress?: (done: number, total: number) => void,
 ): Promise<CardBatchResult> {
   const total: CardBatchResult = {};
   for (let start = 0; start < ids.length; start += BATCH_REQUEST_SIZE) {
@@ -43,6 +45,7 @@ export async function sendCardBatch(
       if (count != null) total[key] = (total[key] ?? 0) + count;
     }
     if (part.tag != null) total.tag = part.tag;
+    onProgress?.(Math.min(start + BATCH_REQUEST_SIZE, ids.length), ids.length);
   }
   return total;
 }

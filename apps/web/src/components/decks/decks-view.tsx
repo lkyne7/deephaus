@@ -58,6 +58,7 @@ import {
 } from "@/lib/projects/delete-client";
 import "@/components/workbench/workbench.css";
 import "./decks.css";
+import { BenchPanelClose, BenchPanelProvider, BenchResizer, useBenchPanel } from "@/components/workbench/bench-resizer";
 
 const VIRTUAL_THRESHOLD = 100;
 const ROW_HEIGHT = 65;
@@ -111,6 +112,7 @@ export function DeckLibrary({
   live = true,
   onExport,
 }: Props) {
+  const benchPanel = useBenchPanel("decks");
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<DeckSort>(DEFAULT_DECK_SORT);
@@ -380,9 +382,10 @@ export function DeckLibrary({
       toggleFocused,
       selectAll,
       clearSelection,
+      hasSelection: bulk,
       homeEnd: true,
       onOpen: () => {
-        if (focused) focusPane();
+        if (focused) onRowOpen();
       },
       onDelete: () => {
         if (actionTargets.length > 0) setDeleteAsk(actionTargets);
@@ -390,9 +393,14 @@ export function DeckLibrary({
     });
   }
 
+  // Opening a row brings a closed panel back.
+  const showPanel = benchPanel.show;
   const onRowClick = useCallback(
-    (row: DeckListRow, index: number, event: ReactMouseEvent) => handleRowClick(row, index, event),
-    [handleRowClick],
+    (row: DeckListRow, index: number, event: ReactMouseEvent) => {
+      showPanel();
+      handleRowClick(row, index, event);
+    },
+    [handleRowClick, showPanel],
   );
   const onRowToggle = useCallback(
     (row: DeckListRow, index: number) => {
@@ -402,7 +410,11 @@ export function DeckLibrary({
     [toggleChecked, setFocusedId],
   );
   // Everything about a deck is in its pane, so "opening" one moves there.
-  const onRowOpen = useCallback(() => focusPane(), []);
+  const onRowOpen = useCallback(() => {
+    showPanel();
+    // A closed panel is hidden until the next frame, and hidden things can't take focus.
+    requestAnimationFrame(focusPane);
+  }, [showPanel]);
 
   const hasFilters = Boolean(query.trim() || ownership || status);
   const dueTotal = visible.reduce((sum, row) => sum + (row.paused ? 0 : row.dueCount), 0);
@@ -425,7 +437,9 @@ export function DeckLibrary({
   }
 
   return (
-    <div className="dh-bench dhk">
+    <BenchPanelProvider value={benchPanel}>
+    <div className="dh-bench dhk" {...benchPanel.benchProps}>
+      <BenchResizer panel={benchPanel} />
       <div className="dh-bench-main">
         <div className="dh-bench-top">
           <div className="dh-bench-head">
@@ -635,6 +649,7 @@ export function DeckLibrary({
         <aside className="dh-panel dh-panel--float dh-bench-panel" aria-label="Deck summary">
           <div className="dh-bench-panel__empty">
             <span>{decksProp && rows.length === 0 ? "Your decks will show up here" : "Select a deck"}</span>
+            <BenchPanelClose corner />
           </div>
         </aside>
       )}
@@ -682,6 +697,7 @@ export function DeckLibrary({
 
       <ErrorToast message={deleteAsk || mergeAsk ? null : error} onDismiss={() => setError(null)} />
     </div>
+    </BenchPanelProvider>
   );
 }
 

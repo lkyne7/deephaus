@@ -363,10 +363,16 @@ const routes: Array<{
     pattern: /^\/api\/browse\/batch$/,
     handler: async (_match, _search, init) => {
       const body = await readBody(init);
+      // Online, every bulk action goes to the server, which does a few hundred
+      // cards per request. Done here, each card was its own local write and its
+      // own upload, so suspending a few thousand cards took many minutes to
+      // reach the server and other devices; the replica catches up from sync.
       // Moving and tagging are the server's to decide: a move depends on which
       // decks follow a Community deck and on where a card's images are kept.
-      if (body.action === "move" || body.action === "tag" || body.action === "untag") {
-        if (navigator.onLine) return null;
+      // Suspend and delete wait their turn behind local writes still queued.
+      const serverOnly = body.action === "move" || body.action === "tag" || body.action === "untag";
+      if (navigator.onLine && (serverOnly || !(await hasPendingPowerSyncWrites()))) return null;
+      if (serverOnly) {
         return json({ error: "Moving and tagging cards needs a connection." }, 503);
       }
       const userId = await requireUserId();
