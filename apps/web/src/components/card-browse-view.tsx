@@ -41,6 +41,7 @@ import {
 import { CardContentRenderer } from "@/components/rich-text/card-content-renderer";
 import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
 import { CardTagsEditor, parseTagsInput } from "@/components/card-tags-editor";
+import { TagFilterMenu } from "@/components/browse/tag-filter-menu";
 import { CardLinkedSource } from "@/components/card-editor/card-linked-source";
 import { CardPanelMenu } from "@/components/card-editor/card-panel-menu";
 import { useCardRewrite, type CardContentFields } from "@/components/card-editor/card-rewrite";
@@ -300,9 +301,30 @@ export function CardBrowseView({ initialDecks }: Props) {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  // A tag chosen in one deck may not be in the next one: ask the server, since
+  // the page doesn't hold every tag (a big collection has tens of thousands).
+  const tagRef = useRef(tag);
+  tagRef.current = tag;
   useEffect(() => {
-    if (tag && !tags.includes(tag)) setTag("");
-  }, [tag, tags]);
+    const chosen = tagRef.current;
+    if (!chosen) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const params = new URLSearchParams({ q: chosen, limit: "1" });
+        if (deckId) params.set("deck_id", deckId);
+        const res = await apiFetch(`/api/browse/tags?${params}`, { credentials: "include" });
+        if (!res.ok) return;
+        const data = (await res.json()) as { tags: { tag: string }[] };
+        if (!cancelled && data.tags[0]?.tag !== chosen && tagRef.current === chosen) setTag("");
+      } catch {
+        // Keep the filter; at worst the list says no cards match.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [deckId]);
 
   const draftFocusIdRef = useRef<string | null>(null);
 
@@ -772,21 +794,11 @@ export function CardBrowseView({ initialDecks }: Props) {
               />
             </div>
             <div className="dh-bench-filter" data-active={tag ? "" : undefined}>
-              <UntitledMenuSelect
-                icon="ri-price-tag-3-line"
+              <TagFilterMenu
+                deckId={deckId}
                 value={tag}
                 onChange={setTag}
-                aria-label="Tag"
-                disabled={tags.length === 0}
-                menuWidth={320}
-                options={[
-                  { value: "", label: "All tags", icon: "ri-price-tag-3-line" },
-                  ...tags.map((t) => ({
-                    value: t,
-                    label: t,
-                    icon: "ri-price-tag-3-line" as const,
-                  })),
-                ]}
+                version={tagsVersion}
               />
             </div>
             <div className="dh-bench-filter" data-active={cardState ? "" : undefined}>
