@@ -1684,3 +1684,24 @@ Both were applied by patching the live definitions and then comparing `md5(prosr
 **Left for later:** `get_study_deck_summaries` still takes about 0.9 s on a 28,000-card deck (its card list is materialised with each card's text); the forecast's remaining seconds on hosted are the simulation itself.
 
 Rollback reference: web `dpl_3utwagEuXBbky2EC8nCNner1p5NF` (source `fa21ac3`), which works against the migrated functions except that nothing needs `get_deck_scheduled_reviews`. Database: re-run the definitions from `20261211120000_study_counts_without_row_security.sql` and `20261112150000_review_order_settings.sql`.
+
+## Web release — December 1, 2026: page reads no longer wait on the local sync database
+
+Release source: `405f411` on `main` (#135, merged on top of the #133 release `e7f941d`, whose migration was already on production). No migration, PowerSync, environment, worker or phone change.
+- **Problem:** every `apiFetch` call first ran `tryLocalApi`, which awaited the PowerSync replica before deciding that an online read should go to the server anyway. That meant `waitForReady`, the owner check and the upload-queue count. While sync was busy with a large collection, or another tab held the database, every page read waited. On the staging test account (~32,000 cards, dev site against staging), the Cards request started about 9 s into the load with one other tab open; a background second tab hadn't loaded after 30 s; and on a fresh browser profile the Cards page didn't load within 90 s.
+- **Fix** (`lib/offline/local-api.ts`): an online read gives the replica 300 ms to open and say whether local writes are queued, the only reason to read locally while online, and otherwise asks the server. A replica that fails to open also falls through to the server for online reads. Offline reads and all writes still wait for it.
+
+**Validation:** dev site against staging: a fresh profile reached a loaded Cards page in 2.6 s (reloads during the initial sync 2.8–2.9 s); a second tab took 3.0 s. The same headless test with the old waiting behaviour timed out at 90 s. 5 new tests; web typecheck, lint, 1,047 web tests; after rebasing on `e7f941d`, package builds, typecheck and the offline/api/browse/study tests.
+
+**Staging:** `dpl_FJYPqR8fNbhC5esF3BYT3eKtVbLX`, release ID `405f411`.
+- Scripts carry the release ID. `/api/health` reports the database and both workers ok.
+- Signed in as the staging test account (bearer token, 31,968 cards): first page 1.1 s, A–Z 0.6 s, offset 30,000 0.7 s, suspended-only 0.8 s, active-only 0.5 s, Select all 2.1 s with all 31,968 ids. Chapter 1 batch suspend 0.7 s and unsuspend 0.4 s; it ended at 0 suspended, as before.
+- The browser-side change was not exercised on hosted staging: Turnstile keeps Sign in disabled in headless Chrome.
+
+**Web/API:** `dpl_7uu6KjrCMhfs1uViZRm3V3vkueYv`, release ID `405f411`, offline media disabled, promoted to https://www.deephaus.ai on December 1. It was deployed after #133's production deploy was ready and its record was on `main`.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects; `/api/browse/cards` returns 401. Signed-in pages were not opened on production.
+
+**Still open:** the Tag filter list is capped at 1,000 rows by the API; the staging test account has 45,478 distinct tags.
+
+Rollback reference: web `dpl_DyvWt3P18vzuQbuoq2DtmNhpRQkb` (source `e7f941d`, the #133 release).
