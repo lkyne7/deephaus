@@ -1408,3 +1408,29 @@ Release source: `a1306ee` on `main` (#122, merged on top of #119 `5f764c7` and t
 **Phone and desktop:** no change; the phone and desktop apps open the app directly and never load `/`.
 
 Rollback reference: web `dpl_BWqUnjDnD6sRP4ZwQ4CU3hGYr2mt` (source `6380383`). Nothing in the database changed.
+
+## Web release — November 30, 2026: one change at a time on a shared Community deck
+
+Release source: `0c19f7d` on `main` (#121, merged on top of the #122 release `a1306ee`). Migration `20261206120000_shared_deck_write_lock.sql`; no PowerSync, environment or worker change.
+- #121: a publish, an accepted suggestion, a revert or an AI fix used to read the deck's version, write cards, then write version + 1, so two at once both wrote the same version. Followers who synced after the first never saw the second, and the second's history row hit the `deck_changes (publication_id, version)` unique key. Each change now claims the deck (`claim_deck_write`, released by `release_deck_write`) from its first read to its history row. A second change waits up to 20 seconds, then reads the deck fresh, or fails with "Someone else is changing this deck right now. Try again in a minute." before writing anything. A claim lapses after 6 minutes. The version bump is also a compare-and-set on the version the change read, as a safety net.
+
+**Migration:**
+- Staging: ledger `20261130194232 shared_deck_write_lock`. The first read-back found anon could execute both functions (Supabase's default function grants); the file now revokes from `public, anon` (`630dc30`) and the same two revokes were run on staging, so staging matches the file.
+- Production: ledger `20261130195641 shared_deck_write_lock`, applied about 19:56 UTC, before this web release. Read back: both columns present, anon can't execute either function, authenticated and service_role can, no deck locked, and the function definitions match staging's.
+- On both, a rolled-back round trip on a real deck: first claim true, second false, the wrong token doesn't release, the right one does, a 7-minute-old claim is taken over, the version is untouched.
+
+**Validation:** PR CI `checks` passed. Locally on `0c19f7d`: web typecheck, web lint (0 errors, 5 warnings), web tests (884), launch database tests (107, including the new `shared-deck-write-lock.test.mjs`). The new `concurrent-changes.test.ts` cases (accept mid-publish, publish mid-accept, no-migration fallback, busy and lapsed lock) fail on the code before #121.
+
+**Staging:** `dpl_2XkSJvdZr6Nws5P6SKX1U9zRfnWq`, release ID `0c19f7d`.
+- Scripts carry the release ID. `/api/health` reports the database ok (the Anki worker is down, as usual on staging).
+- With the staging test account (bearer token), deck "Human skeleton": first publish 201 at version 1 (5 added); a card edit, then a republish 201 at version 2 (1 edited); a republish with no changes stays at 2; the listing ends unlocked with `deck_changes` versions 1 and 2. Edge logs show two `rpc/claim_deck_write` (200) and two `rpc/release_deck_write` (204), so the lock ran rather than the fallback. The deck was then unpublished and the card restored.
+
+**Web/API:** `dpl_7ncZV17YMw1hGnEvxa5rgVBtP5F9`, release ID `0c19f7d`, offline media disabled, promoted to https://www.deephaus.ai on November 30.
+- Scripts carry the release ID.
+- `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200, `/dashboard` redirects to `/login`, and `POST /api/community/publish` returns 401.
+- Postgres logs since the migration show no errors except the deliberate rolled-back check. Signed-in pages were not opened on production.
+
+**Phone and desktop:** no change; publishing and accepting suggestions run on the web API.
+
+Rollback reference: web `dpl_HgiDdn2hEgrKByZnVQZz4sYyhhfz` (source `a1306ee`). The migration only adds two nullable columns and two functions, so the rolled-back web keeps working against it (without the lock, as before).
