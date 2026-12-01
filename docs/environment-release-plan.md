@@ -1620,3 +1620,30 @@ Release source: `04abc42` on `main` (#129, merged on top of the #128 release `24
 **Not tested:** an AnKing-sized import on production or on the Render worker itself; an upload slower than the one-hour sign-in token.
 
 Rollback reference: web `dpl_Az2pQZcHANKZtX7ztLE5XRg4hCNW` (source `2402eb8`); Anki worker: roll back to the `03970fe` deploy in Render.
+
+## Database and web release — December 1, 2026: the Cards page on large collections
+
+Release source: `fa21ac3` on `main` (#130, merged on top of the #129 release `04abc42`). Migration `20261212120000_browse_cards_large_collections.sql`, applied to staging and then production before the web deploys. No PowerSync, environment, worker or phone change.
+- **Problem:** after another session imported the AnKing deck (28,653 cards) into the staging test account, `browse_cards` hit the 8 s statement timeout on its ~32,000 cards: the Cards list, the state filter and Select all returned 500. It ran as the caller, so row security re-proved ownership per card and per review row, and it carried every card's full text through the sort. Without row security the same call took 0.8 s.
+- **Fix:**
+  - `browse_cards` and `browse_card_tags` run as their owner with one up-front caller check, as #125 did for study counts. `browse_cards` sorts and counts narrow rows, then reads full cards only for the page, and takes `p_state`. The app no longer walks the collection in 1,000-card chunks to filter by state.
+  - New `browse_card_targets` returns one row for Select all: up to 50,000 ids, the suspended count, the total and the top 300 tags. It reads the internal `browse_card_scope`, which clients can't call.
+  - Earlier `browse_cards` arguments and results are unchanged; the `2402eb8` build worked against the new functions on staging.
+
+**Validation:** after rebasing on `a8fd475`: package builds, web typecheck, lint, web tests 886. Old vs new `browse_cards` compared in rolled-back transactions returned identical rows and order: staging (31,968 cards, 11 cases covering all sorts, deck/tag/search filters, offset 20,000) and production's largest collection (9,844 cards, 9 cases). Access probes on staging: another user's cards come back empty from all three functions; anon and direct `browse_card_scope` calls are refused.
+
+**Migration:** staging (applied during development, then corrected to the one-row `browse_card_targets` that is in the file), then production. Production functions are security definer, with `browse_card_scope` not granted to `authenticated` or `anon`. On production's largest collection: page 0.8 s (cold), suspended-only 18 ms, `browse_card_targets` 88 ms for 9,844 ids, tags 24 ms.
+
+**Staging:** `dpl_FKM2iYqmYFRYrGuTQ6WFHvXXh9iK`, release ID `fa21ac3`.
+- Scripts carry the release ID. `/api/health` reports the database and both workers ok.
+- Signed in as the staging test account (bearer token, 31,968 cards): first page 1.4 s, A–Z 0.7 s, offset 30,000 0.6 s, suspended-only 0.5 s (24,742; was 26.8 s), active-only 0.4 s (7,226), Select all 2.4 s with all 31,968 ids and 300 tags. On the 57-card Chapter 1 deck, batch suspend 0.7 s and unsuspend 0.9 s with the suspended count following; it ended at 0, as before.
+
+**Web/API:** `dpl_3utwagEuXBbky2EC8nCNner1p5NF`, release ID `fa21ac3`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects; `/api/browse/cards` returns 401. Signed-in pages were not opened on production.
+
+**Still open:**
+- The web offline layer delays the first Cards request by about 9 s on the 32,000-card account while its local sync database is busy.
+- The Tag filter list is capped at 1,000 rows by the API; that account has 45,478 distinct tags.
+
+Rollback reference: web `dpl_Bc27rBijQsFKQRF1MVVVAcYykYpR` (source `04abc42`). The `04abc42` build also works with the new functions, so the migration can stay in place.
