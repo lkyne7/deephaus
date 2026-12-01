@@ -7,7 +7,15 @@
 -- (Supabase dashboard > Project Settings > Vault). Without it the function raises an error
 -- that says so. Nothing in the app uses this; the schema is closed to the app's API roles.
 
-create extension if not exists http with schema extensions;
+-- Supabase ships the http extension; local test databases (PGlite) don't, so only
+-- create it where it exists. The function body only touches it when it runs.
+do $$
+begin
+  if exists (select 1 from pg_available_extensions where name = 'http') then
+    create extension if not exists http with schema extensions;
+  end if;
+end;
+$$;
 
 create schema if not exists dashboard;
 revoke all on schema dashboard from public, anon, authenticated, service_role;
@@ -20,7 +28,7 @@ set search_path = ''
 as $$
 declare
   v_token text;
-  v_res extensions.http_response;
+  v_res record; -- extensions.http_response
   v_body jsonb;
   v_days jsonb := '{}'::jsonb;
   v_start date;
