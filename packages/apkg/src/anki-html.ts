@@ -60,20 +60,17 @@ function normalizeCardTextWhitespace(text: string): string {
     .trim();
 }
 
-function mediaFilenameTokens(filename: string): string[] {
-  const trimmed = filename.trim();
-  if (!trimmed) return [];
-  const base = trimmed.replace(/\.[^.]+$/i, "");
-  return base === trimmed ? [trimmed] : [trimmed, base];
-}
-
 const TRAILING_UUID_MEDIA_FILENAME = new RegExp(
   `\\s+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.${IMAGE_EXT_GROUP})?\\s*$`,
   "i",
 );
 const WHITESPACE_CHAR = /\s/;
 
-/** A package's media names (with and without extension), indexed for lookup. */
+/**
+ * A package's media names, indexed for lookup. Only whole filenames count: a
+ * name without its extension (`heart` for `heart.jpg`) is usually a real word
+ * of the card, and treating it as a leftover removed that word.
+ */
 interface MediaFilenameLookup {
   /** Size of the source collection when this was built, to notice additions. */
   sourceSize: number;
@@ -111,12 +108,11 @@ function mediaFilenameLookup(
     maxLength: 0,
   };
   for (const name of source.keys()) {
-    for (const token of mediaFilenameTokens(name)) {
-      if (!token) continue;
-      lookup.exact.add(token);
-      lookup.lower.add(token.toLowerCase());
-      if (token.length > lookup.maxLength) lookup.maxLength = token.length;
-    }
+    const token = name.trim();
+    if (!token) continue;
+    lookup.exact.add(token);
+    lookup.lower.add(token.toLowerCase());
+    if (token.length > lookup.maxLength) lookup.maxLength = token.length;
   }
   lookupCache.set(source, lookup);
   return lookup;
