@@ -1535,3 +1535,27 @@ Release source: `3ad0cba` on `main` (#126, merged on top of the #125 database re
 **Known and left as it was:** the cleanup also removes an image's name without its extension from the end of a line, so with `heart.jpg` in a package a line ending in the word "heart" loses that word.
 
 Rollback reference: web `dpl_6e1TUNSrgHpCBTtYhu8cbvyi3UQW` (source `380e7ab`); Anki worker: roll back to the `380e7ab` deploy in Render.
+
+## Web and worker release — December 1, 2026: Anki import keeps words that match an image name
+
+Release source: `03970fe` on `main` (#127, merged on top of the #126 release `3ad0cba`). No migration, PowerSync, environment or phone change.
+- **Problem:** the cleanup that removes leftover media filenames from imported card text also treated each name without its extension as a leftover. With `heart.jpg` in a package, a line ending in the word "heart" lost that word, and a line that was only "Insulin" was dropped when `Insulin.png` existed. This was the item the #126 record listed as known and left.
+- **Fix** (`packages/apkg/src/anki-html.ts`): only whole filenames count. A filename at the end of a line or alone on a line is still removed, as are UUID-style names with or without an extension.
+- Behaviour change: a name written without its extension as stray text (`paste-7f3a1` for `paste-7f3a1.jpg`) now stays on the card. Cards imported earlier with a clipped word are not repaired; they need a re-import.
+
+**Validation:** on the PR branch (`600d49f`): package builds, typecheck for web, apkg, anki-import and the Anki worker, web tests 1,039, launch tests 129 node + 421 vitest, anki-import 24. PR CI was still running at the merge.
+
+**Staging:** `dpl_14G1FLfN4AxtTFpL3WUiUVTvRnTV`, release ID `03970fe`.
+- Scripts carry the release ID. `/api/health` reports the database ok.
+- Signed in as the staging test account (bearer token): `POST /api/import/anki` with a 12-note package returned 201 in 2.0 s with 12 cards and 12 images imported, none skipped. Each back reads `The answer for N is smoke-N` in full, where `smoke-N.png` is that note's image (the previous build would have dropped the last word). Each front still has its own hosted image with the leftover filename removed. The test deck and its 12 images were removed afterwards.
+
+**Web/API:** `dpl_HxkWCoahGiM3P9As9Y28qybrjhiK`, release ID `03970fe`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects.
+- The first 96 requests to the new deployment: 94 at 200, one 304 and one 307, no 5xx. Signed-in pages were not opened on production.
+
+**Worker:** the Render Anki worker deployed `3ad0cba` → `03970fe` from the dashboard (`dep-dc7h7lifngtc738rci4g`, 43 s). Its log showed no import or export job since the previous restart. It logged its Supabase connection and polling line, and production `/api/health` reports both workers ok afterwards. The extraction worker is unchanged.
+
+**Not tested:** a real AnKing-sized import end to end, and the resumable-upload job path, as for #126.
+
+Rollback reference: web `dpl_HGb7y1vUAJ1oKdVo3LddGGeAq8hd` (source `3ad0cba`); Anki worker: roll back to the `3ad0cba` deploy in Render.
