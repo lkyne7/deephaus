@@ -45,7 +45,9 @@ export type {
 } from "@deephaus/scheduling";
 
 type DueReviewRow = StudyReviewRow & {
-  cards: StudyCardRow & {
+  // Only what ordering needs is selected; content is filled in for the cards
+  // a response returns (see hydrateQueueItemsContent).
+  cards: Pick<StudyCardRow, "id" | "type" | "sort_order"> & Partial<StudyCardRow> & {
     generation_jobs:
       | { sources: { project_id: string } | { project_id: string }[] }
       | Array<{ sources: { project_id: string } | { project_id: string }[] }>;
@@ -63,14 +65,16 @@ function unwrapProjectId(row: DueReviewRow): string | null {
 
 const DUE_ROW_SELECT = `card_id, cloze_ord, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, learning_steps, stability_fast, fsrs_version, suspended,
       cards!inner (
-        id, type, front, back, cloze_text, extra, occlusion_data, tags, sort_order,
+        id, type, sort_order,
         generation_jobs!inner ( sources!inner ( project_id ) )
       )`;
 
 /**
- * A deck's unsuspended review rows with card content. Callers page through it
- * with a stable order: PostgREST caps a response at 1,000 rows, and a large
- * deck has more due than that.
+ * A deck's unsuspended review rows, with each card's type and position but not
+ * its content: a large deck has thousands due, the queue is ordered from all
+ * of them, and only the few a response returns need their text (1,000 AnKing
+ * cards are about 5 MB of it). Callers page through with a stable order,
+ * since PostgREST caps a response at 1,000 rows.
  */
 function dueRowsQuery(supabase: SupabaseClient, deckId: string, userId: string) {
   return supabase
@@ -175,35 +179,42 @@ export async function fetchDeckCardMetadata(
   return (data ?? []) as StudyCardMeta[];
 }
 
+/** One scheduled review, as the forecast simulator reads it. */
+export type ScheduledReviewRow = Pick<
+  StudyReviewRow,
+  | "stability"
+  | "difficulty"
+  | "state"
+  | "due"
+  | "last_review"
+  | "scheduled_days"
+  | "reps"
+  | "lapses"
+  | "learning_steps"
+  | "stability_fast"
+  | "fsrs_version"
+>;
+
 /**
- * A deck's started, unsuspended review rows: the ones a workload forecast
- * simulates. Suspended and new rows are left out in the query, since an
- * imported deck can hold tens of thousands of them (AnKing: 34k rows, 3.7k
- * scheduled), and paging through all of them took over a minute.
+ * A deck's scheduled reviews (not new, not suspended) in one call. Paging the
+ * table took a request per 1,000 schedules, each row checked by row security:
+ * over 20 seconds on a 34,000-schedule deck.
  */
-export async function fetchDeckReviewsForProject(
+export async function fetchDeckScheduledReviews(
   supabase: SupabaseClient,
   deckId: string,
   userId: string,
-): Promise<StudyReviewRow[]> {
-  // Paged: PostgREST caps a response at 1,000 rows.
-  const data = await fetchAllRows((from, to) =>
-    supabase
-      .from("card_reviews")
-      .select(
-        `card_id, cloze_ord, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, learning_steps, stability_fast, fsrs_version, suspended,
-      cards!inner ( generation_jobs!inner ( sources!inner ( project_id ) ) )`,
-      )
-      .eq("user_id", userId)
-      .eq("suspended", false)
-      .neq("state", 0)
-      .eq("cards.generation_jobs.sources.project_id", deckId)
-      .order("card_id")
-      .order("cloze_ord")
-      .range(from, to),
-  );
-  return data as unknown as StudyReviewRow[];
+): Promise<ScheduledReviewRow[]> {
+  const { data, error } = await supabase.rpc("get_deck_scheduled_reviews", {
+    p_deck_id: deckId,
+    p_user_id: userId,
+  });
+  if (error) throw new Error(error.message);
+  return (Array.isArray(data) ? data : []) as ScheduledReviewRow[];
 }
+
+/** Card ids per request when loading content, to keep the URL short. */
+const CONTENT_ID_CHUNK = 100;
 
 export async function fetchCardContentByIds(
   supabase: SupabaseClient,
@@ -211,14 +222,22 @@ export async function fetchCardContentByIds(
 ): Promise<Map<string, StudyCardRow>> {
   if (cardIds.length === 0) return new Map();
 
-  const { data, error } = await supabase
-    .from("cards")
-    .select("id, type, front, back, cloze_text, extra, occlusion_data, tags, sort_order")
-    .in("id", cardIds);
+  const chunks: string[][] = [];
+  for (let i = 0; i < cardIds.length; i += CONTENT_ID_CHUNK) {
+    chunks.push(cardIds.slice(i, i + CONTENT_ID_CHUNK));
+  }
+  const pages = await Promise.all(
+    chunks.map(async (ids) => {
+      const { data, error } = await supabase
+        .from("cards")
+        .select("id, type, front, back, cloze_text, extra, occlusion_data, tags, sort_order")
+        .in("id", ids);
+      if (error) throw new Error(error.message);
+      return (data ?? []) as StudyCardRow[];
+    }),
+  );
 
-  if (error) throw new Error(error.message);
-
-  return new Map(((data ?? []) as StudyCardRow[]).map((row) => [row.id, row]));
+  return new Map(pages.flat().map((row) => [row.id, row]));
 }
 
 export function mapDueRowToQueueItem(row: DueReviewRow): StudyQueueItem {
@@ -269,10 +288,14 @@ export async function hydrateQueueItemsContent(
 }
 
 export type StudySessionQueue = {
-  /** Learning cards and the reviews shown today, in study order. */
+  /** Learning cards and the reviews shown today, in study order. Cards carry no content. */
   due: StudyQueueItem[];
   newItems: StudyQueueItem[];
-  /** The whole day in study order (learning, then reviews and new cards as the deck places them). */
+  /**
+   * The whole day in study order (learning, then reviews and new cards as the
+   * deck places them). Due cards carry no content: pass the slice you return
+   * through {@link hydrateQueueItemsContent}.
+   */
   ordered: StudyQueueItem[];
   newTotal: number;
   /** Due reviews the deck's daily review cap leaves for another day. */
@@ -502,10 +525,10 @@ export function dueRowToCard(row: DueReviewRow): StudyCardRow {
   return {
     id: row.cards.id,
     type: row.cards.type,
-    front: row.cards.front,
-    back: row.cards.back,
-    cloze_text: row.cards.cloze_text,
-    extra: row.cards.extra,
+    front: row.cards.front ?? null,
+    back: row.cards.back ?? null,
+    cloze_text: row.cards.cloze_text ?? null,
+    extra: row.cards.extra ?? null,
     occlusion_data: row.cards.occlusion_data ?? null,
     tags: row.cards.tags ?? [],
     sort_order: row.cards.sort_order,

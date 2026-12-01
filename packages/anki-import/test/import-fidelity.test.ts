@@ -98,6 +98,27 @@ describe("importing an Anki package", () => {
     });
   });
 
+  it("names a subdeck from a newer collection the way Anki shows it", async () => {
+    // Newer collections put a control character between a deck and its subdeck.
+    const zip = await JSZip.loadAsync(await ankiPackage());
+    const SQL = await getSql();
+    const db = new SQL.Database(await zip.file("collection.anki2")!.async("uint8array"));
+    try {
+      const deckId = db.exec("select did from cards limit 1")[0]!.values[0]![0] as number;
+      db.run("update decks set name = ? where id = ?", ["AnKing\u001fStep 1\u001fInstructions", deckId]);
+      zip.file("collection.anki2", db.export());
+    } finally {
+      db.close();
+    }
+    const parsed = await parseApkg(await zip.generateAsync({ type: "uint8array" }));
+    expect(parsed.decks.map((deck) => deck.name)).toEqual(["AnKing::Step 1::Instructions"]);
+
+    const { client, tables } = fakeSupabase();
+    const result = await importAnkiPackage(client, "user-1", parsed);
+    expect(result.decks.map((deck) => deck.name)).toEqual(["AnKing::Step 1::Instructions"]);
+    expect(tables.projects!.map((row) => row.name)).toEqual(["AnKing::Step 1::Instructions"]);
+  });
+
   it("leaves out cloze numbers above c9 and reports how many", async () => {
     const parsed = await parseApkg(await ankiPackage());
     const cloze = parsed.decks[0]!.cards.find((card) => card.type === "cloze")!;

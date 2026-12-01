@@ -193,11 +193,16 @@ interface DeckMeta {
 }
 
 /**
- * Anki's newer schema joins a deck's path with the unit separator
- * ("Parent\u001fChild"); show it the way Anki does, "Parent::Child".
+ * A deck name as Anki shows it. Newer collections store a subdeck as
+ * `Parent\u001fChild`; Anki displays, and older collections store,
+ * `Parent::Child`.
  */
-export function ankiDeckName(name: string): string {
-  return name.split(FIELD_SEPARATOR).map((part) => part.trim()).filter(Boolean).join("::");
+export function ankiDeckName(stored: string): string {
+  return stored
+    .split(FIELD_SEPARATOR)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join("::");
 }
 
 function readDecks(db: Database, newSchema: boolean, col: Record<string, SqlValue>): Map<string, DeckMeta> {

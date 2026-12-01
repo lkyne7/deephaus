@@ -499,6 +499,26 @@ const routes: Array<{
   },
 ];
 
+/** How long an online read waits on the local replica before asking the server. */
+const ONLINE_READ_REPLICA_WAIT_MS = 300;
+
+/** `promise`'s value, or `fallback` if it hasn't settled within `ms` (or fails). */
+function settleWithin<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
+
 /**
  * Serve core study/exam/browse/dashboard API routes from the local PowerSync
  * replica when offline-first mode is configured. Returns null when the URL
@@ -510,7 +530,16 @@ export async function tryLocalApi(
   forceLocal = false,
 ): Promise<Response | null> {
   if (!offlineEnabled) return null;
-  if (!(await ensurePowerSyncAccountReady())) return null;
+  const method = (init?.method ?? "GET").toUpperCase();
+  // An online read goes to the server unless local writes are still queued,
+  // so it shouldn't wait long on the replica to find that out. Opening it can
+  // take many seconds while sync applies a large collection, or while another
+  // tab holds the database, and every page read used to wait for it.
+  const onlineRead = method === "GET" && !forceLocal && navigator.onLine;
+  const ready = onlineRead
+    ? await settleWithin(ensurePowerSyncAccountReady(), ONLINE_READ_REPLICA_WAIT_MS, false)
+    : await ensurePowerSyncAccountReady();
+  if (!ready) return null;
   let url: URL;
   try {
     url = new URL(input, window.location.origin);
@@ -519,8 +548,9 @@ export async function tryLocalApi(
   }
   if (url.origin !== window.location.origin) return null;
 
-  const method = (init?.method ?? "GET").toUpperCase();
-  const hasPendingWrites = await hasPendingPowerSyncWrites();
+  const hasPendingWrites = onlineRead
+    ? await settleWithin(hasPendingPowerSyncWrites(), ONLINE_READ_REPLICA_WAIT_MS, false)
+    : await hasPendingPowerSyncWrites();
   // Keep the server authoritative while online. A PowerSync connection can
   // open before its initial sync has populated SQLite; treating "connected" as
   // "ready" caused empty local results to replace real decks, cards, and notes.

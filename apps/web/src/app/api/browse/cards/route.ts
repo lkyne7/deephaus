@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireAuth } from "@/lib/auth";
 import { isCardSort } from "@deephaus/shared";
-import { loadBrowseCards, loadBrowseCardTargets, loadBrowseFilters } from "@/lib/browse/cards";
+import { loadBrowseCards, loadBrowseFilters, loadBrowseSelectAll } from "@/lib/browse/cards";
 
 export const GET = withApiTiming(async function GET(request: Request) {
   const { user, supabase, response } = await requireAuth();
@@ -27,10 +27,10 @@ export const GET = withApiTiming(async function GET(request: Request) {
     .slice(0, MAX_JOB_IDS);
   const origin = url.searchParams.get("origin") === "1";
 
-  // `?select_all=1`: every matching card's id (with what bulk actions need), for "Select all".
+  // `?select_all=1`: every matching card's id, with what bulk actions need, for "Select all".
   if (url.searchParams.get("select_all") === "1") {
     try {
-      const result = await loadBrowseCardTargets(supabase, user!.id, { deckId, tag, search, state, sort });
+      const result = await loadBrowseSelectAll(supabase, user!.id, { deckId, tag, search, state });
       return NextResponse.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to select cards";

@@ -8,26 +8,20 @@
 -- and its on-track count as 0. It feeds the daily queue too, which could offer
 -- new cards from a deck whose remaining new cards are all suspended.
 --
--- It now counts cards with count_new_study_cards' predicate, in the same pass
--- that already worked out new_cards_spaced with it, as joins and groupings. New suspended_card_count
--- and due_card_count (due_count is per cloze gap) let the panel split a deck
--- by card without suspended cards landing in "on track". Adding columns needs
--- drop + create; callers read columns by name, so builds from before this
--- migration keep working.
+-- It now counts cards with count_new_study_cards' predicate, in one pass with
+-- new_cards_spaced, as joins and groupings rather than a subquery per card.
+-- New suspended_card_count and due_card_count (due_count is per cloze gap)
+-- let the panel split a deck by card without suspended cards landing in "on
+-- track". Otherwise this is 20261213120000's function as it stands (owner
+-- rights, the same up-front caller check). Adding columns needs drop +
+-- create; callers read columns by name, so builds from before this migration
+-- keep working.
 --
--- Like the count functions in 20261211120000_study_counts_without_row_security.sql,
--- it now runs as its owner and checks once, up front, what row security
--- checked per row: the caller is p_user_id and the sources are theirs (every
--- other table is read through those, or filtered by p_user_id, and their
--- policies are owner-only). Under row security this pass took 92 s on the
--- staging test account (a 28,653-card AnKing deck among 29 decks); the
--- function as it was took 2.8 s there.
---
--- Staging check, as a temporary copy called as the signed-in user: 1.2 s;
--- new_card_count equal to count_new_study_cards for all 29 decks;
--- new_cards_spaced, due and card counts unchanged; AnKing now 1,002 new,
--- 24,740 suspended, 2,694 due cards (was 31,239 "new"). Another user, or an
--- anonymous caller, gets no rows.
+-- Staging check, as a temporary copy called as the signed-in test user (29
+-- decks, one a 28,653-card AnKing import): 1.2 s; new_card_count equal to
+-- count_new_study_cards for every deck; new_cards_spaced, due and card counts
+-- unchanged; AnKing 1,002 new, 24,740 suspended, 2,694 due cards (was 31,239
+-- "new"). Another signed-in user, or an anonymous caller, gets no rows.
 
 drop function if exists public.get_study_deck_summaries(uuid, timestamptz, timestamptz, uuid[]);
 
@@ -124,14 +118,12 @@ as $$
     group by dr.project_id
   ),
   -- Each card's standing, by the predicate count_new_study_cards uses
-  -- (20261211120000_study_counts_without_row_security.sql; keep them the
+  -- (20261213120000_study_reads_without_row_security.sql; keep them the
   -- same): suspended as a whole when it has review rows and all of them are
   -- suspended, otherwise new while some gap was never studied or suspended.
   -- new_card_count used to count review rows with state 0 (a cloze card once
   -- per gap) and included suspended ones, so an imported deck could report
-  -- more new cards than it holds. Everything here is a join or a grouping,
-  -- not a per-card subquery: with row security on, per-card probes took 12 s
-  -- on a 28,653-card deck.
+  -- more new cards than it holds.
   review_flags as (
     select
       cr.card_id,
