@@ -129,27 +129,37 @@ export async function getLocalDeckSummaries(
     ),
     // Per card, as get_study_deck_summaries counts them: new (the queue's
     // HAS_NEW_ORDINAL), new less what spacing holds back today, and
-    // suspended as a whole (review rows, every one suspended).
+    // suspended as a whole (review rows, every one suspended). The new-card
+    // rule reads each card's text, so it is worked out once per card and kept
+    // (MATERIALIZED stops SQLite folding it back into both sums that use it).
     db.getAll<CountRow>(
-      `SELECT
-         s.project_id,
-         SUM(CASE WHEN ${HAS_NEW_ORDINAL} THEN 1 ELSE 0 END) AS new_count,
-         SUM(CASE WHEN ${HAS_NEW_ORDINAL}
+      `WITH card AS MATERIALIZED (
+         SELECT
+           c.id AS card_id,
+           s.project_id AS project_id,
+           (${HAS_NEW_ORDINAL}) AS is_new,
+           (
+             EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) != 0)
+             AND NOT EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) = 0)
+           ) AS is_suspended
+         FROM cards c
+         ${DECK_JOIN}
+       )
+       SELECT
+         card.project_id AS project_id,
+         SUM(card.is_new) AS new_count,
+         SUM(CASE WHEN card.is_new
            AND NOT EXISTS (
-             SELECT 1 FROM review_logs rl WHERE rl.card_id = c.id AND ${studiedToday}
+             SELECT 1 FROM review_logs rl WHERE rl.card_id = card.card_id AND ${studiedToday}
            )
            AND NOT EXISTS (
              SELECT 1 FROM card_reviews dr
-             WHERE dr.card_id = c.id AND COALESCE(dr.suspended, 0) = 0
+             WHERE dr.card_id = card.card_id AND COALESCE(dr.suspended, 0) = 0
                AND dr.state = 2 AND dr.due <= ?
            ) THEN 1 ELSE 0 END) AS new_cards_spaced,
-         SUM(CASE WHEN
-           EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) != 0)
-           AND NOT EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) = 0)
-           THEN 1 ELSE 0 END) AS suspended_count
-       FROM cards c
-       ${DECK_JOIN}
-       GROUP BY s.project_id`,
+         SUM(card.is_suspended) AS suspended_count
+       FROM card
+       GROUP BY card.project_id`,
       [startOfDayIso, nowIso],
     ),
     db.getAll<CountRow>(
