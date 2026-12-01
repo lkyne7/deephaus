@@ -2,8 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { Deck, Model, Note, Package } from "ankipack";
 import JSZip from "jszip";
 import type { GeneratedCard } from "@deephaus/shared";
-import { validateClozeDeletions } from "@deephaus/shared";
 import { applyExportProgress, type ExportCardProgress } from "./anki-export-progress.js";
+import { markdownToAnkiHtml } from "./anki-markdown.js";
 import { prepareCardsForApkgExport, type MediaFetcher } from "./media.js";
 import { getSql } from "./sql.js";
 import {
@@ -44,9 +44,13 @@ type Models = { basic: Model; cloze: Model; imageOcclusion: () => Model };
 function addCardToDeck(deck: Deck, models: Models, card: ExportCard) {
   const basicModel = models.basic;
   const clozeModel = models.cloze;
+  // Card text is Markdown and an Anki field is HTML, so each text field is converted.
   if (isImageOcclusionExportCard(card)) {
     const fields = imageOcclusionNoteFields(card);
     if (!fields) return false;
+    // Header and Back Extra; the masks and the image are already in Anki's form.
+    fields[2] = markdownToAnkiHtml(fields[2]);
+    fields[3] = markdownToAnkiHtml(fields[3]);
     deck.addNote(new Note({ model: models.imageOcclusion(), fields, tags: card.tags ?? [] }));
     return true;
   }
@@ -56,18 +60,24 @@ function addCardToDeck(deck: Deck, models: Models, card: ExportCard) {
     if (!front || !back) return false;
 
     deck.addNote(
-      new Note({ model: basicModel, fields: [front, back], tags: card.tags ?? [] }),
+      new Note({
+        model: basicModel,
+        fields: [markdownToAnkiHtml(front), markdownToAnkiHtml(back)],
+        tags: card.tags ?? [],
+      }),
     );
     return true;
   }
 
+  // Any numbered deletion makes a card: the editor writes up to c7 and Anki
+  // imports bring up to c9, well past the three a generated card is held to.
   const clozeText = card.clozeText?.trim();
-  if (!clozeText || !validateClozeDeletions(clozeText)) return false;
+  if (!clozeText || !/\{\{c\d+::/.test(clozeText)) return false;
 
   deck.addNote(
     new Note({
       model: clozeModel,
-      fields: [clozeText, card.extra?.trim() ?? ""],
+      fields: [markdownToAnkiHtml(clozeText), markdownToAnkiHtml(card.extra)],
       tags: card.tags ?? [],
     }),
   );

@@ -295,15 +295,21 @@ export async function fetchStudiedToday(
   userId: string,
   startOfDayIso: string,
 ): Promise<{ units: StudiedUnit[]; reviewsDone: number }> {
-  const { data, error } = await supabase
-    .from("review_logs")
-    .select("card_id, cloze_ord, state, cards!inner ( generation_jobs!inner ( sources!inner ( project_id ) ) )")
-    .eq("user_id", userId)
-    .eq("undone", false)
-    .gte("review", startOfDayIso)
-    .eq("cards.generation_jobs.sources.project_id", deckId);
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as Array<{ card_id: string; cloze_ord: number | null; state: number }>;
+  // Paged: a long day in a big deck passes PostgREST's 1,000-row cap, and a
+  // short list would let reviews past the daily cap and siblings past spacing.
+  const data = await fetchAllRows((from, to) =>
+    supabase
+      .from("review_logs")
+      .select("card_id, cloze_ord, state, cards!inner ( generation_jobs!inner ( sources!inner ( project_id ) ) )")
+      .eq("user_id", userId)
+      .eq("undone", false)
+      .gte("review", startOfDayIso)
+      .eq("cards.generation_jobs.sources.project_id", deckId)
+      .order("review")
+      .order("id")
+      .range(from, to),
+  );
+  const rows = data as Array<{ card_id: string; cloze_ord: number | null; state: number }>;
   return {
     units: rows.map((row) => ({ card_id: row.card_id, cloze_ord: row.cloze_ord ?? 0 })),
     reviewsDone: rows.filter((row) => row.state === 2).length,

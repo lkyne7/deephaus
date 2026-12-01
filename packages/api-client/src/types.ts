@@ -233,6 +233,8 @@ export type ReviewHeatmapData = {
   counts: Record<string, number>;
   /** Cards scheduled due per day (tomorrow onward). */
   forecast?: Record<string, number>;
+  /** The user's current study day (YYYY-MM-DD), which the day keys follow. */
+  today?: string;
 };
 
 export type UserProfile = {
@@ -776,6 +778,8 @@ export type InboxEntry = {
   deck_title: string | null;
   data: Record<string, unknown>;
   suggestion: { note: string | null; count: number; status: string; first: string | null } | null;
+  /** On an invitation: false once it has been answered or withdrawn. */
+  invitation_open?: boolean;
   read_at: string | null;
   created_at: string;
 };

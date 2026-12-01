@@ -8,6 +8,7 @@ import Underline from "@tiptap/extension-underline";
 import StarterKit from "@tiptap/starter-kit";
 import type { Extensions } from "@tiptap/core";
 import { AudioClip } from "./audio-clip.js";
+import { CardCode } from "./card-code.js";
 import { ClozeMark } from "./cloze.js";
 import { LatexBlock, LatexInline } from "./latex.js";
 import { ResizableImage } from "./resizable-image.js";
@@ -25,7 +26,10 @@ export function getCardEditorExtensions(options: CardEditorExtensionOptions = {}
         depth: 100,
         newGroupDelay: 500,
       },
+      // Replaced by CardCode below, which lets a cloze sit inside code.
+      code: false,
     }),
+    CardCode,
     Underline,
     Superscript,
     Subscript,

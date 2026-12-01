@@ -18,7 +18,7 @@ import { downloadPdf, persistExtractedImages } from "./storage.js";
 
 const OCR_CREDITS_PER_PAGE = 4;
 
-function userIdFromSource(value: unknown): string | null {
+export function userIdFromSource(value: unknown): string | null {
   if (!value || typeof value !== "object") return null;
   const projects = (value as { projects?: unknown }).projects;
   const project = Array.isArray(projects) ? projects[0] : projects;
@@ -27,8 +27,32 @@ function userIdFromSource(value: unknown): string | null {
   return typeof userId === "string" ? userId : null;
 }
 
+/**
+ * The worker reads storage with the service key, and a job row (or the source
+ * it copies its path from) can be written by its owner directly. Only a file
+ * in the owner's own folder may be read, so a row can't point the worker at
+ * someone else's upload.
+ */
+export function assertOwnedStoragePath(storagePath: string, userId: string): void {
+  if (!storagePath.startsWith(`${userId}/`) || storagePath.includes("..")) {
+    throw new Error("The stored file for this source could not be read.");
+  }
+}
+
 /** Page rows written per request. Rows hold text and image links, not image data. */
 const PAGE_WRITE_BATCH = 25;
+/** Page rows read per request, well under the API's 1,000-row cap. */
+const PAGE_READ_BATCH = 200;
+
+type PersistedPageRow = {
+  page_number: number;
+  extractor: string;
+  extractor_version: string | null;
+  quality_score: number | null;
+  inspection: unknown;
+  normalized_blocks: unknown;
+  markdown: string | null;
+};
 
 async function persistPages(
   supabase: SupabaseClient,
@@ -74,15 +98,23 @@ async function loadPersistedDocument(
   job: ExtractionJobRow,
 ): Promise<ExtractedDocument | null> {
   if (!job.pages_total || job.pages_total <= 0) return null;
-  const { data, error } = await supabase
-    .from("source_extraction_pages")
-    .select(
-      "page_number,extractor,extractor_version,quality_score,inspection,normalized_blocks,markdown",
-    )
-    .eq("job_id", job.id)
-    .order("page_number", { ascending: true });
-  if (error) throw new Error(error.message);
-  if (!data || data.length !== job.pages_total) return null;
+  // One request returns at most 1,000 rows, so a longer book never matched its
+  // page count here and every retry ran the whole OCR again.
+  const data: PersistedPageRow[] = [];
+  for (let from = 0; ; from += PAGE_READ_BATCH) {
+    const { data: rows, error } = await supabase
+      .from("source_extraction_pages")
+      .select(
+        "page_number,extractor,extractor_version,quality_score,inspection,normalized_blocks,markdown",
+      )
+      .eq("job_id", job.id)
+      .order("page_number", { ascending: true })
+      .range(from, from + PAGE_READ_BATCH - 1);
+    if (error) throw new Error(error.message);
+    data.push(...((rows ?? []) as PersistedPageRow[]));
+    if (!rows || rows.length < PAGE_READ_BATCH) break;
+  }
+  if (data.length !== job.pages_total) return null;
 
   return {
     version: String(data[0]?.extractor_version ?? EXTRACTION_VERSION),
@@ -157,6 +189,7 @@ export async function processJob(
   if (sourceError || !source) throw new Error(sourceError?.message ?? "Source not found.");
   const userId = userIdFromSource(source);
   if (!userId) throw new Error("Source owner could not be resolved.");
+  assertOwnedStoragePath(job.storage_path, userId);
 
   await updateJob(supabase, job.id, { phase: "downloading", progress: 2 });
   const downloaded = await downloadPdf(supabase, job.storage_path, config.tempDir);

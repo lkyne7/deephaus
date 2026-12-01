@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
+import { EMPTY_DECK_MESSAGE } from "@/lib/community/apply-edits";
 import { listChanges, loadChangeCards, revertChange } from "@/lib/community/history";
 import { answerInvitation, inviteMaintainer, removeMember } from "@/lib/community/members";
 import { publishProject } from "@/lib/community/publish";
 import { deckAccess } from "@/lib/community/roles";
+import { findAuthorMedia, rewriteMedia, type SharedMediaCopier } from "@/lib/community/shared-media";
 import { subscribeToPublication, syncFollowersOfPublication } from "@/lib/community/subscribe";
 import {
   acceptSuggestion,
   createSuggestion,
   listSuggestions,
   loadPendingEdits,
+  NOTHING_TO_ACCEPT_MESSAGE,
   resolveSuggestion,
   resubmitSuggestion,
   withdrawSuggestion,
@@ -281,5 +284,179 @@ describe("maintainers", () => {
       removeMember(db, { publicationId: publication.id, actorId: "owner", actorRole: "owner", userId: "owner" }),
     ).rejects.toThrow("The owner can't be removed");
     expect(tables.deck_members.map((m) => m.user_id)).toEqual(["owner", "maya"]);
+  });
+});
+
+describe("accepting a suggestion", () => {
+  it("publishes once when two maintainers accept at the same moment", async () => {
+    const { tables, db, publication, ana, access } = await sharedDeck();
+    const anaJob = projectCards(tables, ana)[0].job_id;
+    tables.cards.push({ ...card("ana-own", "Pulsus paradoxus?", "SBP drop over 10 mmHg on inspiration", 9), job_id: anaJob });
+    const created = await createSuggestion(db, {
+      publicationId: publication.id,
+      userId: "ana",
+      access: await access("ana"),
+      items: [{ op: "add", local_card_id: "ana-own" }],
+    });
+    tables.notifications.length = 0;
+
+    const results = await Promise.allSettled([
+      acceptSuggestion(db, { suggestionId: created.suggestionId, actorId: "owner" }),
+      acceptSuggestion(db, { suggestionId: created.suggestionId, actorId: "mei" }),
+    ]);
+
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect((results.find((r) => r.status === "rejected") as PromiseRejectedResult).reason.message).toBe(
+      "This suggestion was already closed",
+    );
+    expect(tables.publication_cards.filter((c) => c.front === "Pulsus paradoxus?")).toHaveLength(1);
+    expect(projectCards(tables, "deck").filter((c) => c.front === "Pulsus paradoxus?")).toHaveLength(1);
+    expect(tables.notifications.filter((n) => n.kind === "suggestion_accepted")).toHaveLength(1);
+    expect(tables.deck_suggestions[0]).toMatchObject({ status: "accepted", change_id: expect.any(String) });
+  });
+
+  it("leaves a suggestion open, and says why, when its card is no longer in the deck", async () => {
+    const { tables, db, publication, ana, copyOf, access } = await sharedDeck();
+    copyOf(ana)["Drug of choice for stable SVT?"].back = "Adenosine, 6 mg";
+    const created = await createSuggestion(db, {
+      publicationId: publication.id,
+      userId: "ana",
+      access: await access("ana"),
+      items: [{ op: "edit", source_card_id: "b" }],
+    });
+    tables.cards = tables.cards.filter((c) => c.id !== "b");
+    await publishProject(db, "owner", "deck");
+    tables.notifications.length = 0;
+
+    await expect(acceptSuggestion(db, { suggestionId: created.suggestionId, actorId: "mei" })).rejects.toThrow(
+      NOTHING_TO_ACCEPT_MESSAGE,
+    );
+    expect(tables.deck_suggestions[0]).toMatchObject({ status: "open", resolved_by: null, resolved_at: null });
+    expect(tables.notifications).toEqual([]);
+    expect(tables.deck_publications[0].version).toBe(2);
+
+    // One that was sent back goes back to sent back, with who asked.
+    await resolveSuggestion(db, { suggestionId: created.suggestionId, actorId: "owner", action: "request_changes" });
+    await expect(acceptSuggestion(db, { suggestionId: created.suggestionId, actorId: "mei" })).rejects.toThrow(
+      NOTHING_TO_ACCEPT_MESSAGE,
+    );
+    expect(tables.deck_suggestions[0]).toMatchObject({ status: "changes_requested", resolved_by: "owner", resolved_at: null });
+  });
+
+  it("doesn't leave a maintainer's own publish behind as an open suggestion when it fails", async () => {
+    const { tables, db, publication, copyOf, access } = await sharedDeck();
+    const mei = await subscribeToPublication(db, "mei", publication.id, "follow");
+    copyOf(mei.localProjectId)["Drug of choice for stable SVT?"].back = "Adenosine, 6 mg";
+    // The deck says the same by the time Mei publishes.
+    tables.publication_cards.find((c) => c.source_card_id === "b")!.back = "Adenosine, 6 mg";
+
+    await expect(
+      createSuggestion(db, {
+        publicationId: publication.id,
+        userId: "mei",
+        access: await access("mei"),
+        items: [{ op: "edit", source_card_id: "b" }],
+        publish: true,
+      }),
+    ).rejects.toThrow(NOTHING_TO_ACCEPT_MESSAGE);
+    expect(tables.deck_suggestions).toEqual([]);
+  });
+
+  it("reaches the owner's card when the field has an image, so their next publish keeps it", async () => {
+    const prefix = "https://example.supabase.co/storage/v1/object/public/card-media/";
+    const media: SharedMediaCopier = {
+      async share(publisherId, publicationId, cards) {
+        return rewriteMedia(cards, prefix, publisherId, publicationId, new Set(findAuthorMedia(cards, prefix, publisherId)));
+      },
+    };
+    const tables = seed();
+    const db = fakeSupabase(tables) as never;
+    const ownerCard = tables.cards.find((c) => c.id === "a")!;
+    ownerCard.front = `<img src="${prefix}owner/card-a/heart.jpg"> Wich murmur?`;
+    ownerCard.extra = `<img src="${prefix}owner/card-a/axilla.jpg">`;
+    const publication = await publishProject(db, "owner", "deck", { media });
+    tables.deck_members.push({ publication_id: publication.id, user_id: "owner", role: "owner", status: "active" });
+    const ana = await subscribeToPublication(db, "ana", publication.id, "follow");
+    const anaCard = projectCards(tables, ana.localProjectId).find((c) => String(c.front).includes("Wich murmur?"))!;
+    anaCard.front = String(anaCard.front).replace("Wich", "Which");
+
+    const created = await createSuggestion(db, {
+      publicationId: publication.id,
+      userId: "ana",
+      access: await deckAccess(db, publication.id, "ana"),
+      items: [{ op: "edit", source_card_id: "a", kind: "typo" }],
+    });
+    await acceptSuggestion(db, { suggestionId: created.suggestionId, actorId: "owner" });
+
+    expect(ownerCard.front).toContain("Which murmur?");
+    // A field the change didn't touch keeps the owner's own image.
+    expect(ownerCard.extra).toBe(`<img src="${prefix}owner/card-a/axilla.jpg">`);
+    expect((await publishProject(db, "owner", "deck", { media })).changes).toEqual({ added: 0, edited: 0, removed: 0 });
+    expect(tables.publication_cards.find((c) => c.source_card_id === "a")!.front).toContain("Which murmur?");
+
+    // An undo reaches it too.
+    const [change] = await listChanges(db, publication.id);
+    await revertChange(db, { publicationId: publication.id, changeId: change.id, actorId: "owner" });
+    expect(ownerCard.front).toContain("Wich murmur?");
+    expect((await publishProject(db, "owner", "deck", { media })).changes).toEqual({ added: 0, edited: 0, removed: 0 });
+  });
+});
+
+describe("undoing changes", () => {
+  it("refuses an undo that would empty the deck, and touches nothing", async () => {
+    const { tables, db, publication } = await sharedDeck();
+    const first = (await listChanges(db, publication.id)).at(-1)!;
+    expect(first.version).toBe(1);
+
+    await expect(revertChange(db, { publicationId: publication.id, changeId: first.id, actorId: "mei" })).rejects.toThrow(
+      EMPTY_DECK_MESSAGE,
+    );
+    expect(projectCards(tables, "deck")).toHaveLength(3);
+    expect(tables.publication_cards).toHaveLength(3);
+    expect(tables.deck_publications[0]).toMatchObject({ version: 1, card_count: 3, write_lock: null });
+  });
+
+  it("brings a removed card back at its next revision, leaving older history as it was", async () => {
+    const { tables, db, publication, ownerCard, published } = await sharedDeck();
+    ownerCard("c").back = "Hyperkalemia (early)";
+    await publishProject(db, "owner", "deck");
+    tables.cards = tables.cards.filter((c) => c.id !== "c");
+    await publishProject(db, "owner", "deck");
+    const changes = await listChanges(db, publication.id);
+    const first = changes.find((c) => c.version === 1)!;
+    const edit = changes.find((c) => c.edited === 1)!;
+    const removal = changes.find((c) => c.removed === 1)!;
+
+    const undone = await revertChange(db, { publicationId: publication.id, changeId: removal.id, actorId: "mei" });
+    expect(published("c")).toMatchObject({ back: "Hyperkalemia (early)", revision: 4 });
+    ownerCard("c").back = "Hyperkalemia (peaked T waves come first)";
+    await publishProject(db, "owner", "deck");
+    expect(published("c").revision).toBe(5);
+
+    // Add 1, edit 2, remove 3, back 4, edit 5: each change still shows its own card.
+    expect(await loadChangeCards(db, publication.id, first.id)).toHaveLength(3);
+    expect(await loadChangeCards(db, publication.id, edit.id)).toMatchObject([
+      { source_card_id: "c", op: "edit", revision: 2, after: expect.objectContaining({ back: "Hyperkalemia (early)" }) },
+    ]);
+    expect(await loadChangeCards(db, publication.id, removal.id)).toMatchObject([{ op: "remove", revision: 3 }]);
+    expect(await loadChangeCards(db, publication.id, undone.changeId!)).toMatchObject([{ op: "add", revision: 4 }]);
+  });
+
+  it("shows and undoes every card of a change past the response cap", async () => {
+    const tables = seed();
+    const db = fakeSupabase(tables) as never;
+    const publication = await publishProject(db, "owner", "deck");
+    tables.deck_members.push({ publication_id: publication.id, user_id: "owner", role: "owner", status: "active" });
+    for (let i = 0; i < 1100; i += 1) tables.cards.push(card(`more-${i}`, `Question ${i}?`, `Answer ${i}`, 10 + i));
+    await publishProject(db, "owner", "deck");
+    const [big] = await listChanges(db, publication.id);
+    expect(big.added).toBe(1100);
+
+    // As PostgREST answers: never more than 1,000 rows to one read.
+    const capped = fakeSupabase(tables, { maxRows: 1000 }) as never;
+    expect(await loadChangeCards(capped, publication.id, big.id)).toHaveLength(1100);
+    const undone = await revertChange(capped, { publicationId: publication.id, changeId: big.id, actorId: "owner" });
+    expect(undone.changes).toEqual({ added: 0, edited: 0, removed: 1100 });
+    expect(tables.publication_cards).toHaveLength(3);
   });
 });

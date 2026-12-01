@@ -77,6 +77,9 @@ export function GlobalSearchResults({ query }: Props) {
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {
+      // A request still in flight for the cleared text must not land later
+      // and show under the next search.
+      requestSeq.current += 1;
       setResults(null);
       setLoading(false);
       setError(null);

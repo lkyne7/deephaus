@@ -103,6 +103,8 @@ export interface JsonRequest {
   images?: JsonRequestImage[];
   /** Output cap; defaults to 32,000 on Claude. */
   maxTokens?: number;
+  /** Ends the request early; it then comes back as an error, like any other failure. */
+  signal?: AbortSignal;
 }
 
 export interface JsonRequestImage {
@@ -164,7 +166,7 @@ async function requestOpenAI(model: GenerationModel, apiKey: string, request: Js
           : request.user,
       },
     ],
-  });
+  }, { signal: request.signal });
   return {
     content: response.choices[0]?.message?.content ?? undefined,
     tokenUsage: response.usage?.total_tokens ?? 0,
@@ -200,7 +202,7 @@ async function requestAnthropic(model: GenerationModel, apiKey: string, request:
       },
       // A declined request reruns on the model's default fallback instead of failing the chunk.
       ...(serverFallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
-    })
+    }, { signal: request.signal })
     .finalMessage();
   const usage = response.usage;
   const tokenUsage =

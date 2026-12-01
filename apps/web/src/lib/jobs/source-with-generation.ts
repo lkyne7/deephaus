@@ -8,7 +8,7 @@ import {
 } from "@deephaus/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { MAX_ACTIVE_JOBS_PER_USER, isJobTerminal } from "@/lib/jobs/limits";
+import { MAX_ACTIVE_JOBS_PER_USER, TERMINAL_JOB_STATUSES, isJobTerminal } from "@/lib/jobs/limits";
 import { runGenerationJob } from "@/lib/jobs/run-generation";
 import { reconcileStuckJobs } from "@/lib/jobs/reconcile";
 
@@ -36,7 +36,8 @@ export async function assertCanStartGeneration(
   const { data: activeJobs } = await supabase
     .from("generation_jobs")
     .select("id, status, sources!inner(projects!inner(user_id))")
-    .eq("sources.projects.user_id", userId);
+    .eq("sources.projects.user_id", userId)
+    .not("status", "in", TERMINAL_JOB_STATUSES);
 
   const runningCount =
     activeJobs?.filter((job) => !isJobTerminal(job.status as string)).length ?? 0;

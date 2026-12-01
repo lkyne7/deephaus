@@ -1,14 +1,19 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isAuthNetworkError } from "@/lib/auth-errors";
-import { toIsoDateKey } from "@/lib/fsrs/date-utils";
 import { settingsFromRecord, resolveEffectiveDeckSettings, loadDeckSettings } from "@/lib/fsrs/settings";
 import {
   loadGlobalStudySettings,
   loadStudyDayStartIso,
   type GlobalStudySettings,
 } from "@/lib/fsrs/user-study-settings";
+import {
+  fetchStudyDayKeys,
+  streakWindowStart,
+  studyDays,
+  widenedStreak,
+} from "@/lib/fsrs/study-days";
 import { startOfStudyDayIso } from "@/lib/study/day-start";
-import { deckDayCounts, studyDayKey, studyStreak } from "@deephaus/scheduling";
+import { deckDayCounts, studyDayKey } from "@deephaus/scheduling";
 import { fetchStudyDeckSummaries } from "@/lib/study/deck-summaries";
 import {
   countDueStudyCards,
@@ -37,46 +42,6 @@ import { loadDeckCardIndex } from "@/lib/fsrs/card-counts";
 import { fetchUserProjects } from "@/lib/data/server-auth";
 import type { StudyDeckSummaryRow } from "@/lib/study/deck-summaries";
 import { getUserReviewLogCount } from "@/lib/fsrs/user-stats";
-
-function startOfDay(): Date {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-/**
- * The user's study days since `since` as `YYYY-MM-DD` keys. The RPC groups
- * reviews by the saved timezone and rollover hour; the fallback does the same
- * here.
- */
-async function fetchStudyDayKeys(
-  supabase: SupabaseClient,
-  userId: string,
-  since: Date,
-  global: Pick<GlobalStudySettings, "dayStartHour" | "timezone">,
-): Promise<string[]> {
-  const { data, error } = await supabase.rpc("get_user_study_days", {
-    p_user_id: userId,
-    p_since: since.toISOString(),
-  });
-
-  if (!error && data) {
-    return (data as Array<{ day: string }>).map((row) => String(row.day).slice(0, 10));
-  }
-
-  const { data: logs } = await supabase
-    .from("review_logs")
-    .select("review")
-    .eq("undone", false)
-    .eq("user_id", userId)
-    .gte("review", since.toISOString())
-    .order("review", { ascending: false })
-    .limit(2000);
-
-  return ((logs ?? []) as { review: string }[]).map((l) =>
-    studyDayKey(new Date(l.review), global.dayStartHour, global.timezone),
-  );
-}
 
 /**
  * Per-deck queue counts via indexed RPCs (no full card/review scan).
@@ -158,6 +123,11 @@ export interface ReviewHeatmapData {
   counts: Record<string, number>;
   /** Cards scheduled due per day (tomorrow onward). */
   forecast: Record<string, number>;
+  /**
+   * Today's key. Days are the user's study days (saved timezone and rollover
+   * hour), so the page marks today and the future from this, not its own clock.
+   */
+  today?: string;
 }
 
 export interface DashboardStats extends DashboardOverviewStats {
@@ -193,15 +163,14 @@ export async function getDashboardOverviewStats(
   const startOfDayIso = startOfStudyDayIso(now, global.dayStartHour, global.timezone);
   const since30d = new Date();
   since30d.setDate(since30d.getDate() - 30);
-  const since200d = new Date();
-  since200d.setDate(since200d.getDate() - 200);
+  const since200d = streakWindowStart(now);
 
   const [
     metrics,
     { count: reviewedToday },
     { count: recentTotal },
     { count: recentPassed },
-    studyDays,
+    studyDayKeys,
   ] = await Promise.all([
     metricsBundle ?? loadDashboardMetricsBundle(supabase, userId),
     supabase
@@ -231,7 +200,12 @@ export async function getDashboardOverviewStats(
     retentionPct = (recentPassed ?? 0) / recentTotal;
   }
 
-  const streak = studyStreak(studyDays, studyDayKey(now, global.dayStartHour, global.timezone));
+  const streak = await widenedStreak(
+    studyDayKey(now, global.dayStartHour, global.timezone),
+    now,
+    (since) => fetchStudyDayKeys(supabase, userId, since, global),
+    studyDayKeys,
+  );
   const { dueNow, newTodayRemaining } = totalsFromPerDeck(metrics.perDeck);
 
   return {
@@ -270,15 +244,15 @@ async function getDashboardStatsConsolidated(
   const startOfDayIso = startOfStudyDayIso(now, global.dayStartHour, global.timezone);
   const since30d = new Date(now);
   since30d.setDate(since30d.getDate() - 30);
-  const since200d = new Date(now);
-  since200d.setDate(since200d.getDate() - 200);
+  const since200d = streakWindowStart(now);
 
   let projects: Awaited<ReturnType<typeof fetchUserProjects>>;
   let rpcResult: Awaited<ReturnType<typeof supabase.rpc>>;
   let communityIds: Awaited<ReturnType<typeof fetchCommunitySubscriptionIds>>;
   let publishedIds: Awaited<ReturnType<typeof fetchPublishedProjectIds>>;
+  let deckSummaries: StudyDeckSummaryRow[] | null;
   try {
-    [projects, rpcResult, communityIds, publishedIds] = await Promise.all([
+    [projects, rpcResult, communityIds, publishedIds, deckSummaries] = await Promise.all([
       fetchUserProjects(supabase, userId),
       supabase.rpc("get_dashboard_metrics", {
         p_user_id: userId,
@@ -289,6 +263,9 @@ async function getDashboardStatsConsolidated(
       }),
       fetchCommunitySubscriptionIds(supabase, userId),
       fetchPublishedProjectIds(supabase, userId),
+      // Today's work as a session serves it (sibling spacing, the review cap,
+      // suspended cards). The metrics RPC's own per-deck rows can't tell.
+      fetchStudyDeckSummaries(supabase, userId, startOfDayIso).catch(() => null),
     ]);
   } catch (error) {
     // Transport failures (ETIMEDOUT / Failed to fetch) should not abort the
@@ -303,24 +280,30 @@ async function getDashboardStatsConsolidated(
   if (rpcResult.error || rpcResult.data == null) return null;
 
   const m = rpcResult.data as DashboardMetricsPayload;
-  const summaries = (m.per_deck ?? []).map((row) => ({
-    project_id: String(row.project_id),
-    card_count: Number(row.card_count ?? 0),
-    due_count: Number(row.due_count ?? 0),
-    new_card_count: Number(row.new_card_count ?? 0),
-    new_studied_today: Number(row.new_studied_today ?? 0),
-    last_review: row.last_review != null ? String(row.last_review) : null,
-  }));
+  const summaries =
+    deckSummaries ??
+    (m.per_deck ?? []).map((row) => ({
+      project_id: String(row.project_id),
+      card_count: Number(row.card_count ?? 0),
+      due_count: Number(row.due_count ?? 0),
+      new_card_count: Number(row.new_card_count ?? 0),
+      new_studied_today: Number(row.new_studied_today ?? 0),
+      last_review: row.last_review != null ? String(row.last_review) : null,
+    }));
 
-  const perDeck = buildPerDeck(projects, summaries, undefined, communityIds, publishedIds);
+  // With the study defaults: a deck that follows them takes the user's own
+  // new-cards-per-day and review order, not the built-in ones.
+  const perDeck = buildPerDeck(projects, summaries, global, communityIds, publishedIds);
   const { dueNow, newTodayRemaining } = totalsFromPerDeck(perDeck);
 
   const retentionPct = m.recent_total > 0 ? m.recent_passed / m.recent_total : null;
   // Study days come back in the user's own days (saved timezone and rollover
   // hour), so "today" has to be read the same way.
-  const streak = studyStreak(
-    (m.study_days ?? []).map((day) => String(day)),
+  const streak = await widenedStreak(
     studyDayKey(now, global.dayStartHour, global.timezone),
+    now,
+    (since) => fetchStudyDayKeys(supabase, userId, since, global),
+    (m.study_days ?? []).map((day) => String(day)),
   );
 
   const [totalReviewLogs, { data: fsrsParamsRow }] = await Promise.all([
@@ -382,18 +365,42 @@ export async function getDashboardStats(
 
 const HEATMAP_CARD_CHUNK = 200;
 
+/**
+ * One calendar year of the user's study days: the day key of a moment, and
+ * the instants the year's reviews and still-to-come due cards lie between.
+ * Past and future split at today's study day, so a day is never both.
+ */
+function heatmapYear(
+  global: Pick<GlobalStudySettings, "dayStartHour" | "timezone">,
+  year: number,
+  now = new Date(),
+) {
+  const days = studyDays(global, now);
+  const yearStart = days.startOf(`${year}-01-01`);
+  const yearEnd = new Date(days.startOf(`${year + 1}-01-01`).getTime() - 1);
+  const tomorrow = days.startOf(days.key(1));
+  return {
+    today: days.today,
+    keyOf: days.keyOf,
+    yearStart,
+    yearEnd,
+    /** Reviews: the year's days up to now. */
+    reviewEnd: yearEnd.getTime() < now.getTime() ? yearEnd : now,
+    /** Projected due cards: tomorrow through the end of the year (Anki-style). */
+    forecastStart: yearStart.getTime() > tomorrow.getTime() ? yearStart : tomorrow,
+  };
+}
+
 /** Heatmap for one deck's cards. The account-wide path below uses an indexed RPC. */
 async function getDeckReviewHeatmap(
   supabase: SupabaseClient,
   userId: string,
   year: number,
   deckId: string,
+  span: ReturnType<typeof heatmapYear>,
 ): Promise<ReviewHeatmapData> {
   const { deckByCard } = await loadDeckCardIndex(supabase, [deckId], deckId);
   const cardIds = Array.from(deckByCard.keys());
-  const today = toIsoDateKey(startOfDay());
-  const yearStart = new Date(year, 0, 1).toISOString();
-  const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999).toISOString();
   const counts: Record<string, number> = {};
   const forecast: Record<string, number> = {};
   const pageSize = 1000;
@@ -408,15 +415,15 @@ async function getDeckReviewHeatmap(
         .eq("undone", false)
         .eq("user_id", userId)
         .in("card_id", chunk)
-        .gte("review", yearStart)
-        .lte("review", yearEnd)
+        .gte("review", span.yearStart.toISOString())
+        .lte("review", span.reviewEnd.toISOString())
         .range(from, from + pageSize - 1);
       if (error) {
         console.error("[getDeckReviewHeatmap]", error.message);
         break;
       }
       for (const row of (data ?? []) as { review: string }[]) {
-        const key = toIsoDateKey(new Date(row.review));
+        const key = span.keyOf(row.review);
         counts[key] = (counts[key] ?? 0) + 1;
       }
       if (!data || data.length < pageSize) break;
@@ -429,19 +436,19 @@ async function getDeckReviewHeatmap(
       .eq("suspended", false)
       .gt("state", 0)
       .in("card_id", chunk)
-      .gte("due", yearStart)
-      .lte("due", yearEnd);
+      .gte("due", span.forecastStart.toISOString())
+      .lte("due", span.yearEnd.toISOString());
     if (error) {
       console.error("[getDeckReviewHeatmap] forecast", error.message);
       continue;
     }
     for (const row of (data ?? []) as { due: string }[]) {
-      const key = toIsoDateKey(new Date(row.due));
-      if (key > today) forecast[key] = (forecast[key] ?? 0) + 1;
+      const key = span.keyOf(row.due);
+      if (key > span.today) forecast[key] = (forecast[key] ?? 0) + 1;
     }
   }
 
-  return { year, counts, forecast };
+  return { year, counts, forecast, today: span.today };
 }
 
 export async function getReviewHeatmap(
@@ -450,29 +457,27 @@ export async function getReviewHeatmap(
   year = new Date().getFullYear(),
   deckId: string | null = null,
 ): Promise<ReviewHeatmapData> {
-  if (deckId) return getDeckReviewHeatmap(supabase, userId, year, deckId);
-
-  const yearStart = new Date(year, 0, 1);
-  const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
-  const today = startOfDay();
-  const todayEnd = new Date(today);
-  todayEnd.setHours(23, 59, 59, 999);
+  // Days are the user's study days, the ones the streak counts, not the
+  // server's: an evening's reviews belong to that evening wherever it is.
+  const global = await loadGlobalStudySettings(supabase, userId);
+  const span = heatmapYear(global, year);
+  if (deckId) return getDeckReviewHeatmap(supabase, userId, year, deckId, span);
 
   const counts: Record<string, number> = {};
   const forecast: Record<string, number> = {};
 
   // Historical reviews: days in this year up through today.
-  const reviewEnd = yearEnd.getTime() < todayEnd.getTime() ? yearEnd : todayEnd;
-  if (yearStart.getTime() <= reviewEnd.getTime()) {
+  if (span.yearStart.getTime() <= span.reviewEnd.getTime()) {
+    // The RPC groups by the same study days (20261210120000).
     const { data: rpcRows, error: rpcError } = await supabase.rpc("review_counts_by_day", {
       p_user_id: userId,
-      p_start: yearStart.toISOString(),
-      p_end: reviewEnd.toISOString(),
+      p_start: span.yearStart.toISOString(),
+      p_end: span.reviewEnd.toISOString(),
     });
 
     if (!rpcError && rpcRows) {
       for (const row of rpcRows as { day: string; count: number }[]) {
-        counts[row.day] = Number(row.count);
+        counts[String(row.day).slice(0, 10)] = Number(row.count);
       }
     } else {
       const pageSize = 1000;
@@ -482,8 +487,8 @@ export async function getReviewHeatmap(
           .select("review")
           .eq("undone", false)
     .eq("user_id", userId)
-          .gte("review", yearStart.toISOString())
-          .lte("review", reviewEnd.toISOString())
+          .gte("review", span.yearStart.toISOString())
+          .lte("review", span.reviewEnd.toISOString())
           .order("review", { ascending: true })
           .range(from, from + pageSize - 1);
 
@@ -493,7 +498,7 @@ export async function getReviewHeatmap(
         }
 
         for (const row of (data ?? []) as { review: string }[]) {
-          const key = toIsoDateKey(new Date(row.review));
+          const key = span.keyOf(row.review);
           counts[key] = (counts[key] ?? 0) + 1;
         }
 
@@ -503,10 +508,7 @@ export async function getReviewHeatmap(
   }
 
   // Projected due cards: tomorrow through end of this year (Anki-style).
-  const tomorrow = new Date(today);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const forecastStart = yearStart.getTime() > tomorrow.getTime() ? yearStart : tomorrow;
-  if (forecastStart.getTime() <= yearEnd.getTime()) {
+  if (span.forecastStart.getTime() <= span.yearEnd.getTime()) {
     const pageSize = 1000;
     for (let from = 0; ; from += pageSize) {
       const { data, error } = await supabase
@@ -515,8 +517,8 @@ export async function getReviewHeatmap(
         .eq("user_id", userId)
         .eq("suspended", false)
         .gt("state", 0)
-        .gte("due", forecastStart.toISOString())
-        .lte("due", yearEnd.toISOString())
+        .gte("due", span.forecastStart.toISOString())
+        .lte("due", span.yearEnd.toISOString())
         .order("due", { ascending: true })
         .range(from, from + pageSize - 1);
 
@@ -526,8 +528,8 @@ export async function getReviewHeatmap(
       }
 
       for (const row of (data ?? []) as { due: string }[]) {
-        const key = toIsoDateKey(new Date(row.due));
-        if (key <= toIsoDateKey(today)) continue;
+        const key = span.keyOf(row.due);
+        if (key <= span.today) continue;
         forecast[key] = (forecast[key] ?? 0) + 1;
       }
 
@@ -535,5 +537,5 @@ export async function getReviewHeatmap(
     }
   }
 
-  return { year, counts, forecast };
+  return { year, counts, forecast, today: span.today };
 }

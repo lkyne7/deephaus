@@ -65,7 +65,11 @@ function makeUpload(rpc) {
   return { calls, upload: () => connector.uploadData(database) };
 }
 
-const conflict = { code: "40001", message: "Card review changed" };
+// A real serialization failure: the one 40001 a migrated database still sends.
+const conflict = {
+  code: "40001",
+  message: "could not serialize access due to concurrent update",
+};
 const rejected = () => ({ error: conflict });
 
 test("a rejected upload stays queued and off the server until its backoff expires", async (t) => {

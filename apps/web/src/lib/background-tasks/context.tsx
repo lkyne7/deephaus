@@ -89,7 +89,11 @@ export type BackgroundTask = {
   progress: number;
   projectId?: string;
   jobId?: string;
+  /** Every job of a run over several sources, in order; `jobId` is only the latest. */
+  jobIds?: string[];
   cardsAdded?: number;
+  /** Said with a finished run's result, e.g. that some sections could not be read. */
+  note?: string;
   /** The learner ended this run early; cards saved so far stay in the deck. */
   stopped?: boolean;
   /** The source created by an add-source task (kind "source"). */
@@ -446,7 +450,7 @@ function AccountBackgroundTasks({
   }, []);
 
   /** Ends a multi-source run's wait on its current job, given that job's saved cards. */
-  const stopHandlers = useRef(new Map<string, (cardCount: number) => void>());
+  const stopHandlers = useRef(new Map<string, (cardCount: number, stoppedJobId?: string) => void>());
   /** Runs asked to stop, in case the request lands between two sources. */
   const stoppedRuns = useRef(new Set<string>());
   /** Tasks dismissed from the list; a multi-source run stops at its next source. */
@@ -476,6 +480,8 @@ function AccountBackgroundTasks({
         progress: 100,
         jobId: job.id,
         cardsAdded,
+        // On a finished job this is not a failure: it says what the run left out.
+        note: job.error?.trim() || undefined,
         error: null,
       });
     },
@@ -652,7 +658,7 @@ function AccountBackgroundTasks({
       // A multi-source run owns its own ending, including the sources it hasn't reached.
       const finishRun = stopHandlers.current.get(taskId);
       if (finishRun) {
-        finishRun(cardCount);
+        finishRun(cardCount, jobId);
         return;
       }
       stopPolling(taskId);
@@ -1143,16 +1149,28 @@ function AccountBackgroundTasks({
       range: { start: number; end: number },
       earlierCards: number,
     ) =>
-      new Promise<{ cardCount: number; stopped?: boolean }>((resolve, reject) => {
+      new Promise<{ cardCount: number; stopped?: boolean; note?: string }>((resolve, reject) => {
         stopPolling(taskId);
         // Dismissed while its previous source was starting: nothing waits for this one.
         if (dismissedRuns.current.has(taskId)) {
           resolve({ cardCount: 0, stopped: true });
           return;
         }
-        stopHandlers.current.set(taskId, (cardCount) => {
+        stopHandlers.current.set(taskId, (cardCount, stoppedJobId) => {
           stopHandlers.current.delete(taskId);
           stopPolling(taskId);
+          // The stop was sent for the previous source's job while this one was
+          // starting: that count is already in the total, and this job still
+          // has to be stopped.
+          if (stoppedJobId && stoppedJobId !== jobId) {
+            void fetchWithDeadline(`/api/jobs/${jobId}/cancel`, {
+              method: "POST",
+              credentials: "include",
+            }).catch(() => undefined);
+            localRuns.current.get(jobId)?.abort();
+            resolve({ cardCount: 0, stopped: true });
+            return;
+          }
           resolve({ cardCount, stopped: true });
         });
         const gone = jobGoneTracker();
@@ -1163,7 +1181,7 @@ function AccountBackgroundTasks({
             if (job.status === "ready") {
               stopHandlers.current.delete(taskId);
               stopPolling(taskId);
-              resolve({ cardCount: job.card_count ?? 0 });
+              resolve({ cardCount: job.card_count ?? 0, note: job.error?.trim() || undefined });
               return;
             }
             if (job.status === "failed") {
@@ -1201,7 +1219,7 @@ function AccountBackgroundTasks({
         const interval = startSerialPolling(tick, 1000);
         pollTimers.current.set(taskId, interval);
       }),
-    [ensureLocalRun, stopPolling, pollRequest],
+    [ensureLocalRun, stopPolling, pollRequest, fetchWithDeadline],
   );
 
   /**
@@ -1225,6 +1243,9 @@ function AccountBackgroundTasks({
 
       void (async () => {
         let totalCards = 0;
+        // One job per source: the run's new cards are the cards of all of them.
+        const jobIds: string[] = [];
+        const notes: string[] = [];
         try {
           for (let index = 0; index < input.sources.length; index += 1) {
             if (stoppedRuns.current.has(taskId) || dismissedRuns.current.has(taskId)) {
@@ -1263,18 +1284,48 @@ function AccountBackgroundTasks({
               if (data.job.status === "failed") {
                 throw new Error(data.job.error ?? "Generation failed");
               }
+              jobIds.push(data.job.id);
+              updateTask(taskId, { jobId: data.job.id, jobIds: [...jobIds] });
               if (data.job.status === "ready") {
                 totalCards += data.cards?.length ?? 0;
                 continue;
               }
-              updateTask(taskId, { jobId: data.job.id });
-              const { cardCount, stopped } = await awaitGenerationJob(
+              // Stop pressed while this source's job was being created: the stop
+              // reached the previous source's job, so this one has to be told too.
+              if (stoppedRuns.current.has(taskId)) {
+                await fetchWithDeadline(`/api/jobs/${data.job.id}/cancel`, {
+                  method: "POST",
+                  credentials: "include",
+                }).catch(() => undefined);
+                // A job on the person's own plan only closes when asked for a step.
+                if (data.job.local_engine) {
+                  await fetchWithDeadline(`/api/jobs/${data.job.id}/local`, {
+                    method: "POST",
+                    credentials: "include",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ position: 0 }),
+                  }).catch(() => undefined);
+                }
+                updateTask(taskId, {
+                  status: "ready",
+                  phase: "generating",
+                  progress: 100,
+                  cardsAdded: totalCards,
+                  stopped: true,
+                  error: null,
+                });
+                return;
+              }
+              const { cardCount, stopped, note } = await awaitGenerationJob(
                 taskId,
                 data.job.id,
                 range,
                 totalCards,
               );
               totalCards += cardCount;
+              if (note) {
+                notes.push(source.title && input.sources.length > 1 ? `${source.title}: ${note}` : note);
+              }
               if (stopped) {
                 updateTask(taskId, {
                   status: "ready",
@@ -1301,6 +1352,7 @@ function AccountBackgroundTasks({
             phase: "generating",
             progress: 100,
             cardsAdded: totalCards,
+            note: notes.join(" ") || undefined,
             error: null,
           });
         } catch (error) {

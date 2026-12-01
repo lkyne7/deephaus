@@ -80,9 +80,23 @@ const TAG_ALLOWED_ATTRS: Record<string, Set<string>> = {
   annotation: new Set(["encoding"]),
 };
 
-const UNSAFE_TAG = /<\/?([a-zA-Z0-9:-]+)([^>]*)>/g;
-const EVENT_HANDLER = /\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi;
-const JS_HREF = /href\s*=\s*("javascript:[^"]*"|'javascript:[^']*')/gi;
+const TAG_START = /<\/?([a-zA-Z0-9:-]+)/g;
+
+/**
+ * True when a link or media address would run script (or, for media, is inline
+ * data). Read the way a browser reads it: character references decoded, then
+ * whitespace and control characters dropped, so `java&#09;script:` and
+ * `&#106;avascript&colon;` are caught too.
+ */
+function isUnsafeUrl(value: string, allowData: boolean): boolean {
+  const scheme = value
+    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16) || 0))
+    .replace(/&#(\d+);?/g, (_m, code: string) => String.fromCharCode(Number.parseInt(code, 10) || 0))
+    .replace(/&(colon|tab|newline);/gi, (_m, name: string) => (name.toLowerCase() === "colon" ? ":" : ""))
+    .replace(/[\u0000- ]/g, "")
+    .toLowerCase();
+  return scheme.startsWith("javascript:") || scheme.startsWith("vbscript:") || (!allowData && scheme.startsWith("data:"));
+}
 
 function isAllowedAttr(tag: string, attrName: string): boolean {
   const name = attrName.toLowerCase();
@@ -150,11 +164,8 @@ function sanitizeTag(tagName: string, attrs: string, closing: boolean): string {
     const value = match[3] ?? match[4] ?? match[5] ?? "";
     if (!isAllowedAttr(tagName, attrName)) continue;
     const lowerName = attrName.toLowerCase();
-    const lowerValue = value.trim().toLowerCase();
-    if (lowerName === "href" && lowerValue.startsWith("javascript:")) continue;
-    if (lowerName === "src" && (lowerValue.startsWith("javascript:") || lowerValue.startsWith("data:"))) {
-      continue;
-    }
+    if (lowerName === "href" && isUnsafeUrl(value, true)) continue;
+    if (lowerName === "src" && isUnsafeUrl(value, false)) continue;
     if (tagName === "img" && lowerName === "data-display-width") {
       imageDisplayWidth = clampImageDisplayWidth(value);
       continue;
@@ -167,7 +178,9 @@ function sanitizeTag(tagName: string, attrs: string, closing: boolean): string {
       imageStyle = sanitizeImageStyle(value);
       continue;
     }
-    allowedAttrs.push(`${attrName}="${value.replace(/"/g, "&quot;")}"`);
+    // `<` and `>` are escaped too, so a value can never close its tag or open another.
+    const safeValue = value.replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    allowedAttrs.push(`${attrName}="${safeValue}"`);
   }
 
   if (tagName === "img") {
@@ -192,13 +205,54 @@ function sanitizeTag(tagName: string, attrs: string, closing: boolean): string {
     : `<${tagName}>`;
 }
 
+/**
+ * Index of the `>` that ends a tag whose attributes start at `from`, or -1.
+ * A `>` inside a quoted value (a formula such as `p > 0.05`, a cloze hint) is
+ * part of the value. With an unclosed quote the tag ends at its first `>`.
+ */
+function tagEndIndex(html: string, from: number): number {
+  let quote: string | null = null;
+  for (let i = from; i < html.length; i += 1) {
+    const ch = html[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i;
+    }
+  }
+  return html.indexOf(">", from);
+}
+
+/**
+ * Only text between tags is copied from the input. Every tag is written again
+ * from scratch: its name if it is on the allow-list (otherwise nothing), then
+ * each allowed attribute with its value quoted and escaped. So an `on…`
+ * handler, an unknown attribute or a script address cannot come through, in
+ * whatever quoting it was written, and there is no need to search the whole
+ * document for handler-like text first. (That search used to run, and deleted
+ * ordinary card text such as "onset = 2 days".) A tag that is never closed is
+ * kept as text, so nothing after it can complete it.
+ */
 export function sanitizeCardHtml(html: string): string {
-  let out = html.replace(EVENT_HANDLER, "").replace(JS_HREF, "");
-  out = out.replace(UNSAFE_TAG, (full, tag, attrs) => {
-    const tagName = String(tag).toLowerCase();
-    if (tagName === "br") return "<br>";
-    const closing = full.startsWith("</");
-    return sanitizeTag(tagName, attrs ?? "", closing);
-  });
-  return out;
+  let out = "";
+  let from = 0;
+  TAG_START.lastIndex = 0;
+  for (let start = TAG_START.exec(html); start; start = TAG_START.exec(html)) {
+    const attrsStart = start.index + start[0].length;
+    const end = tagEndIndex(html, attrsStart);
+    if (end < 0) {
+      return out + html.slice(from, start.index) + html.slice(start.index).replace(/</g, "&lt;");
+    }
+    const tagName = start[1].toLowerCase();
+    out += html.slice(from, start.index);
+    out +=
+      tagName === "br"
+        ? "<br>"
+        : sanitizeTag(tagName, html.slice(attrsStart, end), start[0].startsWith("</"));
+    from = end + 1;
+    TAG_START.lastIndex = from;
+  }
+  return out + html.slice(from);
 }

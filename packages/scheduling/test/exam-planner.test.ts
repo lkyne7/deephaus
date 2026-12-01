@@ -4,7 +4,10 @@ import { describe, expect, it } from "vitest";
 
 import { buildScheduler, type CardReviewRow, type FsrsGrade } from "../src/fsrs";
 import { memoryEngine, memoryFromReview, type Memory } from "../src/memory";
+import type { ExamRow } from "@deephaus/shared";
+
 import {
+  buildExamSummary,
   estimatedSecondsPerReview,
   examQueue,
   examReadyByDeck,
@@ -503,6 +506,42 @@ describe("next session and the plan", () => {
     expect(plan.days[0]!.reviews).toBe(0);
     expect(plan.days.find((day) => day.reviews > 0)?.date).toBe(
       touchpoint.nextAt!.toISOString().slice(0, 10),
+    );
+  });
+
+  it("lists no ready cards by deck until they make a session", () => {
+    const units = [
+      ...Array.from({ length: 3 }, (_, index) => unit(`f${index}`, faded())),
+      ...Array.from({ length: 30 }, (_, index) => unit(`w${index}`, fresh())),
+    ];
+    const row = (examAt: Date): ExamRow => ({
+      id: "exam",
+      user_id: "user",
+      name: "Midterm",
+      exam_at: examAt.toISOString(),
+      timezone: "UTC",
+      has_time: false,
+      target_recall: 0.9,
+      daily_minutes_cap: null,
+      selection_spec: { deck_ids: ["deck"], source_ids: [], chunk_ids: [], tags: [], card_ids: [] },
+      study_windows: [],
+      result_score: null,
+      archived_at: null,
+      created_at: NOW.toISOString(),
+      updated_at: NOW.toISOString(),
+    });
+    // The cards themselves are ready, so a count built from them alone would
+    // offer three cards for an exam the combined session leaves out.
+    expect(examReadyByDeck(units, inDays(14), context)).toEqual([
+      { projectId: "deck", new: 0, due: 3, early: 0 },
+    ]);
+    const waiting = buildExamSummary(row(inDays(14).examAt), units, context);
+    expect(waiting).toMatchObject({ ready_now: 0, ready_by_deck: [] });
+    // In the last hours any ready card is a session, and the split comes back.
+    const soon = buildExamSummary(row(new Date(now + 10 * HOUR)), units, context);
+    expect(soon.ready_now).toBeGreaterThan(0);
+    expect(soon.ready_by_deck.reduce((sum, deck) => sum + deck.new + deck.due + deck.early, 0)).toBe(
+      soon.ready_now,
     );
   });
 

@@ -45,6 +45,7 @@ export const GET = withApiTiming(async function GET(
       userId,
       role: access.role,
       invited: access.invited,
+      invitedRole: access.invitedRole,
       localProjectId: access.subscription?.local_project_id ?? (access.role === "owner" ? publication?.source_project_id : null),
       following: access.subscription?.sync_mode === "follow",
     },

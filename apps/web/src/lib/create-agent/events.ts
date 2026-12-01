@@ -15,6 +15,8 @@ export type AgentView = {
   filterSourceId?: string | null;
   /** The list shows only cards not opened yet. */
   showingNew?: boolean;
+  /** The list is narrowed to cards matching this search. */
+  search?: string | null;
   /** Cards already gone from the list: deletes still in their undo window. */
   hiddenIds?: string[];
 };

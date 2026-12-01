@@ -147,15 +147,17 @@ export function summarizeAnswers<C>(answers: readonly SittingAnswer<C>[]): Sitti
       if (answer.isNew) newCards += 1;
     }
     const miss = misses.get(answer.key);
+    // The card as it stood at the first miss: a later answer's copy already
+    // counts today's lapse, which `missNote` adds itself.
     if (answer.grade === "again") {
       misses.set(answer.key, {
         key: answer.key,
-        card: answer.card,
+        card: miss?.card ?? answer.card,
         misses: (miss?.misses ?? 0) + 1,
         lastGrade: answer.grade,
       });
     } else if (miss) {
-      misses.set(answer.key, { ...miss, card: answer.card, lastGrade: answer.grade });
+      misses.set(answer.key, { ...miss, lastGrade: answer.grade });
     }
   }
   return {

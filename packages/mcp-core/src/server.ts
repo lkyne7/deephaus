@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { CardUpdateBody, DeepHausClient } from "@deephaus/api-client";
-import { presentBrowseCard, presentQueueCard } from "./format.js";
+import { hasClozeDeletion, presentBrowseCard, presentQueueCard } from "./format.js";
 import { SERVER_INSTRUCTIONS, STUDY_SESSION_PROMPT } from "./prompts.js";
 
 /**
@@ -46,15 +46,13 @@ const cardInputSchema = z.object({
 
 type CardInput = z.infer<typeof cardInputSchema>;
 
-const CLOZE_PATTERN = /\{\{c\d+::[^}]+\}\}/;
-
 /** Validate a card before creation; returns a human-readable problem or null. */
 function validateCardInput(card: CardInput): string | null {
   if (card.type === "cloze") {
     if (!card.cloze_text?.trim()) {
       return "Cloze cards require cloze_text.";
     }
-    if (!CLOZE_PATTERN.test(card.cloze_text)) {
+    if (!hasClozeDeletion(card.cloze_text)) {
       return "cloze_text must contain at least one {{c1::answer}} deletion.";
     }
     return null;

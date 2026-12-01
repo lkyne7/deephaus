@@ -36,6 +36,8 @@ export interface AnkiImportResult {
   occlusionCardsSkipped: number;
   /** Occlusion shapes left out because their group is above C9. */
   occlusionShapesSkipped: number;
+  /** Cloze deletions numbered above c9: their text is imported, but they make no study card. */
+  clozeOrdinalsSkipped: number;
 }
 
 /** Reads one media file's bytes by Anki filename, or null when unavailable. */
@@ -492,6 +494,7 @@ export async function importAnkiPackage(
     occlusionCardsImported: 0,
     occlusionCardsSkipped,
     occlusionShapesSkipped: parsed.stats.occlusionShapesSkipped ?? 0,
+    clozeOrdinalsSkipped: parsed.stats.clozeOrdinalsSkipped ?? 0,
   };
 
   await options.onProgress?.(MEDIA_PROGRESS_END, "decks");

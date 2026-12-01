@@ -63,7 +63,12 @@ const liveSession = () => ({
  * A Supabase client double. `respond(call)` returns the `{ data, error }` for
  * each request; every request is recorded.
  */
-function harness(crud, respond = () => ({ error: null }), session = liveSession) {
+function harness(
+  crud,
+  respond = () => ({ error: null }),
+  session = liveSession,
+  localRow = () => null,
+) {
   const calls = [];
   const finish = (call) => {
     calls.push(call);
@@ -76,6 +81,11 @@ function harness(crud, respond = () => ({ error: null }), session = liveSession)
         return chain;
       },
       single: () => finish({ ...call, single: true }),
+      // update(...).eq(...).select(...): return the rows the write touched.
+      select(columns) {
+        call.returning = columns;
+        return chain;
+      },
       then: (resolve, reject) => finish(call).then(resolve, reject),
     };
     return chain;
@@ -98,6 +108,7 @@ function harness(crud, respond = () => ({ error: null }), session = liveSession)
   let completed = 0;
   let queue = Array.isArray(crud[0]) ? [...crud] : [crud];
   const database = {
+    getOptional: async (sql, params) => localRow(sql, params),
     getNextCrudTransaction: async () =>
       queue.length === 0
         ? null
@@ -118,8 +129,11 @@ function harness(crud, respond = () => ({ error: null }), session = liveSession)
 
 const cardNotFound = { code: "42501", message: "Card not found" };
 
-test("only rejections about rows that no longer exist count as permanent", () => {
+const conflict = { code: "PT409", message: "Card review changed" };
+
+test("only rejections the server repeats on every retry count as permanent", () => {
   assert.equal(isPermanentUploadRejection(cardNotFound), true);
+  assert.equal(isPermanentUploadRejection(conflict), true);
   assert.equal(
     isPermanentUploadRejection({
       code: "23503",
@@ -135,6 +149,9 @@ test("only rejections about rows that no longer exist count as permanent", () =>
     { code: "PGRST301", message: "JWT expired" },
     { code: "PGRST303", message: "JWT expired" },
     { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" },
+    // A real serialization failure, and the conflict code of a database from
+    // before 20261207120000: both may pass on a retry.
+    { code: "40001", message: "could not serialize access due to concurrent update" },
     { code: "40001", message: "Card review changed" },
     { code: "23505", message: "duplicate key value" },
     { code: "", message: "TypeError: Network request failed" },
@@ -161,6 +178,51 @@ test("a queued review of a card deleted elsewhere is dropped instead of blocking
   await upload();
   assert.equal(completed(), 2);
   assert.equal(calls.at(-1).table, "cards");
+});
+
+test("a review the server answers with a conflict (PT409) is dropped instead of blocking the queue", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const later = [{ table: "cards", id: "card-2", op: "PATCH", opData: { front: "Q" } }];
+  const { calls, completed, upload } = harness([reviewPair, later], (call) =>
+    call.op === "rpc" ? { error: conflict } : {},
+  );
+
+  await upload();
+  assert.equal(completed(), 1);
+  assert.match(warn.mock.calls[0].arguments[0], /PT409 Card review changed/);
+
+  await upload();
+  assert.equal(completed(), 2);
+  assert.equal(calls.at(-1).table, "cards");
+});
+
+test("an undo the server answers with a conflict (PT409) is dropped", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { completed, upload } = harness(undo(1), (call) =>
+    call.single
+      ? { data: { card_id: "card-1", cloze_ord: 0 } }
+      : call.op === "rpc"
+        ? {
+            error: {
+              code: "PT409",
+              message: "This review needs to sync before undo is available",
+            },
+          }
+        : {},
+  );
+  await upload();
+  assert.equal(completed(), 1);
+});
+
+test("a serialization failure (40001) keeps the review queued for a retry", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const error = {
+    code: "40001",
+    message: "could not serialize access due to concurrent update",
+  };
+  const { completed, upload } = harness(reviewPair, () => ({ error }));
+  await assert.rejects(upload, error);
+  assert.equal(completed(), 0);
 });
 
 test("auth failures keep the review queued for a retry after the session refreshes", async (t) => {
@@ -348,4 +410,89 @@ test("a duplicate review row carrying a real schedule is not folded into the ser
   );
   await assert.rejects(upload, duplicate);
   assert.equal(completed(), 0);
+});
+
+const suspendPatch = {
+  table: "card_reviews",
+  id: "local-review",
+  op: "PATCH",
+  opData: { suspended: 1, updated_at: "2026-11-30T09:02:00.000Z" },
+};
+
+test("a suspend whose local review id the server never used lands on the row for the same card and ordinal", async () => {
+  const lookups = [];
+  const { calls, completed, upload } = harness(
+    [suspendPatch],
+    // The update by id touches no row: the server keeps this review under its own id.
+    (call) => (call.returning ? { data: [] } : {}),
+    liveSession,
+    (sql, params) => {
+      lookups.push(params);
+      return { card_id: "card-1", user_id: "user-1", cloze_ord: 2 };
+    },
+  );
+  await upload();
+  assert.equal(completed(), 1);
+  assert.deepEqual(lookups, [["local-review"]]);
+  const payload = { suspended: true, updated_at: "2026-11-30T09:02:00.000Z" };
+  assert.deepEqual(calls, [
+    {
+      table: "card_reviews",
+      op: "update",
+      payload,
+      filters: [["id", "local-review"]],
+      returning: "id",
+    },
+    {
+      table: "card_reviews",
+      op: "update",
+      payload,
+      filters: [
+        ["card_id", "card-1"],
+        ["user_id", "user-1"],
+        ["cloze_ord", 2],
+      ],
+    },
+  ]);
+});
+
+test("a suspend that reaches its row by id is sent once", async () => {
+  const { calls, completed, upload } = harness(
+    [suspendPatch],
+    (call) => (call.returning ? { data: [{ id: "local-review" }] } : {}),
+    liveSession,
+    () => assert.fail("the local row is not needed"),
+  );
+  await upload();
+  assert.equal(completed(), 1);
+  assert.equal(calls.length, 1);
+});
+
+test("a suspend with no server row and no local row left is acknowledged", async () => {
+  // The card went (deleted here later in the queue, or on another device).
+  const { calls, completed, upload } = harness([suspendPatch], (call) =>
+    call.returning ? { data: [] } : {},
+  );
+  await upload();
+  assert.equal(completed(), 1);
+  assert.equal(calls.length, 1);
+});
+
+test("a review patch that carries a schedule is never re-keyed", async () => {
+  const { calls, upload } = harness(
+    [
+      {
+        table: "card_reviews",
+        id: "local-review",
+        op: "PATCH",
+        opData: { suspended: 0, state: 2, updated_at: "2026-11-30T09:02:00.000Z" },
+      },
+    ],
+    () => ({ data: [] }),
+    liveSession,
+    () => assert.fail("only a suspend-only patch is carried over by key"),
+  );
+  await upload();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].returning, undefined);
 });

@@ -1,0 +1,114 @@
+import { createRequire } from "node:module";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type JSZipType from "jszip";
+import { describe, expect, it } from "vitest";
+
+import { buildApkg, draftCardsToGenerated } from "../../apkg/src/builder.js";
+import { parseApkg } from "../../apkg/src/importer.js";
+import { getSql } from "../../apkg/src/sql.js";
+import { importAnkiPackage } from "../src/index.js";
+
+// jszip is a dependency of the apkg package.
+const JSZip = createRequire(new URL("../../apkg/package.json", import.meta.url))("jszip") as typeof JSZipType;
+
+const DAY = 86_400_000;
+const FIELD_SEPARATOR = "\u001f";
+
+const review = (clozeOrd: number, days: number) => ({
+  clozeOrd,
+  due: new Date(Date.now() + days * DAY).toISOString(),
+  stability: days * 2,
+  difficulty: 5,
+  scheduledDays: days,
+  reps: 2,
+  lapses: 0,
+  state: 2,
+  suspended: false,
+});
+
+/** Just enough of the Supabase client for importAnkiPackage, recording every insert. */
+function fakeSupabase() {
+  const tables: Record<string, Array<Record<string, unknown>>> = {};
+  let nextId = 0;
+  const from = (table: string) => ({
+    insert(input: Record<string, unknown> | Array<Record<string, unknown>>) {
+      const rows = (Array.isArray(input) ? input : [input]).map((row) => ({ id: `${table}-${++nextId}`, ...row }));
+      (tables[table] ??= []).push(...rows);
+      const ids = { data: rows.map((row) => ({ id: row.id })), error: null };
+      return {
+        select: () => ({
+          single: async () => ({ data: { id: rows[0]!.id }, error: null }),
+          then: (resolve: (v: typeof ids) => unknown, reject?: (e: unknown) => unknown) =>
+            Promise.resolve(ids).then(resolve, reject),
+        }),
+        then: (resolve: (v: { error: null }) => unknown, reject?: (e: unknown) => unknown) =>
+          Promise.resolve({ error: null }).then(resolve, reject),
+      };
+    },
+    select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
+  });
+  return { client: { from } as unknown as SupabaseClient, tables };
+}
+
+/** A package with a four-field basic note and a cloze note that runs past c9. */
+async function ankiPackage(): Promise<Uint8Array> {
+  const built = await buildApkg({
+    deckName: "Fidelity",
+    cards: draftCardsToGenerated([
+      { type: "basic", front: "Front", back: "Back", cloze_text: null, extra: null, tags: [] },
+      {
+        type: "cloze",
+        front: null,
+        back: null,
+        cloze_text: "{{c1::a}} {{c2::b}} {{c10::j}} {{c11::k}}",
+        extra: null,
+        tags: [],
+      },
+    ]),
+    progress: [undefined, { reviews: [review(1, 3), review(10, 9)], logs: [] }],
+  });
+  // The exporter only writes two-field notes; give the basic one the extra
+  // fields a custom Anki note type would have (one of them empty).
+  const zip = await JSZip.loadAsync(built.bytes);
+  const SQL = await getSql();
+  const db = new SQL.Database(await zip.file("collection.anki2")!.async("uint8array"));
+  try {
+    db.run("update notes set flds = ? where flds like 'Front%'", [
+      ["Front", "Back", "", "Extra one", "Extra <b>two</b>"].join(FIELD_SEPARATOR),
+    ]);
+    zip.file("collection.anki2", db.export());
+  } finally {
+    db.close();
+  }
+  return zip.generateAsync({ type: "uint8array" });
+}
+
+describe("importing an Anki package", () => {
+  it("joins every field after the first into a basic card's back", async () => {
+    const parsed = await parseApkg(await ankiPackage());
+    const basic = parsed.decks[0]!.cards.find((card) => card.type === "basic")!;
+    expect(basic).toMatchObject({ front: "Front", back: "Back\n\nExtra one\n\nExtra two", extra: null });
+
+    const { client, tables } = fakeSupabase();
+    await importAnkiPackage(client, "user-1", parsed);
+    expect(tables.cards!.find((row) => row.type === "basic")).toMatchObject({
+      front: "Front",
+      back: "Back\n\nExtra one\n\nExtra two",
+      extra: null,
+    });
+  });
+
+  it("leaves out cloze numbers above c9 and reports how many", async () => {
+    const parsed = await parseApkg(await ankiPackage());
+    const cloze = parsed.decks[0]!.cards.find((card) => card.type === "cloze")!;
+    // The text is whole; only the schedules the app can grade come across.
+    expect(cloze.clozeText).toBe("{{c1::a}} {{c2::b}} {{c10::j}} {{c11::k}}");
+    expect(cloze.reviews.map((r) => r.clozeOrd)).toEqual([1]);
+    expect(parsed.stats.clozeOrdinalsSkipped).toBe(2);
+
+    const { client, tables } = fakeSupabase();
+    const result = await importAnkiPackage(client, "user-1", parsed);
+    expect(result.clozeOrdinalsSkipped).toBe(2);
+    expect(tables.card_reviews!.map((row) => row.cloze_ord)).toEqual([1]);
+  });
+});

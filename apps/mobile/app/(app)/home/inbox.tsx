@@ -15,6 +15,12 @@ import { OfflineNotice } from "@/components/offline-notice";
 import { ScreenHeader } from "@/components/ui/screen-header";
 import { api } from "@/lib/api";
 import { haptics } from "@/lib/haptics";
+import {
+  invitationAnswer,
+  invitationAnswerLabel,
+  isInvitationSettled,
+  rememberInvitationAnswer,
+} from "@/lib/inbox-invitations";
 import { inboxDetail, inboxTitle } from "@/lib/shared-decks";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
@@ -34,9 +40,11 @@ function shortTime(iso: string): string {
 function openEntry(entry: InboxEntry) {
   if (!entry.publication_id) return;
   if (entry.kind === "suggestion_received") {
-    router.push({ pathname: "/community/review/[publicationId]", params: { publicationId: entry.publication_id } });
+    // Anchored on Community's list, so the page has a back button even when
+    // Community hasn't been opened yet.
+    router.push({ pathname: "/community/review/[publicationId]", params: { publicationId: entry.publication_id } }, { withAnchor: true });
   } else {
-    router.push({ pathname: "/community/[publicationId]", params: { publicationId: entry.publication_id } });
+    router.push({ pathname: "/community/[publicationId]", params: { publicationId: entry.publication_id } }, { withAnchor: true });
   }
 }
 
@@ -112,10 +120,18 @@ export default function InboxScreen() {
       await api.answerDeckInvitation(entry.publication_id, accept);
       haptics.success();
       if (!entry.read_at) markRead([entry.id]);
+      // Remembered past this list: a reload brings the item back unanswered.
+      rememberInvitationAnswer(entry.id, accept ? "accepted" : "declined");
       setItems((current) =>
         current.map((item) => (item.id === entry.id ? { ...item, data: { ...item.data, answered: accept ? "accepted" : "declined" } } : item)),
       );
     } catch (error) {
+      if (isInvitationSettled(error)) {
+        // Answered already (on the web, or before a reload): stop offering it.
+        rememberInvitationAnswer(entry.id, "answered");
+        setItems((current) => current.slice());
+        return;
+      }
       Alert.alert("Couldn't answer", error instanceof Error ? error.message : "Try again in a moment.");
     } finally {
       setBusyId(null);
@@ -171,7 +187,7 @@ export default function InboxScreen() {
           renderItem={({ item, index, section }) => {
             const first = index === 0;
             const last = index === section.data.length - 1;
-            const answered = typeof item.data.answered === "string" ? item.data.answered : null;
+            const answered = item.kind === "member_invited" ? invitationAnswer(item) : null;
             return (
               <Pressable
                 onPress={() => onPress(item)}
@@ -201,7 +217,7 @@ export default function InboxScreen() {
                   <Text style={styles.meta}>{shortTime(item.created_at)}</Text>
                   {item.kind === "member_invited" ? (
                     answered ? (
-                      <Text style={styles.meta}>{answered === "accepted" ? "Accepted" : "Declined"}</Text>
+                      <Text style={styles.meta}>{invitationAnswerLabel(answered)}</Text>
                     ) : (
                       <View style={styles.answers}>
                         <Pressable

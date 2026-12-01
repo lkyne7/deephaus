@@ -52,16 +52,23 @@ function timezone(): string | undefined {
   }
 }
 
-async function register(body: RegisterDeviceBody): Promise<void> {
+/**
+ * Register this device, or with `refresh` check it in. `enabled` is false
+ * when a check-in finds the device was removed in settings.
+ */
+async function register(body: RegisterDeviceBody & { refresh?: boolean }): Promise<{ enabled: boolean }> {
   const response = await apiFetch("/api/notifications/devices", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+  const payload = (await response.json().catch(() => null)) as
+    | { error?: string; device?: { enabled?: boolean } }
+    | null;
   if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as { error?: string } | null;
     throw new Error(payload?.error ?? "Could not turn reminders on for this device");
   }
+  return { enabled: payload?.device?.enabled !== false };
 }
 
 async function unregister(token: string): Promise<void> {
@@ -180,7 +187,9 @@ export async function enableThisDevice(publicKey: string | null): Promise<ThisDe
 /**
  * If reminders are on here, tell the server again. This keeps the device's
  * time zone and last-seen date current, picks up a subscription the browser
- * has renewed, and restores a registration the server dropped.
+ * has renewed, and restores a registration the server dropped. A device that
+ * was removed in settings from somewhere else is not restored: it learns of it
+ * here and turns itself off.
  */
 export function refreshThisDevice(): Promise<void> {
   return oneAtATime(refreshDevice);
@@ -189,20 +198,30 @@ export function refreshThisDevice(): Promise<void> {
 async function refreshDevice(): Promise<void> {
   if (getDesktopBridge()) {
     const token = desktopToken(false);
-    if (token) await register({ platform: "desktop", token, label: deviceLabel(), timezone: timezone() });
+    if (!token) return;
+    const { enabled } = await register({
+      platform: "desktop",
+      token,
+      label: deviceLabel(),
+      timezone: timezone(),
+      refresh: true,
+    });
+    if (!enabled) await disableDevice();
     return;
   }
   const registration = await pushRegistration();
   if (!registration || Notification.permission !== "granted") return;
   const subscription = await registration.pushManager.getSubscription();
   if (!subscription) return;
-  await register({
+  const { enabled } = await register({
     platform: "web",
     token: subscription.endpoint,
     subscription: subscription.toJSON(),
     label: deviceLabel(),
     timezone: timezone(),
+    refresh: true,
   });
+  if (!enabled) await disableDevice();
 }
 
 export function disableThisDevice(): Promise<ThisDeviceState> {
@@ -225,6 +244,30 @@ async function disableDevice(): Promise<ThisDeviceState> {
     await subscription.unsubscribe();
   }
   return "off";
+}
+
+/**
+ * Before signing out: stop this device being reminded for the account that is
+ * leaving, or its reminders keep arriving here with nobody signed in. A
+ * browser gives up its push subscription too, since whoever signs in next has
+ * not asked for reminders. The desktop app drops only its server row and
+ * keeps its id, so reminders resume when someone signs back in. Never throws
+ * and gives up after a few seconds: signing out must not wait on the network.
+ */
+export function releaseThisDeviceBeforeSignOut(timeoutMs = 4000): Promise<void> {
+  const release = oneAtATime(async () => {
+    if (getDesktopBridge()) {
+      const token = desktopToken(false);
+      if (token) await unregister(token);
+      return;
+    }
+    const registration = await pushRegistration();
+    const subscription = await registration?.pushManager.getSubscription();
+    if (!subscription) return;
+    await unregister(subscription.endpoint).catch(() => undefined);
+    await subscription.unsubscribe();
+  }).catch(() => undefined);
+  return Promise.race([release, new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))]);
 }
 
 const REMINDER_CHECK_EVENT = "deephaus:reminder-check";

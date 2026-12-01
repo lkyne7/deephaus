@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
-import { newReviewFields } from "@/lib/fsrs/scheduler";
+import { CardBatchError, suspendCards } from "@/lib/cards/batch";
 import { createClient } from "@/lib/supabase/server";
 
 const bodySchema = z.object({
@@ -38,52 +38,16 @@ export const PATCH = withApiTiming(async function PATCH(
     return NextResponse.json({ error: "Card not found" }, { status: 404 });
   }
 
-  const now = new Date();
-
-  const { data: existingRows, error: fetchError } = await supabase
-    .from("card_reviews")
-    .select("due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, learning_steps")
-    .eq("card_id", cardId)
-    .eq("user_id", user!.id);
-
-  if (fetchError) {
-    return NextResponse.json({ error: fetchError.message }, { status: 500 });
-  }
-
-  if ((existingRows ?? []).length > 0) {
-    const { error } = await supabase
-      .from("card_reviews")
-      .update({ suspended: body.suspended, updated_at: now.toISOString() })
-      .eq("card_id", cardId)
-      .eq("user_id", user!.id);
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+  // The same steps as a bulk suspend: existing review rows only change their
+  // flag, and a card with none gets a row that can never replace one.
+  try {
+    await suspendCards(supabase, user!.id, [cardId], body.suspended);
+  } catch (e) {
+    if (e instanceof CardBatchError) {
+      return NextResponse.json({ error: e.message }, { status: e.status });
     }
-
-    return NextResponse.json({ suspended: body.suspended });
+    throw e;
   }
 
-  const fields = newReviewFields(now);
-  const { data, error } = await supabase
-    .from("card_reviews")
-    .upsert(
-      {
-        card_id: cardId,
-        user_id: user!.id,
-        cloze_ord: 0,
-        ...fields,
-        suspended: body.suspended,
-        updated_at: now.toISOString(),
-      },
-      { onConflict: "card_id,user_id,cloze_ord" },
-    )
-    .select("suspended")
-    .single();
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  return NextResponse.json({ suspended: data.suspended });
+  return NextResponse.json({ suspended: body.suspended });
 }, "PATCH /api/cards/[id]/suspend");

@@ -180,11 +180,20 @@ describe("a learner's copy of a shared deck", () => {
     expect(cardsOf()["Earliest ECG sign of hyperkalemia?"]).toBeUndefined();
     expect(projectCards(tables, copies.learner)).toHaveLength(2);
 
-    // Once the deck drops that card too, the empty link goes.
+    // When the deck drops that card too, the empty link stays: the deck may bring the card back.
+    const dropped = { ...authorCard(tables, "c") };
     tables.cards = tables.cards.filter((c) => c.id !== "c");
     await publishProject(supabase, "author", "deck");
     await syncFollowSubscriptionIfNeeded(supabase, copies.learner, "learner");
-    expect(tables.deck_subscription_cards.some((l) => l.source_card_id === "c")).toBe(false);
+    expect(tables.deck_subscription_cards.find((l) => l.source_card_id === "c")).toMatchObject({ local_card_id: null });
+
+    // Brought back under the same id (an undo does this), it stays deleted for this learner.
+    tables.cards.push(dropped);
+    await publishProject(supabase, "author", "deck");
+    await syncFollowSubscriptionIfNeeded(supabase, copies.learner, "learner");
+    expect(tables.publication_cards.some((c) => c.source_card_id === "c")).toBe(true);
+    expect(cardsOf()["Earliest ECG sign of hyperkalemia?"]).toBeUndefined();
+    expect(projectCards(tables, copies.learner)).toHaveLength(2);
   });
 
   it("keeps a card the deck dropped if the learner had made it their own", async () => {

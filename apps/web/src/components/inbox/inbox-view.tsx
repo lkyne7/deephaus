@@ -50,7 +50,7 @@ export function inboxTitle(entry: InboxEntry): string {
         ? `${who(entry)} invited you to a deck`
         : `${who(entry)} invited you to maintain a deck`;
     case "member_joined":
-      return `${who(entry)} joined as a maintainer`;
+      return entry.data.role === "learner" ? `${who(entry)} joined the deck` : `${who(entry)} joined as a maintainer`;
     case "mention":
       return `${who(entry)} mentioned you`;
     default:
@@ -214,6 +214,9 @@ function InboxPanel({ entry, onChanged }: { entry: InboxEntry; onChanged: () => 
   const suggestion = data?.suggestions.find((s) => s.id === entry.suggestion_id) ?? null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // An invitation is answered once. After that Accept and Decline have nothing to act on.
+  const [answered, setAnswered] = useState<"accepted" | "declined" | null>(null);
+  const invitationOpen = entry.kind === "member_invited" && entry.invitation_open !== false && !answered;
 
   const answer = async (accept: boolean) => {
     if (!entry.publication_id) return;
@@ -221,6 +224,7 @@ function InboxPanel({ entry, onChanged }: { entry: InboxEntry; onChanged: () => 
     setError(null);
     try {
       await answerInvitation(entry.publication_id, accept);
+      setAnswered(accept ? "accepted" : "declined");
       onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not answer");
@@ -274,10 +278,19 @@ function InboxPanel({ entry, onChanged }: { entry: InboxEntry; onChanged: () => 
             have it whatever happens.
           </p>
         ) : null}
+        {entry.kind === "member_invited" && !invitationOpen ? (
+          <p className="dh-sd-quiet">
+            {answered === "accepted"
+              ? "You accepted this invitation."
+              : answered === "declined"
+                ? "You declined this invitation."
+                : "This invitation has been answered."}
+          </p>
+        ) : null}
         {error ? <p className="dh-sd-error">{error}</p> : null}
       </div>
       <div className="dh-panel__foot dh-bench-panel__foot" style={{ display: "flex", gap: 8 }}>
-        {entry.kind === "member_invited" ? (
+        {invitationOpen ? (
           <>
             <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => answer(false)}>
               Decline
@@ -287,7 +300,7 @@ function InboxPanel({ entry, onChanged }: { entry: InboxEntry; onChanged: () => 
               Accept
             </button>
           </>
-        ) : href ? (
+        ) : href && answered !== "declined" ? (
           <>
             <span className="dh-spacer" />
             <Link className="btn btn-primary btn-sm" href={href}>

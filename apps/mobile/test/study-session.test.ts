@@ -3,6 +3,7 @@ import { chainStudyQueues, sumQueueCounts, type ChainedPage } from "@deephaus/sh
 import { describe, expect, it } from "vitest";
 import {
   NO_SESSION_COUNTS,
+  dropLaterCopies,
   dropStaleCards,
   pageCounts,
   pendingCardKeys,
@@ -203,6 +204,28 @@ describe("pendingCardKeys", () => {
     const queue = [card("done"), card("on-screen"), card("next")];
     const keys = pendingCardKeys(queue, 1, new Set(["saving"]));
     expect([...keys].sort()).toEqual(["next", "on-screen", "saving"]);
+  });
+});
+
+describe("dropLaterCopies", () => {
+  const queue = ["a", "b", "a", "c", "a"].map((queue_key, at) => ({ queue_key, at }));
+
+  it("takes out the card's later copies when its grade is undone, and says where the first sat", () => {
+    // "a" was graded Again at 0 and came back at 2 and 4.
+    const result = dropLaterCopies(queue, 0);
+    expect(result.queue.map((c) => c.at)).toEqual([0, 1, 3]);
+    expect(result).toMatchObject({ removedAt: 2, removed: 2 });
+  });
+
+  it("keeps earlier appearances: only what the undone grade led to goes", () => {
+    const result = dropLaterCopies(queue, 2);
+    expect(result.queue.map((c) => c.at)).toEqual([0, 1, 2, 3]);
+    expect(result).toMatchObject({ removedAt: 4, removed: 1 });
+  });
+
+  it("leaves the queue alone when the card isn't further on, or the position is past the end", () => {
+    expect(dropLaterCopies(queue, 3)).toEqual({ queue, removedAt: -1, removed: 0 });
+    expect(dropLaterCopies(queue, 9)).toEqual({ queue, removedAt: -1, removed: 0 });
   });
 });
 

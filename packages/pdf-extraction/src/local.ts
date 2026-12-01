@@ -95,6 +95,22 @@ function lineGroups(lines: TextLine[]): TextLine[][] {
   return groups;
 }
 
+/**
+ * A paragraph's lines as one string. A word broken across a line end
+ * ("inflam-" / "mation") is rejoined; nothing else is touched. Removing every
+ * hyphen followed by a space also ate the ones inside a line: "7.35 - 7.45"
+ * became "7.35 7.45" and "pre- and post-" became "preand post-".
+ */
+export function joinParagraphLines(lines: string[]): string {
+  let text = "";
+  for (const line of lines) {
+    if (!text) text = line;
+    else if (/\p{L}-$/u.test(text) && /^\p{Ll}/u.test(line)) text = `${text.slice(0, -1)}${line}`;
+    else text += ` ${line}`;
+  }
+  return text;
+}
+
 function blocksFromLines(
   lines: TextLine[],
   pageNumber: number,
@@ -104,7 +120,7 @@ function blocksFromLines(
   const bodySize = median(lines.map((line) => line.fontSize));
   return lineGroups(lines).map((group, order) => {
     const first = group[0]!;
-    const text = group.map((line) => line.text).join(" ").replace(/-\s+/g, "");
+    const text = joinParagraphLines(group.map((line) => line.text));
     const runs = group.flatMap((line, index) => [
       ...(index ? [{ text: " " }] : []),
       ...line.runs,

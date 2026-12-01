@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addDaysToKey,
   previousDayKey,
   startOfNextStudyDay,
   startOfStudyDay,
+  startOfStudyDayKey,
   studyDayKey,
   studyStreak,
 } from "../src/day-start";
@@ -154,5 +156,30 @@ describe("isStillDueToday", () => {
       learning: 1,
       new: 4,
     });
+  });
+});
+
+describe("startOfStudyDayKey", () => {
+  it("is the instant the keyed study day begins, and the day's own key", () => {
+    for (const [key, hour, zone] of [
+      ["2026-11-30", 4, NY],
+      ["2026-03-08", 2, NY], // 2 am never happens: the day starts at the jump
+      ["2026-11-01", 1, NY], // 1 am happens twice: the first one
+      ["2026-04-05", 4, SYDNEY],
+      ["2026-01-01", 0, null],
+    ] as const) {
+      const start = startOfStudyDayKey(key, hour, zone);
+      expect(studyDayKey(start, hour, zone)).toBe(key);
+      expect(studyDayKey(new Date(start.getTime() - 1), hour, zone)).toBe(previousDayKey(key));
+    }
+    expect(iso(startOfStudyDayKey("2026-11-30", 4, NY))).toBe("2026-11-30T09:00:00.000Z");
+  });
+});
+
+describe("addDaysToKey", () => {
+  it("steps over month and year ends in either direction", () => {
+    expect(addDaysToKey("2026-12-31", 1)).toBe("2027-01-01");
+    expect(addDaysToKey("2026-03-01", -1)).toBe("2026-02-28");
+    expect(addDaysToKey("2026-11-30", 0)).toBe("2026-11-30");
   });
 });

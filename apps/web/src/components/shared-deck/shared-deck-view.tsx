@@ -200,7 +200,7 @@ export function SharedDeckView({ publicationId }: { publicationId: string }) {
           </div>
         </div>
         {access.invited ? (
-          <InvitationBar publicationId={publicationId} onAnswered={refresh} />
+          <InvitationBar publicationId={publicationId} role={access.invitedRole ?? "maintainer"} onAnswered={refresh} />
         ) : null}
         {notice ? (
           <div className="dh-note" role="status">
@@ -311,7 +311,25 @@ function roleLabel(role: NonNullable<SharedOverview["access"]["role"]>) {
   return role === "owner" ? "You own this deck" : role === "maintainer" ? "You maintain this deck" : "You can suggest";
 }
 
-function InvitationBar({ publicationId, onAnswered }: { publicationId: string; onAnswered: () => void }) {
+/** A tab's list that couldn't be loaded says so, rather than showing nothing. */
+function LoadError({ error }: { error: unknown }) {
+  if (!error) return null;
+  return (
+    <p className="dh-sd-error" role="alert" style={{ padding: "12px 16px" }}>
+      {error instanceof Error ? error.message : "Could not load this."}
+    </p>
+  );
+}
+
+function InvitationBar({
+  publicationId,
+  role,
+  onAnswered,
+}: {
+  publicationId: string;
+  role: "maintainer" | "learner";
+  onAnswered: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const answer = async (accept: boolean) => {
@@ -330,7 +348,15 @@ function InvitationBar({ publicationId, onAnswered }: { publicationId: string; o
     <div className="dh-sd-changes">
       <span className="dh-sd-dot" aria-hidden />
       <span className="dh-sd-changes__text">
-        <b>You&apos;re invited to maintain this deck.</b> Maintainers review suggestions and publish changes.
+        {role === "learner" ? (
+          <>
+            <b>You&apos;re invited to this deck.</b> Accept to study it and suggest changes.
+          </>
+        ) : (
+          <>
+            <b>You&apos;re invited to maintain this deck.</b> Maintainers review suggestions and publish changes.
+          </>
+        )}
         {error ? <span className="dh-sd-error"> {error}</span> : null}
       </span>
       <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => answer(false)}>
@@ -345,7 +371,8 @@ function InvitationBar({ publicationId, onAnswered }: { publicationId: string; o
 
 function OverviewTab({ data, onOpenHistory }: { data: SharedOverview; onOpenHistory: () => void }) {
   const { publication, changes, members, counts, access } = data;
-  const maintainers = members.filter((m) => m.status === "active");
+  // Invited learners of a private deck are members too; they don't keep the deck up.
+  const maintainers = members.filter((m) => m.status === "active" && m.role !== "learner");
   return (
     <div className="dh-sd-scroll">
       <div className="dh-sd-columns">
@@ -487,7 +514,7 @@ function SuggestionsTab({
 }) {
   const [filter, setFilter] = useState<(typeof SUGGESTION_FILTERS)[number]["key"] | "flags">("open");
   const key = sharedKeys.suggestions(publicationId, filter === "flags" ? "open" : filter);
-  const { data, mutate } = useSWR<{ suggestions: Suggestion[] }>(key, fetchJson);
+  const { data, error, mutate } = useSWR<{ suggestions: Suggestion[] }>(key, fetchJson);
   const suggestions = data?.suggestions ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = suggestions.find((s) => s.id === selectedId) ?? suggestions[0] ?? null;
@@ -527,6 +554,7 @@ function SuggestionsTab({
           {filters}
         </div>
         <div className="dh-bench-list" role="listbox" aria-label="Suggestions">
+          <LoadError error={error} />
           {data && suggestions.length === 0 ? (
             <div className="dh-empty">
               <h2>{filter === "open" ? "Nothing waiting" : "Nothing here"}</h2>
@@ -783,7 +811,7 @@ function HistoryTab({
   maintainer: boolean;
   onChanged: () => void;
 }) {
-  const { data, mutate } = useSWR<{ changes: ChangeSummary[] }>(sharedKeys.changes(publicationId), fetchJson);
+  const { data, error, mutate } = useSWR<{ changes: ChangeSummary[] }>(sharedKeys.changes(publicationId), fetchJson);
   const changes = useMemo(() => data?.changes ?? [], [data]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = changes.find((c) => c.id === selectedId) ?? changes[0] ?? null;
@@ -803,6 +831,7 @@ function HistoryTab({
     <div className="dh-bench">
       <section className="dh-bench-main" aria-label="History">
         <div className="dh-bench-list" role="listbox" aria-label="Changes" style={{ paddingTop: 12 }}>
+          <LoadError error={error} />
           {data && changes.length === 0 ? (
             <div className="dh-empty">
               <h2>No history yet</h2>
@@ -869,7 +898,7 @@ function ChangePanel({
   maintainer: boolean;
   onReverted: () => void;
 }) {
-  const { data } = useSWR<{ cards: ChangeCard[] }>(sharedKeys.change(publicationId, change.id), fetchJson);
+  const { data, error: loadError } = useSWR<{ cards: ChangeCard[] }>(sharedKeys.change(publicationId, change.id), fetchJson);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -901,6 +930,7 @@ function ChangePanel({
         </span>
       </div>
       <div className="dh-panel__body" style={{ display: "flex", flexDirection: "column", gap: 12, overflow: "auto" }}>
+        <LoadError error={loadError} />
         {data && cards.length === 0 ? (
           <p className="dh-sd-muted">This change was published before card history was kept.</p>
         ) : null}
@@ -992,6 +1022,33 @@ function PeopleTab({
     }
   };
 
+  // People invited to learn from a private deck; only its maintainers are sent them.
+  const learners = members.filter((member) => member.role === "learner");
+  const person = (member: Member) => (
+    <div key={member.user_id} className="dh-sd-person" style={{ minHeight: 44 }}>
+      <Avatar name={member.username} />
+      <span style={{ flex: 1, display: "flex", flexDirection: "column" }}>
+        <span className="dh-sd-muted" style={{ color: "var(--fg-primary)" }}>
+          {member.username ? `@${member.username}` : "Someone"}
+        </span>
+        <span className="dh-sd-quiet">
+          {member.role === "owner"
+            ? "Owner"
+            : member.status === "invited"
+              ? "Invited, not joined yet"
+              : member.role === "learner"
+                ? "Learner"
+                : "Maintainer"}
+        </span>
+      </span>
+      {member.role !== "owner" && (role === "owner" || (maintainer && member.role === "learner")) ? (
+        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => remove(member)}>
+          {member.status === "invited" ? "Cancel invitation" : "Remove"}
+        </button>
+      ) : null}
+    </div>
+  );
+
   return (
     <div className="dh-sd-scroll">
       <div className="dh-sd-columns" style={{ maxWidth: 720 }}>
@@ -1027,24 +1084,7 @@ function PeopleTab({
             <div className="dh-sd-day" style={{ paddingLeft: 0 }}>
               Maintainers
             </div>
-            {members.map((member) => (
-              <div key={member.user_id} className="dh-sd-person" style={{ minHeight: 44 }}>
-                <Avatar name={member.username} />
-                <span style={{ flex: 1, display: "flex", flexDirection: "column" }}>
-                  <span className="dh-sd-muted" style={{ color: "var(--fg-primary)" }}>
-                    {member.username ? `@${member.username}` : "Someone"}
-                  </span>
-                  <span className="dh-sd-quiet">
-                    {member.role === "owner" ? "Owner" : member.status === "invited" ? "Invited, not joined yet" : "Maintainer"}
-                  </span>
-                </span>
-                {member.role !== "owner" && role === "owner" ? (
-                  <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => remove(member)}>
-                    {member.status === "invited" ? "Cancel invitation" : "Remove"}
-                  </button>
-                ) : null}
-              </div>
-            ))}
+            {members.filter((member) => member.role !== "learner").map(person)}
             {role === "maintainer" ? (
               <button
                 type="button"
@@ -1060,6 +1100,14 @@ function PeopleTab({
               </button>
             ) : null}
           </section>
+          {learners.length > 0 ? (
+            <section aria-label="Learners" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <div className="dh-sd-day" style={{ paddingLeft: 0 }}>
+                Learners
+              </div>
+              {learners.map(person)}
+            </section>
+          ) : null}
         </main>
       </div>
     </div>

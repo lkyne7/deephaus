@@ -74,6 +74,8 @@ export interface ParsedApkg {
     occlusionNotesSkipped: number;
     /** Occlusion shapes left out because their group is above C9. */
     occlusionShapesSkipped: number;
+    /** Cloze deletions numbered above c9, which are imported as text but make no study card. */
+    clozeOrdinalsSkipped: number;
   };
 }
 
@@ -567,6 +569,7 @@ export async function parseApkgCollectionBytes(
     let occlusionNoteCount = 0;
     let occlusionShapesSkipped = 0;
     let occlusionNotesSkipped = 0;
+    let clozeOrdinalsSkipped = 0;
 
     const pushCard = (deckId: string, card: ImportedCard) => {
       const list = deckCards.get(deckId);
@@ -653,6 +656,11 @@ export async function parseApkgCollectionBytes(
           const clozeOrd = c.ord + 1;
           if (seenOrd.has(clozeOrd)) continue;
           seenOrd.add(clozeOrd);
+          // A review row above c9 could be queued but never graded.
+          if (clozeOrd > MAX_IMPORT_CLOZE_ORD) {
+            clozeOrdinalsSkipped += 1;
+            continue;
+          }
           const { fields, logs } = scheduleAndHistory(c, crtSeconds, now, revlog);
           if (fields) {
             reviews.push({ clozeOrd, fields });
@@ -678,14 +686,15 @@ export async function parseApkgCollectionBytes(
         });
         cardCount += 1;
       } else {
-        // Basic: first non-empty field -> front, second -> back, the rest -> extra.
+        // Basic: first non-empty field -> front, every other one -> back. A
+        // basic card shows only its back as the answer, so a third field kept
+        // apart from it would never be seen.
         // Collapse multi-template notes into one card, keeping the primary
         // card's schedule (DeepHaus has no reversed-card concept).
         const nonEmpty = fieldTexts.filter(Boolean);
         const front = nonEmpty[0] ?? "";
         if (!front) continue;
-        const back = nonEmpty[1] ?? "";
-        const extra = nonEmpty.slice(2).join("\n\n");
+        const back = nonEmpty.slice(1).join("\n\n");
 
         const primary = sorted[0];
         const { fields, logs } = scheduleAndHistory(primary, crtSeconds, now, revlog);
@@ -703,7 +712,7 @@ export async function parseApkgCollectionBytes(
           front,
           back: back || null,
           clozeText: null,
-          extra: extra || null,
+          extra: null,
           tags: note.tags,
           sortOrder: primary.id,
           reviews,
@@ -754,6 +763,7 @@ export async function parseApkgCollectionBytes(
         occlusionNoteCount,
         occlusionNotesSkipped,
         occlusionShapesSkipped,
+        clozeOrdinalsSkipped,
       },
     };
   } finally {

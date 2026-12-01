@@ -16,12 +16,14 @@ import {
 } from "@/components/onboarding/onboarding-shortcuts";
 import { ThemeToggle } from "@/components/theme-provider";
 import { DOWNLOAD_PAGE, IOS_APP } from "@/lib/apps";
+import { clearAccountCaches } from "@/lib/auth/sign-out-cleanup";
 import { isTypingTarget } from "@/lib/keyboard-shortcuts";
 import { motionTransition, motionTokens } from "@/lib/motion";
 import {
   teardownPowerSync,
   waitForPowerSyncUploads,
 } from "@/lib/offline/db";
+import { releaseThisDeviceBeforeSignOut } from "@/lib/notifications/client";
 import { isOnboardingCompleted } from "@/lib/onboarding/metadata";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -150,6 +152,21 @@ export function OnboardingFlow({
     setStepIndex((i) => Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, i + delta)));
     setFlipped(false);
     setGrade(null);
+    // An error belongs to the screen it happened on. Left set, it also stopped
+    // the generating step from ever trying again.
+    setGenError(null);
+  }, []);
+
+  /**
+   * Finish without a starter deck: Skip on the source step, or the way out
+   * when generation fails. Stepping forward instead would land on the
+   * generating step, which starts a run by itself.
+   */
+  const continueWithoutDeck = useCallback(() => {
+    setGenError(null);
+    setFlipped(false);
+    setGrade(null);
+    setStepIndex(ONBOARDING_STEPS.indexOf("done"));
   }, []);
 
   const runGeneration = useCallback(async () => {
@@ -250,7 +267,10 @@ export function OnboardingFlow({
         setBusy(false);
         return;
       }
-      const { error } = await createClient().auth.signOut();
+      // While still signed in: the server only removes a device for its owner.
+      await releaseThisDeviceBeforeSignOut();
+      // This browser only: the default scope signs out every device.
+      const { error } = await createClient().auth.signOut({ scope: "local" });
       if (error) {
         setGenError(error.message);
         setBusy(false);
@@ -258,6 +278,7 @@ export function OnboardingFlow({
       }
       clearReviewQueueCache();
       await teardownPowerSync();
+      await clearAccountCaches();
       window.location.href = "/login";
       router.refresh();
     } catch {
@@ -335,7 +356,13 @@ export function OnboardingFlow({
     <div className="onboarding-root">
       <header className="onboarding-topbar">
         {stepIndex > 0 && step !== "generating" && step !== "done" ? (
-          <button type="button" className="onboarding-iconbtn" onClick={() => go(-1)} aria-label="Back">
+          <button
+            type="button"
+            className="onboarding-iconbtn"
+            // Back from the first card skips the generating step, a finished run with nothing to press.
+            onClick={() => go(step === "firstcard" ? -2 : -1)}
+            aria-label="Back"
+          >
             <i className="ri-arrow-left-line" />
           </button>
         ) : (
@@ -358,7 +385,11 @@ export function OnboardingFlow({
         ) : null}
 
         {ONBOARDING_OPTIONAL_STEPS.has(step) ? (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => go(1)}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => (step === "source" ? continueWithoutDeck() : go(1))}
+          >
             Skip
           </button>
         ) : null}
@@ -635,6 +666,14 @@ export function OnboardingFlow({
                   >
                     Go back
                   </button>
+                  <button
+                    type="button"
+                    className="onboarding-btn onboarding-btn-ghost"
+                    style={{ marginTop: 12 }}
+                    onClick={continueWithoutDeck}
+                  >
+                    Continue without a deck
+                  </button>
                 </div>
               ) : null}
             </div>
@@ -743,27 +782,38 @@ export function OnboardingFlow({
                 </span>
               </div>
               <h1 className="onboarding-h1 big">
-                Your first deck is ready
+                {activeDeck ? "Your first deck is ready" : "You're ready to start"}
               </h1>
               <p className="onboarding-lead" style={{ maxWidth: 420 }}>
-                Dekki built {cardCount} cards. At {prefs.daily} a day, you&apos;ll be through the first
-                round soon.
+                {activeDeck ? (
+                  <>
+                    Dekki built {cardCount} cards. At {prefs.daily} a day, you&apos;ll be through the
+                    first round soon.
+                  </>
+                ) : (
+                  <>
+                    Make your first deck whenever you like: paste notes, upload a PDF or import from
+                    Anki.
+                  </>
+                )}
               </p>
               <div style={{ margin: "24px 0 4px" }}>
                 <CardStackIllustration size="sm" />
               </div>
-              <div className="onboarding-deck-card">
-                <div className="onboarding-deck-icon">
-                  <i className="ri-folder-3-line" />
-                </div>
-                <div>
-                  <div className="onboarding-deck-name">{activeDeck?.deckName ?? "Starter deck"}</div>
-                  <div style={{ display: "flex", gap: 12, marginTop: 2 }}>
-                    <span className="dh-count dh-count--due">{dueCount} due</span>
-                    <span className="dh-count dh-count--new">{newCount} new</span>
+              {activeDeck ? (
+                <div className="onboarding-deck-card">
+                  <div className="onboarding-deck-icon">
+                    <i className="ri-folder-3-line" />
+                  </div>
+                  <div>
+                    <div className="onboarding-deck-name">{activeDeck.deckName}</div>
+                    <div style={{ display: "flex", gap: 12, marginTop: 2 }}>
+                      <span className="dh-count dh-count--due">{dueCount} due</span>
+                      <span className="dh-count dh-count--new">{newCount} new</span>
+                    </div>
                   </div>
                 </div>
-              </div>
+              ) : null}
               {genError ? (
                 <div className="notice notice-error" style={{ width: "100%", marginTop: 16 }}>
                   {genError}
@@ -774,9 +824,9 @@ export function OnboardingFlow({
                   type="button"
                   className="onboarding-btn onboarding-btn-primary"
                   disabled={busy}
-                  onClick={() => void finish(studyHrefForDeck(deck, previewMode))}
+                  onClick={() => void finish(activeDeck ? studyHrefForDeck(deck, previewMode) : "/create")}
                 >
-                  Start studying
+                  {activeDeck ? "Start studying" : "Make a deck"}
                 </button>
                 <button
                   type="button"

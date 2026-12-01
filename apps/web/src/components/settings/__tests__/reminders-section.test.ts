@@ -4,6 +4,7 @@ import {
   testSentNotice,
   testWasDelivered,
   thisDeviceCopy,
+  timeDraftToSave,
   timeValueToMinutes,
 } from "@/components/settings/reminders-section";
 
@@ -16,6 +17,13 @@ describe("reminder time fields", () => {
     expect(timeValueToMinutes("19:00")).toBe(1140);
     expect(timeValueToMinutes("08:05")).toBe(485);
     expect(timeValueToMinutes("7:30")).toBe(450);
+  });
+
+  it("saves a finished edit once, and nothing for a half-typed or unchanged field", () => {
+    expect(timeDraftToSave("07:30", 19 * 60)).toBe(450);
+    expect(timeDraftToSave("19:00", 19 * 60)).toBeNull();
+    // A time input reports "" while a segment is still empty.
+    expect(timeDraftToSave("", 19 * 60)).toBeNull();
   });
 
   it("rejects what is not a time of day", () => {

@@ -72,6 +72,16 @@ export function withBatchFinished(state: NewCardReview): NewCardReview {
   return { jobs: [], seen: [], done: [...state.done, ...state.jobs].slice(-MAX_DONE) };
 }
 
+/**
+ * Every generation run behind a task. A run over several sources makes one job
+ * per source and `jobId` only names the last, so on its own it would leave the
+ * earlier sources' cards out of the batch.
+ */
+export function taskJobIds(task: { jobId?: string; jobIds?: string[] }): string[] {
+  if (task.jobIds?.length) return task.jobIds;
+  return task.jobId ? [task.jobId] : [];
+}
+
 export function useNewCardReview(deckId: string | null) {
   const [state, setState] = useState<NewCardReview>(EMPTY);
 

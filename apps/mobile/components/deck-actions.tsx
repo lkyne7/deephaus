@@ -297,7 +297,9 @@ export function useDeckActions({
           sfIcon: "calendar.badge.plus",
           disabled: empty,
           // The new exam opens with this deck already chosen.
-          onPress: () => router.push({ pathname: "/exams/create", params: { deck: deck.id } }),
+          // Anchored on the Exams list, so there is a back button from any area.
+          onPress: () =>
+            router.push({ pathname: "/exams/create", params: { deck: deck.id } }, { withAnchor: true }),
         },
       ]),
       group([

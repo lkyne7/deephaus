@@ -62,6 +62,29 @@ export function rewriteMedia<T extends PublicationCardContent>(
 }
 
 /**
+ * A card with the deck's copies of its images named as the author's originals.
+ * The author's own card and the published card point at different copies of
+ * one image; read this way, two cards that differ only in that say the same.
+ */
+export function withAuthorMedia<T extends PublicationCardContent>(
+  card: T,
+  publisherId: string,
+  publicationId: string,
+  bucket = SHARED_MEDIA_BUCKET,
+): T {
+  const shared = `${bucket}/community/${publicationId}/`;
+  const own = `${bucket}/${publisherId}/`;
+  const swap = (text: string) => text.split(shared).join(own);
+  const next = { ...card };
+  for (const field of TEXT_FIELDS) {
+    const value = card[field];
+    if (typeof value === "string") next[field] = swap(value);
+  }
+  if (card.occlusion_data != null) next.occlusion_data = JSON.parse(swap(JSON.stringify(card.occlusion_data)));
+  return next;
+}
+
+/**
  * Copies with the storage API. Needs a service-role client: the deck's folder
  * isn't the author's to write. A copy that fails leaves that image pointing at
  * the author's folder, as before, rather than failing the publish.

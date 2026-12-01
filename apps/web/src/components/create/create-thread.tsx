@@ -12,6 +12,7 @@ import {
   AI_CREDITS_EXHAUSTED_FRIENDLY_MESSAGE,
   isAiCreditsExhaustedMessage,
 } from "@/lib/credits/exhausted-message";
+import { taskJobIds } from "@/lib/create/new-card-review";
 
 export type ThreadSourceRef = { icon: string; label: string };
 
@@ -241,8 +242,10 @@ function TaskRow({
       </Done>
     );
   }
+  // What the run left out (sections the model failed on), so it isn't read as full coverage.
+  const note = task.note ? <> {task.note}</> : null;
   if (count === 0) {
-    return <Done>No new cards. This deck already covers everything here.</Done>;
+    return <Done>No new cards. This deck already covers everything here.{note}</Done>;
   }
   // Titles can already end in "…" or a full stop; the sentence adds its own.
   const subject = title.trim().replace(/[.…\s]+$/, "");
@@ -255,7 +258,7 @@ function TaskRow({
           {subject}
         </>
       ) : null}
-      .
+      .{note}
     </Done>
   );
 }
@@ -386,8 +389,8 @@ export function CreateThread({
           (task) =>
             task.kind === "generation" &&
             task.status === "ready" &&
-            task.jobId &&
-            reviewJobIds?.has(task.jobId),
+            // A run over several sources has a job per source.
+            taskJobIds(task).some((jobId) => reviewJobIds?.has(jobId)),
         );
         const waitingCards = waiting.reduce((sum, task) => sum + (task.cardsAdded ?? 0), 0);
         return (

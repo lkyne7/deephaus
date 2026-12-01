@@ -89,6 +89,18 @@ describe("POST /api/import/quizlet", () => {
     ]);
   });
 
+  it("asks for the write scope, so a study-only token cannot create decks", async () => {
+    requireAuth.mockResolvedValueOnce({
+      user: null,
+      supabase: { from },
+      response: Response.json({ error: "Insufficient token scope" }, { status: 403 }),
+    });
+    const refused = await POST(request("First\tOne\nSecond\tTwo"));
+    expect(requireAuth).toHaveBeenCalledWith(expect.objectContaining({ patScope: "write" }));
+    expect(refused.status).toBe(403);
+    expect(project.insert).not.toHaveBeenCalled();
+  });
+
   it("rejects exports without term-definition pairs", async () => {
     const response = await POST(request("Only one column"));
 

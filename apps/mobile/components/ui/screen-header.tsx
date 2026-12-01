@@ -1,4 +1,4 @@
-import { router, Stack, useNavigation, type Href } from "expo-router";
+import { router, Stack, useNavigation, useRoute, type Href } from "expo-router";
 import { DrawerActions } from "expo-router/react-navigation";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { Keyboard, Platform } from "react-native";
@@ -116,6 +116,7 @@ function renderMenuEntries(entries: NativeMenuEntry[]) {
 export function ScreenHeader({ title, backFallback, actions, search, sidebar }: Props) {
   const { colors } = useTheme();
   const navigation = useNavigation();
+  const route = useRoute();
   const [androidMenu, setAndroidMenu] = useState<ScreenHeaderMenu | null>(null);
   const [searchPresented, setSearchPresented] = useState(
     Platform.OS === "ios" && Boolean(search?.autoFocus),
@@ -156,8 +157,11 @@ export function ScreenHeader({ title, backFallback, actions, search, sidebar }: 
       onPress: openSidebar,
     };
     // Opened cold from a link or Live Activity, a session is the first screen
-    // in its stack, so there's no native back button to leave by.
-    const stranded = !sidebar && backFallback != null && !navigation.canGoBack();
+    // in its stack, so there's no native back button to leave by. Asked of the
+    // screen's own stack: canGoBack() also counts the sidebar's history, which
+    // gives no back button.
+    const stranded =
+      !sidebar && backFallback != null && navigation.getState()?.routes[0]?.key === route.key;
     const closeAction: ScreenHeaderAction = {
       icon: "close",
       sfIcon: "xmark",

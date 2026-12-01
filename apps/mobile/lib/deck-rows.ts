@@ -52,6 +52,28 @@ export function toDeckRows(decks: StudyDeckOption[], stats: DashboardStats | nul
   });
 }
 
+/**
+ * The server always says whether a deck came from Community and whether it is
+ * published; the replica's deck list says neither. A list read from the
+ * replica keeps what an earlier load said, instead of reading a missing flag
+ * as "no" and offering to publish a Community deck.
+ */
+export function keepDeckFlags(
+  previous: StudyDeckOption[],
+  next: StudyDeckOption[],
+): StudyDeckOption[] {
+  const known = new Map(previous.map((deck) => [deck.id, deck]));
+  return next.map((deck) => {
+    const before = known.get(deck.id);
+    if (!before || (deck.is_community !== undefined && deck.is_published !== undefined)) return deck;
+    return {
+      ...deck,
+      is_community: deck.is_community ?? before.is_community,
+      is_published: deck.is_published ?? before.is_published,
+    };
+  });
+}
+
 /** "Reviewed today", "Reviewed 7d ago", "Reviewed Oct 21" or "Not reviewed yet". */
 export function reviewedLabel(iso: string | null, now = new Date()): string {
   if (!iso) return "Not reviewed yet";

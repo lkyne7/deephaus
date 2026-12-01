@@ -5,7 +5,9 @@ import { HelpLinksPanel, ShortcutsPanel } from "@/components/sidebar-help-menu";
 import { SidebarHoverLabel, type SidebarUser } from "@/components/sidebar";
 import { useTheme, type Theme } from "@/components/theme-provider";
 import { useSettings } from "@/components/settings/settings-context";
+import { clearAccountCaches } from "@/lib/auth/sign-out-cleanup";
 import { useAppShellUser } from "@/lib/client-cache/user-context";
+import { releaseThisDeviceBeforeSignOut } from "@/lib/notifications/client";
 import { teardownPowerSync, waitForPowerSyncUploads } from "@/lib/offline/db";
 import { createClient } from "@/lib/supabase/client";
 
@@ -90,14 +92,18 @@ export function SidebarAccountMenu({ user, collapsed, searchShortcut, sidebarSho
       return;
     }
 
+    // While still signed in: the server only removes a device for its owner.
+    await releaseThisDeviceBeforeSignOut();
     const supabase = createClient();
-    const { error } = await supabase.auth.signOut();
+    // This browser only: the default scope signs out every device.
+    const { error } = await supabase.auth.signOut({ scope: "local" });
     if (error) {
       window.alert(`Sign out failed: ${error.message}`);
       setSigningOut(false);
       return;
     }
     await teardownPowerSync();
+    await clearAccountCaches();
     window.location.href = "/login";
   }
 

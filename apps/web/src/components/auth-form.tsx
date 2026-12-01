@@ -15,12 +15,16 @@ import { desktopScheme, getDesktopBridge } from "@deephaus/shared";
 type Mode = "login" | "signup";
 type Step = "email" | "code";
 
+/** A sign-in link only works once, for a while, in the browser that asked for it. */
+const SIGN_IN_LINK_FAILED =
+  "That sign-in link has expired, was already used, or was opened in a different browser. Enter your email and we'll send a new code.";
+
 /**
  * One form for signing in and creating an account: Apple, Google, or an email
  * code (new addresses get an account). A password stays available for people
  * who set one. The consent line under the buttons is the terms agreement.
  */
-export function AuthForm({ mode, next }: { mode: Mode; next?: string }) {
+export function AuthForm({ mode, next, linkFailed = false }: { mode: Mode; next?: string; linkFailed?: boolean }) {
   const router = useRouter();
   const [step, setStep] = useState<Step>("email");
   const [usePassword, setUsePassword] = useState(false);
@@ -28,7 +32,7 @@ export function AuthForm({ mode, next }: { mode: Mode; next?: string }) {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(linkFailed ? SIGN_IN_LINK_FAILED : null);
   const [notice, setNotice] = useState<string | null>(null);
   const [socialBusy, setSocialBusy] = useState<"google" | "apple" | null>(null);
   const [resendIn, setResendIn] = useState(0);

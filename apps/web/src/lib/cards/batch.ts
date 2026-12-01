@@ -1,6 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { findOrCreateDeckJob } from "@/lib/cards/deck-job";
-import { chunk } from "@/lib/community/db";
+import { chunk, fetchAllRows } from "@/lib/community/db";
+import { newReviewFields } from "@/lib/fsrs/scheduler";
+
+/** Card ids per `.in()` filter, which keeps request URLs short. */
+export const CARD_ID_CHUNK = 100;
 
 export class CardBatchError extends Error {
   status: number;
@@ -170,6 +174,74 @@ export async function moveCards(
 
   await supabase.from("projects").update({ updated_at: now }).eq("id", targetDeckId).eq("user_id", userId);
   return result;
+}
+
+/**
+ * Suspend cards, or bring them back. `cardIds` must already be known to belong
+ * to the user.
+ *
+ * Suspension is kept on a card's review rows, so a card with none (never
+ * studied) is given a new-card row to hold it. An existing row is never
+ * rewritten: only its `suspended` flag changes.
+ */
+export async function suspendCards(
+  supabase: SupabaseClient,
+  userId: string,
+  cardIds: string[],
+  suspended: boolean,
+): Promise<void> {
+  const now = new Date();
+  const groups = chunk(cardIds, CARD_ID_CHUNK);
+
+  // Which cards have review rows already. Read in pages: a cloze or image card
+  // has a row for each part, so a few hundred cards can hold more rows than
+  // one response returns, and a card whose rows were cut off would look new.
+  const studied = new Set<string>();
+  try {
+    for (const ids of groups) {
+      const rows = await fetchAllRows<{ card_id: string }>((from, to) =>
+        supabase
+          .from("card_reviews")
+          .select("card_id")
+          .eq("user_id", userId)
+          .in("card_id", ids)
+          .order("card_id")
+          .order("cloze_ord")
+          .range(from, to),
+      );
+      for (const row of rows) studied.add(row.card_id);
+    }
+  } catch (e) {
+    throw new CardBatchError(e instanceof Error ? e.message : "Could not read reviews", 500);
+  }
+
+  const placeholders = cardIds
+    .filter((id) => !studied.has(id))
+    .map((cardId) => ({
+      card_id: cardId,
+      user_id: userId,
+      cloze_ord: 0,
+      ...newReviewFields(now),
+      suspended,
+      updated_at: now.toISOString(),
+    }));
+  if (placeholders.length > 0) {
+    // ignoreDuplicates: a row written since the read above (a review from
+    // another device) keeps its schedule; the update below sets its flag.
+    const { error } = await supabase
+      .from("card_reviews")
+      .upsert(placeholders, { onConflict: "card_id,user_id,cloze_ord", ignoreDuplicates: true });
+    if (error) throw new CardBatchError(error.message, 500);
+  }
+
+  for (const ids of groups) {
+    const { error } = await supabase
+      .from("card_reviews")
+      .update({ suspended, updated_at: now.toISOString() })
+      .eq("user_id", userId)
+      .in("card_id", ids);
+    if (error) throw new CardBatchError(error.message, 500);
+  }
 }
 
 /** One tag as it is stored: trimmed, never empty, and without the comma that separates tags. */

@@ -5,6 +5,7 @@ import { resolveFlags } from "./flags";
 import {
   applyCardDiff,
   bumpPublicationVersion,
+  continueRevisions,
   loadPublishedCards,
   recordChange,
   withDeckWriteLock,
@@ -14,6 +15,7 @@ import {
   type PublishChanges,
   type PublishedCard,
 } from "./publish";
+import { withAuthorMedia } from "./shared-media";
 import { PUBLICATION_CARD_COLUMNS, type DeckPublication, type PublicationCardContent } from "./types";
 
 /**
@@ -44,6 +46,9 @@ export type ApplyEditsResult = {
   /** Source ids given to added cards, in the order the additions came. */
   addedSourceIds: string[];
 };
+
+export const EMPTY_DECK_MESSAGE =
+  "This would remove every card in the deck. A shared deck keeps at least one card.";
 
 /** The fields of `proposed` that differ from `base`, laid over `current`. */
 export function applyOnto(
@@ -139,6 +144,8 @@ async function applyEditsLocked(service: SupabaseClient, input: ApplyEditsInput)
     loadOwnerCards(service, projectId),
   ]);
   const bySource = new Map(published.filter((c) => c.source_card_id).map((c) => [c.source_card_id!, c]));
+  const authorMedia = <T extends PublicationCardContent>(card: T) =>
+    withAuthorMedia(card, publication.publisher_id as string, input.publicationId);
 
   const diff: CardDiff = { added: [], edited: [], removed: [] };
   const ownerUpdates: Array<{ id: string; fields: PublicationCardContent }> = [];
@@ -158,8 +165,21 @@ async function applyEditsLocked(service: SupabaseClient, input: ApplyEditsInput)
       diff.edited.push({ before, after: { ...after, source_card_id: edit.source_card_id } });
       const mine = ownerCards.get(edit.source_card_id);
       if (mine) {
-        const merged = mergeCard(mine, before, after);
-        if (merged.changed) ownerUpdates.push({ id: mine.id, fields: merged.fields });
+        // The owner's card points at their own images and the published card at
+        // the deck's copies. Compared as they are, every field with an image
+        // would look like an edit the owner hasn't published, the change would
+        // skip their card, and their next publish would undo it.
+        const own = authorMedia(mine);
+        const merged = mergeCard(own, authorMedia(before), authorMedia(after));
+        if (merged.changed) {
+          // A field the change left alone stays exactly as the owner has it;
+          // a changed one takes the published words, images included.
+          const fields = { ...cardFields(mine) } as Record<string, unknown>;
+          for (const field of MERGE_FIELDS) {
+            if (!sameField(field, merged.fields[field], own[field])) fields[field] = after[field];
+          }
+          ownerUpdates.push({ id: mine.id, fields: fields as PublicationCardContent });
+        }
       }
     } else if (edit.op === "remove") {
       const before = bySource.get(edit.source_card_id);
@@ -186,6 +206,12 @@ async function applyEditsLocked(service: SupabaseClient, input: ApplyEditsInput)
     return { publication: publication as DeckPublication, changes, changeId: null, addedSourceIds };
   }
 
+  // An emptied deck can't be added, synced or published again, and the owner's
+  // own cards would go with it.
+  if (changes.removed > 0 && published.length + changes.added - changes.removed <= 0) {
+    throw new Error(EMPTY_DECK_MESSAGE);
+  }
+
   // The owner's deck first: if this fails, nothing is published.
   if (ownerInserts.length > 0) {
     const jobId = await ownerJobForNewCards(service, projectId);
@@ -199,6 +225,7 @@ async function applyEditsLocked(service: SupabaseClient, input: ApplyEditsInput)
     if (updateError) throw new Error(updateError.message);
   }
 
+  await continueRevisions(service, input.publicationId, diff.added);
   await applyCardDiff(service, input.publicationId, diff);
 
   for (const batch of chunk(ownerDeletes, 200)) {

@@ -44,6 +44,20 @@ export const GET = withApiTiming(async function GET(request: Request) {
       });
     }
   }
+  // Which invitations still wait for an answer: an answered one offers no Accept or Decline.
+  const invitedTo = new Set<string>();
+  const inviteDecks = [
+    ...new Set(items.filter((item) => item.kind === "member_invited").map((item) => item.publication_id ?? "")),
+  ].filter(Boolean);
+  for (const batch of chunk(inviteDecks, 100)) {
+    const { data } = await service
+      .from("deck_members")
+      .select("publication_id")
+      .eq("user_id", user!.id)
+      .eq("status", "invited")
+      .in("publication_id", batch);
+    for (const row of data ?? []) invitedTo.add(row.publication_id as string);
+  }
   const names = await loadUsernames(service, items.map((item) => item.actor_id ?? ""));
 
   return NextResponse.json({
@@ -53,6 +67,9 @@ export const GET = withApiTiming(async function GET(request: Request) {
       deck_title: item.publication_id ? (titles.get(item.publication_id) ?? null) : null,
       actor: item.actor_id ? (names.get(item.actor_id) ?? null) : null,
       suggestion: item.suggestion_id ? (suggestionLines.get(item.suggestion_id) ?? null) : null,
+      ...(item.kind === "member_invited"
+        ? { invitation_open: !!item.publication_id && invitedTo.has(item.publication_id) }
+        : {}),
     })),
   });
 }, "GET /api/notifications");

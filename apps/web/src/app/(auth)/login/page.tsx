@@ -7,9 +7,9 @@ import { createClient } from "@/lib/supabase/server";
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string }>;
+  searchParams: Promise<{ next?: string; error?: string }>;
 }) {
-  const { next } = await searchParams;
+  const { next, error } = await searchParams;
   const safeNext = safeNextPath(next);
 
   const supabase = await createClient();
@@ -19,5 +19,6 @@ export default async function LoginPage({
   if (user) {
     redirect(safeNext ?? (isOnboardingCompleted(user) ? "/dashboard" : "/onboarding"));
   }
-  return <AuthForm mode="login" next={safeNext ?? undefined} />;
+  // /auth/callback sends a sign-in link that could not be used here.
+  return <AuthForm mode="login" next={safeNext ?? undefined} linkFailed={error === "link"} />;
 }

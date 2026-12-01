@@ -27,6 +27,7 @@ import { UIText } from "@/components/ui/text";
 import { formatDeckName } from "@/lib/deck-name";
 import {
   deckMetaLine,
+  keepDeckFlags,
   seenLabel,
   toDeckRows,
   visibleDeckRows,
@@ -71,7 +72,7 @@ export default function StudyHubScreen() {
         offlineData.listDecks(),
         offlineData.getDashboardStats().catch(() => null),
       ]);
-      setDecks(items);
+      setDecks((current) => keepDeckFlags(current, items));
       // Keep the last numbers if this refresh could not get them.
       setStats((current) => nextStats ?? current);
       setLoadFailed(false);
@@ -109,6 +110,8 @@ export default function StudyHubScreen() {
       setDecks((prev) => prev.map((d) => (d.id === deck.id ? { ...d, title: name } : d))),
     onDuplicated: () => void load(),
     onDeleted: (deckId) => setDecks((prev) => prev.filter((d) => d.id !== deckId)),
+    onPublishedChange: (deck, published) =>
+      setDecks((prev) => prev.map((d) => (d.id === deck.id ? { ...d, is_published: published } : d))),
     onPausedChange: (deck, paused) => {
       setDecks((prev) => prev.map((d) => (d.id === deck.id ? { ...d, paused } : d)));
       void load();

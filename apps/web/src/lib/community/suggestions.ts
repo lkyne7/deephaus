@@ -248,8 +248,15 @@ export async function createSuggestion(
   }
 
   if (publish) {
-    const accepted = await acceptSuggestion(service, { suggestionId, actorId: input.userId, own: true });
-    return { suggestionId, status: "accepted", changeId: accepted.changeId };
+    try {
+      const accepted = await acceptSuggestion(service, { suggestionId, actorId: input.userId, own: true });
+      return { suggestionId, status: "accepted", changeId: accepted.changeId };
+    } catch (error) {
+      // It was only the vehicle for this publish. Left open, it would hide the
+      // maintainer's edits from their Changes bar with nothing published.
+      await service.from("deck_suggestions").delete().eq("id", suggestionId);
+      throw error;
+    }
   }
 
   await notify(
@@ -272,6 +279,8 @@ type SuggestionRow = {
   author_id: string | null;
   status: SuggestionStatus;
   note: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
 };
 
 type ItemRow = {
@@ -288,7 +297,7 @@ type ItemRow = {
 async function loadSuggestion(service: SupabaseClient, suggestionId: string) {
   const { data: suggestion } = await service
     .from("deck_suggestions")
-    .select("id, publication_id, author_id, status, note")
+    .select("id, publication_id, author_id, status, note, resolved_by, resolved_at")
     .eq("id", suggestionId)
     .maybeSingle();
   if (!suggestion) throw new Error("Suggestion not found");
@@ -301,6 +310,9 @@ async function loadSuggestion(service: SupabaseClient, suggestionId: string) {
 }
 
 const isActive = (status: SuggestionStatus) => status === "open" || status === "changes_requested";
+
+export const NOTHING_TO_ACCEPT_MESSAGE =
+  "Nothing in this suggestion would change the deck now: its cards were removed, or already say this. Reject it instead.";
 
 /**
  * Publish a suggestion. A maintainer may change what it proposes first ("Edit,
@@ -337,14 +349,44 @@ export async function acceptSuggestion(
     return { op: "edit", source_card_id: item.source_card_id!, base: item.base, proposed: proposed! };
   });
 
+  // Claim it before publishing: of two accepts at once, only one finds it still
+  // open. The other would publish its added cards a second time.
+  const { data: claimed } = await service
+    .from("deck_suggestions")
+    .update({ status: "accepted", resolved_by: input.actorId, resolved_at: new Date().toISOString() })
+    .eq("id", suggestion.id)
+    .in("status", ["open", "changes_requested"])
+    .select("id")
+    .maybeSingle();
+  if (!claimed) throw new Error("This suggestion was already closed");
+
   const summary = suggestion.note ?? items.find((item) => item.reason)?.reason ?? null;
-  const result = await applyDeckEdits(service, {
-    publicationId: suggestion.publication_id,
-    actorId: suggestion.author_id ?? input.actorId,
-    edits,
-    summary,
-    suggestionId: suggestion.id,
-  });
+  let result: Awaited<ReturnType<typeof applyDeckEdits>>;
+  try {
+    result = await applyDeckEdits(service, {
+      publicationId: suggestion.publication_id,
+      actorId: suggestion.author_id ?? input.actorId,
+      edits,
+      summary,
+      suggestionId: suggestion.id,
+    });
+    // Its cards are gone from the deck, or already say this: telling the author
+    // it was accepted would be untrue.
+    if (result.changes.added + result.changes.edited + result.changes.removed === 0) {
+      throw new Error(NOTHING_TO_ACCEPT_MESSAGE);
+    }
+  } catch (error) {
+    // Nothing was published: the suggestion goes back to how it was.
+    await service
+      .from("deck_suggestions")
+      .update({
+        status: suggestion.status,
+        resolved_by: suggestion.resolved_by ?? null,
+        resolved_at: suggestion.resolved_at ?? null,
+      })
+      .eq("id", suggestion.id);
+    throw error;
+  }
 
   // Give accepted additions their published ids, and link the suggester's own cards to them.
   const adds = items.filter((item) => item.op === "add");
@@ -510,6 +552,16 @@ export type SuggestionView = {
     }
   >;
 };
+
+/**
+ * A suggestion's AI check, for its maintainers. A check made before the
+ * suggestion last changed is about other words: it is left out, so they can
+ * ask again (asking rechecks on the same rule).
+ */
+export function currentAiCheck(check: unknown, checkedAt: string | null | undefined, updatedAt: string) {
+  const current = !!check && !!checkedAt && Date.parse(checkedAt) >= Date.parse(updatedAt);
+  return { ai_check: current ? check : null, ai_checked_at: current ? (checkedAt ?? null) : null };
+}
 
 /** Suggestions for a deck, newest first, with what each card says now. */
 export async function listSuggestions(

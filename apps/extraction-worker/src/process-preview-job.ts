@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { WorkerConfig } from "./config.js";
 import { updateJob, type ExtractionJobRow } from "./jobs.js";
+import { assertOwnedStoragePath, userIdFromSource } from "./process-job.js";
 import { downloadPdf } from "./storage.js";
 
 const execFileAsync = promisify(execFile);
@@ -55,6 +56,18 @@ export async function processPreviewJob(
   _config: WorkerConfig,
   job: ExtractionJobRow,
 ): Promise<void> {
+  // The preview is written beside the original, so the same owner check as
+  // extraction applies before anything is read or written.
+  const { data: source, error: ownerError } = await supabase
+    .from("sources")
+    .select("id, projects!inner(user_id)")
+    .eq("id", job.source_id)
+    .single();
+  if (ownerError || !source) throw new Error(ownerError?.message ?? "Source not found.");
+  const userId = userIdFromSource(source);
+  if (!userId) throw new Error("Source owner could not be resolved.");
+  assertOwnedStoragePath(job.storage_path, userId);
+
   const scratch = await mkdtemp(join(tmpdir(), "preview-"));
   await updateJob(supabase, job.id, { phase: "downloading", progress: 10 });
   const downloaded = await downloadPdf(

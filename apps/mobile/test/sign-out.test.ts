@@ -16,6 +16,8 @@ describe("signOutOrForgetSession", () => {
       offline: false,
     });
     expect(auth.signOut).toHaveBeenCalledTimes(1);
+    // Never the default "global" scope: other devices stay signed in.
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
     expect(removeStoredSession).not.toHaveBeenCalled();
   });
 
@@ -36,7 +38,7 @@ describe("signOutOrForgetSession", () => {
       offline: true,
     });
     // The stored session goes first, so the local sign-out makes no request.
-    expect(order).toEqual(["global", "remove", "local"]);
+    expect(order).toEqual(["local", "remove", "local"]);
   });
 
   it("reports a server refusal instead of hiding it", async () => {

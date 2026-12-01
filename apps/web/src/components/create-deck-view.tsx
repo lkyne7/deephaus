@@ -102,7 +102,8 @@ import {
 import { useSettings } from "@/components/settings/settings-context";
 import { prefetchSourceDocument } from "@/lib/sources/source-document-cache";
 import { sourceTypeIconClass, sourceTypeLabel } from "@/lib/sources/file-types";
-import { useNewCardReview } from "@/lib/create/new-card-review";
+import { taskJobIds, useNewCardReview } from "@/lib/create/new-card-review";
+import { cardEditorKey, mergeRefreshedPage, withBumpedRevisions } from "@/lib/create/card-list";
 import { apiFetch } from "@/lib/api/fetch";
 import { isAuthNetworkError } from "@/lib/auth-errors";
 import "@/components/rich-text/rich-text.css";
@@ -194,6 +195,9 @@ function draftToOverlayCard(card: DraftCard): OverlayCard {
     tags: card.tags ?? [],
     source_ref: card.source_ref ?? null,
     source_quote: card.source_quote ?? null,
+    // Known once something rewrote the card here: an unsaved draft on this
+    // device from before that is then not restored over the rewrite.
+    updated_at: card.updated_at || undefined,
   };
 }
 
@@ -423,6 +427,16 @@ export function CreateDeckView({
   const [pulseIds, setPulseIds] = useState<Set<string>>(() => new Set());
   /** Previous field values for the last assistant run, keyed by card id (Undo). */
   const assistantSnapshotRef = useRef<Map<string, AssistantSnapshot>>(new Map());
+  /**
+   * How often each card was rewritten from outside its open editor (the
+   * assistant, a one-click rewrite, an undo). The editor holds its own copy of
+   * the card and saves every field from it, so it has to start over from the
+   * new text or its next save would put the old text back.
+   */
+  const [cardRevisions, setCardRevisions] = useState<Map<string, number>>(() => new Map());
+  const reloadCardEditors = useCallback((ids: Iterable<string>) => {
+    setCardRevisions((prev) => withBumpedRevisions(prev, ids));
+  }, []);
   /** All sources attached to the deck (NotebookLM-style rail). */
   const [sources, setSources] = useState<DeckSource[]>([]);
   const [activeSourceId, setActiveSourceId] = useState<string | null>(null);
@@ -779,22 +793,25 @@ export function CreateDeckView({
         if (stale()) return [] as CreateListCard[];
         const hidden = hiddenCardIdsRef.current;
         const nextCards = data.cards.map(browseRowToDraft).filter((card) => !hidden.has(card.id));
+        // A next page with nothing new means the list already holds every card
+        // it can reach. Without saying so, the list would ask for that page
+        // again and again for as long as its end is on screen.
+        const loadedIds = append ? new Set(cardsRef.current.map((c) => c.id)) : null;
+        const pagingDone = loadedIds !== null && !nextCards.some((c) => !loadedIds.has(c.id));
         if (append) {
           setCards((prev) => {
             const existing = new Set(prev.map((c) => c.id));
             return [...prev, ...nextCards.filter((c) => !existing.has(c.id))];
           });
         } else if (soft && opts.preserveLoaded) {
-          // Keep later pages that were already loaded; put the refreshed first page first.
-          setCards((prev) => {
-            const incomingIds = new Set(nextCards.map((c) => c.id));
-            const rest = prev.filter((c) => !incomingIds.has(c.id));
-            return [...nextCards, ...rest];
-          });
+          // Keep later pages that were already loaded; put the refreshed first page
+          // first. If the two don't meet, cards in between were never loaded, and
+          // the list restarts from the fresh page (see mergeRefreshedPage).
+          setCards((prev) => mergeRefreshedPage(prev, nextCards));
         } else {
           setCards(nextCards);
         }
-        setTotalCards(Math.max(0, data.total - hidden.size));
+        setTotalCards(pagingDone ? cardsLengthRef.current : Math.max(0, data.total - hidden.size));
         if (query.filter === "all" && !query.search.trim() && !query.sourceId) {
           setDeckTotal(Math.max(0, data.total - hidden.size));
         }
@@ -1192,9 +1209,10 @@ export function CreateDeckView({
     if (completed.length === 0) return;
     for (const task of completed) syncedTaskIdsRef.current.add(task.id);
     // Cards a run wrote show as new until they are opened.
+    // A run over several sources has one job per source; all of them count.
     const batchJobs = completed
-      .filter((task) => task.kind === "generation" && task.jobId && (task.cardsAdded ?? 0) > 0)
-      .map((task) => task.jobId!);
+      .filter((task) => task.kind === "generation" && (task.cardsAdded ?? 0) > 0)
+      .flatMap((task) => taskJobIds(task));
     if (batchJobs.length > 0) addBatchJobs(batchJobs);
 
     const generated = completed.some((task) => task.kind === "generation");
@@ -1901,23 +1919,25 @@ export function CreateDeckView({
               for (const card of event.cards) editedIds.add(card.id);
               changes.edited = editedIds.size;
               const byId = new Map(event.cards.map((card) => [card.id, card]));
-              setCards((prev) =>
-                prev.map((card) => {
-                  const row = byId.get(card.id);
-                  return row
-                    ? {
-                        ...card,
-                        front: row.front,
-                        back: row.back,
-                        cloze_text: row.cloze_text,
-                        extra: row.extra,
-                        tags: row.tags,
-                        user_edited: true,
-                        updated_at: row.updated_at,
-                      }
-                    : card;
-                }),
-              );
+              const rewritten = (card: CreateListCard): CreateListCard => {
+                const row = byId.get(card.id);
+                return row
+                  ? {
+                      ...card,
+                      front: row.front,
+                      back: row.back,
+                      cloze_text: row.cloze_text,
+                      extra: row.extra,
+                      tags: row.tags,
+                      user_edited: true,
+                      updated_at: row.updated_at,
+                    }
+                  : card;
+              };
+              setCards((prev) => prev.map(rewritten));
+              // The open card may be one a search or filter keeps out of the list.
+              setPanelCard((prev) => (prev ? rewritten(prev) : prev));
+              reloadCardEditors(byId.keys());
               flashCardIds(event.cards.map((card) => card.id));
               patchAgentMessage(replyId, (m) => ({ ...m, changes: { ...changes } }));
               break;
@@ -2006,6 +2026,7 @@ export function CreateDeckView({
       patchAgentMessage,
       projectId,
       qualityLevel,
+      reloadCardEditors,
       requestCardDelete,
       sources,
       thread,
@@ -2043,6 +2064,7 @@ export function CreateDeckView({
           return { ...card, ...snap, tags: [...snap.tags] };
         }),
       );
+      reloadCardEditors(restored);
       if (record.created.length > 0) {
         try {
           for (let i = 0; i < record.created.length; i += DELETE_BATCH_SIZE) {
@@ -2065,7 +2087,7 @@ export function CreateDeckView({
       if (failed > 0) setError(`${failed} ${failed === 1 ? "change" : "changes"} could not be undone.`);
       patchAgentMessage(replyId, (m) => ({ ...m, canUndo: false, undone: true }));
     },
-    [assistantUndoing, flashCardIds, patchAgentMessage, removeCardsLocally],
+    [assistantUndoing, flashCardIds, patchAgentMessage, reloadCardEditors, removeCardsLocally],
   );
 
   const undoAssistant = useCallback(
@@ -2104,6 +2126,7 @@ export function CreateDeckView({
           return { ...card, ...snap, tags: [...snap.tags] };
         }),
       );
+      reloadCardEditors(restored);
       if (restored.length > 0) flashCardIds(restored);
       assistantSnapshotRef.current = new Map();
       setAssistantUndoing(false);
@@ -2117,7 +2140,7 @@ export function CreateDeckView({
         summary: `Reverted ${plural(restored.length, "card")}.`,
       });
     },
-    [assistantUndoing, flashCardIds, patchEditMessage],
+    [assistantUndoing, flashCardIds, patchEditMessage, reloadCardEditors],
   );
 
   /** Point the composer at the cards to rewrite (selection toolbar / card sparkle). */
@@ -2168,6 +2191,7 @@ export function CreateDeckView({
               : c,
           ),
         );
+        reloadCardEditors([id]);
         showRegenNotice({ id, action, previous });
         posthog.capture(action === "mnemonic" ? "card_mnemonic_rewritten" : "card_regenerated", {
           deck_id: projectId,
@@ -2192,7 +2216,7 @@ export function CreateDeckView({
         });
       }
     },
-    [cardActionBusy, flashCardIds, projectId, showRegenNotice],
+    [cardActionBusy, flashCardIds, projectId, reloadCardEditors, showRegenNotice],
   );
 
   const undoRegenerate = useCallback(async () => {
@@ -2201,6 +2225,7 @@ export function CreateDeckView({
     showRegenNotice(null);
     // Optimistic restore; the PUT confirms it.
     setCards((prev) => prev.map((c) => (c.id === id ? { ...c, ...previous, tags: [...previous.tags] } : c)));
+    reloadCardEditors([id]);
     try {
       await updateCardApi(id, {
         front: previous.front,
@@ -2212,7 +2237,7 @@ export function CreateDeckView({
     } catch (err) {
       setError(friendlyError(err, "Could not undo the rewrite."));
     }
-  }, [flashCardIds, regenNotice, showRegenNotice]);
+  }, [flashCardIds, regenNotice, reloadCardEditors, showRegenNotice]);
 
   /** Ensure a deck exists (creating one if needed) before adding a manual card. */
   const ensureProjectId = useCallback(async (): Promise<string> => {
@@ -2760,6 +2785,7 @@ export function CreateDeckView({
           readingSourceId: leftTab === "source" ? (activeSource?.id ?? null) : null,
           filterSourceId: cardQuery.sourceId,
           showingNew: cardQuery.filter === "new",
+          search: cardQuery.search.trim() || null,
           hiddenIds: [...hiddenCardIdsRef.current],
         },
         editScope.kind === "all" ? undefined : editScope.label,
@@ -2918,13 +2944,21 @@ export function CreateDeckView({
   };
 
   const focusedIndex = focused ? cards.findIndex((card) => card.id === focused.id) : -1;
+  /**
+   * A search or filter shows part of the deck, where a card's place in the list
+   * is not its number in the deck (the one the assistant uses and answers
+   * with), so the panel shows no number there.
+   */
+  const listNarrowed =
+    cardQuery.filter !== "all" || cardQuery.search.trim().length > 0 || Boolean(cardQuery.sourceId);
 
   const cardSide = focused ? (
     <CardEditorContent
-      key={focused.id}
+      key={cardEditorKey(focused.id, cardRevisions)}
       card={draftToOverlayCard(focused)}
-      busy={generating || cardsLoading}
-      title={focusedIndex >= 0 ? `Card ${focusedIndex + 1}` : "Card"}
+      // The assistant is rewriting cards: edits made here now would save over its changes.
+      busy={generating || cardsLoading || editRunning}
+      title={focusedIndex >= 0 && !listNarrowed ? `Card ${focusedIndex + 1}` : "Card"}
       subtitle={cardTypeLabel(focused.type, "short")}
       headerStart={
         <div className="dhc-card-nav">

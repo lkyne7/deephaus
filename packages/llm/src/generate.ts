@@ -59,6 +59,8 @@ export interface GenerateFromChunksResult {
   cards: GeneratedCard[];
   tokenUsage: number;
   detail?: string;
+  /** Chunks with a model call that failed (rate limit, timeout, refusal), so they have fewer cards or none. */
+  failedChunks?: number;
 }
 
 /** Fix common model mistakes in Anki cloze syntax before validation. */
@@ -337,6 +339,7 @@ export async function generateCardsFromChunks(
   let totalRejected = 0;
   let wrongTypeCount = 0;
   const apiErrors: string[] = [];
+  let failedChunks = 0;
 
   const requestedLabel = parseGenerationSettings(settings).cardTypes.join(" / ");
   const passes = chunkGenerationPasses(chunks, settings);
@@ -352,6 +355,7 @@ export async function generateCardsFromChunks(
       if (index >= chunks.length) return;
       if (await hooks.shouldStop?.()) return;
       const chunk = chunks[index]!;
+      let chunkFailed = false;
       for (const pass of passes) {
         const { cards, tokenUsage: chunkTokens, rejected, apiError } =
           await generateCardsFromChunk(chunk, settings, config, {
@@ -359,11 +363,15 @@ export async function generateCardsFromChunks(
             avoid: avoidWithEarlierPasses(hooks.avoidByChunk?.get(chunk.index), chunkResults[index]!),
             style: hooks.style,
           });
-        if (apiError) apiErrors.push(apiError);
+        if (apiError) {
+          apiErrors.push(apiError);
+          chunkFailed = true;
+        }
         wrongTypeCount += rejected;
         chunkResults[index]!.push(...cards);
         tokenUsage += chunkTokens;
       }
+      if (chunkFailed) failedChunks += 1;
       await hooks.onChunkCards?.(chunk.index, deduplicateCards(chunkResults[index]!));
       completed += 1;
       onProgress?.(completed, chunks.length);
@@ -394,8 +402,10 @@ export async function generateCardsFromChunks(
   }
   const deduped = unique.filter((card) => selected.has(card));
 
+  // A run that wrote cards still says how many chunks it lost, so a gap in
+  // coverage isn't reported as a full run.
   if (deduped.length > 0) {
-    return { cards: deduped, tokenUsage };
+    return { cards: deduped, tokenUsage, ...(failedChunks > 0 ? { failedChunks } : {}) };
   }
 
   const detailParts: string[] = [];
@@ -413,6 +423,7 @@ export async function generateCardsFromChunks(
     cards: [],
     tokenUsage,
     detail: detailParts.length > 0 ? detailParts.join(" ") : undefined,
+    ...(failedChunks > 0 ? { failedChunks } : {}),
   };
 }
 

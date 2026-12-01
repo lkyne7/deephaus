@@ -66,10 +66,13 @@ export function ReviewHeatmap({
   year,
   counts,
   forecast = {},
+  today,
 }: {
   year: number;
   counts: Record<string, number>;
   forecast?: Record<string, number>;
+  /** The server's study day; the day keys follow it, not this device's date. */
+  today?: string;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -78,7 +81,7 @@ export function ReviewHeatmap({
   const scrollRef = useRef<ScrollView>(null);
 
   const { cells, weekCount, monthTicks, todayWeek } = useMemo(() => {
-    const todayKey = toDayKey(new Date());
+    const todayKey = today ?? toDayKey(new Date());
     const jan1 = new Date(year, 0, 1);
     const yearEnd = new Date(year, 11, 31);
 
@@ -129,7 +132,7 @@ export function ReviewHeatmap({
       monthTicks: ticks,
       todayWeek: currentWeek,
     };
-  }, [counts, forecast, year]);
+  }, [counts, forecast, year, today]);
 
   const { maxReview, maxForecast } = useMemo(() => {
     let maxR = 0;
@@ -139,7 +142,10 @@ export function ReviewHeatmap({
     return { maxReview: maxR, maxForecast: maxF };
   }, [counts, forecast]);
 
-  const stats = useMemo(() => computeHeatmapStats(counts, year), [counts, year]);
+  const stats = useMemo(
+    () => computeHeatmapStats(counts, year, today ? new Date(`${today}T12:00:00`) : undefined),
+    [counts, year, today],
+  );
 
   const summaryStats = [
     { label: "Daily average", value: `${formatDailyAverage(stats.dailyAverage)} reviews` },

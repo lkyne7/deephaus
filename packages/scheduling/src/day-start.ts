@@ -98,12 +98,34 @@ export function studyDayKey(at: Date, dayStartHour: number, timeZone?: string | 
   return `${String(year).padStart(4, "0")}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+/** The `YYYY-MM-DD` key `days` calendar days after `key` (before it when negative). */
+export function addDaysToKey(key: string, days: number): string {
+  const [year, month, day] = key.slice(0, 10).split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
 /** The `YYYY-MM-DD` key of the calendar day before `key`. */
 export function previousDayKey(key: string): string {
+  return addDaysToKey(key, -1);
+}
+
+/**
+ * When the study day `key` (a `studyDayKey`) begins: its rollover hour on
+ * that date in `timeZone`. Turns a range of study days into the instants
+ * that bound it, so a query and the keys it is grouped by agree.
+ */
+export function startOfStudyDayKey(
+  key: string,
+  dayStartHour: number,
+  timeZone?: string | null,
+): Date {
   const [year, month, day] = key.slice(0, 10).split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  date.setUTCDate(date.getUTCDate() - 1);
-  return date.toISOString().slice(0, 10);
+  return rolloverInstant(
+    { year, month: month - 1, day },
+    0,
+    clampDayStartHour(dayStartHour),
+    timeZone,
+  );
 }
 
 /**

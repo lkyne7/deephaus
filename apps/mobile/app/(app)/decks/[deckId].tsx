@@ -25,8 +25,10 @@ import { FeaturedIcon } from "@/components/ui/featured-icon";
 import { Icon } from "@/components/ui/icon";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { useFollowSync } from "@/components/shared-deck/follow-sync";
 import { LoadError } from "@/components/load-error";
 import { api } from "@/lib/api";
+import { browseFirstRows } from "@/lib/card-pages";
 import { formatDeckName } from "@/lib/deck-name";
 import { useBackgroundTasks, taskPhaseLabel } from "@/lib/background-tasks-context";
 import { offlineData } from "@/lib/offline-data";
@@ -48,6 +50,9 @@ export default function DeckScreen() {
   const [published, setPublished] = useState(false);
   // Added from Community: someone else's deck, which can't be published.
   const [isCommunity, setIsCommunity] = useState(false);
+  // A followed copy the server missed is caught up when its deck is opened; the
+  // server answers synced: false for a deck that follows nothing.
+  useFollowSync(id, isCommunity);
   // Responses for a deck this screen has since moved off are dropped.
   const currentIdRef = useRef(id);
   currentIdRef.current = id;
@@ -69,6 +74,9 @@ export default function DeckScreen() {
   const [focused, setFocused] = useState(true);
   const cardsRequestRef = useRef(0);
   const loadedOnceRef = useRef(false);
+  // How many cards are listed, for a refresh that keeps them all.
+  const shownRef = useRef(0);
+  shownRef.current = cards.length;
 
   const deckActions = useDeckActions({
     omit: ["open", "create"],
@@ -129,11 +137,14 @@ export default function DeckScreen() {
       try {
         // Deck order already puts the newest batch first: each generated batch
         // and each card added here is placed before the existing cards.
-        const result = await offlineData.browseCards({
-          deck_id: id,
-          limit: CARD_PAGE_SIZE,
-          offset,
-        });
+        const page = (limit: number, at: number) =>
+          offlineData.browseCards({ deck_id: id, limit, offset: at });
+        // A silent refresh re-reads every card already listed, so coming back
+        // from a card far down the deck doesn't drop the list to its first page.
+        const result =
+          silent && !append
+            ? await browseFirstRows(Math.max(CARD_PAGE_SIZE, shownRef.current), page)
+            : await page(CARD_PAGE_SIZE, offset);
         if (requestId !== cardsRequestRef.current) return;
         setCards((prev) => {
           if (!append) return result.cards;
@@ -171,7 +182,8 @@ export default function DeckScreen() {
           if (currentIdRef.current !== id) return;
           const deck = stats.per_deck.find((item) => item.deck_id === id);
           setCounts(deck ? { due: deck.due, fresh: deck.new } : null);
-          setIsCommunity(deck?.is_community ?? false);
+          // The replica's numbers leave this flag out; keep what the server said.
+          if (deck?.is_community !== undefined) setIsCommunity(deck.is_community);
         })
         .catch(() => {
           if (currentIdRef.current === id) setCounts((prev) => prev ?? null);

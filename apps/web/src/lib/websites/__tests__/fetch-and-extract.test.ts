@@ -37,6 +37,25 @@ describe("website URL safety", () => {
     expect(isUnsafeAddress("2606:4700:4700::1111")).toBe(false);
   });
 
+  it("rejects private IPv4 addresses wrapped in IPv6, in dotted or hex form", () => {
+    for (const address of [
+      "::ffff:127.0.0.1",
+      "::ffff:7f00:1",
+      "::ffff:a9fe:a9fe",
+      "::ffff:c0a8:101",
+      "::7f00:1",
+      "64:ff9b::7f00:1",
+      "64:ff9b::169.254.169.254",
+      "0:0:0:0:0:0:0:1",
+      "::",
+    ]) {
+      expect(isUnsafeAddress(address), address).toBe(true);
+    }
+    expect(isUnsafeAddress("::ffff:8.8.8.8")).toBe(false);
+    expect(isUnsafeAddress("::ffff:808:808")).toBe(false);
+    expect(isUnsafeAddress("64:ff9b::808:808")).toBe(false);
+  });
+
   it("normalizes fragments and rejects credentials or nonstandard ports", () => {
     expect(normalizeWebsiteUrl("https://example.com/a#section").toString()).toBe(
       "https://example.com/a",
@@ -97,6 +116,59 @@ describe("fetchAndExtractWebsite", () => {
       status: 400,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks IPv6 literal hosts, directly and as a redirect target", async () => {
+    for (const url of [
+      "http://[::1]/",
+      "http://[::ffff:127.0.0.1]/",
+      "http://[::ffff:169.254.169.254]/latest/meta-data",
+      "http://[fd00::1]/",
+    ]) {
+      await expect(fetchAndExtractWebsite(url), url).rejects.toMatchObject({ status: 400 });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, { status: 302, headers: { Location: "http://[::ffff:7f00:1]/admin" } }),
+    );
+    await expect(fetchAndExtractWebsite("https://example.com/start")).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("decodes a page with the charset its header or meta tag declares", async () => {
+    const sentence = "Le café de la gare était déjà fermé à l’heure où nous sommes arrivés. ";
+    const page = (meta: string) =>
+      `<!doctype html><html><head>${meta}<title>Café</title></head><body><article><h1>Café</h1><p>${sentence.repeat(6)}</p></article></body></html>`;
+    // windows-1252 bytes: é is 0xE9, ’ is 0x92 — neither is valid UTF-8.
+    const windows1252 = (html: string) =>
+      Buffer.from(
+        [...html].map((char) => (char === "’" ? 0x92 : char.charCodeAt(0))),
+      );
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(windows1252(page("")), { headers: { "Content-Type": "text/html; charset=windows-1252" } }),
+    );
+    const fromHeader = await fetchAndExtractWebsite("https://example.com/header");
+    expect(fromHeader.rawText).toContain("café de la gare était déjà fermé à l’heure");
+    expect(fromHeader.rawText).not.toContain("\uFFFD");
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(windows1252(page('<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">')), {
+        headers: { "Content-Type": "text/html" },
+      }),
+    );
+    const fromMeta = await fetchAndExtractWebsite("https://example.com/meta");
+    expect(fromMeta.rawText).toContain("était déjà fermé");
+    expect(fromMeta.title).toBe("Café");
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(page('<meta charset="utf-8">'), { headers: { "Content-Type": "text/html; charset=not-a-charset" } }),
+    );
+    const unknownLabel = await fetchAndExtractWebsite("https://example.com/unknown");
+    expect(unknownLabel.rawText).toContain("était déjà fermé");
   });
 
   it("rejects non-HTML responses", async () => {

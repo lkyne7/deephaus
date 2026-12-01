@@ -7,10 +7,18 @@ import { PDFDocument } from "pdf-lib";
  * the full file for every batch. A batch of a few pages has neither problem.
  */
 
-/** The PDF parsed once for cutting batches out of it, or null if pdf-lib can't read it. */
+/**
+ * The PDF parsed once for cutting batches out of it, or null if pdf-lib can't
+ * read it or the file is encrypted. pdf-lib loads a "secured" PDF (one that
+ * opens without a password but restricts copying) without decrypting it, and
+ * pages copied out of it keep their encrypted contents in a file that no longer
+ * says how to decrypt them: OCR received blank pages. The caller sends the
+ * original document instead.
+ */
 export async function loadPdfForSubsets(data: Uint8Array): Promise<PDFDocument | null> {
   try {
-    return await PDFDocument.load(data, { ignoreEncryption: true, updateMetadata: false });
+    const document = await PDFDocument.load(data, { ignoreEncryption: true, updateMetadata: false });
+    return document.isEncrypted ? null : document;
   } catch {
     return null;
   }

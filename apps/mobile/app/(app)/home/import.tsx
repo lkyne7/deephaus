@@ -1,6 +1,6 @@
 import * as DocumentPicker from "expo-document-picker";
 import { router } from "expo-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { ApiError, type QuizletImportResponse, type QuizletIncompleteRowsError } from "@deephaus/api-client";
 import { MAX_APKG_BYTES } from "@deephaus/shared";
@@ -8,11 +8,13 @@ import { Button } from "@/components/ui/button";
 import { DeckLogo } from "@/components/ui/deck-logo";
 import { Field } from "@/components/ui/input";
 import { Icon } from "@/components/ui/icon";
+import { KeyboardScreen } from "@/components/ui/keyboard-screen";
 import { ScreenHeader } from "@/components/ui/screen-header";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { api } from "@/lib/api";
 import { useBackgroundTasks, taskPhaseLabel } from "@/lib/background-tasks-context";
+import { useHeaderInset } from "@/lib/header-inset";
 import { radius } from "@/lib/theme";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
@@ -39,6 +41,20 @@ export default function ImportDeckScreen() {
   const [quizletName, setQuizletName] = useState("");
   const [quizletImporting, setQuizletImporting] = useState(false);
   const [quizletResult, setQuizletResult] = useState<QuizletImportResponse | null>(null);
+
+  const headerInset = useHeaderInset();
+  const scrollRef = useRef<ScrollView>(null);
+  // Where each text field sits in the list. The list doesn't follow the
+  // cursor by itself, so a focused field is brought up above the keyboard.
+  const fieldY = useRef<Record<string, number>>({});
+  function revealField(key: string) {
+    // Once the keyboard has taken its room.
+    setTimeout(() => {
+      const y = fieldY.current[key];
+      if (y == null) return;
+      scrollRef.current?.scrollTo({ y: Math.max(-headerInset, y - headerInset - 16), animated: true });
+    }, 300);
+  }
 
   const importTask = tasks.find((task) => task.kind === "anki-import");
   const result = mode === "anki" ? importTask?.ankiResult ?? null : quizletResult;
@@ -128,9 +144,13 @@ export default function ImportDeckScreen() {
   return (
     <View style={styles.root}>
       <ScreenHeader title="Import deck" backFallback="/home" />
+      <KeyboardScreen>
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={styles.content}
         contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
       >
         <SegmentedControl
           options={[
@@ -198,22 +218,34 @@ export default function ImportDeckScreen() {
               />
             </View>
 
-            <View style={{ gap: 6 }}>
+            <View
+              style={{ gap: 6 }}
+              onLayout={(event) => {
+                fieldY.current.combine = event.nativeEvent.layout.y;
+              }}
+            >
               <Text style={styles.fieldLabel}>Combine into one deck (optional)</Text>
               <Field
                 leadingIcon="folder"
                 value={combineName}
                 onChangeText={setCombineName}
+                onFocus={() => revealField("combine")}
                 placeholder="Leave blank to keep Anki deck names"
               />
             </View>
           </>
         ) : (
           <>
-            <View style={{ gap: 6 }}>
+            <View
+              style={{ gap: 6 }}
+              onLayout={(event) => {
+                fieldY.current.cards = event.nativeEvent.layout.y;
+              }}
+            >
               <Text style={styles.fieldLabel}>Exported cards</Text>
               <Field
                 value={quizletText}
+                onFocus={() => revealField("cards")}
                 onChangeText={(value) => {
                   setQuizletText(value);
                   setQuizletResult(null);
@@ -226,12 +258,18 @@ export default function ImportDeckScreen() {
                 inputStyle={styles.textarea}
               />
             </View>
-            <View style={{ gap: 6 }}>
+            <View
+              style={{ gap: 6 }}
+              onLayout={(event) => {
+                fieldY.current.name = event.nativeEvent.layout.y;
+              }}
+            >
               <Text style={styles.fieldLabel}>Deck name</Text>
               <Field
                 leadingIcon="folder"
                 value={quizletName}
                 onChangeText={setQuizletName}
+                onFocus={() => revealField("name")}
                 placeholder="Quizlet import"
               />
             </View>
@@ -331,6 +369,7 @@ export default function ImportDeckScreen() {
           </View>
         )}
       </ScrollView>
+      </KeyboardScreen>
     </View>
   );
 }

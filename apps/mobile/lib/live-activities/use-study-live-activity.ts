@@ -36,7 +36,17 @@ export function useStudyLiveActivity(state: StudyLiveActivityState | null) {
   }, [state]);
 
   useEffect(() => {
-    if (!serialized || serialized === lastSentRef.current) return;
+    if (!serialized) {
+      // The session ended with nothing to sum up (its last cards were
+      // suspended ungraded, say): take the card down rather than leave it
+      // counting. A finished session's summary is no longer held here.
+      lastSentRef.current = null;
+      const activity = activityRef.current;
+      activityRef.current = null;
+      if (activity) void activity.end("immediate").catch(() => undefined);
+      return;
+    }
+    if (serialized === lastSentRef.current) return;
     lastSentRef.current = serialized;
     const { props, url } = JSON.parse(serialized) as { props: StudySessionActivityProps; url: string };
     const factory = getStudySessionActivityFactory();
@@ -83,4 +93,23 @@ export function useStudyLiveActivity(state: StudyLiveActivityState | null) {
     },
     [],
   );
+}
+
+let sweptThisLaunch = false;
+
+/**
+ * Once per launch: a session cut short by the app being killed leaves its
+ * activity on the Lock Screen with the timer still running, and nothing else
+ * clears it until the next session starts. Call before any session can start.
+ */
+export function endOrphanedStudyActivities() {
+  if (sweptThisLaunch || !liveActivitiesSupported) return;
+  sweptThisLaunch = true;
+  try {
+    for (const orphan of getStudySessionActivityFactory()?.getInstances() ?? []) {
+      void orphan.end("immediate").catch(() => undefined);
+    }
+  } catch (error) {
+    warnLiveActivity("reconcile StudySession", error);
+  }
 }

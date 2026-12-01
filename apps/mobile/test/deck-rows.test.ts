@@ -2,6 +2,7 @@ import type { DashboardStats, StudyDeckOption } from "@deephaus/api-client";
 import { describe, expect, it } from "vitest";
 import {
   deckMetaLine,
+  keepDeckFlags,
   reviewedLabel,
   seenLabel,
   toDeckRows,
@@ -99,5 +100,33 @@ describe("visibleDeckRows", () => {
       "photo",
     ]);
     expect(ids(visibleDeckRows(rows, { ...all, query: " SPAN " }))).toEqual(["spanish"]);
+  });
+});
+
+describe("keepDeckFlags", () => {
+  const fromServer: StudyDeckOption[] = [
+    { id: "cardio", title: "Cardiology", due: 4, new: 5, waiting: 0, is_community: true, is_published: false },
+    { id: "spanish", title: "Spanish verbs", due: 0, new: 0, waiting: 310, is_community: false, is_published: true },
+  ];
+
+  it("keeps the flags when the same decks come back from the replica without them", () => {
+    const fromReplica: StudyDeckOption[] = [
+      { id: "cardio", title: "Cardiology", due: 3, new: 5, waiting: 1 },
+      { id: "spanish", title: "Spanish verbs", due: 0, new: 0, waiting: 310 },
+      { id: "fresh", title: "Made offline", due: 0, new: 2, waiting: 0 },
+    ];
+    const kept = keepDeckFlags(fromServer, fromReplica);
+    expect(kept[0]).toMatchObject({ due: 3, is_community: true, is_published: false });
+    expect(kept[1]).toMatchObject({ is_community: false, is_published: true });
+    expect(kept[2]).toEqual(fromReplica[2]);
+    // The rows then keep "From Community" and "Published", so the menu doesn't offer Publish.
+    const rows = toDeckRows(kept, null);
+    expect(rows[0].isCommunity).toBe(true);
+    expect(rows[1].isPublished).toBe(true);
+  });
+
+  it("lets the server's answer replace what was known", () => {
+    const unpublished = [{ ...fromServer[1], is_published: false }];
+    expect(keepDeckFlags(fromServer, unpublished)[0].is_published).toBe(false);
   });
 });

@@ -15,6 +15,8 @@ class NonRetryableOcrError extends Error {}
  * holding a long book's extraction for tens of minutes.
  */
 const OCR_REQUEST_TIMEOUT_MS = 120_000;
+/** The longest a Retry-After header may hold one batch before its next try. */
+const MAX_RETRY_AFTER_SECONDS = 60;
 
 /** "fetch failed" plus the network error underneath it, for logs. */
 function describeFetchError(error: unknown): string {
@@ -278,10 +280,20 @@ async function requestWithRetry(
         );
       }
       lastError = new Error(`Mistral OCR unavailable (${response.status})`);
-      const retryAfter = Number(response.headers.get("retry-after"));
-      await new Promise((resolve) =>
-        setTimeout(resolve, Number.isFinite(retryAfter) ? retryAfter * 1000 : 750 * 2 ** attempt),
-      );
+      if (attempt < retries) {
+        // A missing Retry-After reads as null, and Number(null) is 0: every
+        // retry of a rate-limited batch used to go out at once.
+        const header = response.headers.get("retry-after");
+        const retryAfter = header ? Number(header) : Number.NaN;
+        await new Promise((resolve) =>
+          setTimeout(
+            resolve,
+            Number.isFinite(retryAfter) && retryAfter > 0
+              ? Math.min(retryAfter, MAX_RETRY_AFTER_SECONDS) * 1000
+              : 750 * 2 ** attempt,
+          ),
+        );
+      }
     } catch (error) {
       if (error instanceof NonRetryableOcrError) throw error;
       lastError = new Error(describeFetchError(error));

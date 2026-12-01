@@ -55,6 +55,13 @@ import {
 } from "@/lib/study/combined-queue";
 import type { StudyDeckOption } from "@/lib/study/decks";
 import { consumeReviewQueue } from "@/lib/study/review-cache";
+import {
+  dropCardAfter,
+  dropLaterCopies,
+  insertBySeq,
+  keysAfter,
+  withCardContent,
+} from "@/lib/study/session-queue";
 import { studySitting, type SittingCard } from "@/lib/study/sitting";
 import { useAutoplayCardAudio } from "@/lib/study/use-autoplay-card-audio";
 import { useStudyMediaPreload } from "@/lib/study/use-study-media-preload";
@@ -168,6 +175,8 @@ interface ReviewLogSnapshot {
 }
 
 interface ReviewHistoryEntry {
+  /** The order the answer was given in; saves can finish in another. */
+  seq: number;
   reviewId?: string;
   cardIndex: number;
   card: SessionCard;
@@ -199,6 +208,18 @@ interface RestoreResponse {
   is_new: boolean;
   intervals: Record<Grade, string>;
 }
+
+/** A failed request with its status, so a card that is gone can be told from a save worth retrying. */
+class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+const CARD_GONE_NOTICE = "This card was deleted, so it was skipped.";
 
 async function fetchQueueFromNetwork(
   sourceId: string,
@@ -435,6 +456,7 @@ export function StudyMode({
   const chain = useRef<StudyQueueChain<QueueResponse> | null>(null);
   const pendingRefill = useRef<PendingRefill | null>(null);
   const savingQueueKeys = useRef(new Set<string>());
+  const gradeSeq = useRef(0);
   const shownAtRef = useRef(Date.now());
 
   const counts = useMemo(() => sumQueueCounts(countsByDeck, EMPTY_COUNTS), [countsByDeck]);
@@ -614,6 +636,7 @@ export function StudyMode({
 
       const gradedIndex = idx;
       const gradedCard = card;
+      const seq = ++gradeSeq.current;
       const responseMs = responseMsSince(shownAtRef.current);
       const gradeMeta = GRADES.find((x) => x.id === g)!;
       const endOfPage = gradedIndex + 1 >= queue.length;
@@ -660,6 +683,43 @@ export function StudyMode({
       const answer = sittingAnswer(mutationId, sessionKeyRef.current, gradedCard, g, responseMs);
       studySitting.add(answer);
       savingQueueKeys.current.add(gradedCard.queue_key);
+      // Refill from the server: remaining due cards past the session page
+      // size, learning cards that came due mid-session, and (when nothing
+      // else is left) learning cards pulled ahead by the learn-ahead window.
+      // An earlier card whose save failed meanwhile was put back after this
+      // one, so it is shown before the session ends.
+      const checkForMore = async () => {
+        const continueOrFinish = () => {
+          if (queueRef.current.length > gradedIndex + 1) {
+            setIdx(gradedIndex + 1);
+          } else {
+            setDone(true);
+            invalidateStudyCaches();
+          }
+        };
+        try {
+          // Cards being saved, and cards put back ahead after a failed save,
+          // are still due on the server: fetched again they'd be shown twice.
+          const exclude = new Set([
+            ...savingQueueKeys.current,
+            ...keysAfter(queueRef.current, gradedIndex),
+          ]);
+          exclude.delete(gradedCard.queue_key);
+          const refreshed = await chain.current?.next(exclude);
+          if (refreshed) {
+            setQueue((prev) => [...prev, ...sessionCards(refreshed)]);
+            updateCounts(refreshed.deckId, () => normalizeQueueCounts(refreshed.queue.counts));
+            setIdx(gradedIndex + 1);
+          } else {
+            continueOrFinish();
+          }
+        } catch {
+          // Refill is best-effort; the review itself succeeded.
+          continueOrFinish();
+        } finally {
+          setRefilling(false);
+        }
+      };
       try {
         const res = await apiFetch(`/api/cards/${gradedCard.id}/review`, {
           method: "POST",
@@ -676,7 +736,10 @@ export function StudyMode({
           keepalive: true,
         });
         if (!res.ok) {
-          throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
+          throw new RequestError(
+            (await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`,
+            res.status,
+          );
         }
         const data = (await res.json()) as GradeResponse;
         updateCounts(gradedCard.source_id, (prev) =>
@@ -689,9 +752,11 @@ export function StudyMode({
             dayTimeZone,
           ),
         );
-        setUndoStack((stack) => [
-          ...stack,
-          {
+        // By answer order: a slow save landing after a later card's would
+        // otherwise make Undo take back the wrong answer.
+        setUndoStack((stack) =>
+          insertBySeq(stack, {
+            seq,
             cardIndex: gradedIndex,
             card: gradedCard,
             grade: g,
@@ -700,45 +765,34 @@ export function StudyMode({
             nextState: data.next_state,
             log: data.log,
             answer,
-          },
-        ]);
-        if (advancingToDone) {
-          // Refill from the server: remaining due cards past the session page
-          // size, learning cards that came due mid-session, and (when nothing
-          // else is left) learning cards pulled ahead by the learn-ahead window.
-          // An earlier card whose save failed meanwhile was put back after this
-          // one, so it is shown before the session ends.
-          const continueOrFinish = () => {
-            if (queueRef.current.length > gradedIndex + 1) {
-              setIdx(gradedIndex + 1);
-            } else {
-              setDone(true);
-              invalidateStudyCaches();
-            }
-          };
-          try {
-            const inFlight = new Set(savingQueueKeys.current);
-            inFlight.delete(gradedCard.queue_key);
-            const refreshed = await chain.current?.next(inFlight);
-            if (refreshed) {
-              setQueue((prev) => [...prev, ...sessionCards(refreshed)]);
-              updateCounts(refreshed.deckId, () => normalizeQueueCounts(refreshed.queue.counts));
-              setIdx(gradedIndex + 1);
-            } else {
-              continueOrFinish();
-            }
-          } catch {
-            // Refill is best-effort; the review itself succeeded.
-            continueOrFinish();
-          } finally {
-            setRefilling(false);
-          }
-        }
+          }),
+        );
+        if (advancingToDone) await checkForMore();
       } catch (err) {
         studySitting.remove(mutationId);
         setStats((s) => ({ ...s, [g]: Math.max(0, s[g] - 1) }));
-        if (advancingToDone) setRefilling(false);
         const current = idxRef.current;
+        if (err instanceof RequestError && err.status === 404) {
+          // The card was deleted elsewhere (another tab, a shared deck's
+          // update). Put back, it could never be saved or suspended and the
+          // session would be stuck on it, so it is left behind instead, and
+          // its gaps still to come go with it. Cards already passed keep
+          // their places, so the undo stack's indexes hold.
+          const queueNow = queueRef.current;
+          const gone = [gradedCard, ...queueNow.filter((c, i) => i > current && c.id === gradedCard.id)];
+          for (const removed of gone) {
+            updateCounts(removed.source_id, (prev) =>
+              removeCardFromCounts(prev, cardCountBucket(removed)),
+            );
+          }
+          // A page fetched earlier may still hold the card.
+          pendingRefill.current = null;
+          setQueue((prev) => dropCardAfter(prev, current, gradedCard.id));
+          setError(CARD_GONE_NOTICE);
+          if (advancingToDone) await checkForMore();
+          return;
+        }
+        if (advancingToDone) setRefilling(false);
         if (current === gradedIndex) {
           // Nothing was answered after it: show it again where it is.
           setDone(false);
@@ -794,8 +848,15 @@ export function StudyMode({
           dayTimeZone,
         ),
       );
+      // The card may have been queued again further on (graded Again, it came
+      // straight back). That copy belongs to the answer taken back: left in,
+      // it would be shown and graded a second time.
       setQueue((prev) =>
-        prev.map((c, i) => (i === entry.cardIndex ? applyRestoreToCard(c, restored) : c)),
+        dropLaterCopies(
+          prev.map((c, i) => (i === entry.cardIndex ? applyRestoreToCard(c, restored) : c)),
+          entry.cardIndex,
+          entry.card.queue_key,
+        ),
       );
       setDone(false);
       setIdx(entry.cardIndex);
@@ -862,12 +923,15 @@ export function StudyMode({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ suspended: true }),
       });
-      if (!res.ok) {
+      // A card deleted elsewhere can't be suspended, but it leaves the queue all the same.
+      const gone = res.status === 404;
+      if (!res.ok && !gone) {
         throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
       }
       // A page fetched earlier may still hold the card's other clozes, which are suspended now too.
       pendingRefill.current = null;
       setRevealed(false);
+      if (gone) setError(CARD_GONE_NOTICE);
       // The cards after this one move up a place, so a redo would land on the wrong card.
       setRedoStack([]);
       // Suspending takes every cloze of the card out of study, so the ones still to come go too.
@@ -1016,10 +1080,12 @@ export function StudyMode({
         onCardUpdated={(updated) => {
           // By id: the card may be one graded earlier (Explain's Why?), and
           // every cloze sibling of an edited card shares its text.
-          setQueue((prev) => prev.map((c) => (c.id === updated.id ? { ...c, ...updated } : c)));
+          // Content only: `updated` can be a whole queue entry, and its gap,
+          // key and schedule must not land on the card's other gaps.
+          setQueue((prev) => prev.map((c) => (c.id === updated.id ? withCardContent(c, updated) : c)));
           studySitting.updateCard(
             (c) => c.id === updated.id,
-            (c) => ({ ...c, ...updated, cloze_ord: c.cloze_ord }),
+            (c) => withCardContent(c, updated),
           );
         }}
         onSuspendCard={() => void suspendCurrentCard()}

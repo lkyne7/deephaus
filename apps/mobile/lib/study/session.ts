@@ -145,6 +145,23 @@ export function dropStaleCards<C extends { queue_key: string; reps: number }>(
 }
 
 /**
+ * The queue without the copies of the card at `index` that sit after it, for
+ * when that card's grade is taken back. `removedAt` is where the first copy
+ * sat (-1 with none): queue positions from there on have moved.
+ */
+export function dropLaterCopies<C extends { queue_key: string }>(
+  queue: readonly C[],
+  index: number,
+): { queue: C[]; removedAt: number; removed: number } {
+  const key = queue[index]?.queue_key;
+  const isCopy = (card: C, at: number) => at > index && card.queue_key === key;
+  const removedAt = key === undefined ? -1 : queue.findIndex(isCopy);
+  if (removedAt < 0) return { queue: [...queue], removedAt: -1, removed: 0 };
+  const kept = queue.filter((card, at) => !isCopy(card, at));
+  return { queue: kept, removedAt, removed: queue.length - kept.length };
+}
+
+/**
  * Keys the next page must leave out so no card is shown twice: cards still to
  * come in the session from `index` on, and cards whose grade is still saving.
  */

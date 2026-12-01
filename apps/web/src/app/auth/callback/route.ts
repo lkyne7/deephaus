@@ -26,10 +26,13 @@ export async function GET(request: NextRequest) {
   const redirectTo = `${origin}${next}`;
   const response = NextResponse.redirect(redirectTo);
 
-  const failed = (message?: string) => {
+  const failed = () => {
     if (recovery) return NextResponse.redirect(`${origin}${RESET_PASSWORD_PATH}?error=link`);
+    // The sign-in page says what happened and offers a new code; the landing
+    // page showed nothing. `next` is kept so the retry ends up where the link would have.
+    const requested = safeNextPath(searchParams.get("next"));
     return NextResponse.redirect(
-      message ? `${origin}/?error=auth&message=${encodeURIComponent(message)}` : `${origin}/?error=auth`,
+      `${origin}/login?error=link${requested ? `&next=${encodeURIComponent(requested)}` : ""}`,
     );
   };
 
@@ -65,7 +68,7 @@ export async function GET(request: NextRequest) {
 
   if (tokenHash && type) {
     const { data, error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
-    if (error) return failed(error.message);
+    if (error) return failed();
     await captureFirstSignIn(data.user);
     await recordTermsAcceptance(supabase, data.user);
     return succeeded();
@@ -73,7 +76,7 @@ export async function GET(request: NextRequest) {
 
   if (code) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-    if (error) return failed(error.message);
+    if (error) return failed();
     await captureFirstSignIn(data.user);
     await recordTermsAcceptance(supabase, data.user);
     return succeeded();

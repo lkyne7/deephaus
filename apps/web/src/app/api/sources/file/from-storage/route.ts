@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
+import { getEffectivePlan, getPlanUploadLimit } from "@/lib/billing/access";
 import {
   aiCreditsExhaustedResponse,
   creditIdempotencyKey,
@@ -14,9 +15,10 @@ import {
   runSourceGeneration,
 } from "@/lib/jobs/source-with-generation";
 import { persistStoredFileSource } from "@/lib/sources/persist-file-source";
-import { detectSourceType } from "@/lib/sources/file-types";
+import { detectSourceType, maxBytesForSourceType } from "@/lib/sources/file-types";
 import { enqueueSourcePreviewJob } from "@/lib/sources/preview";
 import { createClient } from "@/lib/supabase/server";
+import { MAX_TRANSCRIBE_VIDEO_BYTES } from "@/lib/video/limits";
 
 const SOURCE_FILE_BUCKET = "pdfs";
 
@@ -39,8 +41,9 @@ function jsonError(message: string, status: number) {
 export const maxDuration = 300;
 
 /**
- * Persist a document already uploaded via resumable TUS (bypasses the ~4.5 MB
- * Vercel request-body limit that blocks multipart /api/sources/file uploads).
+ * Persist a document or video already uploaded via resumable TUS (bypasses the
+ * ~4.5 MB Vercel request-body limit that blocks multipart /api/sources/file
+ * uploads).
  */
 export const POST = withApiTiming(async function POST(request: Request) {
   const { user, response } = await requireUser();
@@ -54,9 +57,11 @@ export const POST = withApiTiming(async function POST(request: Request) {
     }
 
     const sourceType = detectSourceType(body.filename, body.mime_type ?? "");
-    if (!sourceType || sourceType === "text" || sourceType === "video") {
+    // Videos come here too: every upload over ~4 MB takes the resumable path,
+    // and refusing them left only clips under that size working.
+    if (!sourceType || sourceType === "text") {
       return jsonError(
-        "Unsupported file type. Use PDF, Word (.docx), or PowerPoint (.pptx).",
+        "Unsupported file type. Use PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), or video.",
         400,
       );
     }
@@ -69,6 +74,39 @@ export const POST = withApiTiming(async function POST(request: Request) {
       .eq("user_id", user!.id)
       .single();
     if (!project) return jsonError("Project not found", 404);
+
+    // Check the stored size before reading the file into memory: the bucket
+    // accepts far more than a plan (or a transcription request) allows.
+    const pathParts = body.storage_path.split("/");
+    const objectName = pathParts.pop()!;
+    const { data: objects } = await supabase.storage
+      .from(SOURCE_FILE_BUCKET)
+      .list(pathParts.join("/"), { search: objectName, limit: 10 });
+    const stored = objects?.find((item) => item.name === objectName);
+    const storedSize = Number(stored?.metadata?.size);
+    if (!stored || !Number.isFinite(storedSize) || storedSize <= 0) {
+      return jsonError("Uploaded file was not found in storage.", 409);
+    }
+    const plan = await getEffectivePlan(user!.id);
+    const typeLimit =
+      sourceType === "video" ? MAX_TRANSCRIBE_VIDEO_BYTES : maxBytesForSourceType(sourceType);
+    if (storedSize > typeLimit) {
+      return jsonError(
+        sourceType === "video"
+          ? `Videos must be under ${Math.round(typeLimit / (1024 * 1024))} MB. Trim or compress it, or use a YouTube link.`
+          : `File is too large (max ${Math.round(typeLimit / (1024 * 1024))} MB).`,
+        413,
+      );
+    }
+    if (storedSize > getPlanUploadLimit(plan)) {
+      return NextResponse.json(
+        {
+          error: `${plan === "basic" ? "Basic" : plan === "plus" ? "Plus" : "Pro"} supports files up to ${Math.round(getPlanUploadLimit(plan) / (1024 * 1024))} MB.${plan === "basic" ? " Upgrade to Plus or Pro for larger uploads." : plan === "plus" ? " Upgrade to Pro for larger uploads." : ""}`,
+          code: "PLAN_UPLOAD_LIMIT",
+        },
+        { status: 402 },
+      );
+    }
 
     const { data: blob, error: downloadError } = await supabase.storage
       .from(SOURCE_FILE_BUCKET)
@@ -126,7 +164,7 @@ export const POST = withApiTiming(async function POST(request: Request) {
       return jsonError(error.issues[0]?.message ?? "Invalid request.", 400);
     }
     const message = error instanceof Error ? error.message : "File upload failed";
-    const status = /extract|unsupported|too short|too large/i.test(message) ? 422 : 500;
+    const status = /extract|transcri|unsupported|too short|too large/i.test(message) ? 422 : 500;
     return jsonError(message, status);
   }
 }, "POST /api/sources/file/from-storage");

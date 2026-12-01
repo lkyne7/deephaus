@@ -11,7 +11,11 @@ import {
   creditIdempotencyKey,
   isAiCreditsExhaustedError,
 } from "@/lib/credits/service";
-import { requirePlan } from "@/lib/billing/access";
+import {
+  getEffectivePlan,
+  getPlanUploadLimit,
+  requirePlan,
+} from "@/lib/billing/access";
 import {
   GoogleDriveAuthError,
   GoogleDriveNotConnectedError,
@@ -71,6 +75,16 @@ type DriveFile = {
   webViewLink?: string;
   trashed?: boolean;
 };
+
+/**
+ * The object name for a Drive file in storage. Drive names keep accents,
+ * dashes, CJK and emoji; our own uploads only ever use these characters in a
+ * storage key (safeStorageName in the upload clients), so do the same here and
+ * keep the real name for the source's title.
+ */
+function storageName(filename: string): string {
+  return filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-180);
+}
 
 function safeFilename(name: string, extension: string): string {
   const base = name
@@ -161,7 +175,15 @@ async function enqueuePdf(
     generation: ReturnType<typeof parseGenerationOptionsFromJson>;
   },
 ) {
-  const storagePath = `${input.userId}/${input.projectId}/${Date.now()}-${input.filename}`;
+  // Other Drive files are checked in persistFileSource; a PDF skips it for the
+  // extraction queue, so its plan limit is applied here.
+  const plan = await getEffectivePlan(input.userId);
+  if (input.bytes.length > getPlanUploadLimit(plan)) {
+    throw new Error(
+      `Drive file is too large for your plan: ${plan === "plus" ? "Plus" : plan === "pro" ? "Pro" : "Basic"} supports files up to ${Math.round(getPlanUploadLimit(plan) / (1024 * 1024))} MB.${plan === "pro" ? "" : " Upgrade to Pro for larger uploads."}`,
+    );
+  }
+  const storagePath = `${input.userId}/${input.projectId}/${Date.now()}-${storageName(input.filename)}`;
   const { error: uploadError } = await input.supabase.storage
     .from("pdfs")
     .upload(storagePath, input.bytes, {

@@ -3,7 +3,7 @@ import { runAccountDeletionWorker } from "./account-deletion-worker.js";
 import { runReminderDispatchWorker } from "./reminder-dispatch-worker.js";
 import { startHeartbeat } from "./heartbeat.js";
 import { appLoopOptions, createServiceClient, resolveConfig } from "./config.js";
-import { claimNextJob, updateJob } from "./jobs.js";
+import { claimNextJob, isTransient, releaseJobForShutdown, updateJob, type ExtractionJobRow } from "./jobs.js";
 import { releaseWorkerCreditsForJob } from "./credits.js";
 import { processJob } from "./process-job.js";
 import { processPreviewJob } from "./process-preview-job.js";
@@ -12,11 +12,12 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function isTransient(message: string): boolean {
-  return /429|5\d\d|timeout|timed out|network|fetch failed|temporar|unavailable/i.test(
-    message,
-  );
-}
+/**
+ * How long a job in flight gets to finish after SIGTERM before it is handed
+ * back to the queue. A deploy kills the process about 30 seconds after the
+ * signal, so this leaves time for the hand-back itself.
+ */
+const SHUTDOWN_RELEASE_MS = 15_000;
 
 async function main(): Promise<void> {
   const config = resolveConfig();
@@ -30,13 +31,32 @@ async function main(): Promise<void> {
 
   const stopHeartbeat = startHeartbeat(supabase, "extraction-worker");
   let stopping = false;
+  let current: ExtractionJobRow | null = null;
   const cleanupAbort = new AbortController();
   const cleanup = runAccountDeletionWorker({ ...appLoopOptions(config), signal: cleanupAbort.signal });
   const reminders = runReminderDispatchWorker({ ...appLoopOptions(config), signal: cleanupAbort.signal });
   const stop = (signal: string) => {
+    if (stopping) return;
     console.log(`[extraction-worker] received ${signal}; stopping after the current job`);
     stopping = true;
     cleanupAbort.abort();
+    // A long book outlasts the shutdown grace period. Killed mid-job it used
+    // up an attempt and sat ten minutes before being taken back; hand it back
+    // now instead, and exit so the half-done run can't write over the retry.
+    const timer = setTimeout(() => {
+      const job = current;
+      if (!job) return;
+      void releaseJobForShutdown(supabase, job)
+        .then(() => console.log(`[extraction-worker] handed ${job.id} back to the queue`))
+        .catch((error) => {
+          console.error(
+            `[extraction-worker] could not hand ${job.id} back:`,
+            error instanceof Error ? error.message : error,
+          );
+        })
+        .finally(() => process.exit(0));
+    }, SHUTDOWN_RELEASE_MS);
+    timer.unref();
   };
   process.on("SIGTERM", () => stop("SIGTERM"));
   process.on("SIGINT", () => stop("SIGINT"));
@@ -59,6 +79,12 @@ async function main(): Promise<void> {
       continue;
     }
 
+    // Claimed while the stop signal arrived: don't start what can't finish.
+    if (stopping) {
+      await releaseJobForShutdown(supabase, job).catch(() => undefined);
+      break;
+    }
+    current = job;
     const started = Date.now();
     console.log(
       `[extraction-worker] processing ${job.id} (${job.kind ?? "extract"}, ${job.file_size ?? "unknown"} bytes, attempt ${job.attempts})`,
@@ -86,6 +112,9 @@ async function main(): Promise<void> {
           },
         );
       }
+      // If this write fails too, keep polling: the claim takes a stale job
+      // back (or fails it once its attempts are spent). Throwing here ended
+      // the loop and the process with the job still marked processing.
       await updateJob(supabase, job.id, retry
         ? {
             status: "pending",
@@ -99,7 +128,14 @@ async function main(): Promise<void> {
             phase: "failed",
             progress: 100,
             error: message,
+          }).catch((updateError) => {
+            console.error(
+              `[extraction-worker] could not record the outcome of ${job.id}:`,
+              updateError instanceof Error ? updateError.message : updateError,
+            );
           });
+    } finally {
+      current = null;
     }
   }
   } finally {

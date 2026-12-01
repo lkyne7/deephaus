@@ -294,9 +294,12 @@ export async function syncProjectCards(
   const unlinkSources: string[] = [];
   for (const link of links) {
     if (incomingSources.has(link.source_card_id)) continue;
-    unlinkSources.push(link.source_card_id);
     const mine = link.local_card_id ? localById.get(link.local_card_id) : undefined;
-    if (!mine || paired.has(mine.id)) continue;
+    // The learner deleted this card. Its empty link stays, so an undo that
+    // brings the card back to the deck doesn't bring it back to them.
+    if (!mine) continue;
+    unlinkSources.push(link.source_card_id);
+    if (paired.has(mine.id)) continue;
     // A card the learner edited stays as their own card when the deck drops it.
     if (link.base && hasPersonalEdits(mine, link.base)) continue;
     removeIds.push(mine.id);

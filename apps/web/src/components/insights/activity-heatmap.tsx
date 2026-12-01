@@ -28,14 +28,19 @@ export function ActivityHeatmap({ deckId }: { deckId: string | null }) {
   const { data, error, isLoading, mutate } = useReviewHeatmap(year, deckId);
   const { show, hide, node } = useChartTip();
 
-  const weeks = useMemo(() => buildYearWeeks(year), [year]);
+  // The server's days are the user's study days (saved timezone and rollover
+  // hour), so today and the future are marked from its "today", not this clock.
+  const todayKey = data?.today ?? toIsoDateKey(new Date());
+  const weeks = useMemo(() => buildYearWeeks(year, new Date(), todayKey), [year, todayKey]);
   const ticks = useMemo(() => monthTicks(weeks), [weeks]);
-  const todayKey = toIsoDateKey(new Date());
   const counts = data?.counts ?? {};
   const forecast = data?.forecast ?? {};
   const maxReview = Math.max(0, ...Object.values(counts));
   const maxForecast = Math.max(0, ...Object.values(forecast));
-  const stats = useMemo(() => computeHeatmapStats(data?.counts ?? {}, year), [data, year]);
+  const stats = useMemo(
+    () => computeHeatmapStats(data?.counts ?? {}, year, new Date(`${todayKey}T12:00:00`)),
+    [data, year, todayKey],
+  );
 
   function onPointerOver(event: PointerEvent<HTMLDivElement>) {
     const cell = (event.target as HTMLElement).closest<HTMLElement>("[data-value]");

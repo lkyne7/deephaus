@@ -158,8 +158,10 @@ export function McpTokensPanel() {
     }
   }, []);
 
+  // Also without Pro: tokens made earlier work again after an upgrade, so
+  // they have to stay visible and revocable in the meantime.
   useEffect(() => {
-    if (access === "allowed") void loadTokens();
+    if (access !== "loading") void loadTokens();
   }, [access, loadTokens]);
 
   async function handleCreate(event: React.FormEvent) {
@@ -216,6 +218,48 @@ export function McpTokensPanel() {
 
   const intro = "Let Claude, Cursor and other assistants read and study your decks.";
 
+  const connectedAppRows = connectedApps.map((token) => (
+    <div key={token.id} className="dhs-row">
+      <span className="dhs-logo" aria-hidden>
+        <i className="ri-sparkling-2-line" />
+      </span>
+      <div className="dhs-row__main">
+        <div className="dhs-row__title">{token.name}</div>
+        <div className="dhs-muted">
+          {scopeSummary(token.scopes)} · connected {formatConnected(token.created_at)} · last used{" "}
+          {formatRelative(token.last_used_at).toLowerCase()}
+        </div>
+      </div>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        disabled={revokingId === token.id}
+        onClick={() => void handleRevoke(token.id)}
+      >
+        {revokingId === token.id ? "Disconnecting…" : "Disconnect"}
+      </button>
+    </div>
+  ));
+  const patRows = pats.map((token) => (
+    <div key={token.id} className="dhs-row">
+      <div className="dhs-row__main">
+        <div className="dhs-row__title">{token.name}</div>
+        <div className="dhs-muted">
+          {token.token_prefix}… · last used {formatRelative(token.last_used_at).toLowerCase()}
+          {formatExpiry(token.expires_at) ? ` · ${formatExpiry(token.expires_at)}` : ""}
+        </div>
+      </div>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        disabled={revokingId === token.id}
+        onClick={() => void handleRevoke(token.id)}
+      >
+        {revokingId === token.id ? "Revoking…" : "Revoke"}
+      </button>
+    </div>
+  ));
+
   if (access === "locked") {
     return (
       <section className="dhs-sec">
@@ -232,6 +276,27 @@ export function McpTokensPanel() {
             Upgrade to Pro
           </Link>
         </div>
+        {error ? <p className="dhs-error">{error}</p> : null}
+        {tokens.length > 0 ? (
+          <>
+            <p className="dhs-help">
+              These connections are paused without Pro and work again if you upgrade. Remove any
+              you no longer want.
+            </p>
+            {connectedApps.length > 0 ? (
+              <>
+                <div className="dh-section-label dhs-sublabel">Connected apps</div>
+                {connectedAppRows}
+              </>
+            ) : null}
+            {pats.length > 0 ? (
+              <>
+                <div className="dh-section-label dhs-sublabel">Personal access tokens</div>
+                {patRows}
+              </>
+            ) : null}
+          </>
+        ) : null}
       </section>
     );
   }
@@ -269,28 +334,7 @@ export function McpTokensPanel() {
       ) : connectedApps.length === 0 ? (
         <p className="dhs-muted">No apps connected yet. Apps appear here after you approve them.</p>
       ) : (
-        connectedApps.map((token) => (
-          <div key={token.id} className="dhs-row">
-            <span className="dhs-logo" aria-hidden>
-              <i className="ri-sparkling-2-line" />
-            </span>
-            <div className="dhs-row__main">
-              <div className="dhs-row__title">{token.name}</div>
-              <div className="dhs-muted">
-                {scopeSummary(token.scopes)} · connected {formatConnected(token.created_at)} · last used{" "}
-                {formatRelative(token.last_used_at).toLowerCase()}
-              </div>
-            </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={revokingId === token.id}
-              onClick={() => void handleRevoke(token.id)}
-            >
-              {revokingId === token.id ? "Disconnecting…" : "Disconnect"}
-            </button>
-          </div>
-        ))
+        connectedAppRows
       )}
 
       <details className="dhs-disclosure">
@@ -385,25 +429,7 @@ export function McpTokensPanel() {
           ) : pats.length === 0 ? (
             <p className="dhs-muted">No tokens yet.</p>
           ) : (
-            pats.map((token) => (
-              <div key={token.id} className="dhs-row">
-                <div className="dhs-row__main">
-                  <div className="dhs-row__title">{token.name}</div>
-                  <div className="dhs-muted">
-                    {token.token_prefix}… · last used {formatRelative(token.last_used_at).toLowerCase()}
-                    {formatExpiry(token.expires_at) ? ` · ${formatExpiry(token.expires_at)}` : ""}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={revokingId === token.id}
-                  onClick={() => void handleRevoke(token.id)}
-                >
-                  {revokingId === token.id ? "Revoking…" : "Revoke"}
-                </button>
-              </div>
-            ))
+            patRows
           )}
         </div>
       </details>

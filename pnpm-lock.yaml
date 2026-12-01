@@ -666,6 +666,9 @@ importers:
       jszip:
         specifier: ^3.10.1
         version: 3.10.1
+      marked:
+        specifier: ^15.0.12
+        version: 15.0.12
       sql.js:
         specifier: ^1.13.0
         version: 1.14.1
