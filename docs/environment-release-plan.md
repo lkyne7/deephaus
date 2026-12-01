@@ -1559,3 +1559,32 @@ Release source: `03970fe` on `main` (#127, merged on top of the #126 release `3a
 **Not tested:** a real AnKing-sized import end to end, and the resumable-upload job path, as for #126.
 
 Rollback reference: web `dpl_HGb7y1vUAJ1oKdVo3LddGGeAq8hd` (source `3ad0cba`); Anki worker: roll back to the `3ad0cba` deploy in Render.
+
+## Web release — December 1, 2026: faster bulk card actions, resizable and closable side panels
+
+Release source: `2402eb8` on `main` (#128, merged on top of the #127 release `03970fe`). No migration, PowerSync, environment or worker change. The phone part needs a TestFlight build.
+- **Bulk card actions** (Cards page), measured on the staging test account's 3,314 cards before the release:
+  - Select all covers every card the filters match, not just the loaded pages (`GET /api/browse/cards?select_all=1`, capped at 20,000).
+  - Online, bulk suspend/unsuspend/delete go to `POST /api/browse/batch` instead of one PowerSync write and upload per card (`lib/offline/local-api.ts`); offline, or with local writes still queued, they stay local. 3,314 cards: about 5 minutes of background uploads → 15.5 s.
+  - Tagging runs its updates 12 at a time (3,314 cards: ~2 min → 30 s) and no longer sets `user_edited`, which adaptive generation reads as hand-edited.
+  - Delete and suspend refresh the cached deck and dashboard counts.
+  - Progress line and result notices; current deck hidden from Move; plain-text checkbox labels for cloze cards.
+  - Phone (`apps/mobile/lib/offline-data.ts`): selections over 25 cards go to the server in requests of 200 while online with nothing queued; before the first sync, requests stay under the route's 500-card limit.
+- **Side panels:** Decks, Cards and Community get an invisible drag handle to resize the right panel (saved per page), and Escape or an X closes it. Create's card panel and Study's side panel share one speed (`--motion-panel`, 180 ms). Create's splitters no longer highlight on hover.
+
+**Validation:** after rebasing on `04a397a`: package builds, web typecheck, lint (no new warnings), web tests 309 across api/cards/offline/browse, phone tests 230 (6 new). On the dev site against staging: tag/untag/suspend/unsuspend on 3,314 cards, move of 2,683 and delete of 2,740 cards on throwaway deck copies (removed afterwards).
+
+**Staging:** `dpl_2q3qsNvQ2DEZiyyFXiWxCetZeUXP`, release ID `2402eb8`.
+- Scripts carry the release ID. `/api/health` reports the database and both workers ok.
+- Signed in as the staging test account (bearer token): on the 57-card Chapter 1 deck, `select_all` returned 57; batch suspend 0.6 s and unsuspend 0.45 s, each `updated: 57` with the suspended count following; tag and untag 0.76 s and 0.62 s, `updated: 57`.
+- Hosted UI sign-in was not used: the Turnstile widget keeps Sign in disabled in headless Chrome.
+
+**Web/API:** `dpl_Az2pQZcHANKZtX7ztLE5XRg4hCNW`, release ID `2402eb8`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects. Only five log entries had arrived when checked, none of them errors. Signed-in pages were not opened on production.
+
+**Found during staging checks, not caused by this release:** another session imported the AnKing deck (28,653 cards) into the staging test account at 18:59 UTC. With about 32,000 cards, `browse_cards` with no deck filter hits the 8 s statement timeout, so the Cards page list and `select_all` over the whole collection return 500 for that account. The RPC is unchanged by #128; large collections need a faster `browse_cards` (and a lighter id-only query for Select all).
+
+**Not tested:** the phone change on a device; the hosted UI (panels, Escape, progress line) beyond the dev site.
+
+Rollback reference: web `dpl_HxkWCoahGiM3P9As9Y28qybrjhiK` (source `03970fe`).
