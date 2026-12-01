@@ -68,6 +68,8 @@ export interface AnkiImportOptions {
   mediaUploadConcurrency?: number;
   /** First wait before a failed upload is tried again; it doubles each try. Defaults to 500 ms. */
   mediaUploadRetryMs?: number;
+  /** First wait before a failed database write is tried again; it doubles each try. Defaults to 500 ms. */
+  writeRetryMs?: number;
   /**
    * Stops the import between media files and card batches (a worker shutting
    * down). The decks and media created so far are removed and
@@ -127,7 +129,161 @@ const MEDIA_CONTENT_TYPES: Record<string, string> = {
   webm: "audio/webm",
 };
 
-const CARD_INSERT_CHUNK = 500;
+/**
+ * Cards per request. Each row carries the card's text and tags (about 3 KB on
+ * AnKing) and runs the per-row account check, and the API cancels a statement
+ * after 8 seconds: 500 at a time took 2.5 s on a good day, and one stall in
+ * the database sank a 27-minute production import.
+ */
+const CARD_INSERT_CHUNK = 200;
+/** Schedule and review-log rows per request (small rows). */
+const REVIEW_INSERT_CHUNK = 500;
+/** Tries per write, waiting 0.5 s, 1 s, 2 s then 4 s between them. */
+const WRITE_ATTEMPTS = 5;
+const WRITE_RETRY_MS = 500;
+const WRITE_RETRY_MAX_MS = 8000;
+/** A write that timed out is split in half and tried again, down to this many rows. */
+const WRITE_MIN_CHUNK = 25;
+/** Cards deleted per request when a failed import is cleaned up. */
+const CLEANUP_CARD_CHUNK = 100;
+const CLEANUP_CONCURRENCY = 4;
+
+type WriteError = { message?: string; code?: string | null; status?: number } | null | undefined;
+
+/** Postgres cancelled the statement: it ran past the statement or lock time limit. */
+function isWriteTimeout(error: WriteError): boolean {
+  if (!error) return false;
+  return (
+    error.code === "57014" ||
+    error.code === "55P03" ||
+    /statement timeout|lock timeout|canceling statement/i.test(error.message ?? "")
+  );
+}
+
+/**
+ * True when the same write may pass on another try: a timeout, a deadlock, the
+ * database or gateway being briefly unavailable, or a request that never got
+ * an answer. A constraint or permission error is not.
+ */
+function isRetryableWriteError(error: WriteError): boolean {
+  if (!error) return false;
+  if (isWriteTimeout(error)) return true;
+  const code = error.code ?? "";
+  if (code === "40P01" || code.startsWith("08") || code.startsWith("53") || code.startsWith("57P")) return true;
+  if (error.status === 429 || (error.status != null && error.status >= 502 && error.status <= 504)) return true;
+  // No database code: the request did not reach PostgREST or its reply was lost.
+  return !code && /fetch failed|network|socket|econn|etimedout|timed? ?out|terminated|bad gateway|gateway time-?out|service unavailable/i.test(error.message ?? "");
+}
+
+interface WriteContext {
+  signal?: AbortSignal;
+  retryMs: number;
+}
+
+/**
+ * Insert `rows`, getting through a timeout or a dropped connection. Every row
+ * carries its own id (or natural key, `onConflict`), so after a failed try the
+ * rows are sent again as "insert unless already there": a try whose reply was
+ * lost cannot leave duplicates. A try that timed out is split in half, since
+ * the time limit is per statement.
+ */
+async function writeRows(
+  supabase: SupabaseClient,
+  table: string,
+  rows: Array<Record<string, unknown>>,
+  onConflict: string,
+  context: WriteContext,
+  resend = false,
+): Promise<void> {
+  if (rows.length === 0) return;
+  for (let attempt = 1; ; attempt += 1) {
+    throwIfAborted(context.signal);
+    let error: WriteError;
+    try {
+      const response = resend
+        ? await supabase.from(table).upsert(rows, { onConflict, ignoreDuplicates: true })
+        : await supabase.from(table).insert(rows);
+      error = response.error;
+    } catch (thrown) {
+      error = { message: thrown instanceof Error ? thrown.message : String(thrown) };
+    }
+    if (!error) return;
+    if (!isRetryableWriteError(error) || attempt >= WRITE_ATTEMPTS) {
+      throw new Error(error.message || `Failed to write ${table}`);
+    }
+    resend = true;
+    if (isWriteTimeout(error) && rows.length > WRITE_MIN_CHUNK) {
+      const half = Math.ceil(rows.length / 2);
+      await writeRows(supabase, table, rows.slice(0, half), onConflict, context, true);
+      await writeRows(supabase, table, rows.slice(half), onConflict, context, true);
+      return;
+    }
+    await sleep(Math.min(context.retryMs * 2 ** (attempt - 1), WRITE_RETRY_MAX_MS));
+  }
+}
+
+/**
+ * Delete the decks a failed import created. One `delete from projects`
+ * cascades through every card, schedule and review log in a single statement,
+ * which ran past the 8-second limit on a 17,000-card partial deck and left it
+ * behind. The cards go first, a few hundred at a time, then the decks.
+ */
+async function removePartialDecks(
+  supabase: SupabaseClient,
+  userId: string,
+  deckIds: string[],
+  cardIds: string[],
+): Promise<void> {
+  const deleteCards = async (ids: string[]): Promise<void> => {
+    for (let attempt = 1; attempt <= WRITE_ATTEMPTS; attempt += 1) {
+      let error: WriteError;
+      try {
+        ({ error } = await supabase.from("cards").delete().in("id", ids));
+      } catch (thrown) {
+        error = { message: thrown instanceof Error ? thrown.message : String(thrown) };
+      }
+      if (!error) return;
+      if (isWriteTimeout(error) && ids.length > 10) {
+        const half = Math.ceil(ids.length / 2);
+        await deleteCards(ids.slice(0, half));
+        await deleteCards(ids.slice(half));
+        return;
+      }
+      if (!isRetryableWriteError(error) || attempt === WRITE_ATTEMPTS) {
+        console.error("[anki-import] could not remove partial cards", error.message);
+        return;
+      }
+      await sleep(Math.min(WRITE_RETRY_MS * 2 ** (attempt - 1), WRITE_RETRY_MAX_MS));
+    }
+  };
+
+  const batches = chunk(cardIds, CLEANUP_CARD_CHUNK);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(CLEANUP_CONCURRENCY, batches.length) }, async () => {
+      while (next < batches.length) {
+        const batch = batches[next]!;
+        next += 1;
+        await deleteCards(batch);
+      }
+    }),
+  );
+
+  for (let attempt = 1; attempt <= WRITE_ATTEMPTS; attempt += 1) {
+    let error: WriteError;
+    try {
+      ({ error } = await supabase.from("projects").delete().eq("user_id", userId).in("id", deckIds));
+    } catch (thrown) {
+      error = { message: thrown instanceof Error ? thrown.message : String(thrown) };
+    }
+    if (!error) return;
+    if (!isRetryableWriteError(error) || attempt === WRITE_ATTEMPTS) {
+      console.error("[anki-import] could not remove partial decks", error.message);
+      return;
+    }
+    await sleep(Math.min(WRITE_RETRY_MS * 2 ** (attempt - 1), WRITE_RETRY_MAX_MS));
+  }
+}
 
 /**
  * Media files uploaded at once. One at a time, a package with tens of
@@ -385,6 +541,8 @@ function deckSettings(deck: ImportedDeck, importScheduling: boolean) {
 }
 
 interface CardInsert {
+  /** Chosen here, not by the database, so a write can be sent again safely. */
+  id: string;
   job_id: string;
   type: "basic" | "cloze" | "image-occlusion";
   front: string | null;
@@ -406,6 +564,7 @@ export function cardInsertRow(
   mediaMap: Map<string, string>,
 ): CardInsert {
   const row: CardInsert = {
+    id: randomUUID(),
     job_id: jobId,
     type: card.type,
     front: rewriteCardField(card.front, mediaMap),
@@ -443,7 +602,9 @@ async function createDeck(
   fsrs7Weights: number[] | undefined,
   onCardsInserted?: (count: number) => void | Promise<void>,
   onDeckCreated?: (projectId: string) => void,
-  signal?: AbortSignal,
+  context: WriteContext = { retryMs: WRITE_RETRY_MS },
+  /** Card ids about to be written, so cleanup can remove them whatever became of the request. */
+  onCardsAttempted?: (ids: string[]) => void,
 ): Promise<{
   id: string;
   name: string;
@@ -453,38 +614,40 @@ async function createDeck(
   reviewLogs: number;
   occlusionCards: number;
 }> {
-  const { data: project, error: projectError } = await supabase
-    .from("projects")
-    .insert({
+  // Ids are chosen here so that a write whose reply is lost can be sent again
+  // without creating a second deck, and so cleanup knows what to remove.
+  const projectId = randomUUID();
+  const sourceId = randomUUID();
+  const jobId = randomUUID();
+  onDeckCreated?.(projectId);
+
+  await writeRows(
+    supabase,
+    "projects",
+    [{
+      id: projectId,
       user_id: userId,
       name: deck.name,
       deck_name: deck.name,
       settings: deckSettings(deck, importScheduling),
-    })
-    .select("id")
-    .single();
-  if (projectError || !project) {
-    throw new Error(projectError?.message ?? "Failed to create deck");
-  }
-  onDeckCreated?.(project.id as string);
-
-  const { data: source, error: sourceError } = await supabase
-    .from("sources")
-    .insert({ project_id: project.id, type: "apkg", raw_text: "Imported from Anki (.apkg)" })
-    .select("id")
-    .single();
-  if (sourceError || !source) {
-    throw new Error(sourceError?.message ?? "Failed to create source");
-  }
-
-  const { data: job, error: jobError } = await supabase
-    .from("generation_jobs")
-    .insert({ source_id: source.id, status: "ready", progress: 100 })
-    .select("id")
-    .single();
-  if (jobError || !job) {
-    throw new Error(jobError?.message ?? "Failed to create generation job");
-  }
+    }],
+    "id",
+    context,
+  );
+  await writeRows(
+    supabase,
+    "sources",
+    [{ id: sourceId, project_id: projectId, type: "apkg", raw_text: "Imported from Anki (.apkg)" }],
+    "id",
+    context,
+  );
+  await writeRows(
+    supabase,
+    "generation_jobs",
+    [{ id: jobId, source_id: sourceId, status: "ready", progress: 100 }],
+    "id",
+    context,
+  );
 
   let cardCount = 0;
   let scheduled = 0;
@@ -493,42 +656,33 @@ async function createDeck(
   let occlusionCards = 0;
 
   for (const batch of chunk(deck.cards, CARD_INSERT_CHUNK)) {
-    throwIfAborted(signal);
-    const rows: CardInsert[] = batch.map((card) => cardInsertRow(card, job.id, mediaMap));
+    throwIfAborted(context.signal);
+    const rows: CardInsert[] = batch.map((card) => cardInsertRow(card, jobId, mediaMap));
     occlusionCards += rows.filter((row) => row.occlusion_data).length;
 
-    const { data: inserted, error: cardsError } = await supabase
-      .from("cards")
-      .insert(rows)
-      .select("id");
-    if (cardsError || !inserted) {
-      throw new Error(cardsError?.message ?? "Failed to insert cards");
-    }
-    cardCount += inserted.length;
-    await onCardsInserted?.(inserted.length);
+    onCardsAttempted?.(rows.map((row) => row.id));
+    await writeRows(supabase, "cards", rows as unknown as Array<Record<string, unknown>>, "id", context);
+    cardCount += rows.length;
+    await onCardsInserted?.(rows.length);
 
     if (!importScheduling) continue;
 
-    // PostgREST returns rows in insertion order, so ids line up with `batch`.
-    const reviewRows = buildReviewRows(batch, inserted, userId, fsrs7Weights);
+    const reviewRows = buildReviewRows(batch, rows, userId, fsrs7Weights);
     scheduled += reviewRows.length;
     suspended += reviewRows.filter((r) => r.suspended).length;
 
-    for (const reviewBatch of chunk(reviewRows, CARD_INSERT_CHUNK)) {
-      if (reviewBatch.length === 0) continue;
-      const { error: reviewError } = await supabase.from("card_reviews").insert(reviewBatch);
-      if (reviewError) throw new Error(reviewError.message);
+    for (const reviewBatch of chunk(reviewRows, REVIEW_INSERT_CHUNK)) {
+      await writeRows(supabase, "card_reviews", reviewBatch, "card_id,user_id,cloze_ord", context);
     }
 
-    const logRows = buildReviewLogRows(batch, inserted, userId);
-    for (const logBatch of chunk(logRows, CARD_INSERT_CHUNK)) {
-      const { error: logError } = await supabase.from("review_logs").insert(logBatch);
-      if (logError) throw new Error(logError.message);
+    const logRows = buildReviewLogRows(batch, rows, userId);
+    for (const logBatch of chunk(logRows, REVIEW_INSERT_CHUNK)) {
+      await writeRows(supabase, "review_logs", logBatch, "id", context);
     }
     reviewLogs += logRows.length;
   }
 
-  return { id: project.id, name: deck.name, cardCount, scheduled, suspended, reviewLogs, occlusionCards };
+  return { id: projectId, name: deck.name, cardCount, scheduled, suspended, reviewLogs, occlusionCards };
 }
 
 /** Imported review history, one `review_logs` row per past grade. */
@@ -544,7 +698,7 @@ function buildReviewLogRows(
     if (!cardId) return;
     for (const unit of card.history) {
       for (const log of unit.logs) {
-        rows.push({ card_id: cardId, user_id: userId, cloze_ord: unit.clozeOrd, ...log });
+        rows.push({ id: randomUUID(), card_id: cardId, user_id: userId, cloze_ord: unit.clozeOrd, ...log });
       }
     }
   });
@@ -711,6 +865,11 @@ export async function importAnkiPackage(
   // behind, and the user's retry would import them all again. Remove every
   // deck this import created before reporting the failure.
   const createdDeckIds: string[] = [];
+  const attemptedCardIds: string[] = [];
+  const writeContext: WriteContext = {
+    signal: options.signal,
+    retryMs: Math.max(0, options.writeRetryMs ?? WRITE_RETRY_MS),
+  };
   try {
   for (const deck of targetDecks) {
     if (deck.cards.length === 0) continue;
@@ -732,7 +891,8 @@ export async function importAnkiPackage(
         }
       },
       (projectId) => createdDeckIds.push(projectId),
-      options.signal,
+      writeContext,
+      (ids) => attemptedCardIds.push(...ids),
     );
     result.decks.push({ id: created.id, name: created.name, cardCount: created.cardCount });
     result.cardsImported += created.cardCount;
@@ -743,13 +903,13 @@ export async function importAnkiPackage(
     if (importScheduling && deck.preset?.fsrsParams) result.fsrsPresetsApplied += 1;
   }
   } catch (error) {
-    if (createdDeckIds.length) {
-      const { error: cleanupError } = await supabase
-        .from("projects")
-        .delete()
-        .eq("user_id", userId)
-        .in("id", createdDeckIds);
-      if (cleanupError) console.error("[anki-import] could not remove partial decks", cleanupError.message);
+    // Cleanup never hides why the import failed.
+    try {
+      if (createdDeckIds.length) {
+        await removePartialDecks(supabase, userId, createdDeckIds, attemptedCardIds);
+      }
+    } catch (cleanupError) {
+      console.error("[anki-import] could not remove partial decks", cleanupError);
     }
     await removeMedia(supabase, createdMedia);
     throw error;

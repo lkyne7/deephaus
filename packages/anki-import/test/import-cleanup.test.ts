@@ -33,6 +33,7 @@ function fakeSupabase(options: { failCards?: boolean } = {}) {
   const uploaded: string[] = [];
   const removed: string[] = [];
   const deletedDecks: string[] = [];
+  const deletedCards: string[] = [];
   let nextId = 0;
 
   const storage = {
@@ -63,12 +64,17 @@ function fakeSupabase(options: { failCards?: boolean } = {}) {
           then: (resolve: (v: typeof result) => unknown, reject?: (e: unknown) => unknown) =>
             Promise.resolve(result).then(resolve, reject),
         }),
-        then: (resolve: (v: { error: null }) => unknown, reject?: (e: unknown) => unknown) =>
-          Promise.resolve({ error: null }).then(resolve, reject),
+        then: (resolve: (v: { error: { message: string } | null }) => unknown, reject?: (e: unknown) => unknown) =>
+          Promise.resolve({ error: result.error }).then(resolve, reject),
       };
     },
     select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
     delete: () => ({
+      // Cards go first, by id; then the decks, by owner and id.
+      in: async (_column: string, ids: string[]) => {
+        deletedCards.push(...ids);
+        return { error: null };
+      },
       eq: () => ({
         in: async (_column: string, ids: string[]) => {
           deletedDecks.push(...ids);
@@ -78,7 +84,7 @@ function fakeSupabase(options: { failCards?: boolean } = {}) {
     }),
   });
 
-  return { client: { from, storage } as unknown as SupabaseClient, uploaded, removed, deletedDecks };
+  return { client: { from, storage } as unknown as SupabaseClient, uploaded, removed, deletedDecks, deletedCards };
 }
 
 describe("cleaning up after an import that doesn't finish", () => {
