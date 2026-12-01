@@ -8,6 +8,7 @@ import {
   localDataNeedsReset,
   SupabaseConnector,
 } from "@deephaus/local-db";
+import { isDesktopApp } from "@deephaus/shared";
 import { PowerSyncDatabase } from "@powersync/web";
 import {
   rememberOfflineUser,
@@ -15,6 +16,7 @@ import {
   clearOfflineUser,
 } from "./identity";
 import { createClient } from "@/lib/supabase/client";
+import { sqliteCacheSizeKb } from "./cache-size";
 
 export const POWERSYNC_URL = process.env.NEXT_PUBLIC_POWERSYNC_URL ?? "";
 
@@ -30,6 +32,10 @@ let pendingConnect: Promise<void> | null = null;
 
 export function getPowerSync(): PowerSyncDatabase {
   if (!db) {
+    const cacheSizeKb = sqliteCacheSizeKb(
+      isDesktopApp(),
+      (navigator as { deviceMemory?: number }).deviceMemory,
+    );
     db = new PowerSyncDatabase({
       schema: APP_SCHEMA,
       logger: createSyncLogger(),
@@ -38,6 +44,7 @@ export function getPowerSync(): PowerSyncDatabase {
         // Pre-bundled workers copied to public/@powersync by `powersync-web
         // copy-assets` (Turbopack cannot bundle dynamic worker imports).
         worker: process.env.NEXT_PUBLIC_POWERSYNC_WORKER_PATH ?? "/@powersync/worker.js",
+        ...(cacheSizeKb ? { cacheSizeKb } : {}),
       },
       sync: { worker: process.env.NEXT_PUBLIC_POWERSYNC_WORKER_PATH ?? "/@powersync/worker.js" },
     });
