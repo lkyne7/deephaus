@@ -45,6 +45,36 @@ export type BrowseResult = {
   offset: number;
 };
 
+/** Most tags one Tag-filter search returns. */
+export const TAG_SEARCH_LIMIT = 200;
+
+export type BrowseTagOption = { tag: string; cards: number };
+
+/**
+ * The user's tags containing `query` (any case), with how many cards carry
+ * each: an exact match first, then tags starting with `query`, then the most
+ * used. `total` counts every match, so the menu can say there are more.
+ */
+export async function searchBrowseTags(
+  supabase: SupabaseClient,
+  userId: string,
+  opts: { deckId?: string | null; query?: string | null; limit?: number },
+): Promise<{ tags: BrowseTagOption[]; total: number }> {
+  const limit = Math.min(Math.max(opts.limit ?? TAG_SEARCH_LIMIT, 1), TAG_SEARCH_LIMIT);
+  const { data, error } = await supabase.rpc("browse_tag_options", {
+    p_user_id: userId,
+    p_deck_id: opts.deckId ?? null,
+    p_query: opts.query?.trim() || null,
+    p_limit: limit,
+  });
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as Array<{ tag: string; cards: number; total_count: number }>;
+  return {
+    tags: rows.map((row) => ({ tag: row.tag, cards: Number(row.cards) })),
+    total: rows.length > 0 ? Number(rows[0].total_count) : 0,
+  };
+}
+
 export async function loadBrowseFilters(
   supabase: SupabaseClient,
   userId: string,

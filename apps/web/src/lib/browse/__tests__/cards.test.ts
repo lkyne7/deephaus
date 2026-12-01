@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
-import { loadBrowseCards, loadBrowseSelectAll, MAX_SELECT_ALL } from "../cards";
+import { loadBrowseCards, loadBrowseSelectAll, MAX_SELECT_ALL, searchBrowseTags, TAG_SEARCH_LIMIT } from "../cards";
 
 function rows(count: number, start = 0) {
   return Array.from({ length: count }, (_, i) => ({
@@ -54,6 +54,43 @@ describe("loadBrowseCards", () => {
     const result = await loadBrowseCards(client, "user", { state: "suspended" });
 
     expect(result).toMatchObject({ cards: [], total: 0 });
+  });
+});
+
+describe("searchBrowseTags", () => {
+  function tagsClient(rows: unknown[]) {
+    const rpc = vi.fn(async (_name: string, _args: Record<string, unknown>) => ({ data: rows, error: null }));
+    return { client: { rpc } as unknown as SupabaseClient, rpc };
+  }
+
+  it("searches the server with the trimmed query and returns counts and the total", async () => {
+    const { client, rpc } = tagsClient([
+      { tag: "Cardiology", cards: 139, total_count: 1166 },
+      { tag: "Cardiomyopathy", cards: 4, total_count: 1166 },
+    ]);
+    const result = await searchBrowseTags(client, "user", { deckId: "deck", query: "  cardio " });
+
+    expect(rpc).toHaveBeenCalledWith("browse_tag_options", {
+      p_user_id: "user",
+      p_deck_id: "deck",
+      p_query: "cardio",
+      p_limit: TAG_SEARCH_LIMIT,
+    });
+    expect(result).toEqual({
+      tags: [
+        { tag: "Cardiology", cards: 139 },
+        { tag: "Cardiomyopathy", cards: 4 },
+      ],
+      total: 1166,
+    });
+  });
+
+  it("asks for the most used tags without a query, and never more than the limit", async () => {
+    const { client, rpc } = tagsClient([]);
+    const result = await searchBrowseTags(client, "user", { query: "   ", limit: 5_000 });
+
+    expect(rpc.mock.calls[0][1]).toMatchObject({ p_deck_id: null, p_query: null, p_limit: TAG_SEARCH_LIMIT });
+    expect(result).toEqual({ tags: [], total: 0 });
   });
 });
 

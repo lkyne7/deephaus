@@ -404,3 +404,57 @@
   width: 32px;
   height: 32px;
 }
+
+/* Tag filter: a search box above the matching tags, which scroll under it. */
+.dh-tag-filter__menu {
+  display: flex;
+  flex-direction: column;
+  max-height: 360px;
+  overflow: hidden;
+  padding: 0;
+}
+
+.dh-tag-filter__search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 6px;
+  padding: 0 10px;
+  height: 34px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 9px;
+  color: var(--fg-tertiary);
+}
+
+.dh-tag-filter__search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg-primary);
+  font: 400 13.5px/19px var(--font-sans);
+}
+
+.dh-tag-filter__list {
+  min-height: 0;
+  overflow: auto;
+  padding: 0 6px 6px;
+}
+
+.dh-tag-filter__count {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--fg-quaternary);
+  font: 400 12px/16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-tag-filter__note {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--fg-quaternary);
+  font: 400 12.5px/18px var(--font-sans);
+}
