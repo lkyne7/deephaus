@@ -1705,3 +1705,29 @@ Release source: `405f411` on `main` (#135, merged on top of the #133 release `e7
 **Still open:** the Tag filter list is capped at 1,000 rows by the API; the staging test account has 45,478 distinct tags.
 
 Rollback reference: web `dpl_DyvWt3P18vzuQbuoq2DtmNhpRQkb` (source `e7f941d`, the #133 release).
+
+## Web, database and Anki worker release — December 1, 2026: import shutdown and cleanup, fresh upload tokens, true "not started" count
+
+Release source: `f4d112a` on `main` (#132, on top of #133 `e7f941d` and #135 `405f411`). Migration `20261214120000_deck_summaries_count_new_cards` applied to staging (`deck_summaries_count_new_cards`) and production before the deploy. No PowerSync or environment change. The phone change ships in the next TestFlight build.
+- **Found by** importing the full AnKing deck (5.4 GB, 28,654 notes, 41,011 images, review history) into the staging test account.
+- **Anki worker:** SIGTERM stops the running import (download, media or card batches), removes its partial decks and media, and puts the job back to `pending` with its package still stored. Before, it tried to finish an hours-long job past the host's grace period. Tested live on staging: stopped within seconds, requeued, no decks left. `render.yaml` sets `maxShutdownDelaySeconds: 120`, which only applies on a Blueprint sync (not confirmed; the dashboard has no field for it).
+- **anki-import:** a failed or stopped import removes the media it uploaded. The first AnKing run had left 6,538 images (979 MB).
+- **Web upload:** the TUS upload reads the current access token for every request (tokens last an hour).
+- **Import job status:** a queued job fails, and its package is removed, when the `anki-worker` heartbeat is more than 5 minutes stale. The progress label names the stage (waiting, reading, copying images, adding cards). The job response no longer includes `storage_path`.
+- **Deck counts:** `get_study_deck_summaries.new_card_count` counted state-0 review rows (one per cloze gap, suspended included): AnKing showed "0 on track · 2,694 due · 28,653 not started". It now uses `count_new_study_cards`' rule, with new `suspended_card_count` and `due_card_count` columns, and the panel adds a suspended share. AnKing now reads 217 on track · 2,694 due · 1,002 not started · 24,740 suspended. Offline summaries (local-db) and the phone's seen share count the same way.
+
+**Validation:** web tests 1,056, phone 231, local-db 70, anki-import 34; web, worker and phone typecheck; lint clean. Migration, as a temporary copy on staging called as the signed-in test user: `new_card_count` equal to `count_new_study_cards` on all 29 decks, other counts unchanged, 1.2 s; another user or anon gets no rows. Production after applying: owner rights, anon cannot execute, `new_card_count` equal to `count_new_study_cards` on 160 decks across 7 users, none above its card total; 1.1 s for the largest account (132 decks) as a signed-in user.
+
+**Staging:** `dpl_8VkqHAz1CZoW2Xy3275oPzoVg3P5`, release ID `f4d112a`.
+- Scripts carry the release ID. `/api/health` reports the database and both workers ok.
+- Signed in as the staging test account: `/api/stats/dashboard` 2.2 s, with AnKing at 28,653 total, 1,002 new, 24,740 suspended, 2,694 due cards; forecast 3.5 s (3,661 scheduled, 1,002 new remaining); `/api/study/decks` 1.5 s, 29 decks; the AnKing import job reads `ready` with no `storage_path`.
+
+**Web/API:** `dpl_C1SrDqwxS7K8t5HsTdrGv5M7CnJB`, release ID `f4d112a`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/api/study/decks` and the import job route return 401. The first 94 requests: 92 at 200, 2 at 401, no 5xx. Signed-in pages were not opened on production.
+
+**Worker:** the Render Anki worker deployed `405f411` → `f4d112a` from the dashboard (`dep-dc7jhn95efls739rn53g`, 1 min 18 s), with no import or export job pending or processing. Its heartbeat resumed within a minute.
+
+**Left for later:** `get_dashboard_metrics`' own per-deck `new_card_count` (used only when the summaries call fails) still counts rows. Re-imports store their images again.
+
+Rollback reference: web `dpl_7uu6KjrCMhfs1uViZRm3V3vkueYv` (source `405f411`), which reads the summaries' columns by name and ignores the new ones. Database: re-run `get_study_deck_summaries` from `20261213120000_study_reads_without_row_security.sql` (drop the four-argument function first; its columns differ). Worker: Render rollback to `405f411`.
