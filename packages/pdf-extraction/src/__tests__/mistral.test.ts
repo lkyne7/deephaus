@@ -4,6 +4,47 @@ import { extractMistralPages } from "../mistral.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("Mistral OCR retries", () => {
+  const request = (retries: number) =>
+    extractMistralPages({ documentUrl: "https://example.test/book.pdf",
+      pageNumbers: [1], inspections: [], apiKey: "test-key", retries });
+
+  it("backs off between tries when a rate limit carries no Retry-After, and not after the last", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response('{"message":"rate limited"}', { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const failure = request(2).then(() => null, (error: Error) => error);
+
+    await vi.advanceTimersByTimeAsync(749);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    // Settles without another timer: no wait after the final attempt.
+    expect((await failure)?.message).toBe("Mistral OCR unavailable (429)");
+  });
+
+  it("waits as long as Retry-After asks", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("{}", { status: 503, headers: { "retry-after": "2" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ pages: [{ index: 0, markdown: "Text" }] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const pages = request(3);
+
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((await pages)[0]?.markdown).toBe("Text");
+  });
 });
 
 describe("Mistral OCR adapter", () => {

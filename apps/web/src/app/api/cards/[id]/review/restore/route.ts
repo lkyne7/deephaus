@@ -90,7 +90,7 @@ export const POST = withApiTiming(async function POST(
   const { data: restored, error: restoreError } = await supabase.rpc("restore_card_review", {
     p_card_id: cardId, p_cloze_ord: clozeOrd, p_log_id: body.log_id, p_undone: body.log_action === "delete_latest",
   });
-  if (restoreError) return NextResponse.json({ error: restoreError.message }, { status: restoreError.code === "40001" ? 409 : 500 });
+  if (restoreError) return NextResponse.json({ error: restoreError.message }, { status: restoreError.code === "PT409" || restoreError.code === "40001" ? 409 : 500 });
   invalidateUserStudyCaches(user!.id);
   const [current,settings,userWeights,histories]=await Promise.all([
     supabase.from("card_reviews").select("*").eq("card_id",cardId).eq("user_id",user!.id).eq("cloze_ord",clozeOrd).maybeSingle(),

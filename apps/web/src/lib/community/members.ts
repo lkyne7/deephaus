@@ -117,7 +117,7 @@ export async function answerInvitation(
 ): Promise<void> {
   const { data: invite } = await service
     .from("deck_members")
-    .select("status, invited_by")
+    .select("status, role, invited_by")
     .eq("publication_id", input.publicationId)
     .eq("user_id", input.userId)
     .maybeSingle();
@@ -134,6 +134,8 @@ export async function answerInvitation(
         kind: "member_joined",
         publication_id: input.publicationId,
         actor_id: input.userId,
+        // So the inbox says what they joined as.
+        data: { role: invite.role },
       },
     ]);
   }

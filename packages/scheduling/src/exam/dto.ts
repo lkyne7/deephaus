@@ -119,8 +119,10 @@ export function buildExamSummary(
     snapshot: examSnapshotDto(examSnapshot(units, spec, context)),
     ready_now: touchpoint.readyNow,
     minutes_now: touchpoint.minutesNow,
+    // Empty until the ready cards make a session, like `ready_now`: a count
+    // built from this never promises cards that no session will serve.
     ready_by_deck:
-      status === "active"
+      status === "active" && touchpoint.readyNow > 0
         ? examReadyByDeck(units, spec, context).map((deck) => ({
             project_id: deck.projectId,
             new: deck.new,

@@ -138,4 +138,26 @@ describe("AI help for maintainers", () => {
     const unchanged = await draftFixWithAi(db, { publicationId: publication.id, sourceCardId: "a", userId: "owner", idempotency: null });
     expect(unchanged.draft).toBeNull();
   });
+
+  it("publishes a fix only for a flagged card, and not past a second maintainer's review", async () => {
+    const tables = seed();
+    const db = fakeSupabase(tables) as never;
+    const publication = await publishProject(db, "owner", "deck");
+    const fixed = { ...(tables.publication_cards[0] as never as Parameters<typeof publishFlagFix>[1]["card"]), back: "Mitral regurgitation" };
+    const fix = (userId: string) => publishFlagFix(db, { publicationId: publication.id, sourceCardId: "a", userId, card: fixed });
+
+    // No flag: this would be a way to edit any card with no review at all.
+    await expect(fix("mei")).rejects.toThrow("Nobody has flagged this card");
+    expect(tables.publication_cards[0].back).toBe("Tricuspid regurgitation");
+
+    tables.deck_flags.push({ publication_id: publication.id, source_card_id: "a", user_id: "ana", reason: "wrong", note: null, status: "open" });
+    tables.deck_publications[0].require_review = true;
+    await expect(fix("mei")).rejects.toThrow("This deck asks a second maintainer to review maintainers' changes.");
+    expect(tables.publication_cards[0].back).toBe("Tricuspid regurgitation");
+    expect(tables.deck_flags[0].status).toBe("open");
+
+    // The owner can always publish to their own deck.
+    expect((await fix("owner")).changes).toEqual({ added: 0, edited: 1, removed: 0 });
+    expect(tables.deck_flags[0].status).toBe("resolved");
+  });
 });

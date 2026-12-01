@@ -42,7 +42,11 @@ describe("card helper model", () => {
     claudeReturns({ front: "Speech production?", back: "<b>B</b>roca = <b>B</b>uilds speech", cloze_text: null, extra: null });
     const result = await generateCardMnemonic({ card: { ...card, cloze_text: null, extra: null } }, { apiKey: "o", anthropicApiKey: "a" });
     expect(result.card.back).toBe("<b>B</b>roca = <b>B</b>uilds speech");
-    expect(anthropicStream).toHaveBeenCalledWith(expect.objectContaining({ model: "claude-haiku-5-5" }));
+    // The second argument carries the caller's abort signal.
+    expect(anthropicStream).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "claude-haiku-5-5" }),
+      expect.anything(),
+    );
     expect(openaiCreate).not.toHaveBeenCalled();
   });
 

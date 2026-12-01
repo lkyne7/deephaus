@@ -7,8 +7,10 @@ export type DeckAccess = {
   role: DeckRole | null;
   /** The person's own copy of the deck, when they added it. */
   subscription: { id: string; local_project_id: string; sync_mode: "follow" | "fork" } | null;
-  /** True for an invitation to maintain the deck that hasn't been answered. */
+  /** True for an invitation to the deck that hasn't been answered. */
   invited: boolean;
+  /** What that invitation is for: to maintain the deck, or (a private deck) to learn from it. */
+  invitedRole: "maintainer" | "learner" | null;
 };
 
 export function canMaintain(role: DeckRole | null): role is "owner" | "maintainer" {
@@ -51,5 +53,7 @@ export async function deckAccess(
     role,
     subscription: (subscription as DeckAccess["subscription"]) ?? null,
     invited: !!member && member.status === "invited",
+    invitedRole:
+      member && member.status === "invited" ? (member.role === "learner" ? "learner" : "maintainer") : null,
   };
 }

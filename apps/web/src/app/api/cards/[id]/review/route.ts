@@ -214,7 +214,8 @@ export const POST = withApiTiming(async function POST(
   );
 
   if (writeError) {
-    if (writeError.code === "40001") {
+    // PT409 since 20261207120000; 40001 from a database not yet migrated.
+    if (writeError.code === "PT409" || writeError.code === "40001") {
       return NextResponse.json(
         {
           error:

@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { SettingsAccount } from "@/components/settings/settings-context";
 import { SettingsLoadingState, type SettingsProfile } from "@/components/settings/settings-shell";
+import { clearAccountCaches } from "@/lib/auth/sign-out-cleanup";
+import { releaseThisDeviceBeforeSignOut } from "@/lib/notifications/client";
 import {
   teardownPowerSync,
   waitForPowerSyncUploads,
@@ -13,6 +15,32 @@ import {
 async function responseError(response: Response): Promise<string> {
   const body = await response.json().catch(() => null);
   return body?.error ?? "Something went wrong";
+}
+
+/**
+ * The server refuses to delete an account whose subscription is still set to
+ * renew until the person has been told it will keep renewing.
+ */
+export function isRenewingSubscriptionRefusal(status: number, body: unknown): boolean {
+  return (
+    status === 409 &&
+    typeof body === "object" &&
+    body !== null &&
+    (body as { code?: unknown }).code === "ACTIVE_SUBSCRIPTION_RENEWS"
+  );
+}
+
+export const RENEWING_SUBSCRIPTION_CONFIRM =
+  "Your subscription is still set to renew, and deleting your account does not cancel it. You would keep being charged, with no account left to manage it from.\n\nCancel it first under Settings → Usage & billing → Manage subscription (or in the App Store or Google Play), then delete your account.\n\nDelete your account anyway, without cancelling?";
+
+function requestAccountDeletion(acknowledgeSubscription: boolean): Promise<Response> {
+  return fetch("/api/account", {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(
+      acknowledgeSubscription ? { acknowledge_subscription_cancellation: true } : {},
+    ),
+  });
 }
 
 type Props = {
@@ -130,14 +158,18 @@ export function AccountSection({ account, profile, onProfileUpdated }: Props) {
       return;
     }
 
+    // While still signed in: the server only removes a device for its owner.
+    await releaseThisDeviceBeforeSignOut();
     const supabase = createClient();
-    const { error: signOutError } = await supabase.auth.signOut();
+    // This browser only: the default scope signs out every device.
+    const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
     if (signOutError) {
       setError(signOutError.message);
       setSigningOut(false);
       return;
     }
     await teardownPowerSync();
+    await clearAccountCaches();
     window.location.href = "/login";
   }
 
@@ -156,17 +188,29 @@ export function AccountSection({ account, profile, onProfileUpdated }: Props) {
         return;
       }
 
-      const response = await fetch("/api/account", {
-        method: "DELETE",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ acknowledge_subscription_cancellation: true }),
-      });
-      if (!response.ok) throw new Error(await responseError(response));
+      // Asked without the acknowledgement first, so a subscription that is
+      // still renewing gets its own warning instead of being waved through.
+      let response = await requestAccountDeletion(false);
+      if (!response.ok) {
+        const refusal = await response.json().catch(() => null);
+        if (!isRenewingSubscriptionRefusal(response.status, refusal)) {
+          throw new Error(refusal?.error ?? "Something went wrong");
+        }
+        if (!window.confirm(RENEWING_SUBSCRIPTION_CONFIRM)) {
+          setDeleting(false);
+          return;
+        }
+        response = await requestAccountDeletion(true);
+        if (!response.ok) throw new Error(await responseError(response));
+      }
       if (response.status === 202) window.alert("Account deletion has started. We will finish removing your files in the background.");
+      // The account's device rows go with it; this ends the browser's own push subscription.
+      await releaseThisDeviceBeforeSignOut();
       // Clear the local session while durable cleanup continues.
       const supabase = createClient();
       await supabase.auth.signOut().catch(() => undefined);
       await teardownPowerSync().catch(() => undefined);
+      await clearAccountCaches();
       window.location.href = "/";
     } catch (deleteFailure) {
       setDeleteError(

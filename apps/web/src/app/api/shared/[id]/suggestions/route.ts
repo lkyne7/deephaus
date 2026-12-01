@@ -7,6 +7,7 @@ import { canMaintain, canSuggest } from "@/lib/community/roles";
 import { syncFollowersOfPublication } from "@/lib/community/subscribe";
 import {
   createSuggestion,
+  currentAiCheck,
   listSuggestions,
   SUGGESTION_KINDS,
   type SuggestionStatus,
@@ -46,7 +47,7 @@ export const GET = withApiTiming(async function GET(
     suggestions: suggestions.map(({ ai_check, ai_checked_at, ...s }) => ({
       ...s,
       // AI advice is for the maintainers.
-      ...(canMaintain(access.role) ? { ai_check: ai_check ?? null, ai_checked_at: ai_checked_at ?? null } : {}),
+      ...(canMaintain(access.role) ? currentAiCheck(ai_check, ai_checked_at, s.updated_at) : {}),
       author: s.author_id ? (names.get(s.author_id) ?? null) : null,
       resolved_by_name: s.resolved_by ? (names.get(s.resolved_by) ?? null) : null,
       mine: s.author_id === userId,

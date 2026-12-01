@@ -20,7 +20,9 @@ import {
 } from "@/lib/credits/service";
 import { applyDeckEdits } from "./apply-edits";
 import { cardFields, sameCard } from "./card-fields";
+import { fetchAllRows } from "./db";
 import { notify } from "./notifications";
+import { needsSecondMaintainer, SECOND_MAINTAINER_MESSAGE } from "./sharing";
 import { PUBLICATION_CARD_COLUMNS, type PublicationCardContent } from "./types";
 
 /** What one AI check of a suggestion, or one drafted fix, costs the maintainer who asks. */
@@ -84,12 +86,17 @@ async function relatedQuestions(
   const wanted = new Set<string>();
   for (const card of cards) for (const word of words(`${plainText(card.front)} ${plainText(card.cloze_text)} ${plainText(card.back)}`)) wanted.add(word);
   if (wanted.size === 0) return [];
-  const { data } = await service
-    .from("publication_cards")
-    .select(`source_card_id, ${PUBLICATION_CARD_COLUMNS}`)
-    .eq("publication_id", publicationId)
-    .limit(3000);
-  return ((data ?? []) as Array<Record<string, unknown>>)
+  // The whole deck, a page at a time: one read stops at the response cap, and a
+  // duplicate among the cards past it would go unseen.
+  const data = await fetchAllRows<Record<string, unknown>>((from, to) =>
+    service
+      .from("publication_cards")
+      .select(`id, source_card_id, ${PUBLICATION_CARD_COLUMNS}`)
+      .eq("publication_id", publicationId)
+      .order("id", { ascending: true })
+      .range(from, to),
+  ).catch(() => []);
+  return data
     .filter((row) => !exclude.has(row.source_card_id as string))
     .map((row) => {
       const card = row as unknown as PublicationCardContent;
@@ -295,6 +302,14 @@ export async function publishFlagFix(
     .eq("publication_id", input.publicationId)
     .eq("source_card_id", input.sourceCardId)
     .eq("status", "open");
+  // A fix answers a flag. Without one this would be a way to edit any card unreviewed.
+  if (!flaggers || flaggers.length === 0) throw new Error("Nobody has flagged this card");
+  // It publishes straight away, with no suggestion a second maintainer could review.
+  if (await needsSecondMaintainer(service, input.publicationId, input.userId)) {
+    throw new Error(
+      `${SECOND_MAINTAINER_MESSAGE} Make the fix in your copy and publish it from the deck's page, so another maintainer can accept it.`,
+    );
+  }
 
   const result = await applyDeckEdits(service, {
     publicationId: input.publicationId,

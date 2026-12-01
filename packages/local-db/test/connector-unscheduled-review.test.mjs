@@ -27,9 +27,11 @@ function connectorRecording(crud) {
   const calls = [];
   const builder = (table) => ({
     update: (payload) => ({
-      eq: async (column, value) => {
+      eq: (column, value) => {
         calls.push({ table, op: "update", payload, column, value });
-        return { error: null };
+        const result = Promise.resolve({ error: null });
+        // A suspend also asks for the rows it touched.
+        return Object.assign(result, { select: () => result });
       },
     }),
     upsert: async (payload) => {

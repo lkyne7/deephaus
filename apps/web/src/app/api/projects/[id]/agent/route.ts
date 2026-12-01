@@ -28,6 +28,12 @@ import type { AgentEvent } from "@/lib/create-agent/events";
  */
 
 export const maxDuration = 300;
+/**
+ * A turn stops itself this long before the function is cut off. A function
+ * killed mid-turn never reaches the code that settles or releases its credit
+ * holds, and nothing else frees them before the monthly reset.
+ */
+const TURN_DEADLINE_MS = (maxDuration - 30) * 1000;
 
 const bodySchema = z.object({
   message: z.string().trim().min(1).max(4000),
@@ -44,6 +50,7 @@ const bodySchema = z.object({
       readingSourceId: z.string().uuid().nullish(),
       filterSourceId: z.string().uuid().nullish(),
       showingNew: z.boolean().optional(),
+      search: z.string().max(200).nullish(),
       hiddenIds: z.array(z.string().uuid()).max(5000).optional(),
     })
     .default({}),
@@ -122,6 +129,9 @@ export const POST = withApiTiming(async function POST(
       };
       // Each writer call holds and settles its own credits, priced per card.
       const keys = { openaiApiKey: process.env.OPENAI_API_KEY, anthropicApiKey };
+      // Ends the agent's model calls and the card writer's when the person leaves or time runs out.
+      const deadline = AbortSignal.timeout(TURN_DEADLINE_MS);
+      const signal = AbortSignal.any([request.signal, deadline]);
       const writerRequest = randomUUID();
       let learnedStyle: ReturnType<typeof loadStyle> | undefined;
       const loadStyle = () =>
@@ -131,8 +141,8 @@ export const POST = withApiTiming(async function POST(
         level: body.qualityLevel,
         // Cards written in chat follow the learned style too; it is looked up once, on first use.
         write: async (input) =>
-          writeCards({ ...input, level: body.qualityLevel, keys, style: await (learnedStyle ??= loadStyle()) }),
-        rewrite: (input) => rewriteCards({ ...input, level: body.qualityLevel, keys }),
+          writeCards({ ...input, level: body.qualityLevel, keys, signal, style: await (learnedStyle ??= loadStyle()) }),
+        rewrite: (input) => rewriteCards({ ...input, level: body.qualityLevel, keys, signal }),
         reserve: async (credits, kind) => {
           const key = creditIdempotencyKey(userId, "assistant:deck-writer", `${writerRequest}:${++writerCall}`);
           await reserveAiCredits({
@@ -164,7 +174,7 @@ export const POST = withApiTiming(async function POST(
           execute: (name, input) => workspace.execute(name, input),
           onToolCall: (name, input) => emit({ type: "step", label: workspace.stepLabel(name, input) }),
           onText: (delta) => emit({ type: "text", delta }),
-          signal: request.signal,
+          signal,
         });
 
         if (result.stopped === "refusal") {
@@ -195,7 +205,15 @@ export const POST = withApiTiming(async function POST(
           ? settleAiCredits({ userId, idempotencyKey, chargedCredits: agentTurnCredits(workspace.feeChangedCount()) })
           : releaseAiCredits({ userId, idempotencyKey });
         await settle.catch((error) => console.error("[deck-agent credits] failed to reconcile", error));
-        if (!request.signal.aborted) {
+        if (deadline.aborted && !request.signal.aborted) {
+          // Out of time: what it finished stays, and the reply says it stopped.
+          console.warn(`[deck-agent] turn stopped at its ${TURN_DEADLINE_MS / 1000}s deadline`);
+          emit({ type: "text", delta: "\n\nI ran out of time before finishing. Ask me to carry on if there's more to do." });
+          emit({
+            type: "done",
+            credits: (changed > 0 ? agentTurnCredits(workspace.feeChangedCount()) : 0) + workspace.writerCredits,
+          });
+        } else if (!request.signal.aborted) {
           console.error("[deck-agent] turn failed", err);
           emit({ type: "error", message: "The assistant ran into a problem. Please try again." });
         }

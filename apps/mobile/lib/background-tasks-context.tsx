@@ -31,6 +31,9 @@ import { resumableUpload, safeStorageName } from "@/lib/resumable-upload";
 import { checkJobStall, createStallTracker } from "@/lib/background-job-stall";
 
 const DIRECT_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
+/** Videos are transcribed in one request that takes at most 25 MB (see the web's lib/video/limits.ts). */
+const MAX_VIDEO_UPLOAD_BYTES = 25 * 1024 * 1024;
+const VIDEO_FILE_RE = /\.(mp4|webm|mov|m4v|mpeg|mpg|mkv)$/i;
 const SOURCE_FILES_BUCKET = "pdfs";
 const TASKS_STORAGE_KEY = "@deephaus/background-tasks";
 
@@ -631,6 +634,15 @@ function AccountBackgroundTasks({
           const contentType =
             mimeType ??
             (type === "pdf" ? "application/pdf" : "application/octet-stream");
+          // Refuse an oversized video before uploading it rather than after.
+          if (
+            (VIDEO_FILE_RE.test(filename) || contentType.startsWith("video/")) &&
+            size > MAX_VIDEO_UPLOAD_BYTES
+          ) {
+            throw new Error(
+              "Videos must be under 25 MB. Trim or compress it, or use a YouTube link.",
+            );
+          }
           const useResumable = type === "pdf" || size > DIRECT_UPLOAD_MAX_BYTES;
 
           if (useResumable) {

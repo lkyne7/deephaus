@@ -19,6 +19,9 @@ export type DuplicateProjectResult = {
   card_count: number;
 };
 
+/** Cards read per request: the API's row cap. */
+const CARD_READ_PAGE = 1000;
+
 type CardCopy = {
   type: "basic" | "cloze" | "image-occlusion";
   front: string | null;
@@ -173,29 +176,37 @@ async function loadProjectCards(
   const cards: CardCopy[] = [];
   for (let i = 0; i < jobIds.length; i += 50) {
     const batch = jobIds.slice(i, i + 50);
-    const { data, error } = await supabase
-      .from("cards")
-      .select(
-        "type, front, back, cloze_text, extra, occlusion_data, tags, sort_order, source_ref, source_quote",
-      )
-      .in("job_id", batch)
-      .order("sort_order", { ascending: true });
-    if (error) throw new DuplicateProjectError(error.message, 500);
-    for (const row of data ?? []) {
-      const type = row.type as CardCopy["type"];
-      if (type !== "basic" && type !== "cloze" && type !== "image-occlusion") continue;
-      cards.push({
-        type,
-        front: (row.front as string | null) ?? null,
-        back: (row.back as string | null) ?? null,
-        cloze_text: (row.cloze_text as string | null) ?? null,
-        extra: (row.extra as string | null) ?? null,
-        occlusion_data: row.occlusion_data ?? null,
-        tags: (row.tags as string[] | null) ?? [],
-        sort_order: (row.sort_order as number | null) ?? cards.length,
-        source_ref: (row.source_ref as string | null) ?? null,
-        source_quote: (row.source_quote as string | null) ?? null,
-      });
+    // One request returns at most 1,000 rows and a single job (an Anki import,
+    // say) can hold many times that, so page until a short page: otherwise the
+    // copy silently stops at the first 1,000 cards.
+    for (let from = 0; ; from += CARD_READ_PAGE) {
+      const { data, error } = await supabase
+        .from("cards")
+        .select(
+          "type, front, back, cloze_text, extra, occlusion_data, tags, sort_order, source_ref, source_quote",
+        )
+        .in("job_id", batch)
+        .order("sort_order", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, from + CARD_READ_PAGE - 1);
+      if (error) throw new DuplicateProjectError(error.message, 500);
+      for (const row of data ?? []) {
+        const type = row.type as CardCopy["type"];
+        if (type !== "basic" && type !== "cloze" && type !== "image-occlusion") continue;
+        cards.push({
+          type,
+          front: (row.front as string | null) ?? null,
+          back: (row.back as string | null) ?? null,
+          cloze_text: (row.cloze_text as string | null) ?? null,
+          extra: (row.extra as string | null) ?? null,
+          occlusion_data: row.occlusion_data ?? null,
+          tags: (row.tags as string[] | null) ?? [],
+          sort_order: (row.sort_order as number | null) ?? cards.length,
+          source_ref: (row.source_ref as string | null) ?? null,
+          source_quote: (row.source_quote as string | null) ?? null,
+        });
+      }
+      if (!data || data.length < CARD_READ_PAGE) break;
     }
   }
 

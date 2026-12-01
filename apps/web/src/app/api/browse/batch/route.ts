@@ -3,8 +3,8 @@ import { z } from "zod";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
 import { invalidateUserStudyCaches } from "@/lib/cache/invalidate";
-import { CardBatchError, moveCards, tagCards } from "@/lib/cards/batch";
-import { newReviewFields } from "@/lib/fsrs/scheduler";
+import { CARD_ID_CHUNK, CardBatchError, moveCards, suspendCards, tagCards } from "@/lib/cards/batch";
+import { chunk } from "@/lib/community/db";
 import { createClient } from "@/lib/supabase/server";
 
 const cardIds = z.array(z.string().uuid()).min(1).max(500);
@@ -31,81 +31,47 @@ export const POST = withApiTiming(async function POST(request: Request) {
   const supabase = await createClient();
   const uniqueIds = [...new Set(body.card_ids)];
 
-  const { data: owned } = await supabase
-    .from("cards")
-    .select("id, generation_jobs!inner(sources!inner(projects!inner(user_id)))")
-    .in("id", uniqueIds)
-    .eq("generation_jobs.sources.projects.user_id", user!.id);
-
-  const ownedIds = new Set((owned ?? []).map((c) => c.id as string));
+  // Ids go in the request URL, so every `.in()` below takes them a chunk at a time.
+  const ownedIds = new Set<string>();
+  for (const ids of chunk(uniqueIds, CARD_ID_CHUNK)) {
+    const { data: owned, error } = await supabase
+      .from("cards")
+      .select("id, generation_jobs!inner(sources!inner(projects!inner(user_id)))")
+      .in("id", ids)
+      .eq("generation_jobs.sources.projects.user_id", user!.id);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    for (const card of owned ?? []) ownedIds.add(card.id as string);
+  }
   const allowedIds = uniqueIds.filter((id) => ownedIds.has(id));
   if (allowedIds.length === 0) {
     return NextResponse.json({ error: "No matching cards" }, { status: 404 });
   }
 
   if (body.action === "delete") {
-    const { error } = await supabase.from("cards").delete().in("id", allowedIds);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    for (const ids of chunk(allowedIds, CARD_ID_CHUNK)) {
+      const { error } = await supabase.from("cards").delete().in("id", ids);
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    }
     return NextResponse.json({ updated: allowedIds.length });
   }
 
-  if (body.action === "move" || body.action === "tag" || body.action === "untag") {
-    try {
-      if (body.action === "move") {
-        const moved = await moveCards(supabase, user!.id, allowedIds, body.deck_id);
-        // Deck counts changed on both sides.
-        if (moved.moved > 0) invalidateUserStudyCaches(user!.id);
-        return NextResponse.json({ updated: moved.moved, ...moved });
-      }
-      return NextResponse.json(await tagCards(supabase, allowedIds, body.tag, body.action));
-    } catch (e) {
-      if (e instanceof CardBatchError) {
-        return NextResponse.json({ error: e.message }, { status: e.status });
-      }
-      throw e;
+  try {
+    if (body.action === "move") {
+      const moved = await moveCards(supabase, user!.id, allowedIds, body.deck_id);
+      // Deck counts changed on both sides.
+      if (moved.moved > 0) invalidateUserStudyCaches(user!.id);
+      return NextResponse.json({ updated: moved.moved, ...moved });
     }
+    if (body.action === "tag" || body.action === "untag") {
+      return NextResponse.json(await tagCards(supabase, allowedIds, body.tag, body.action));
+    }
+    const suspended = body.action === "suspend";
+    await suspendCards(supabase, user!.id, allowedIds, suspended);
+    return NextResponse.json({ updated: allowedIds.length, suspended });
+  } catch (e) {
+    if (e instanceof CardBatchError) {
+      return NextResponse.json({ error: e.message }, { status: e.status });
+    }
+    throw e;
   }
-
-  const suspended = body.action === "suspend";
-  const now = new Date();
-
-  const { data: existingReviews } = await supabase
-    .from("card_reviews")
-    .select(
-      "card_id, cloze_ord, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, learning_steps",
-    )
-    .eq("user_id", user!.id)
-    .in("card_id", allowedIds);
-
-  const cardsWithReviews = new Set((existingReviews ?? []).map((r) => r.card_id as string));
-  const cardsWithoutReviews = allowedIds.filter((id) => !cardsWithReviews.has(id));
-
-  if ((existingReviews ?? []).length > 0) {
-    const { error: updateError } = await supabase
-      .from("card_reviews")
-      .update({ suspended, updated_at: now.toISOString() })
-      .eq("user_id", user!.id)
-      .in("card_id", allowedIds);
-
-    if (updateError) return NextResponse.json({ error: updateError.message }, { status: 500 });
-  }
-
-  if (cardsWithoutReviews.length > 0) {
-    const rows = cardsWithoutReviews.map((cardId) => ({
-      card_id: cardId,
-      user_id: user!.id,
-      cloze_ord: 0,
-      ...newReviewFields(now),
-      suspended,
-      updated_at: now.toISOString(),
-    }));
-
-    const { error: insertError } = await supabase
-      .from("card_reviews")
-      .upsert(rows, { onConflict: "card_id,user_id,cloze_ord" });
-
-    if (insertError) return NextResponse.json({ error: insertError.message }, { status: 500 });
-  }
-
-  return NextResponse.json({ updated: allowedIds.length, suspended });
 }, "POST /api/browse/batch");

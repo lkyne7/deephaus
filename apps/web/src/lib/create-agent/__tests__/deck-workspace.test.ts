@@ -209,6 +209,15 @@ describe("describeContext", () => {
     expect(text).toContain("Selected in the list: 2 cards: 2 [a], 1 [c]");
     expect(text).toContain("Reading in the left pane: Lecture 5 [src-2]");
   });
+
+  it("says when a search narrows the list, where the person sees no card numbers", () => {
+    const { snapshot } = workspace();
+    const narrowed = describeContext(snapshot, { search: " krebs " });
+    expect(narrowed).toContain("The list shows only cards matching their search for “krebs”");
+    expect(narrowed).toContain("the person sees no card numbers");
+    expect(describeContext(snapshot, { showingNew: true })).toContain("the person sees no card numbers");
+    expect(describeContext(snapshot, {})).not.toContain("no card numbers");
+  });
 });
 
 describe("findPassages", () => {
@@ -250,6 +259,17 @@ describe("DeckWorkspace tools", () => {
     const { ws } = workspace(client);
     const result = await ws.execute("edit_cards", { edits: [{ id: "c", cloze_text: "No deletions here." }] });
     expect(result.isError).toBe(true);
+    expect(updates).toHaveLength(0);
+  });
+
+  it("reports an edit that changes nothing as unchanged, not rejected", async () => {
+    const { client, updates } = updatingClient();
+    const { ws } = workspace(client, {}, { message: "set card 2's tags to Glycolysis" });
+    const result = await ws.execute("edit_cards", {
+      edits: [{ id: "a", back: "Two pyruvate and 2 ATP.", tags: ["Glycolysis"] }],
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toBe("No change needed on: 2.");
     expect(updates).toHaveLength(0);
   });
 
@@ -370,6 +390,35 @@ describe("rewrite_cards", () => {
     expect(ws.feeChangedCount()).toBe(0);
     expect(result.content).toContain("Rewrote 2 cards");
     expect(events.some((e) => e.type === "edited")).toBe(true);
+  });
+
+  it("reports cards the writer returned as they were as unchanged, and charges only for the rest", async () => {
+    const { client, updates } = updatingClient();
+    // The stand-in writer only touches a back, so the cloze card (1) comes back as it was.
+    const { writer, charges } = fakeWriter();
+    const { ws } = workspace(client, {}, { writer });
+    const result = await ws.execute("rewrite_cards", { numbers: [1, 2], instructions: "Fix typos only" });
+    expect(updates.map((u) => u.id)).toEqual(["a"]);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain("Rewrote 1 card");
+    expect(result.content).toContain("Left as they were: 1.");
+    expect(result.content).not.toContain("broke the card");
+    expect(charges).toEqual([{ reserved: rewriteCredits(2, "medium"), settled: rewriteCredits(1, "medium") }]);
+  });
+
+  it("still reports a rewrite that breaks a card", async () => {
+    const { writer, charges } = fakeWriter({
+      rewrite: async ({ cards }) => ({
+        cards: cards.map((card) => ({ ...card, cloze_text: "No deletions left." })),
+        model: { provider: "openai", model: "test" },
+        tokenUsage: 0,
+      }),
+    });
+    const { ws } = workspace(updatingClient().client, {}, { writer });
+    const result = await ws.execute("rewrite_cards", { numbers: [1], instructions: "Simplify" });
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("card 1: the rewrite broke the card");
+    expect(charges[0]).toMatchObject({ released: true });
   });
 
   it("releases the hold when the writer fails", async () => {

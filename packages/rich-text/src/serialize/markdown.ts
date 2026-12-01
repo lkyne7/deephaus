@@ -50,7 +50,8 @@ function applyMarks(text: string, marks: JSONContent["marks"] = []): string {
 type ClozeMark = { id: string; hint: string | null };
 
 function clozeMarkOf(node: JSONContent): ClozeMark | null {
-  if (node.type !== "text") return null;
+  // A formula can sit inside a deletion: `{{c1::$x^2$}}`.
+  if (node.type !== "text" && node.type !== "latexInline") return null;
   const mark = node.marks?.find((m) => m.type === "cloze");
   if (!mark) return null;
   return {
@@ -63,6 +64,49 @@ function withoutCloze(marks: JSONContent["marks"]): JSONContent["marks"] {
   return marks?.filter((mark) => mark.type !== "cloze");
 }
 
+function latexInlineSource(node: JSONContent): string {
+  return `$${String(node.attrs?.formula ?? "")}$`;
+}
+
+function isCodeText(node: JSONContent | undefined): boolean {
+  return node?.type === "text" && Boolean(node.marks?.some((mark) => mark.type === "code"));
+}
+
+function sameCloze(a: ClozeMark | null, b: ClozeMark | null): boolean {
+  return a === b || (a != null && b != null && a.id === b.id && a.hint === b.hint);
+}
+
+/**
+ * A code span that holds a deletion and more besides (`git {{c1::rebase}}`) is
+ * written back as that one span. Returns null for any other run, including a
+ * deletion that is code throughout, which is written `{{c1::`code`}}`.
+ */
+function serializeCodeRunWithCloze(
+  nodes: JSONContent[],
+  start: number,
+): { text: string; end: number } | null {
+  let end = start;
+  while (isCodeText(nodes[end])) end += 1;
+  const run = nodes.slice(start, end);
+  const first = clozeMarkOf(run[0]!);
+  if (!run.some((node) => clozeMarkOf(node)) || run.every((node) => sameCloze(clozeMarkOf(node), first))) {
+    return null;
+  }
+  let text = "";
+  for (let i = 0; i < run.length; i += 1) {
+    const cloze = clozeMarkOf(run[i]!);
+    let inner = "";
+    let j = i;
+    while (j < run.length && sameCloze(clozeMarkOf(run[j]!), cloze)) {
+      inner += run[j]!.text ?? "";
+      j += 1;
+    }
+    text += cloze ? clozeToMarkdown(inner, cloze.id, cloze.hint) : inner;
+    i = j - 1;
+  }
+  return { text: `\`${text}\``, end };
+}
+
 /**
  * Consecutive text nodes that share one cloze deletion (same id and hint) are
  * emitted as a single `{{cN::...}}` so inline styling inside the deletion —
@@ -73,6 +117,12 @@ function serializeInline(nodes: JSONContent[] | undefined): string {
   const out: string[] = [];
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i]!;
+    const codeRun = isCodeText(node) ? serializeCodeRunWithCloze(nodes, i) : null;
+    if (codeRun) {
+      out.push(codeRun.text);
+      i = codeRun.end - 1;
+      continue;
+    }
     const cloze = clozeMarkOf(node);
     if (cloze) {
       let inner = "";
@@ -80,7 +130,10 @@ function serializeInline(nodes: JSONContent[] | undefined): string {
       while (j < nodes.length) {
         const next = clozeMarkOf(nodes[j]!);
         if (!next || next.id !== cloze.id || next.hint !== cloze.hint) break;
-        inner += applyMarks(nodes[j]!.text ?? "", withoutCloze(nodes[j]!.marks));
+        inner +=
+          nodes[j]!.type === "latexInline"
+            ? latexInlineSource(nodes[j]!)
+            : applyMarks(nodes[j]!.text ?? "", withoutCloze(nodes[j]!.marks));
         j += 1;
       }
       out.push(clozeToMarkdown(inner, cloze.id, cloze.hint));
@@ -89,7 +142,7 @@ function serializeInline(nodes: JSONContent[] | undefined): string {
     }
     if (node.type === "text") out.push(applyMarks(node.text ?? "", node.marks));
     else if (node.type === "hardBreak") out.push("  \n");
-    else if (node.type === "latexInline") out.push(`$${String(node.attrs?.formula ?? "")}$`);
+    else if (node.type === "latexInline") out.push(latexInlineSource(node));
   }
   return out.join("");
 }
@@ -97,7 +150,9 @@ function serializeInline(nodes: JSONContent[] | undefined): string {
 function serializeBlock(node: JSONContent): string {
   switch (node.type) {
     case "paragraph":
-      return `${serializeInline(node.content)}\n\n`;
+      // Text that opens a line with `>` (">90%") is written `&gt;`: left as it
+      // is, it would be read back as a quotation and lose the character.
+      return `${serializeInline(node.content).replace(/(^| {2}\n)([ \t]*)>/g, "$1$2&gt;")}\n\n`;
     case "heading": {
       const level = Number(node.attrs?.level ?? 2);
       const prefix = "#".repeat(Math.min(Math.max(level, 2), 3));

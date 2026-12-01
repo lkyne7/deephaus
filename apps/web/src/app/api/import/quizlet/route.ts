@@ -39,7 +39,8 @@ function richText(value: string): string {
 }
 
 export const POST = withApiTiming(async function POST(request: Request) {
-  const { user, supabase, response } = await requireAuth({ rateLimit: "costly" });
+  // Creates a deck and its cards, so a study-only token must not reach it.
+  const { user, supabase, response } = await requireAuth({ rateLimit: "costly", patScope: "write" });
   if (response) return response;
 
   let body: z.infer<typeof importSchema>;

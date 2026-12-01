@@ -19,6 +19,8 @@ type Plan = "basic" | "plus" | "pro";
 type BillingState = {
   plan: Plan;
   status: string;
+  /** The server's verdict on whether paid access is in force, billing-issue grace included. */
+  isActive: boolean;
   productId: string | null;
   expiresAt: string | null;
   willRenew: boolean;
@@ -37,7 +39,10 @@ type PackageChoice = {
   rcPackage: Package;
 };
 
-const ACTIVE_STATUSES = new Set(["active", "trialing", "grace_period"]);
+// Only for a response without `isActive`. The same statuses the server counts
+// as paid access (lib/billing/access.ts): a billing issue in its grace period
+// is still a subscription, and offering it a new checkout would bill twice.
+const ACTIVE_STATUSES = new Set(["active", "trialing", "grace_period", "billing_issue"]);
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -59,7 +64,7 @@ function readString(record: Record<string, unknown>, ...keys: string[]): string 
   return null;
 }
 
-function normalizeBillingStatus(value: BillingStatus): BillingState {
+export function normalizeBillingStatus(value: BillingStatus): BillingState {
   const body = asRecord(value);
   const creditSource = asRecord(
     body.credits ?? body.aiCredits ?? body.creditUsage ?? body.currentPeriod,
@@ -81,9 +86,12 @@ function normalizeBillingStatus(value: BillingStatus): BillingState {
     readNumber(body, "creditsRemaining") ??
     Math.max(0, allowance - used - reserved);
 
+  const status = readString(body, "status") ?? "inactive";
+
   return {
     plan,
-    status: readString(body, "status") ?? "inactive",
+    status,
+    isActive: typeof body.isActive === "boolean" ? body.isActive : ACTIVE_STATUSES.has(status),
     productId: readString(body, "productId", "product_id"),
     expiresAt: readString(body, "expiresAt", "expires_at"),
     willRenew: body.willRenew === true || body.will_renew === true,
@@ -107,6 +115,11 @@ async function fetchBillingStatus(): Promise<BillingState> {
     throw new Error(body?.error ?? "Could not load billing status");
   }
   return normalizeBillingStatus((await response.json()) as BillingStatus);
+}
+
+/** A paid plan in force, so plan buttons manage it rather than start another checkout. */
+export function hasPaidSubscription(billing: Pick<BillingState, "plan" | "isActive"> | null): boolean {
+  return billing !== null && billing.plan !== "basic" && billing.isActive;
 }
 
 function planLabel(plan: Plan): string {
@@ -272,7 +285,7 @@ export function BillingSection({ email }: { email: string }) {
       const next = await fetchBillingStatus().catch(() => null);
       if (next) {
         setBilling(next);
-        const active = ACTIVE_STATUSES.has(next.status);
+        const active = next.isActive;
         const matches =
           (!expectedPlan && !expectedProductId) ||
           next.plan === expectedPlan ||
@@ -309,6 +322,8 @@ export function BillingSection({ email }: { email: string }) {
           ? `${planLabel(choice.plan)} is now active.`
           : "Purchase complete. Your plan is still syncing; refresh in a moment.",
       );
+      // The plan in the sidebar and the upgrade prompts come from the app layout.
+      if (synced) router.refresh();
     } catch (failure) {
       const cancelled = isRevenueCatCancellation(failure);
       posthog.capture(cancelled ? "checkout_cancelled" : "checkout_failed", checkoutProps);
@@ -339,6 +354,7 @@ export function BillingSection({ email }: { email: string }) {
           ? "Purchases refreshed."
           : "Purchases refreshed in RevenueCat. Your account status is still syncing.",
       );
+      if (synced) router.refresh();
     } catch (failure) {
       setActionError(revenueCatErrorMessage(failure));
     } finally {
@@ -347,8 +363,7 @@ export function BillingSection({ email }: { email: string }) {
   }
 
   function handlePlanAction(choice: PackageChoice) {
-    const hasActiveSubscription =
-      billing?.plan !== "basic" && ACTIVE_STATUSES.has(billing?.status ?? "");
+    const hasActiveSubscription = hasPaidSubscription(billing);
     if (!hasActiveSubscription) {
       void handlePurchase(choice);
       return;
@@ -378,8 +393,7 @@ export function BillingSection({ email }: { email: string }) {
   const usedPercent = allowance > 0 ? Math.min(100, (used / allowance) * 100) : 0;
   const reservedPercent =
     allowance > 0 ? Math.min(100 - usedPercent, (reserved / allowance) * 100) : 0;
-  const hasActiveSubscription =
-    billing?.plan !== "basic" && ACTIVE_STATUSES.has(billing?.status ?? "");
+  const hasActiveSubscription = hasPaidSubscription(billing);
 
   return (
     <>

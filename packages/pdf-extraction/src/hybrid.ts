@@ -132,7 +132,8 @@ export async function extractPdfHybrid(input: {
   const canUseOcr = Boolean(input.mistralApiKey && (subsetSource || input.documentUrl));
   if (ocrNumbers.length && canUseOcr) {
     await input.onOcrPlan?.(ocrNumbers);
-    const ocrPages: ExtractedPage[] = [];
+    // Keyed by page number so a batch that is ever run twice can't add its pages twice.
+    const ocrPages = new Map<number, ExtractedPage>();
     const ocrFailures: Array<{ pageNumbers: number[]; message: string }> = [];
     async function runBatch(batch: number[]): Promise<boolean> {
       try {
@@ -144,12 +145,19 @@ export async function extractPdfHybrid(input: {
           apiKey: input.mistralApiKey!,
           model: input.mistralModel,
         });
-        ocrPages.push(...extracted);
-        await input.onProgress?.({
-          phase: "ocr",
-          completed: pages.length + ocrPages.length,
-          total: inspections.length,
-        });
+        for (const page of extracted) ocrPages.set(page.pageNumber, page);
+        // Progress is best-effort. A failed progress write used to count as a
+        // failed OCR batch: the batch was sent (and paid for) again and its
+        // pages appeared twice.
+        try {
+          await input.onProgress?.({
+            phase: "ocr",
+            completed: pages.length + ocrPages.size,
+            total: inspections.length,
+          });
+        } catch {
+          // The next batch reports progress again.
+        }
         return true;
       } catch (error) {
         const message = error instanceof Error ? error.message : "OCR request failed";
@@ -183,11 +191,10 @@ export async function extractPdfHybrid(input: {
       await runQueue(failedOnce, 1);
     }
     lastOcrFailure = ocrFailures[0]?.message;
-    pages.push(...ocrPages);
-    const extractedNumbers = new Set(ocrPages.map((page) => page.pageNumber));
-    const missing = ocrNumbers.filter((pageNumber) => !extractedNumbers.has(pageNumber));
+    pages.push(...ocrPages.values());
+    const missing = ocrNumbers.filter((pageNumber) => !ocrPages.has(pageNumber));
     const missingMath = missing.filter((pageNumber) => requiredMathPages.has(pageNumber));
-    const malformedMath = ocrPages
+    const malformedMath = [...ocrPages.values()]
       .filter(
         (page) => requiredMathPages.has(page.pageNumber) && !hasStructuredMath(page),
       )

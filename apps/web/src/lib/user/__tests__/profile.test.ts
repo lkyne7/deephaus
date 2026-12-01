@@ -19,6 +19,9 @@ describe("profile validation", () => {
     expect(usernameSchema.parse("  Luke_Kyne ")).toBe("luke_kyne");
     expect(usernameSchema.safeParse("ab").success).toBe(false);
     expect(usernameSchema.safeParse("Admin").success).toBe(false);
+    // The app's own name, old and new, can't be claimed on the leaderboard.
+    expect(usernameSchema.safeParse("Dekki").success).toBe(false);
+    expect(usernameSchema.safeParse("deephaus").success).toBe(false);
     expect(usernameSchema.safeParse("name-with-dash").success).toBe(false);
   });
 

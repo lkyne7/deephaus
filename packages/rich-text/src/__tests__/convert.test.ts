@@ -179,3 +179,58 @@ describe("rich-text conversions", () => {
     expect(content.html).toContain("https://cdn.example.com/cell.png");
   });
 });
+
+describe("text that opens a line with >", () => {
+  /** What the editor holds after the lines are typed into one paragraph each. */
+  const typed = (...paragraphs: Array<string | string[]>) => ({
+    type: "doc",
+    content: paragraphs.map((lines) => ({
+      type: "paragraph",
+      content: (Array.isArray(lines) ? lines : [lines]).flatMap((text, i) => [
+        ...(i > 0 ? [{ type: "hardBreak" }] : []),
+        { type: "text", text },
+      ]),
+    })),
+  });
+
+  it("stays text through type, save, render and save again", () => {
+    const stored = richTextToMarkdown(typed(">90% of cases"));
+    // Only the leading character is written differently.
+    expect(stored).toBe("&gt;90% of cases");
+
+    const loaded = markdownToRichTextJson(stored);
+    expect(loaded).toEqual(typed(">90% of cases"));
+    expect(richTextToPlainText(loaded)).toBe(">90% of cases");
+    expect(richTextToHtml(loaded)).toBe("<p>&gt;90% of cases</p>");
+    expect(richTextToMarkdown(loaded)).toBe(stored);
+    // The editor compares what it holds with the saved text re-read; equal means it does not reset itself mid-typing.
+    expect(richTextToMarkdown(markdownToRichTextJson(richTextToMarkdown(typed(">"))))).toBe(richTextToMarkdown(typed(">")));
+  });
+
+  it("covers every line that opens with it, in any block, and nothing else", () => {
+    expect(richTextToMarkdown(typed("Rule:", ["> 5 mmol/L", ">= 18 years", "5 > 3"], "  >x"))).toBe(
+      "Rule:\n\n&gt; 5 mmol/L  \n&gt;= 18 years  \n5 > 3\n\n  &gt;x",
+    );
+    const list = {
+      type: "doc",
+      content: [{ type: "bulletList", content: [{ type: "listItem", content: typed(">90%").content }] }],
+    };
+    const stored = richTextToMarkdown(list);
+    expect(stored).toBe("- &gt;90%");
+    expect(richTextToMarkdown(markdownToRichTextJson(stored))).toBe(stored);
+  });
+
+  it("leaves other text exactly as it was written", () => {
+    for (const text of ["5 > 3 and a>b", "a -> b", "{{c1::>90%}} of cases", "**>5** bold", "`>5` code"]) {
+      const json = markdownToRichTextJson(text);
+      expect(richTextToMarkdown(json)).toBe(text);
+    }
+  });
+
+  it("still writes a quotation as a quotation", () => {
+    const stored = "> quoted line";
+    const json = markdownToRichTextJson(stored);
+    expect(json.content?.[0]?.type).toBe("blockquote");
+    expect(richTextToMarkdown(json)).toBe(stored);
+  });
+});

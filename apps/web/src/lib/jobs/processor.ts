@@ -216,6 +216,38 @@ export function generatedCardRow(
   };
 }
 
+/** Postgres's code for a foreign-key violation. */
+const FOREIGN_KEY_VIOLATION = "23503";
+
+/**
+ * Save generated cards. Editing a source during a run deletes its chunk rows
+ * (they are rebuilt from the new text), so the chunk ids the run holds stop
+ * existing and the insert fails on the foreign key. The cards are still good,
+ * so they go in once more without the chunk link, keeping their quote and ref.
+ */
+export async function insertCardRows(supabase: SupabaseClient, rows: CardRow[]) {
+  const columns = "id, type, front, cloze_text";
+  let { data, error } = await supabase.from("cards").insert(rows).select(columns);
+  if (error?.code === FOREIGN_KEY_VIOLATION && rows.some((row) => row.source_chunk_id)) {
+    ({ data, error } = await supabase
+      .from("cards")
+      .insert(rows.map((row) => ({ ...row, source_chunk_id: null })))
+      .select(columns));
+  }
+  if (error) throw error;
+  return (data ?? []) as Array<{ id: string; type: string; front: string | null; cloze_text: string | null }>;
+}
+
+/**
+ * What a finished run says when the model failed on some of the source's
+ * sections (rate limit, timeout, refusal), so the gap isn't taken for full
+ * coverage. A second run fills it: cards the deck already has are skipped.
+ */
+export function failedSectionsNote(failed: number, total: number): string | null {
+  if (failed <= 0) return null;
+  return `${failed} of ${total} ${total === 1 ? "section" : "sections"} could not be read. Generate again to cover ${failed === 1 ? "it" : "them"}.`;
+}
+
 export async function rollbackPersistedCards(
   supabase: SupabaseClient,
   jobId: string,
@@ -387,6 +419,7 @@ export async function processGenerationJob(
     const textRows: CardRow[] = [];
     let tokenUsage = 0;
     let generationDetail: string | undefined;
+    let coverageNote: string | null = null;
 
     {
       const text = isTopic ? topicQueryFromSource(source) : (source.raw_text ?? "");
@@ -522,13 +555,8 @@ export async function processGenerationJob(
                   )
                   .filter((row): row is CardRow => row !== null);
                 if (rows.length === 0) return;
-                const { data: inserted, error: insertError } = await supabase
-                  .from("cards")
-                  .insert(rows)
-                  .select("id, type, front, cloze_text");
-                if (insertError) throw insertError;
-                for (const row of inserted ?? []) {
-                  savedCards.push({ id: row.id as string, key: cardQuestionKey(row) });
+                for (const row of await insertCardRows(supabase, rows)) {
+                  savedCards.push({ id: row.id, key: cardQuestionKey(row) });
                 }
               },
             },
@@ -552,6 +580,7 @@ export async function processGenerationJob(
           cards = [];
           tokenUsage = result.tokenUsage;
           generationDetail = result.detail;
+          coverageNote = failedSectionsNote(result.failedChunks ?? 0, chunks.length);
         }
       }
 
@@ -576,10 +605,7 @@ export async function processGenerationJob(
       );
     }
 
-    if (rowsToInsert.length > 0) {
-      const { error: insertError } = await supabase.from("cards").insert(rowsToInsert);
-      if (insertError) throw insertError;
-    }
+    if (rowsToInsert.length > 0) await insertCardRows(supabase, rowsToInsert);
 
     if (hasCreditReservation && creditOwnerId && creditIdempotencyKey) {
       try {
@@ -604,7 +630,12 @@ export async function processGenerationJob(
     }
 
     terminal = true;
-    await updateJob("ready", { progress: 100, token_usage: tokenUsage, error: null });
+    // A finished job's `error` carries the note about sections the model failed
+    // on; readers only treat it as a failure on a failed job. A stopped run
+    // was cut short on purpose, so it has nothing to explain.
+    const note = stopRequested ? null : coverageNote;
+    if (note) console.warn(`[generation] job ${jobId} finished with gaps: ${note}`);
+    await updateJob("ready", { progress: 100, token_usage: tokenUsage, error: note });
   } catch (error) {
     // Cards saved before the failure stay in the deck, so they're charged as usual.
     const keptCards = cardsRolledBack ? 0 : savedCards.length;

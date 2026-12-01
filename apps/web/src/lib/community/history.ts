@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { applyDeckEdits, type DeckEdit } from "./apply-edits";
 import { cardFields } from "./card-fields";
-import { chunk, isMissingSchema } from "./db";
+import { chunk, fetchAllRows, isMissingSchema } from "./db";
+import { needsSecondMaintainer, SECOND_MAINTAINER_MESSAGE } from "./sharing";
 import { PUBLICATION_CARD_COLUMNS, type PublicationCardContent } from "./types";
 
 export type DeckChange = {
@@ -73,25 +74,35 @@ export async function loadChangeCards(
   publicationId: string,
   changeId: string,
 ): Promise<CardRevisionView[]> {
-  const { data, error } = await service
-    .from("publication_card_revisions")
-    .select("source_card_id, revision, op, content")
-    .eq("publication_id", publicationId)
-    .eq("change_id", changeId);
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as RevisionRow[];
+  // Every row, however many: a first publish touches each card, and an undo
+  // worked from a list cut at the response cap would undo only part of it.
+  const rows = await fetchAllRows<RevisionRow>((from, to) =>
+    service
+      .from("publication_card_revisions")
+      .select("source_card_id, revision, op, content")
+      .eq("publication_id", publicationId)
+      .eq("change_id", changeId)
+      .order("source_card_id", { ascending: true })
+      .order("revision", { ascending: true })
+      .range(from, to),
+  );
   if (rows.length === 0) return [];
 
   // The revision before each one, for an edit's "before".
   const previous = new Map<string, RevisionRow>();
   const edited = rows.filter((row) => row.op === "edit");
   for (const batch of chunk(edited, 100)) {
-    const { data: prior } = await service
-      .from("publication_card_revisions")
-      .select("source_card_id, revision, op, content")
-      .eq("publication_id", publicationId)
-      .in("source_card_id", batch.map((row) => row.source_card_id));
-    for (const row of (prior ?? []) as RevisionRow[]) {
+    const prior = await fetchAllRows<RevisionRow>((from, to) =>
+      service
+        .from("publication_card_revisions")
+        .select("source_card_id, revision, op, content")
+        .eq("publication_id", publicationId)
+        .in("source_card_id", batch.map((row) => row.source_card_id))
+        .order("source_card_id", { ascending: true })
+        .order("revision", { ascending: true })
+        .range(from, to),
+    );
+    for (const row of prior) {
       const wanted = batch.find((r) => r.source_card_id === row.source_card_id);
       if (wanted && row.revision === wanted.revision - 1) previous.set(row.source_card_id, row);
     }
@@ -135,6 +146,10 @@ export async function revertChange(
     .eq("publication_id", input.publicationId)
     .maybeSingle();
   if (!change) throw new Error("Change not found");
+  // An undo publishes straight away, with no suggestion a second maintainer could review.
+  if (await needsSecondMaintainer(service, input.publicationId, input.actorId)) {
+    throw new Error(`${SECOND_MAINTAINER_MESSAGE} Only its owner can undo a change.`);
+  }
 
   const cards = await loadChangeCards(service, input.publicationId, input.changeId);
   const edits: DeckEdit[] = [];

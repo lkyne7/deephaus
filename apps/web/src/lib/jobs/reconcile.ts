@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { releaseAiCredits } from "@/lib/credits/service";
-import { isJobTerminal } from "@/lib/jobs/limits";
+import { TERMINAL_JOB_STATUSES, isJobTerminal } from "@/lib/jobs/limits";
 
 /** Jobs non-terminal for longer than this are marked failed. */
 const STALE_JOB_MS = 15 * 60 * 1000;
@@ -20,7 +20,9 @@ export async function reconcileStuckJobs(
     .select(
       "id, status, error, updated_at, credit_transaction_id, sources!inner(projects!inner(user_id))",
     )
-    .eq("sources.projects.user_id", userId);
+    .eq("sources.projects.user_id", userId)
+    // Only unfinished jobs can be stuck; this also runs on every progress poll.
+    .not("status", "in", TERMINAL_JOB_STATUSES);
 
   const stuck =
     jobs?.filter((job) => {

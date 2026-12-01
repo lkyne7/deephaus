@@ -103,6 +103,8 @@ export type AnkiImportResult = {
   occlusionCardsImported?: number;
   occlusionCardsSkipped?: number;
   occlusionShapesSkipped?: number;
+  /** Cloze deletions above c9, whose text is imported without a study card. Absent from older servers. */
+  clozeOrdinalsSkipped?: number;
 };
 
 export type AnkiImportJob = {

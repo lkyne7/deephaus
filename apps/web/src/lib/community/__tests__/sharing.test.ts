@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addComment, createThread, listThreads, mentionedUsernames, setThreadStatus } from "@/lib/community/discussions";
 import { flagCard, listFlagGroups, sharedCardFor } from "@/lib/community/flags";
+import { listChanges, revertChange } from "@/lib/community/history";
 import { inviteMaintainer, answerInvitation, removeMember, listMembers } from "@/lib/community/members";
 import { publishProject } from "@/lib/community/publish";
 import { deckAccess } from "@/lib/community/roles";
@@ -195,5 +196,70 @@ describe("a second maintainer's review", () => {
     );
     await acceptSuggestion(db, { suggestionId: result.suggestionId, actorId: "owner" });
     expect(tables.publication_cards.find((c) => c.source_card_id === "b")!.back).toBe("Expressive aphasia (frontal lobe)");
+  });
+});
+
+describe("who is told and what they are called", () => {
+  it("keeps the maintainers' notifications from a private deck's learners", async () => {
+    const { tables, db, id } = await deck("private");
+    await inviteMaintainer(db, { publicationId: id, actorId: "owner", username: "ana", role: "learner" });
+    expect(await deckAccess(db, id, "ana")).toMatchObject({ invited: true, invitedRole: "learner", role: null });
+    await answerInvitation(db, { publicationId: id, userId: "ana", accept: true });
+    // The owner hears what Ana joined as.
+    expect(tables.notifications.at(-1)).toMatchObject({ user_id: "owner", kind: "member_joined", data: { role: "learner" } });
+    expect((await deckAccess(db, id, "ana")).invitedRole).toBeNull();
+
+    await inviteMaintainer(db, { publicationId: id, actorId: "owner", username: "sam", role: "learner" });
+    await answerInvitation(db, { publicationId: id, userId: "sam", accept: true });
+    const sam = await subscribeToPublication(db, "sam", id, "follow");
+    projectCards(tables, sam.localProjectId).find((c) => c.front === "Broca's area?")!.back = "Expressive aphasia; frontal lobe";
+    tables.notifications.length = 0;
+
+    await createSuggestion(db, {
+      publicationId: id,
+      userId: "sam",
+      access: await deckAccess(db, id, "sam"),
+      items: [{ op: "edit", source_card_id: "b" }],
+    });
+    await createThread(db, { publicationId: id, authorId: "sam", title: "Lobe?", body: "Should the card name the lobe?" });
+    expect(tables.notifications.map((n) => [n.user_id, n.kind]).sort()).toEqual([
+      ["mei", "discussion_reply"],
+      ["mei", "suggestion_received"],
+      ["owner", "discussion_reply"],
+      ["owner", "suggestion_received"],
+    ]);
+
+    // An invitation to maintain says so.
+    tables.user_profiles.push({ user_id: "kai", username: "kai" });
+    await inviteMaintainer(db, { publicationId: id, actorId: "owner", username: "kai" });
+    expect((await deckAccess(db, id, "kai")).invitedRole).toBe("maintainer");
+  });
+
+  it("counts every open flag past the response cap", async () => {
+    const { tables, db, id } = await deck();
+    for (let i = 0; i < 1050; i += 1) {
+      tables.deck_flags.push({ id: `flag-${i}`, publication_id: id, source_card_id: "b", user_id: `learner-${i}`, reason: "wrong", note: null, status: "open", created_at: "2026-11-30T00:00:00Z" });
+    }
+    expect(db).toBeTruthy();
+    const [group] = await listFlagGroups(fakeSupabase(tables, { maxRows: 1000 }) as never, id);
+    expect(group).toMatchObject({ source_card_id: "b", count: 1050 });
+  });
+});
+
+describe("a second maintainer's review and undo", () => {
+  it("leaves undoing to the owner when the deck asks for a second review", async () => {
+    const { tables, db, id } = await deck();
+    tables.cards.find((c) => c.id === "b")!.back = "Expressive aphasia (frontal lobe)";
+    await publishProject(db, "owner", "deck");
+    const [change] = await listChanges(db, id);
+    tables.deck_publications[0].require_review = true;
+
+    await expect(revertChange(db, { publicationId: id, changeId: change.id, actorId: "mei" })).rejects.toThrow(
+      "This deck asks a second maintainer to review maintainers' changes. Only its owner can undo a change.",
+    );
+    expect(tables.publication_cards.find((c) => c.source_card_id === "b")!.back).toBe("Expressive aphasia (frontal lobe)");
+
+    await revertChange(db, { publicationId: id, changeId: change.id, actorId: "owner" });
+    expect(tables.publication_cards.find((c) => c.source_card_id === "b")!.back).toBe("Expressive aphasia");
   });
 });

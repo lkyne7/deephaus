@@ -52,7 +52,11 @@ type AuthContextValue = {
   verifyEmailCode: (email: string, code: string) => Promise<string | null>;
   signInWithProvider: (provider: "google" | "apple") => Promise<string | null>;
   resetPassword: (email: string) => Promise<string | null>;
-  signOut: () => Promise<void>;
+  /**
+   * `discardUnsynced` skips the wait for pending uploads and the question
+   * about them: after account deletion the server refuses them anyway.
+   */
+  signOut: (options?: { discardUnsynced?: boolean }) => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -305,7 +309,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (options?: { discardUnsynced?: boolean }) => {
     const completeSignOut = async () => {
       await prepareExplicitSignOut();
       try {
@@ -330,10 +334,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       posthog.capture("user_signed_out");
       posthog.reset();
       void posthog.register(analyticsContext);
+      // Settings is a modal over the app. Replacing only the modal would leave
+      // the app's screen in the stack under the sign-in screen, and the next
+      // sign-in would put a second copy of the app on top of it.
+      if (router.canDismiss()) router.dismissAll();
       router.replace("/");
     };
 
-    if (await waitForPowerSyncUploads()) {
+    if (options?.discardUnsynced || (await waitForPowerSyncUploads())) {
       await completeSignOut();
       return;
     }

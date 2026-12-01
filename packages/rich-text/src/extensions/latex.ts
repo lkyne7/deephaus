@@ -1,6 +1,7 @@
 import { InputRule, Node, mergeAttributes } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import katex from "katex";
+import { unwrapClozeSyntax } from "../serialize/cloze-syntax.js";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -15,7 +16,8 @@ declare module "@tiptap/core" {
 
 export function renderKatex(formula: string, displayMode: boolean): string {
   try {
-    return katex.renderToString(formula, {
+    // A deletion written inside a formula shows as its answer; the markup is not TeX.
+    return katex.renderToString(unwrapClozeSyntax(formula), {
       throwOnError: false,
       displayMode,
       output: "html",

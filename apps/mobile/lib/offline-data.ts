@@ -92,6 +92,11 @@ function isApiError(error: unknown): boolean {
   );
 }
 
+/** The replica holds this account's data: it has completed a full sync at least once. */
+function replicaIsUsable(): boolean {
+  return offlineEnabled && hasPowerSyncSyncedOnce();
+}
+
 async function shouldReadLocally(): Promise<boolean> {
   if (!offlineEnabled) return false;
   if (!(await ensureCurrentAccountReady())) return false;
@@ -144,14 +149,16 @@ async function readWithOfflineFallback<T>(
   remote: () => Promise<T>,
   local: () => Promise<T>,
 ): Promise<T> {
-  if (await shouldReadLocally()) return local();
+  // A replica that has never finished a first sync is empty: read from it and
+  // the app says "no decks, nothing due" as if that were true.
+  if ((await shouldReadLocally()) && replicaIsUsable()) return local();
   try {
     return await remote();
   } catch (error) {
     // Client/auth errors are authoritative. Server outages and transport
     // failures may still use the last good local snapshot.
     if (
-      !offlineEnabled ||
+      !replicaIsUsable() ||
       (isApiError(error) && (error as { status: number }).status < 500)
     ) {
       throw error;
@@ -179,9 +186,11 @@ async function writeWithOfflineFallback<T>(
     return result;
   } catch (error) {
     // Validation/auth/RLS responses are authoritative. A transport failure may
-    // have raced the connectivity check, so queue the same write locally.
+    // have raced the connectivity check, so queue the same write locally. Not
+    // before the first sync, though: on an empty replica a review is scheduled
+    // as the card's first, and a delete finds nothing and reports success.
     if (
-      !offlineEnabled ||
+      !replicaIsUsable() ||
       isApiError(error) ||
       options?.fallbackOnTransportError === false
     ) {

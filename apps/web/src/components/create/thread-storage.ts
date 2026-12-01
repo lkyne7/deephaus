@@ -6,7 +6,7 @@ export const MAX_SAVED_MESSAGES = 200;
 
 type SavedTask = Pick<
   BackgroundTask,
-  "id" | "kind" | "title" | "status" | "cardsAdded" | "error" | "stopped"
+  "id" | "kind" | "title" | "status" | "cardsAdded" | "error" | "stopped" | "note"
 >;
 
 export type SavedConversation = {
@@ -36,7 +36,7 @@ export function serializeConversation(
   );
   const savedTasks = [...tasks.values()]
     .filter((task) => taskIds.has(task.id))
-    .map(({ id, kind, title, status, cardsAdded, error, stopped }) => ({
+    .map(({ id, kind, title, status, cardsAdded, error, stopped, note }) => ({
       id,
       kind,
       title,
@@ -44,6 +44,7 @@ export function serializeConversation(
       cardsAdded,
       error,
       stopped,
+      note,
     }));
   return { version: 1, messages: kept, tasks: savedTasks };
 }

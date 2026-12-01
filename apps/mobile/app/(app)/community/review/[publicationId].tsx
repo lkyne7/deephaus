@@ -1,10 +1,11 @@
 import type { SharedAiCheck, SharedSuggestion } from "@deephaus/api-client";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { OfflineNotice } from "@/components/offline-notice";
 import { CardDiff, cardQuestion } from "@/components/shared-deck/card-diff";
 import { Button } from "@/components/ui/button";
+import { KeyboardScreen } from "@/components/ui/keyboard-screen";
 import type { NativeMenuEntry } from "@/components/ui/menu-sheet";
 import { ScreenHeader } from "@/components/ui/screen-header";
 import { api } from "@/lib/api";
@@ -47,6 +48,7 @@ export default function ReviewSuggestionsScreen() {
   const [note, setNote] = useState("");
   const [checks, setChecks] = useState<Record<string, SharedAiCheck>>({});
   const [checking, setChecking] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
 
   const load = useCallback(async () => {
     if (!online || !publicationId) {
@@ -149,8 +151,9 @@ export default function ReviewSuggestionsScreen() {
           <Text style={styles.emptyBody}>New suggestions from learners show up here and in your inbox.</Text>
         </View>
       ) : (
-        <>
-          <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} keyboardDismissMode="interactive">
+        // Makes room for the keyboard, so the note and the buttons stay above it.
+        <KeyboardScreen>
+          <ScrollView ref={scrollRef} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled">
             <Text style={styles.kicker}>
               {KIND_LABELS[current.items[0]?.kind ?? "other"]}
               {current.items.length > 1 ? ` · ${current.items.length} cards` : ""}
@@ -196,6 +199,9 @@ export default function ReviewSuggestionsScreen() {
               value={note}
               onChangeText={setNote}
               placeholder="Note for the author (optional)"
+              // The note is the last thing in the list: bring it into view
+              // once the keyboard has taken its room.
+              onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 300)}
               placeholderTextColor={colors.fgPlaceholder}
               multiline
               maxLength={1000}
@@ -208,7 +214,7 @@ export default function ReviewSuggestionsScreen() {
               <Button label="Accept" variant="primary" size="lg" pill loading={busy} disabled={busy} onPress={() => void act("accept")} style={styles.grow2} />
             </View>
           </View>
-        </>
+        </KeyboardScreen>
       )}
     </View>
   );

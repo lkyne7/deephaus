@@ -2,38 +2,89 @@ import { marked } from "marked";
 import type { JSONContent } from "@tiptap/core";
 import type { CardRichTextContent } from "../types.js";
 import { clozeClassName } from "../extensions/cloze-colors.js";
+import { clozeSyntaxIsClosed, nextClozeSpan } from "./cloze-syntax.js";
 import { htmlToRichTextJson, richTextToHtml, richTextToPlainText } from "./html.js";
 import { richTextToMarkdown } from "./markdown.js";
 
 marked.setOptions({ gfm: true, breaks: true });
 
-type Token = { type: "cloze" | "latexBlock" | "latexInline"; value: string };
+type Token = {
+  type: "cloze" | "latexBlock" | "latexInline";
+  /** The text as written. */
+  value: string;
+  /** For a cloze: its parts, the answer with any math in it protected in turn. */
+  cloze?: { id: string; answer: string; hint: string | null };
+};
 
-function replaceWithTokens(input: string, regex: RegExp, type: Token["type"], tokens: Token[]): string {
-  return input.replace(regex, (match) => {
-    const id = tokens.length;
-    tokens.push({ type, value: match });
-    return `DHPROTECTEDTOKEN${id}END`;
-  });
+const PLACEHOLDER = /DHPROTECTEDTOKEN(\d+)END/g;
+
+/** A `$$…$$` or `$…$` formula starting at `at`, or null. */
+function latexAt(markdown: string, at: number): { type: "latexBlock" | "latexInline"; raw: string } | null {
+  let end: number;
+  let type: "latexBlock" | "latexInline";
+  if (markdown[at + 1] === "$") {
+    end = markdown.indexOf("$$", at + 3);
+    if (end < 0) return null;
+    end += 2;
+    type = "latexBlock";
+  } else {
+    if (markdown[at - 1] === "$") return null;
+    const close = /[$\n]/.exec(markdown.slice(at + 1));
+    if (!close || close[0] !== "$" || close.index === 0) return null;
+    end = at + 1 + close.index + 1;
+    if (markdown[end] === "$") return null;
+    type = "latexInline";
+  }
+  const raw = markdown.slice(at, end);
+  // "$5 and {{c1::$10}}" is two prices, not a formula that swallows half a deletion.
+  return clozeSyntaxIsClosed(raw) ? { type, raw } : null;
 }
 
-function tokenizeProtected(markdown: string): { tokens: Token[]; stripped: string } {
-  const tokens: Token[] = [];
-  let stripped = markdown;
-  stripped = replaceWithTokens(
-    stripped,
-    /\{\{c(\d+)::([\s\S]+?)(?:::([\s\S]+?))?\}\}/g,
-    "cloze",
-    tokens,
-  );
-  stripped = replaceWithTokens(stripped, /\$\$([\s\S]+?)\$\$/g, "latexBlock", tokens);
-  stripped = replaceWithTokens(
-    stripped,
-    /(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)/g,
-    "latexInline",
-    tokens,
-  );
-  return { tokens, stripped };
+/**
+ * Swap deletions and formulas for placeholders so Markdown leaves them alone.
+ * Whichever opens first wins and keeps the other whole inside it: a deletion
+ * inside a formula stays part of the formula's text, and a formula inside a
+ * deletion is protected within the deletion's answer.
+ */
+function tokenizeProtected(
+  markdown: string,
+  tokens: Token[] = [],
+  clozes = true,
+): { tokens: Token[]; stripped: string } {
+  const next = clozes ? /\{\{c\d+::|\$/g : /\$/g;
+  let stripped = "";
+  let from = 0;
+  const protect = (token: Token, end: number) => {
+    tokens.push(token);
+    stripped += `DHPROTECTEDTOKEN${tokens.length - 1}END`;
+    from = end;
+    next.lastIndex = end;
+  };
+  for (let match = next.exec(markdown); match; match = next.exec(markdown)) {
+    stripped += markdown.slice(from, match.index);
+    from = match.index;
+    if (match[0] === "$") {
+      const latex = latexAt(markdown, match.index);
+      if (latex) protect({ type: latex.type, value: latex.raw }, match.index + latex.raw.length);
+      continue;
+    }
+    const span = nextClozeSpan(markdown, match.index);
+    if (!span || span.start !== match.index) continue;
+    protect(
+      {
+        type: "cloze",
+        value: markdown.slice(span.start, span.end),
+        cloze: {
+          id: `c${span.number}`,
+          // A deletion nested in the answer stays as written: a card holds one per range.
+          answer: tokenizeProtected(span.answer, tokens, false).stripped,
+          hint: span.hint,
+        },
+      },
+      span.end,
+    );
+  }
+  return { tokens, stripped: stripped + markdown.slice(from) };
 }
 
 function escapeHtml(value: string): string {
@@ -60,12 +111,18 @@ function clozeBodyToHtml(body: string): string {
   return (marked.parseInline(body, { async: false }) as string).trim();
 }
 
-function clozeToHtml(raw: string): string {
-  const match = /^\{\{c(\d+)::([\s\S]+?)(?:::([\s\S]+?))?\}\}$/.exec(raw);
-  if (!match) return raw;
-  const id = `c${match[1]}`;
-  const hint = match[3] ? ` data-cloze-hint="${escapeAttr(match[3])}"` : "";
-  return `<span data-cloze-id="${id}" class="${clozeClassName(id)}"${hint}>${clozeBodyToHtml(match[2])}</span>`;
+/** Placeholders in `text` put back as the text they stand for. */
+function rawText(text: string, tokens: Token[]): string {
+  return text.replace(PLACEHOLDER, (match, index: string) => tokens[Number(index)]?.value ?? match);
+}
+
+function clozeToHtml(token: Token, tokens: Token[], literal: boolean): string {
+  if (!token.cloze) return escapeHtml(token.value);
+  const { id, answer, hint } = token.cloze;
+  const hintAttr = hint ? ` data-cloze-hint="${escapeAttr(hint)}"` : "";
+  // Inside a code span the answer is code too, so it is not read as Markdown.
+  const body = literal ? escapeHtml(rawText(answer, tokens)) : restoreTokens(clozeBodyToHtml(answer), tokens);
+  return `<span data-cloze-id="${id}" class="${clozeClassName(id)}"${hintAttr}>${body}</span>`;
 }
 
 function latexInlineToHtml(raw: string): string {
@@ -78,17 +135,30 @@ function latexBlockToHtml(raw: string): string {
   return `<div data-type="latex-block" data-latex-formula="${escapeAttr(formula)}"></div>`;
 }
 
+/** What surrounds a placeholder in the rendered HTML. */
+function placeholderContext(html: string, offset: number): "tag" | "pre" | "code" | null {
+  const before = html.slice(0, offset);
+  if (before.lastIndexOf("<") > before.lastIndexOf(">")) return "tag";
+  if (before.lastIndexOf("<pre") > before.lastIndexOf("</pre>")) return "pre";
+  if (before.lastIndexOf("<code") > before.lastIndexOf("</code>")) return "code";
+  return null;
+}
+
+/**
+ * Put each placeholder back as its HTML. Code is literal, so a formula in a
+ * code span and anything in a code block (or in a tag's attribute) come back
+ * as the text that was written; a deletion in a code span keeps its mark.
+ */
 function restoreTokens(html: string, tokens: Token[]): string {
-  let out = html;
-  tokens.forEach((token, index) => {
-    const placeholder = `DHPROTECTEDTOKEN${index}END`;
-    let replacement = token.value;
-    if (token.type === "cloze") replacement = clozeToHtml(token.value);
-    if (token.type === "latexInline") replacement = latexInlineToHtml(token.value);
-    if (token.type === "latexBlock") replacement = latexBlockToHtml(token.value);
-    out = out.split(placeholder).join(replacement);
+  return html.replace(PLACEHOLDER, (match, index: string, offset: number) => {
+    const token = tokens[Number(index)];
+    if (!token) return match;
+    const context = placeholderContext(html, offset);
+    if (context === "tag") return escapeAttr(token.value);
+    if (context === "pre" || (context === "code" && token.type !== "cloze")) return escapeHtml(token.value);
+    if (token.type === "cloze") return clozeToHtml(token, tokens, context === "code");
+    return token.type === "latexBlock" ? latexBlockToHtml(token.value) : latexInlineToHtml(token.value);
   });
-  return out;
 }
 
 /**

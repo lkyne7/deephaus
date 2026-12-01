@@ -38,6 +38,7 @@ import { openDeck } from "@/lib/sections";
 import { cardFontStyle, useCardFont } from "@/lib/study/card-font";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
+import { useFollowSync } from "@/components/shared-deck/follow-sync";
 import { SharedDeckActions } from "@/components/shared-deck/shared-deck-actions";
 
 /** Samples shown before "Show more", and how many each press adds. */
@@ -99,6 +100,8 @@ export default function CommunityDeckScreen() {
   const owner = Boolean(deck?.is_owner);
   const syncMode = detail?.subscription_sync_mode ?? null;
   const localDeckId = detail?.local_project_id ?? deck?.local_project_id ?? null;
+  // The phone never asked for updates itself; a copy the server's own update missed stayed behind.
+  useFollowSync(localDeckId, syncMode === "follow");
   const tryCount = Math.min(TRY_COUNT, deck?.card_count ?? 0);
   const topics = useMemo(() => topicLabels(detail?.facts?.tags ?? []), [detail]);
   const mix = detail?.facts ? cardTypeCountsLabel(detail.facts.types) : "";

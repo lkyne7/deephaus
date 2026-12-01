@@ -7,9 +7,11 @@ import {
   deviceDto,
   loadDevices,
   loadNotificationPrefs,
+  markReminderCheckDue,
   saveNotificationPrefs,
 } from "@/lib/notifications/prefs";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
+import { createServiceClient } from "@/lib/supabase/server";
 
 const minuteOfDay = z.number().int().min(0).max(1439);
 
@@ -34,7 +36,8 @@ async function settingsFor(
   ]);
   return {
     prefs: stored.prefs,
-    devices: devices.map(deviceDto),
+    // A device removed in settings keeps its row, switched off, until it checks in.
+    devices: devices.filter((device) => device.enabled).map(deviceDto),
     web_push_public_key: vapidConfig()?.publicKey ?? null,
   };
 }
@@ -62,6 +65,8 @@ export const PATCH = withApiTiming(async function PATCH(request: Request) {
   }
   try {
     await saveNotificationPrefs(supabase, user!.id, parsed.data);
+    // New times and quiet hours are judged on the dispatcher's next pass.
+    await markReminderCheckDue(createServiceClient(), user!.id);
     return NextResponse.json(await settingsFor(supabase, user!.id));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not save reminder settings";

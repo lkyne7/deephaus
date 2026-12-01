@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { createCanvas } from "@napi-rs/canvas";
 import { PDFDocument } from "pdf-lib";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +45,13 @@ describe("page subsets", () => {
     expect(subset.getPageCount()).toBe(2);
   });
 
+  it("does not cut subsets out of an encrypted PDF", async () => {
+    // Opens without a password (owner password only); pdf-lib can't decrypt it.
+    const secured = new Uint8Array(await readFile(new URL("./fixtures/owner-password-scan.pdf", import.meta.url)));
+    expect(await loadPdfForSubsets(secured)).toBeNull();
+    expect(await loadPdfForSubsets(await scannedPdf(1))).not.toBeNull();
+  });
+
   it("sends a subset with local indexes and maps the pages back", async () => {
     const fetchMock = vi.fn().mockResolvedValue(ocrResponse([0, 1]));
     vi.stubGlobal("fetch", fetchMock);
@@ -78,6 +86,44 @@ describe("OCR batches", () => {
     for (const call of fetchMock.mock.calls) {
       expect(requestBody(call).document.document_url.startsWith("data:application/pdf;base64,")).toBe(true);
     }
+  });
+
+  it("sends an encrypted PDF's own URL and real page indexes", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init: RequestInit) =>
+      ocrResponse(JSON.parse(String(init.body)).pages),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await extractPdfHybrid({
+      data: new Uint8Array(await readFile(new URL("./fixtures/owner-password-scan.pdf", import.meta.url))),
+      documentUrl: "https://storage.example/secured.pdf",
+      mistralApiKey: "test-key",
+    });
+    expect(result.pages.map((page) => [page.pageNumber, page.provider])).toEqual([[1, "mistral-ocr"], [2, "mistral-ocr"]]);
+    const body = requestBody(fetchMock.mock.calls[0]!);
+    expect(body.document.document_url).toBe("https://storage.example/secured.pdf");
+    expect(body.pages).toEqual([0, 1]);
+  });
+
+  it("does not run a batch again, or repeat its pages, when a progress update fails", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init: RequestInit) =>
+      ocrResponse(JSON.parse(String(init.body)).pages),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const onOcrError = vi.fn();
+    let ocrUpdates = 0;
+    const result = await extractPdfHybrid({
+      data: await scannedPdf(4),
+      mistralApiKey: "test-key",
+      batchSize: 2,
+      ocrConcurrency: 1,
+      onOcrError,
+      onProgress: async ({ phase }) => {
+        if (phase === "ocr" && (ocrUpdates += 1) === 1) throw new Error("fetch failed");
+      },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onOcrError).not.toHaveBeenCalled();
+    expect(result.pages.map((page) => page.pageNumber)).toEqual([1, 2, 3, 4]);
   });
 
   it("keeps going after a failed batch and retries it", async () => {

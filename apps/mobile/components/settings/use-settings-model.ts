@@ -253,10 +253,13 @@ export function useSettingsModel() {
       Alert.alert("Deletion started", "Your account and files will be removed in the background.");
       haptics.success();
       // The auth session is gone server-side; signing out routes back to the
-      // splash screen via the root auth guard.
-      await signOut();
+      // splash screen via the root auth guard. The server now refuses this
+      // account's uploads, so nothing waits for unsynced changes.
+      await signOut({ discardUnsynced: true });
     } catch (e) {
       setDeleteError(e instanceof Error ? e.message : "Failed to delete account");
+    } finally {
+      // Also after a sign-out that failed, so the sheet can still be closed.
       setDeletingAccount(false);
     }
   }, [signOut]);

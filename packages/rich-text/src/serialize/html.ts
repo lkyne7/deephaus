@@ -2,10 +2,38 @@ import { clozeHintPlaceholder } from "@deephaus/shared";
 import type { JSONContent } from "@tiptap/core";
 import { generateHTML, generateJSON } from "@tiptap/core";
 import { getCardEditorExtensions } from "../extensions/index.js";
+import { replaceClozeSpans, unwrapClozeSyntax } from "./cloze-syntax.js";
 import { injectKatexIntoHtml } from "./inject-katex.js";
 import { sanitizeCardHtml } from "./sanitize.js";
 
 const extensions = getCardEditorExtensions();
+
+/** `text` made safe to sit inside a formula's `\text{…}`. */
+function texText(text: string): string {
+  return text
+    .replace(/\\/g, "\\textbackslash ")
+    .replace(/[{}_%&#$]/g, (ch) => `\\${ch}`)
+    .replace(/[\^~]/g, (ch) => `\\${ch}{}`);
+}
+
+/**
+ * A formula with deletions written inside it (`E = {{c1::mc^2}}`) as a reader
+ * should see it: the hidden ones as a blank, the rest as their answers.
+ */
+function formulaInClozeMode(
+  formula: string,
+  hidden: boolean,
+  activeClozeOrd: number | undefined,
+  blank: (placeholder: string) => string,
+): string {
+  if (!formula.includes("{{c")) return formula;
+  if (!hidden) return unwrapClozeSyntax(formula);
+  return replaceClozeSpans(formula, (span) =>
+    activeClozeOrd == null || (span.number > 0 ? span.number : 1) === activeClozeOrd
+      ? blank(clozeHintPlaceholder(span.hint))
+      : span.answer,
+  );
+}
 
 export { sanitizeCardHtml } from "./sanitize.js";
 
@@ -54,8 +82,17 @@ export function richTextToPlainTextWithClozeMode(
     return clozeHintPlaceholder(hint == null ? null : String(hint));
   }
 
+  const formulaText = (node: JSONContent) =>
+    formulaInClozeMode(
+      String(node.attrs?.formula ?? ""),
+      clozeMode === "hidden",
+      activeClozeOrd,
+      (placeholder) => placeholder,
+    );
+
   function walk(node: JSONContent) {
-    if (node.type === "text") {
+    // A formula can carry the mark too: `{{c1::$x^2$}}`.
+    if (node.type === "text" || node.type === "latexInline") {
       const cloze = node.marks?.find((mark) => mark.type === "cloze");
       if (cloze && clozeMode === "hidden") {
         const ord = clozeOrdFromMark(cloze);
@@ -67,16 +104,12 @@ export function richTextToPlainTextWithClozeMode(
         }
       }
       openBlank = null;
-      parts.push(node.text ?? "");
+      parts.push(node.type === "text" ? (node.text ?? "") : `$${formulaText(node)}$`);
       return;
     }
     openBlank = null;
-    if (node.type === "latexInline") {
-      parts.push(`$${String(node.attrs?.formula ?? "")}$`);
-      return;
-    }
     if (node.type === "latexBlock") {
-      parts.push(`\n$$${String(node.attrs?.formula ?? "")}$$\n`);
+      parts.push(`\n$$${formulaText(node)}$$\n`);
       return;
     }
     if (node.type === "hardBreak") {
@@ -129,6 +162,9 @@ export function applyClozeModeToJson(
 
   function hideNode(node: JSONContent, clozeIndex: number) {
     const cloze = node.marks![clozeIndex]!;
+    // A hidden formula becomes a blank like any other hidden text.
+    node.type = "text";
+    delete node.attrs;
     // The blank draws as a box (rich-text.css); a hint sits in it without brackets.
     const hint = cloze.attrs?.hint;
     node.text = hint ? String(hint) : blankPlaceholder(cloze);
@@ -147,7 +183,19 @@ export function applyClozeModeToJson(
   }
 
   function walk(node: JSONContent) {
-    if (node.type === "text" && node.marks) {
+    // Deletions written inside a formula: blank the hidden ones within it.
+    if (mode === "hidden" && (node.type === "latexInline" || node.type === "latexBlock") && node.attrs) {
+      node.attrs = {
+        ...node.attrs,
+        formula: formulaInClozeMode(
+          String(node.attrs.formula ?? ""),
+          true,
+          activeClozeOrd,
+          (placeholder) => `\\text{${texText(placeholder)}}`,
+        ),
+      };
+    }
+    if ((node.type === "text" || node.type === "latexInline") && node.marks) {
       const clozeIndex = node.marks.findIndex((mark) => mark.type === "cloze");
       if (clozeIndex >= 0) {
         const cloze = node.marks[clozeIndex];

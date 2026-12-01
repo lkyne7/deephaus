@@ -42,6 +42,7 @@ import { CardLinkedSource } from "@/components/card-editor/card-linked-source";
 import { CardPanelMenu } from "@/components/card-editor/card-panel-menu";
 import { useCardRewrite, type CardContentFields } from "@/components/card-editor/card-rewrite";
 import { useAutoSaveCard } from "@/hooks/use-auto-save-card";
+import { CardBatchRequestError, sendCardBatch, type CardBatchResult } from "@/lib/cards/batch-request";
 import { buildCardUpdateBody, cardUpdateSnapshot, updateCardApi } from "@/lib/cards/update";
 import { MoveCardsMenu, TagCardsMenu } from "@/components/browse/bulk-card-menus";
 import { CardsListSkeleton } from "@/components/browse/cards-skeleton";
@@ -74,7 +75,7 @@ type BatchAction =
   | { action: "move"; deck_id: string; deckName: string }
   | { action: "tag" | "untag"; tag: string };
 
-type BatchResult = { updated?: number; moved?: number; kept_for_images?: number; tag?: string };
+type BatchResult = CardBatchResult;
 
 async function errorText(res: Response): Promise<string> {
   const text = await res.text();
@@ -371,14 +372,17 @@ export function CardBrowseView({ initialDecks }: Props) {
     setNotice(null);
     try {
       const { deckName: _deckName, ...body } = { deckName: undefined, ...batch };
-      const res = await apiFetch("/api/browse/batch", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...body, card_ids: ids }),
+      // A large selection goes out a few hundred cards at a time.
+      const result = await sendCardBatch(ids, async (cardIds) => {
+        const res = await apiFetch("/api/browse/batch", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, card_ids: cardIds }),
+        });
+        if (!res.ok) throw new Error(await errorText(res));
+        return (await res.json().catch(() => ({}))) as BatchResult;
       });
-      if (!res.ok) throw new Error(await errorText(res));
-      const result = (await res.json().catch(() => ({}))) as BatchResult;
 
       if (batch.action === "tag" || batch.action === "untag") {
         // Tags change in place, and the selection stays for the next action.
@@ -422,6 +426,11 @@ export function CardBrowseView({ initialDecks }: Props) {
       clearSelection();
       await loadCards();
     } catch (e) {
+      // The earlier requests of a large selection went through: show what is left.
+      if (e instanceof CardBatchRequestError && e.done > 0) {
+        clearSelection();
+        await loadCards();
+      }
       setError(e instanceof Error ? e.message : "Batch action failed");
     } finally {
       setBatchBusy(false);

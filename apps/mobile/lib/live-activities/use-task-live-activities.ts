@@ -2,6 +2,7 @@ import { after, type LiveActivity } from "expo-widgets";
 import { useEffect, useRef } from "react";
 import { liveActivitiesSupported, warnLiveActivity } from "./support";
 import { getTaskActivityFactory } from "./task-activity";
+import { endOrphanedStudyActivities } from "./use-study-live-activity";
 import {
   buildTaskActivityProps,
   taskActivityPropsChanged,
@@ -33,6 +34,9 @@ export function useTaskLiveActivities(tasks: TaskLiveActivityState[]) {
 
   useEffect(() => {
     if (!liveActivitiesSupported) return;
+    // This provider mounts with the app, before a study session can: the one
+    // place that runs at launch, so a killed session's activity is cleared here.
+    endOrphanedStudyActivities();
     const factory = getTaskActivityFactory();
     if (!factory) return;
 

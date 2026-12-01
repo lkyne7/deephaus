@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cardFields } from "./card-fields";
-import { chunk, isMissingSchema } from "./db";
+import { chunk, fetchAllRows, isMissingSchema } from "./db";
 import { PUBLICATION_CARD_COLUMNS, type PublicationCardContent } from "./types";
 
 export const FLAG_REASONS = ["wrong", "unclear", "duplicate", "outdated", "other"] as const;
@@ -116,19 +116,25 @@ export type FlagGroup = {
 
 /** Open flags, one group per card, most flagged first. For maintainers. */
 export async function listFlagGroups(service: SupabaseClient, publicationId: string): Promise<FlagGroup[]> {
-  const { data, error } = await service
-    .from("deck_flags")
-    .select("source_card_id, reason, note, created_at")
-    .eq("publication_id", publicationId)
-    .eq("status", "open")
-    .order("created_at", { ascending: false })
-    .limit(2000);
-  if (error) {
-    if (isMissingSchema(error)) return [];
-    throw new Error(error.message);
+  // A page at a time: one read stops at the response cap, and the counts would be short.
+  let data: Array<{ source_card_id: string; reason: string; note: string | null; created_at: string }>;
+  try {
+    data = await fetchAllRows((from, to) =>
+      service
+        .from("deck_flags")
+        .select("source_card_id, reason, note, created_at")
+        .eq("publication_id", publicationId)
+        .eq("status", "open")
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+  } catch (error) {
+    if (isMissingSchema({ message: error instanceof Error ? error.message : "" })) return [];
+    throw error;
   }
   const groups = new Map<string, FlagGroup>();
-  for (const flag of data ?? []) {
+  for (const flag of data) {
     const id = flag.source_card_id as string;
     const group = groups.get(id) ?? { source_card_id: id, card: null, count: 0, reasons: {}, notes: [], latest: flag.created_at as string };
     group.count += 1;

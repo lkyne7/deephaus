@@ -57,7 +57,7 @@ export function DiscussionsTab({
   startThread?: string | null;
 }) {
   const [filter, setFilter] = useState<"open" | "resolved">("open");
-  const { data, mutate } = useSWR<{ threads: Thread[] }>(sharingKeys.threads(publicationId, filter), fetchJson);
+  const { data, error, mutate } = useSWR<{ threads: Thread[] }>(sharingKeys.threads(publicationId, filter), fetchJson);
   const threads = data?.threads ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(startThread ?? null);
   const [composing, setComposing] = useState(Boolean(startCard));
@@ -90,6 +90,11 @@ export function DiscussionsTab({
           </div>
         </div>
         <div className="dh-bench-list" role="listbox" aria-label="Discussions">
+          {error ? (
+            <p className="dh-sd-error" role="alert" style={{ padding: "12px 16px" }}>
+              {error instanceof Error ? error.message : "Could not load the discussions."}
+            </p>
+          ) : null}
           {data && threads.length === 0 ? (
             <div className="dh-empty">
               <h2>{filter === "open" ? "No open discussions" : "Nothing resolved yet"}</h2>
@@ -247,7 +252,7 @@ function ThreadPanel({
   onChanged: () => void;
 }) {
   const key = sharingKeys.thread(publicationId, thread.id);
-  const { data, mutate } = useSWR<{ comments: Array<ThreadComment & { author: string | null }> }>(key, fetchJson);
+  const { data, error: loadError, mutate } = useSWR<{ comments: Array<ThreadComment & { author: string | null }> }>(key, fetchJson);
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -301,6 +306,11 @@ function ThreadPanel({
             </span>
             {thread.card.back ? <span className="dh-sd-serif" style={{ color: "var(--fg-tertiary)" }}>{plainText(thread.card.back)}</span> : null}
           </div>
+        ) : null}
+        {loadError ? (
+          <p className="dh-sd-error" role="alert">
+            {loadError instanceof Error ? loadError.message : "Could not load this discussion."}
+          </p>
         ) : null}
         {(data?.comments ?? []).map((comment) => (
           <div key={comment.id} className="dh-sd-note">

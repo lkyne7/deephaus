@@ -19,6 +19,7 @@ import { BackgroundTasksProvider } from "@/lib/background-tasks-context";
 import { loadAppFonts } from "@/lib/fonts";
 import { nativeHeaderStyle } from "@/lib/header-options";
 import { posthog } from "@/lib/posthog";
+import { useDeviceTimezone } from "@/lib/study/device-timezone";
 import { ThemeProvider, useTheme } from "@/lib/theme-context";
 
 /** Manual screen tracking driven by expo-router. */
@@ -38,6 +39,7 @@ function useScreenTracking() {
 function RootLayoutContent() {
   const { colors, colorScheme } = useTheme();
   useScreenTracking();
+  useDeviceTimezone();
   const insets = useSafeAreaInsets();
   const [hasNotices, setHasNotices] = useState(false);
 

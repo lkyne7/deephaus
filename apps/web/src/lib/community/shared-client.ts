@@ -56,7 +56,15 @@ export type SharedOverview = {
     content_updated_at: string | null;
     visibility?: "public" | "unlisted" | "university" | "private";
   };
-  access: { userId: string; role: DeckRole | null; invited: boolean; localProjectId: string | null; following: boolean };
+  access: {
+    userId: string;
+    role: DeckRole | null;
+    invited: boolean;
+    /** What an unanswered invitation is for. */
+    invitedRole?: "maintainer" | "learner" | null;
+    localProjectId: string | null;
+    following: boolean;
+  };
   members: Member[];
   changes: ChangeSummary[];
   counts: { pending: number; openSuggestions: number; mineOpen: number; mineAccepted: number };
@@ -131,6 +139,8 @@ export type InboxEntry = {
   deck_title: string | null;
   data: Record<string, unknown>;
   suggestion: { note: string | null; count: number; status: string; first: string | null } | null;
+  /** For an invitation: false once it was accepted, declined or withdrawn. */
+  invitation_open?: boolean;
   read_at: string | null;
   created_at: string;
 };
@@ -145,8 +155,23 @@ export type DeckShareState = {
 
 const json = { "Content-Type": "application/json" };
 
+/**
+ * An unlisted deck opened from its link is readable only with the link's key.
+ * The page carries it as `?key=`; every request about that deck needs it too,
+ * or its tabs come back "not found" for someone who hasn't added the deck yet.
+ */
+export function withLinkKey(url: string, page: { pathname: string; search: string } | null): string {
+  const deck = page ? /^\/shared\/([0-9a-f-]{36})\/?$/i.exec(page.pathname)?.[1] : null;
+  const key = deck ? new URLSearchParams(page!.search).get("key") : null;
+  if (!deck || !key || !url.startsWith(`/api/shared/${deck}`) || /[?&]key=/.test(url)) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}key=${encodeURIComponent(key)}`;
+}
+
 async function call<T>(url: string, init: RequestInit = {}, fallback = "Something went wrong"): Promise<T> {
-  const res = await fetch(url, { credentials: "include", ...init });
+  const res = await fetch(withLinkKey(url, typeof window === "undefined" ? null : window.location), {
+    credentials: "include",
+    ...init,
+  });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
     throw new Error(body?.error ?? fallback);

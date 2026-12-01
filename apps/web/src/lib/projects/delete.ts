@@ -8,6 +8,8 @@ import { createServiceClient } from "@/lib/supabase/server";
 const PDF_BUCKET = "pdfs";
 const CARD_MEDIA_BUCKET = "card-media";
 const MAX_LIST_FILES = 2000;
+/** Cards read per request when checking which media other decks use (the API's row cap). */
+const MEDIA_SCAN_PAGE = 1000;
 
 export class DeleteProjectError extends Error {
   status: number;
@@ -207,8 +209,77 @@ async function cleanupProjectStorage(
     }
   }
 
+  // A duplicate of this deck (or any card an image was copied into) still shows
+  // these files, so the ones another deck's cards use stay where they are.
+  const inUse = await mediaUsedByOtherDecks(service, userId, projectId, mediaPaths);
+
   await removePaths(service, PDF_BUCKET, [...pdfPaths]);
-  await removePaths(service, CARD_MEDIA_BUCKET, [...mediaPaths]);
+  await removePaths(
+    service,
+    CARD_MEDIA_BUCKET,
+    [...mediaPaths].filter((path) => !inUse.has(path)),
+  );
+}
+
+/** A file's path within the bucket, as it appears after `/card-media/` in a card's image or audio URL. */
+const CARD_MEDIA_PATH = /\/card-media\/([^\s"'()<>\]?#]+)/g;
+
+/**
+ * Which of `paths` the user's cards in other decks still show.
+ *
+ * Card text holds a file's hosted URL, so this reads the other decks' cards
+ * that mention the user's media folder at all and picks the paths out of them.
+ * If they can't be read, every path counts as in use: a file left behind costs
+ * a little storage, a file removed by mistake is a card with a broken image.
+ */
+export async function mediaUsedByOtherDecks(
+  service: ReturnType<typeof createServiceClient>,
+  userId: string,
+  projectId: string,
+  paths: ReadonlySet<string>,
+): Promise<Set<string>> {
+  const inUse = new Set<string>();
+  if (paths.size === 0) return inUse;
+
+  const mentionsFolder = `ilike.%/card-media/${userId}/%`;
+  const anyField = ["front", "back", "cloze_text", "extra", "occlusion_data->>imageUrl"]
+    .map((column) => `${column}.${mentionsFolder}`)
+    .join(",");
+
+  for (let from = 0; ; from += MEDIA_SCAN_PAGE) {
+    const { data, error } = await service
+      .from("cards")
+      .select(
+        "id, front, back, cloze_text, extra, occlusion_data, generation_jobs!inner(sources!inner(project_id, projects!inner(user_id)))",
+      )
+      .eq("generation_jobs.sources.projects.user_id", userId)
+      .neq("generation_jobs.sources.project_id", projectId)
+      .or(anyField)
+      .order("id", { ascending: true })
+      .range(from, from + MEDIA_SCAN_PAGE - 1);
+    if (error) {
+      console.warn("[delete project] could not check media in use; keeping it", error.message);
+      return new Set(paths);
+    }
+
+    for (const card of data ?? []) {
+      const text = [card.front, card.back, card.cloze_text, card.extra, JSON.stringify(card.occlusion_data ?? "")].join("\n");
+      for (const match of text.matchAll(CARD_MEDIA_PATH)) {
+        for (const path of [match[1], decodedPath(match[1])]) {
+          if (paths.has(path)) inUse.add(path);
+        }
+      }
+    }
+    if ((data ?? []).length < MEDIA_SCAN_PAGE) return inUse;
+  }
+}
+
+function decodedPath(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
 }
 
 async function listStorageFolder(

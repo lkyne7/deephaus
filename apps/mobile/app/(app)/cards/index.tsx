@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/screen-header";
 import { UIText } from "@/components/ui/text";
 import { LoadError } from "@/components/load-error";
+import { browseFirstRows } from "@/lib/card-pages";
 import { deckDisplayName, formatDeckName } from "@/lib/deck-name";
 import { haptics } from "@/lib/haptics";
 import { offlineData } from "@/lib/offline-data";
@@ -139,6 +140,9 @@ export default function BrowseScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const requestIdRef = useRef(0);
+  // How many cards are listed, for a refresh that keeps them all.
+  const shownRef = useRef(0);
+  shownRef.current = cards.length;
 
   // Deep links from global search preselect a deck filter.
   useEffect(() => {
@@ -162,16 +166,23 @@ export default function BrowseScreen() {
         setLoading(true);
       }
       try {
-        const result = await offlineData.browseCards({
-          deck_id: deckId,
-          tag,
-          q: debouncedSearch || undefined,
-          limit: 50,
-          offset: nextOffset,
-          filters: nextOffset === 0,
-          sort,
-          state: cardState,
-        });
+        const page = (limit: number, offset: number) =>
+          offlineData.browseCards({
+            deck_id: deckId,
+            tag,
+            q: debouncedSearch || undefined,
+            limit,
+            offset,
+            filters: offset === 0,
+            sort,
+            state: cardState,
+          });
+        // A silent refresh re-reads every card already listed, so coming back
+        // from a card far down the list doesn't drop it to its first page.
+        const result =
+          silent && !append
+            ? await browseFirstRows(Math.max(50, shownRef.current), page)
+            : await page(50, nextOffset);
         if (requestId !== requestIdRef.current) return;
         setCards((prev) => {
           if (!append) return result.cards;

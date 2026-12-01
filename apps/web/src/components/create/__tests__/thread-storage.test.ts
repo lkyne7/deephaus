@@ -30,6 +30,15 @@ describe("conversation storage", () => {
     expect(restored?.tasks.get("t")).toMatchObject({ status: "ready", cardsAdded: 3 });
   });
 
+  it("keeps what a finished run said it left out", () => {
+    const note = "12 of 40 sections could not be read. Generate again to cover them.";
+    const saved = serializeConversation(
+      [{ id: "a", role: "assistant", kind: "tasks", taskIds: ["t"] }],
+      new Map([["t", { ...task("t", "ready"), note }]]),
+    );
+    expect(restoreConversation(JSON.parse(JSON.stringify(saved)))?.tasks.get("t")?.note).toBe(note);
+  });
+
   it("never restores an edit as undoable", () => {
     const saved = serializeConversation(
       [

@@ -7,7 +7,7 @@ import {
   isAiCreditsExhaustedError,
 } from "@/lib/credits/service";
 import { runGenerationJob } from "@/lib/jobs/run-generation";
-import { MAX_ACTIVE_JOBS_PER_USER, isJobTerminal } from "@/lib/jobs/limits";
+import { MAX_ACTIVE_JOBS_PER_USER, TERMINAL_JOB_STATUSES, isJobTerminal } from "@/lib/jobs/limits";
 import { reconcileStuckJobs } from "@/lib/jobs/reconcile";
 import { createClient } from "@/lib/supabase/server";
 
@@ -36,7 +36,8 @@ export const POST = withApiTiming(async function POST(request: Request) {
   const { data: activeJobs } = await supabase
     .from("generation_jobs")
     .select("id, status, sources!inner(projects!inner(user_id))")
-    .eq("sources.projects.user_id", user!.id);
+    .eq("sources.projects.user_id", user!.id)
+    .not("status", "in", TERMINAL_JOB_STATUSES);
 
   const runningCount =
     activeJobs?.filter((j) => !isJobTerminal(j.status as string)).length ?? 0;

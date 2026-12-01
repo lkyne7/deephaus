@@ -44,11 +44,21 @@ export default function AuthGate() {
     return <Redirect href="/home" />;
   }
 
+  // Still reading the saved session (it can wait on the network to renew an
+  // expired one): a signed-in person must not be shown the signed-out screen
+  // and its buttons meanwhile.
+  if (loading) return <LoadingView />;
+
   if (mode === "splash") {
     return <SplashView onLogin={() => setMode("login")} onSignup={() => setMode("signup")} />;
   }
 
   return <AuthForm mode={mode} onChangeMode={setMode} />;
+}
+
+function LoadingView() {
+  const { colors } = useTheme();
+  return <View style={{ flex: 1, backgroundColor: colors.bgCanvas }} />;
 }
 
 function SplashView({ onLogin, onSignup }: { onLogin: () => void; onSignup: () => void }) {
@@ -103,6 +113,13 @@ function AuthForm({
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const passwordInput = useRef<TextInput>(null);
+  const authScroll = useRef<ScrollView>(null);
+  // The fields sit at the bottom of the page, so the keyboard covered the
+  // password field and the button under it. Bring them above it once the
+  // keyboard has taken its space.
+  const revealFields = () => {
+    setTimeout(() => authScroll.current?.scrollToEnd({ animated: true }), 250);
+  };
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   // State updates land on the next render, so a guard on `busy` alone lets
@@ -320,6 +337,7 @@ function AuthForm({
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
+          ref={authScroll}
           contentContainerStyle={styles.authScroll}
           keyboardShouldPersistTaps="handled"
         >
@@ -384,6 +402,7 @@ function AuthForm({
                 accessibilityLabel="Email"
                 testID="auth-email"
                 returnKeyType={usePassword ? "next" : "go"}
+                onFocus={revealFields}
                 submitBehavior="submit"
                 onSubmitEditing={() =>
                   usePassword ? passwordInput.current?.focus() : void continueWithEmail()
@@ -414,6 +433,7 @@ function AuthForm({
                   testID="auth-password"
                   ref={passwordInput}
                   returnKeyType="go"
+                  onFocus={revealFields}
                   onSubmitEditing={() => void continueWithEmail()}
                   value={password}
                   onChangeText={setPassword}

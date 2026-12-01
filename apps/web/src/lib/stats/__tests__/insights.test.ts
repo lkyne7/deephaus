@@ -23,6 +23,16 @@ describe("buildYearWeeks", () => {
     expect(inYear.filter((cell) => !cell.future).at(-1)?.date.getDate()).toBe(6);
   });
 
+  it("splits past from future at the study day the data counts as today", () => {
+    // 1 am on Nov 7 by this clock, but still Nov 6 as a study day.
+    const late = buildYearWeeks(2026, new Date(2026, 10, 7, 1), "2026-11-06").flat();
+    const lastPast = late.filter((cell) => cell.inYear && !cell.future).at(-1);
+    expect(lastPast?.date.getDate()).toBe(6);
+    // Abroad, the saved timezone can already be on the next day.
+    const ahead = buildYearWeeks(2026, new Date(2026, 10, 6, 20), "2026-11-07").flat();
+    expect(ahead.filter((cell) => cell.inYear && !cell.future).at(-1)?.date.getDate()).toBe(7);
+  });
+
   it("places twelve month labels in order", () => {
     const ticks = monthTicks(weeks);
     expect(ticks.map((tick) => tick.label)).toEqual([

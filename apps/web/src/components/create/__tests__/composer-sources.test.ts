@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { suggestDeckName } from "@/components/create/composer-sources";
+import { attachmentFromFile, suggestDeckName } from "@/components/create/composer-sources";
 import { titleFromText } from "@/lib/sources/text-title";
 
 describe("titleFromText", () => {
@@ -23,6 +23,24 @@ describe("titleFromText", () => {
 
   it("only reads the first line", () => {
     expect(titleFromText("Chapter 4\nEncoding and retrieval")).toBe("Chapter 4");
+  });
+});
+
+describe("attachmentFromFile", () => {
+  const video = (bytes: number) => {
+    const file = new File([], "lecture.mp4", { type: "video/mp4" });
+    Object.defineProperty(file, "size", { value: bytes });
+    return file;
+  };
+
+  it("takes a video that fits in one transcription request", () => {
+    expect(attachmentFromFile(video(25 * 1024 * 1024))).toMatchObject({ attachment: { kind: "video" } });
+  });
+
+  it("turns a larger video away before it is uploaded", () => {
+    expect(attachmentFromFile(video(25 * 1024 * 1024 + 1))).toEqual({
+      error: "lecture.mp4 is too large. Videos must be under 25 MB. Trim or compress it, or use a YouTube link.",
+    });
   });
 });
 

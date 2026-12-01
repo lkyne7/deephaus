@@ -31,7 +31,10 @@ export function shouldUseLocalWrite(state: LocalRoutingState): boolean {
     // Offline the local replica is the only option, but only once it has
     // completed a first sync. Within the replication-lag window after a server
     // write (hasSyncedData false, hasSyncedOnce true) a stale-version grade is
-    // possible; the connector discards it on conflict rather than wedging.
+    // possible. The server reconciles it with the other device's answer (both
+    // stay in history, the later one sets the schedule), and a conflict it
+    // cannot place comes back as PT409, which the connector drops rather than
+    // retrying forever.
     return state.hasSyncedOnce === true;
   }
   return false;

@@ -68,7 +68,9 @@ export function agentHistory(
 /**
  * Send one message to the card assistant and hand each streamed event to
  * `onEvent`. Throws on an HTTP error (including running out of AI credits)
- * before any event arrives.
+ * before any event arrives, and when the stream ends without the closing
+ * `done` or `error` event: the server was cut off, so the reply is incomplete
+ * and must not read as finished.
  */
 export async function streamAgentTurn(
   deckId: string,
@@ -92,14 +94,19 @@ export async function streamAgentTurn(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let closed = false;
   const flush = (line: string) => {
     const trimmed = line.trim();
     if (!trimmed) return;
+    let event: AgentEvent;
     try {
-      onEvent(JSON.parse(trimmed) as AgentEvent);
+      event = JSON.parse(trimmed) as AgentEvent;
     } catch {
       // A malformed line is skipped rather than ending the reply.
+      return;
     }
+    if (event.type === "done" || event.type === "error") closed = true;
+    onEvent(event);
   };
   for (;;) {
     const { value, done } = await reader.read();
@@ -113,4 +120,7 @@ export async function streamAgentTurn(
     }
   }
   flush(buffer + decoder.decode());
+  if (!closed) {
+    throw new Error("The assistant was cut off before it finished. Check what changed, then ask it to carry on.");
+  }
 }

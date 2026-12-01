@@ -67,7 +67,7 @@ function job(overrides: Partial<ExtractionJobRow> = {}): ExtractionJobRow {
     id: "11111111-1111-4111-8111-111111111111",
     source_id: "22222222-2222-4222-8222-222222222222",
     kind: "extract",
-    storage_path: "user/source.pdf",
+    storage_path: "user-1/project/source.pdf",
     filename: "source.pdf",
     file_size: 100,
     status: "processing",
@@ -82,20 +82,18 @@ function job(overrides: Partial<ExtractionJobRow> = {}): ExtractionJobRow {
   };
 }
 
-function client(options: { cached?: boolean } = {}) {
+function client(options: { cached?: boolean; cachedPages?: number } = {}) {
   const events: string[] = [];
   const pageRows = options.cached
-    ? [
-        {
-          page_number: 1,
-          extractor: "mistral-ocr",
-          extractor_version: "pdf-test",
-          quality_score: 0.9,
-          inspection: null,
-          normalized_blocks: document.pages[0]!.blocks,
-          markdown: document.pages[0]!.markdown,
-        },
-      ]
+    ? Array.from({ length: options.cachedPages ?? 1 }, (_, index) => ({
+        page_number: index + 1,
+        extractor: "mistral-ocr",
+        extractor_version: "pdf-test",
+        quality_score: 0.9,
+        inspection: null,
+        normalized_blocks: document.pages[0]!.blocks,
+        markdown: document.pages[0]!.markdown,
+      }))
     : [];
 
   return {
@@ -123,7 +121,11 @@ function client(options: { cached?: boolean } = {}) {
           const query = {
             select: vi.fn(() => query),
             eq: vi.fn(() => query),
-            order: vi.fn(async () => ({ data: pageRows, error: null })),
+            order: vi.fn(() => query),
+            range: vi.fn(async (from: number, to: number) => ({
+              data: pageRows.slice(from, to + 1),
+              error: null,
+            })),
             upsert: vi.fn(async () => {
               events.push("persist-page");
               return { error: null };
@@ -225,5 +227,36 @@ describe("OCR credit lifecycle", () => {
         generation_error: "AI credits exhausted.",
       }),
     );
+  });
+
+  it("reuses the saved pages of a book longer than one API response on retry", async () => {
+    const { supabase } = client({ cached: true, cachedPages: 1713 });
+
+    await processJob(
+      supabase as never,
+      config,
+      job({ pages_total: 1713, credit_transaction_id: "credit-1" }),
+    );
+
+    expect(extractPdfHybrid).not.toHaveBeenCalled();
+    expect(settleWorkerCredits).toHaveBeenCalledWith(supabase, "credit-1", 1713 * 4);
+    expect(updateJob).toHaveBeenCalledWith(
+      supabase,
+      job().id,
+      expect.objectContaining({ status: "ready", pages_total: 1713 }),
+    );
+  });
+
+  it("refuses a file outside the source owner's folder before reading it", async () => {
+    const { supabase } = client();
+    const { downloadPdf } = await import("../storage.js");
+
+    for (const storage_path of ["someone-else/project/source.pdf", "user-1/../someone-else/source.pdf"]) {
+      await expect(processJob(supabase as never, config, job({ storage_path }))).rejects.toThrow(
+        /stored file for this source could not be read/,
+      );
+    }
+    expect(downloadPdf).not.toHaveBeenCalled();
+    expect(extractPdfHybrid).not.toHaveBeenCalled();
   });
 });

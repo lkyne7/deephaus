@@ -8,7 +8,11 @@ import {
   type PublicationCardContent,
 } from "./types";
 
-export type ProjectCard = PublicationCardContent & { source_card_id: string };
+export type ProjectCard = PublicationCardContent & {
+  source_card_id: string;
+  /** For a card added back to a deck it was in before: the revision it returns at. */
+  revision?: number;
+};
 
 /** A published card as stored: its row id, stable source id and revision. */
 export type PublishedCard = PublicationCardContent & {
@@ -114,6 +118,41 @@ export function diffCards(project: ProjectCard[], published: PublishedCard[]): C
   return diff;
 }
 
+/**
+ * A card that was in the deck before (removed, then restored by an undo or put
+ * back by its author) keeps its id, so it carries on from its last revision.
+ * Starting again at 1 would reuse the numbers its earlier history is kept under.
+ */
+export async function continueRevisions(
+  supabase: SupabaseClient,
+  publicationId: string,
+  added: ProjectCard[],
+): Promise<void> {
+  const last = new Map<string, number>();
+  try {
+    for (const batch of chunk(added.map((card) => card.source_card_id), 100)) {
+      const rows = await fetchAllRows<{ source_card_id: string; revision: number }>((from, to) =>
+        supabase
+          .from("publication_card_revisions")
+          .select("source_card_id, revision")
+          .eq("publication_id", publicationId)
+          .in("source_card_id", batch)
+          .order("source_card_id", { ascending: true })
+          .order("revision", { ascending: true })
+          .range(from, to),
+      );
+      for (const row of rows) last.set(row.source_card_id, Math.max(last.get(row.source_card_id) ?? 0, row.revision));
+    }
+  } catch {
+    // No history table yet, or it can't be read: cards start at 1, as before.
+    return;
+  }
+  for (const card of added) {
+    const revision = last.get(card.source_card_id);
+    if (revision) card.revision = revision + 1;
+  }
+}
+
 /** Drop columns the database doesn't have yet from rows about to be written. */
 function withoutColumns<T extends Record<string, unknown>>(rows: T[], columns: readonly string[]): T[] {
   return rows.map((row) => {
@@ -147,7 +186,7 @@ export async function applyCardDiff(supabase: SupabaseClient, publicationId: str
     ...cardFields(card),
     // Lets a learner's copy be updated card by card instead of replaced.
     source_card_id: card.source_card_id,
-    revision: 1,
+    revision: card.revision ?? 1,
     updated_at: now,
   }));
   for (const batch of chunk(inserts, 500)) {
@@ -206,7 +245,7 @@ export async function recordChange(
   const revisions = [
     ...diff.added.map((card) => ({
       source_card_id: card.source_card_id,
-      revision: 1,
+      revision: card.revision ?? 1,
       op: "add",
       content: cardFields(card),
     })),
@@ -227,8 +266,10 @@ export async function recordChange(
   ].map((row) => ({ ...row, publication_id: publicationId, change_id: (change as { id: string }).id }));
 
   for (const batch of chunk(revisions, 500)) {
+    // Never write over a revision that is already kept: it belongs to an earlier change.
     const { error: revisionError } = await supabase.from("publication_card_revisions").upsert(batch, {
       onConflict: "publication_id,source_card_id,revision",
+      ignoreDuplicates: true,
     });
     if (revisionError) {
       console.warn("[community] could not save card history", revisionError.message);
@@ -485,6 +526,7 @@ async function publishCards(
     return { ...updated, changes };
   }
 
+  if (existing) await continueRevisions(supabase, publication.id, diff.added);
   await applyCardDiff(supabase, publication.id, diff);
 
   if (existing) {

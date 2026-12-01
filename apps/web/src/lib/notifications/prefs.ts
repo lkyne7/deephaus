@@ -101,6 +101,11 @@ export function deviceDto(device: DeviceRow): NotificationDeviceDto {
  * row whoever is signed in on it, so a row left by another account on the same
  * browser is taken over rather than duplicated. That needs the service client:
  * a student cannot touch another account's row.
+ *
+ * `refresh` is the device checking in by itself when the app loads. It keeps
+ * the row current and restores one the push service made us drop, but it never
+ * turns back on a device that was removed in settings: that row is returned as
+ * it is, still off, so the device can turn itself off too.
  */
 export async function registerDevice(
   service: SupabaseClient,
@@ -110,8 +115,19 @@ export async function registerDevice(
     token: string;
     subscription?: unknown;
     label?: string;
+    refresh?: boolean;
   },
 ): Promise<DeviceRow> {
+  if (device.refresh) {
+    const { data: existing, error: lookupError } = await service
+      .from("push_devices")
+      .select(DEVICE_COLUMNS)
+      .eq("platform", device.platform)
+      .eq("token", device.token)
+      .maybeSingle();
+    if (lookupError) throw new Error(lookupError.message);
+    if (existing && (existing as DeviceRow).enabled === false) return existing as DeviceRow;
+  }
   const { data, error } = await service
     .from("push_devices")
     .upsert(
@@ -132,15 +148,51 @@ export async function registerDevice(
   return data as DeviceRow;
 }
 
+/**
+ * Remove a device. By token it is the device itself turning reminders off, and
+ * the row is deleted. By id it is a row in the settings list, most often
+ * another device: that one still holds its push subscription and would sign
+ * itself up again on its next load, so the row is kept, switched off, until
+ * the device checks in and finds out (see `registerDevice`).
+ */
 export async function removeDevice(
   supabase: SupabaseClient,
   userId: string,
   match: { id?: string; token?: string },
 ): Promise<void> {
-  let query = supabase.from("push_devices").delete().eq("user_id", userId);
-  if (match.id) query = query.eq("id", match.id);
-  else if (match.token) query = query.eq("token", match.token);
-  else return;
-  const { error } = await query;
+  if (match.id) {
+    const { error } = await supabase
+      .from("push_devices")
+      .update({ enabled: false })
+      .eq("user_id", userId)
+      .eq("id", match.id);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  if (!match.token) return;
+  const { error } = await supabase
+    .from("push_devices")
+    .delete()
+    .eq("user_id", userId)
+    .eq("token", match.token);
   if (error) throw new Error(error.message);
+}
+
+/**
+ * Have the dispatcher look at this student on its next pass. It skips ahead
+ * through quiet hours and spent daily caps using the settings it saw then, so
+ * a new time, quiet hour, zone or device would otherwise wait for that skip to
+ * run out and could miss its slot. Needs the service client: students cannot
+ * write this table. Never throws; the change itself is already saved.
+ */
+export async function markReminderCheckDue(service: SupabaseClient, userId: string): Promise<void> {
+  try {
+    const { error } = await service
+      .from("notification_state")
+      .update({ next_check_at: new Date().toISOString() })
+      .eq("user_id", userId);
+    if (error) console.warn("[reminders] could not bring the next check forward:", error.message);
+  } catch (cause) {
+    console.warn("[reminders] could not bring the next check forward:", cause instanceof Error ? cause.message : cause);
+  }
 }

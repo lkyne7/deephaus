@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CardBatchError, moveCards, normalizeTag, tagCards } from "@/lib/cards/batch";
+import { CardBatchError, moveCards, normalizeTag, suspendCards, tagCards } from "@/lib/cards/batch";
 import { fakeSupabase, projectCards, type Row, type Tables } from "@/lib/community/__tests__/fake-supabase";
 
 function card(id: string, jobId: string, sortOrder: number, extra: Partial<Row> = {}): Row {
@@ -153,5 +153,85 @@ describe("tagCards", () => {
     await expect(tagCards(fakeSupabase(seed()) as never, ["b1"], " , ", "tag")).rejects.toMatchObject({
       status: 400,
     });
+  });
+});
+
+describe("suspendCards", () => {
+  /** A review row with a schedule worth keeping. */
+  const studied = (cardId: string, clozeOrd: number): Row => ({
+    id: `r-${cardId}-${clozeOrd}`,
+    card_id: cardId,
+    user_id: "me",
+    cloze_ord: clozeOrd,
+    state: 2,
+    reps: 6,
+    stability: 40,
+    due: "2027-03-01T00:00:00.000Z",
+    suspended: false,
+  });
+  const reviewsOf = (tables: Tables, cardId: string) =>
+    tables.card_reviews.filter((row) => row.card_id === cardId && row.user_id === "me");
+
+  it("flags a studied card's rows and gives an unstudied card a row to hold the flag", async () => {
+    const tables = seed();
+    tables.card_reviews = [studied("b1", 0), studied("b2", 1), studied("b2", 2)];
+    await suspendCards(fakeSupabase(tables) as never, "me", ["b1", "b2", "b3"], true);
+
+    expect(reviewsOf(tables, "b1")).toEqual([{ ...studied("b1", 0), suspended: true, updated_at: expect.any(String) }]);
+    expect(reviewsOf(tables, "b2").map((row) => [row.cloze_ord, row.reps, row.suspended])).toEqual([
+      [1, 6, true],
+      [2, 6, true],
+    ]);
+    expect(reviewsOf(tables, "b3")).toMatchObject([{ cloze_ord: 0, state: 0, reps: 0, suspended: true }]);
+
+    await suspendCards(fakeSupabase(tables) as never, "me", ["b1", "b2", "b3"], false);
+    expect(tables.card_reviews.map((row) => row.suspended)).toEqual([false, false, false, false]);
+    expect(tables.card_reviews).toHaveLength(4);
+  });
+
+  it("keeps every schedule when the selection has more review rows than one response returns", async () => {
+    const tables = seed();
+    // Two image cards with many parts each, then the basic cards: 1,203 rows,
+    // against a response cap of 1,000.
+    tables.card_reviews = [
+      ...Array.from({ length: 600 }, (_, i) => studied("b1", i + 1)),
+      ...Array.from({ length: 600 }, (_, i) => studied("b2", i + 1)),
+      studied("b3", 0),
+      studied("c1", 0),
+      studied("c2", 0),
+    ];
+    const supabase = fakeSupabase(tables, { maxRows: 1000 });
+    await suspendCards(supabase as never, "me", ["b1", "b2", "b3", "c1", "c2"], true);
+
+    expect(tables.card_reviews).toHaveLength(1203);
+    expect(tables.card_reviews.every((row) => row.suspended === true)).toBe(true);
+    for (const id of ["b3", "c1", "c2"]) {
+      expect(reviewsOf(tables, id)).toMatchObject([{ cloze_ord: 0, state: 2, reps: 6, stability: 40, due: studied(id, 0).due }]);
+    }
+    // No placeholder row was added to a card that already had rows.
+    expect(reviewsOf(tables, "b1").some((row) => row.cloze_ord === 0)).toBe(false);
+  });
+
+  it("never rewrites a row that appears between the read and the write", async () => {
+    const tables = seed();
+    tables.card_reviews = [];
+    const supabase = fakeSupabase(tables, {
+      // A review of b1 lands from another device just before the placeholder is written.
+      beforeRequest: (request) => {
+        if (request === "upsert card_reviews") tables.card_reviews.push(studied("b1", 0));
+      },
+    });
+    await suspendCards(supabase as never, "me", ["b1"], true);
+
+    expect(reviewsOf(tables, "b1")).toMatchObject([{ state: 2, reps: 6, stability: 40, suspended: true }]);
+  });
+
+  it("leaves other people's rows for the same card alone", async () => {
+    const tables = seed();
+    tables.card_reviews = [{ ...studied("b1", 0), id: "theirs", user_id: "someone-else" }];
+    await suspendCards(fakeSupabase(tables) as never, "me", ["b1"], true);
+
+    expect(tables.card_reviews.find((row) => row.id === "theirs")).toMatchObject({ suspended: false, reps: 6 });
+    expect(reviewsOf(tables, "b1")).toMatchObject([{ cloze_ord: 0, state: 0, suspended: true }]);
   });
 });

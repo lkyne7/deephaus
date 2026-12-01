@@ -65,6 +65,7 @@ import { openSection } from "@/lib/sections";
 import { readStoredStudyAudioAutoplay, writeStoredStudyAudioAutoplay } from "@/lib/study/audio-autoplay";
 import {
   NO_SESSION_COUNTS,
+  dropLaterCopies,
   dropStaleCards,
   pageCounts,
   pendingCardKeys,
@@ -595,7 +596,8 @@ export function StudySession({
 
   /** False when the grade wasn't taken (nothing on screen, or a save still running). */
   function grade(gradeId: ReviewGrade): boolean {
-    if (!current || busy) return false;
+    // A suspend still saving is about to take this card out of the queue.
+    if (!current || busy || suspending) return false;
     const gradedIndex = index;
     // Guard against double-taps on the same queue slot; the save runs in the
     // background so the next card is on screen before it lands.
@@ -729,8 +731,12 @@ export function StudySession({
   // review log keeps its exam context either way.
   function undo() {
     const entry = undoStack[undoStack.length - 1];
-    if (!entry || busy) return;
+    if (!entry || busy || suspending) return;
     haptics.light();
+    // The card may sit further on as well: graded Again, it came back for its
+    // next step. That copy is the card as this grade left it, so it goes with
+    // the grade, or the card would be shown and graded a second time.
+    const stale = dropLaterCopies(queue, entry.cardIndex);
 
     // Apply optimistically so the reviewer doesn't freeze on the network round-trip.
     setBusy(true);
@@ -756,10 +762,20 @@ export function StudySession({
       })
       .then((restored) => {
         setQueue((cards) =>
-          cards.map((card, cardIndex) =>
+          dropLaterCopies(cards, entry.cardIndex).queue.map((card, cardIndex) =>
             cardIndex === entry.cardIndex ? applyRestoreToCard(card, restored) : card,
           ),
         );
+        if (stale.removed > 0) {
+          // Redo entries from there on point at positions that have moved.
+          setRedoStack((stack) => stack.filter((item) => item.cardIndex < stale.removedAt));
+          // An exam counts down from its page, which held the copy.
+          setPage((shown) =>
+            stale.removedAt >= shown.start
+              ? { ...shown, ready: Math.max(0, shown.ready - stale.removed) }
+              : shown,
+          );
+        }
       })
       .catch((e) => {
         // Roll back the optimistic state if the restore is rejected.
@@ -780,7 +796,7 @@ export function StudySession({
 
   function redo() {
     const entry = redoStack[redoStack.length - 1];
-    if (!entry || busy) return;
+    if (!entry || busy || suspending) return;
     haptics.light();
 
     setBusy(true);
@@ -861,26 +877,11 @@ export function StudySession({
         c.id === updated.id
           ? {
               ...c,
-              front: updated.front ?? c.front,
-              back: updated.back ?? c.back,
-              cloze_text: updated.cloze_text ?? c.cloze_text,
-              extra: updated.extra ?? c.extra,
-            }
-          : c,
-      ),
-    );
-  }
-
-  function updateCurrentCard(updated: StudyCardFields) {
-    setQueue((q) =>
-      q.map((c, i) =>
-        i === index
-          ? {
-              ...c,
-              front: updated.front,
-              back: updated.back,
-              cloze_text: updated.cloze_text,
-              extra: updated.extra,
+              // Only a field left out keeps its text: an edit that empties one sends null.
+              front: updated.front !== undefined ? updated.front : c.front,
+              back: updated.back !== undefined ? updated.back : c.back,
+              cloze_text: updated.cloze_text !== undefined ? updated.cloze_text : c.cloze_text,
+              extra: updated.extra !== undefined ? updated.extra : c.extra,
             }
           : c,
       ),
@@ -1187,7 +1188,7 @@ export function StudySession({
         // A swipe across the card grades it: right for Good, left for Again.
         <SwipeGradeCard
           cardKey={`${index}:${current.queue_key}`}
-          enabled={revealed && !busy}
+          enabled={revealed && !busy && !suspending}
           intervals={current.intervals}
           onGrade={(gradeId) => grade(gradeId)}
         >
@@ -1197,7 +1198,7 @@ export function StudySession({
 
       <ReviewDock
         revealed={revealed}
-        disabled={busy}
+        disabled={busy || suspending}
         intervals={current.intervals}
         onReveal={revealAnswer}
         onGrade={(gradeId) => grade(gradeId)}
@@ -1271,7 +1272,9 @@ export function StudySession({
             setPanelMode(null);
           }}
           onSaved={(updated) => {
-            updateCurrentCard(updated);
+            // By id, so the card's other clozes later in the queue and the
+            // finish page's copy show the edit too.
+            updateCardText(updated);
             if (suggestAfterSave.current && cardShare?.publicationId && cardShare.sourceCardId) {
               suggestAfterSave.current = false;
               offerSuggestion(cardShare.publicationId, cardShare.sourceCardId);

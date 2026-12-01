@@ -18,6 +18,7 @@ const RESERVED_USERNAMES = new Set([
   "auth",
   "dashboard",
   "deephaus",
+  "dekki",
   "help",
   "login",
   "moderator",

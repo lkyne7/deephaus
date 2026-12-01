@@ -1,8 +1,9 @@
-import { MAX_PDF_BYTES, MAX_SOURCE_FILE_BYTES, MAX_VIDEO_BYTES } from "@deephaus/shared";
+import { MAX_PDF_BYTES, MAX_SOURCE_FILE_BYTES } from "@deephaus/shared";
 import type { GoogleDriveFileSummary } from "@/components/google-drive-picker";
 import type { NotionPageSummary } from "@/components/notion-page-picker";
 import { detectSourceFileKind, fileExtension } from "@/lib/sources/file-types";
 import { titleFromText, truncateTitle } from "@/lib/sources/text-title";
+import { MAX_TRANSCRIBE_VIDEO_BYTES, MAX_TRANSCRIBE_VIDEO_MB } from "@/lib/video/limits";
 import { parseYouTubeVideoId } from "@/lib/youtube/parse";
 
 /**
@@ -25,7 +26,6 @@ export const PASTE_AS_SOURCE_MIN_CHARS = 1200;
 
 const MAX_FILE_MB = MAX_SOURCE_FILE_BYTES / (1024 * 1024);
 const MAX_PDF_MB = MAX_PDF_BYTES / (1024 * 1024);
-const MAX_VIDEO_MB = MAX_VIDEO_BYTES / (1024 * 1024);
 // Keep PDF uploads on the hybrid worker by default so mathematical notation is
 // reconstructed by OCR instead of flattened by the legacy text-only parser.
 const PDF_EXTRACTION_V2 = process.env.NEXT_PUBLIC_PDF_EXTRACTION_V2 !== "false";
@@ -33,7 +33,7 @@ const PDF_EXTRACTION_V2 = process.env.NEXT_PUBLIC_PDF_EXTRACTION_V2 !== "false";
 export const DOCUMENT_SIZE_HINT = `PDF, Word, PowerPoint, Excel · up to ${
   PDF_EXTRACTION_V2 ? MAX_PDF_MB : MAX_FILE_MB
 } MB`;
-export const VIDEO_SIZE_HINT = `MP4, WebM, MOV · up to ${MAX_VIDEO_MB} MB`;
+export const VIDEO_SIZE_HINT = `MP4, WebM, MOV · up to ${MAX_TRANSCRIBE_VIDEO_MB} MB`;
 
 export function newAttachmentId(): string {
   return `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -76,8 +76,11 @@ export function attachmentFromFile(
     return { attachment: { id: newAttachmentId(), kind: "document", file, extractImages: true } };
   }
   if (kind === "video") {
-    if (file.size > MAX_VIDEO_BYTES) {
-      return { error: `${file.name} is too large. Videos must be under ${MAX_VIDEO_MB} MB.` };
+    // The transcription request takes 25 MB; say so before the upload, not after it.
+    if (file.size > MAX_TRANSCRIBE_VIDEO_BYTES) {
+      return {
+        error: `${file.name} is too large. Videos must be under ${MAX_TRANSCRIBE_VIDEO_MB} MB. Trim or compress it, or use a YouTube link.`,
+      };
     }
     return { attachment: { id: newAttachmentId(), kind: "video", file } };
   }

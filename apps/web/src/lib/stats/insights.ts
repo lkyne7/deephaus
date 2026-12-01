@@ -4,10 +4,18 @@ export type DayCount = { date: string; count: number };
 
 export type HeatmapCell = { date: Date; inYear: boolean; future: boolean };
 
-/** A full Jan-Dec grid of Monday-first weeks, including days still to come. */
-export function buildYearWeeks(year: number, now = new Date()): HeatmapCell[][] {
-  const today = new Date(now);
-  today.setHours(23, 59, 59, 999);
+function dateKey(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * A full Jan-Dec grid of Monday-first weeks, including days still to come.
+ * `todayKey` (`YYYY-MM-DD`) is today as the data counts it: the user's study
+ * day, which can differ from this device's date late at night or abroad.
+ */
+export function buildYearWeeks(year: number, now = new Date(), todayKey = dateKey(now)): HeatmapCell[][] {
   const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
 
   const cursor = new Date(year, 0, 1);
@@ -19,7 +27,7 @@ export function buildYearWeeks(year: number, now = new Date()): HeatmapCell[][] 
     const week: HeatmapCell[] = [];
     for (let i = 0; i < 7; i++) {
       const date = new Date(cursor);
-      week.push({ date, inYear: date.getFullYear() === year, future: date > today });
+      week.push({ date, inYear: date.getFullYear() === year, future: dateKey(date) > todayKey });
       cursor.setDate(cursor.getDate() + 1);
     }
     weeks.push(week);

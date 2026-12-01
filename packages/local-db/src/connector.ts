@@ -117,15 +117,20 @@ class ReviewLogGoneError extends Error {
  * PowerSync applies no downloaded checkpoint while writes are pending, so one
  * of these held in the queue freezes every later change and all server data.
  *
+ * PT409 is the server's own "this write conflicts and always will" (a review
+ * or undo it cannot place; see 20261207120000). Retrying it froze queues for
+ * days, and the server's copy is the one that stands either way.
+ *
  * Auth failures are deliberately absent: an expired JWT (401, PGRST301/303) or
  * a missing one ("Authentication required", RLS 42501) clears up once the
- * session refreshes, so those keep retrying.
+ * session refreshes, so those keep retrying. 40001 does too: on a migrated
+ * database it can only be a real serialization failure, which a retry clears.
  */
 export function isPermanentUploadRejection(error: unknown): boolean {
   if (error instanceof ReviewLogGoneError) return true;
   if (!error || typeof error !== "object") return false;
   const { code, message } = error as { code?: unknown; message?: unknown };
-  if (code === "23503") return true;
+  if (code === "23503" || code === "PT409") return true;
   return (
     code === "42501" &&
     typeof message === "string" &&
@@ -158,6 +163,16 @@ function isUnscheduledReviewWrite(entry: CrudEntry): boolean {
     entry.opData != null &&
     "due" in entry.opData &&
     entry.opData.due == null
+  );
+}
+
+/** A card_reviews PATCH that only moves `suspended` (and its timestamp). */
+function isSuspendOnlyPatch(entry: CrudEntry): boolean {
+  if (entry.table !== "card_reviews" || entry.op !== UpdateType.PATCH) return false;
+  const columns = Object.keys(entry.opData ?? {});
+  return (
+    columns.includes("suspended") &&
+    columns.every((column) => column === "suspended" || column === "updated_at")
   );
 }
 
@@ -273,7 +288,7 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
     }
 
     try {
-      await this.uploadTransaction(transaction);
+      await this.uploadTransaction(transaction, database);
       this.uploadFailures = 0;
       this.uploadRetryAt = 0;
     } catch (error) {
@@ -297,7 +312,10 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
     this.lastUploadError = error;
   }
 
-  private async uploadTransaction(transaction: CrudTransaction): Promise<void> {
+  private async uploadTransaction(
+    transaction: CrudTransaction,
+    database: AbstractPowerSyncDatabase,
+  ): Promise<void> {
     try {
       if (await this.applyUndoTransaction(transaction.crud)) {
         await transaction.complete();
@@ -319,7 +337,7 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
 
     for (const entry of transaction.crud) {
       try {
-        await this.applyEntry(entry);
+        await this.applyEntry(entry, database);
       } catch (error) {
         // Skip only the entry the server refuses for good; the rest of the
         // transaction still has somewhere to go.
@@ -525,7 +543,42 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
     if (error) throw error;
   }
 
-  private async applyEntry(entry: CrudEntry): Promise<void> {
+  /**
+   * A suspend queued against a local review id the server never used: the
+   * server made the row under its own id (an undo and redo back from "new", or
+   * a review it reconciled), so the update by id matches nothing and the
+   * suspend would be lost without a word. Carry it onto the server's row for
+   * the same card and ordinal. The key columns never change, so the local row
+   * is safe to read even with later writes queued behind this one.
+   */
+  private async applySuspendByLocalKey(
+    database: AbstractPowerSyncDatabase,
+    localId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    const row = await database.getOptional<{
+      card_id: string | null;
+      user_id: string | null;
+      cloze_ord: number | null;
+    }>(`SELECT card_id, user_id, cloze_ord FROM card_reviews WHERE id = ?`, [
+      localId,
+    ]);
+    if (!row || typeof row.card_id !== "string" || typeof row.user_id !== "string")
+      return;
+    await this.updateSuspendByKey(
+      {
+        cardId: row.card_id,
+        userId: row.user_id,
+        clozeOrd: Number(row.cloze_ord ?? 0),
+      },
+      payload,
+    );
+  }
+
+  private async applyEntry(
+    entry: CrudEntry,
+    database: AbstractPowerSyncDatabase,
+  ): Promise<void> {
     if (RETIRED_TABLES.has(entry.table)) return;
     if (!WRITABLE_TABLES.has(entry.table)) {
       // Retain the transaction in the queue. Silently completing it would
@@ -575,6 +628,16 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
         // Only the suspend flag belongs to the server's row; the placeholder's
         // other columns describe a schedule that row never had.
         await this.updateSuspendByKey(alias, payload);
+        return;
+      }
+      if (isSuspendOnlyPatch(entry)) {
+        const { data, error } = await table
+          .update(payload)
+          .eq(idColumn, entry.id)
+          .select("id");
+        if (error) throw error;
+        if (Array.isArray(data) && data.length === 0)
+          await this.applySuspendByLocalKey(database, entry.id, payload);
         return;
       }
       const { error } = await table.update(payload).eq(idColumn, entry.id);

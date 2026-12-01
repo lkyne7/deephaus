@@ -24,6 +24,7 @@ export default function InsightsScreen() {
   const [year, setYear] = useState(new Date().getFullYear());
   const [heatmap, setHeatmap] = useState<Record<string, number>>({});
   const [heatmapForecast, setHeatmapForecast] = useState<Record<string, number>>({});
+  const [heatmapToday, setHeatmapToday] = useState<string | undefined>(undefined);
   // The drawer keeps Insights mounted, so reload whenever it's shown again
   // (after a session, say) and on pull to refresh.
   const [refreshKey, setRefreshKey] = useState(0);
@@ -70,6 +71,7 @@ export default function InsightsScreen() {
         if (!active) return;
         setHeatmap(data.counts);
         setHeatmapForecast(data.forecast ?? {});
+        setHeatmapToday(data.today);
       })
       .catch(() => {
         if (!active) return;
@@ -115,7 +117,12 @@ export default function InsightsScreen() {
                   style={styles.yearSelect}
                 />
               </View>
-              <ReviewHeatmap year={year} counts={heatmap} forecast={heatmapForecast} />
+              <ReviewHeatmap
+                year={year}
+                counts={heatmap}
+                forecast={heatmapForecast}
+                today={heatmapToday}
+              />
             </Card>
           }
         >

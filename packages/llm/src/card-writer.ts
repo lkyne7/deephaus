@@ -59,6 +59,8 @@ interface WriterBase {
   level: QualityLevel;
   keys: GenerationKeys;
   env?: Record<string, string | undefined>;
+  /** Ends the model call early (the assistant's turn ran out of time); the result is then an error. */
+  signal?: AbortSignal;
 }
 
 export interface WriteCardsInput extends WriterBase {
@@ -205,6 +207,7 @@ export async function writeCards(input: WriteCardsInput): Promise<CardWriterResu
     schemaName: "flashcards",
     schema: WRITTEN_CARDS_SCHEMA,
     temperature: 0.4,
+    signal: input.signal,
   });
   if (response.error) return { cards: [], model, tokenUsage: response.tokenUsage, error: response.error };
   const raw = parseCards(response.content);
@@ -235,6 +238,7 @@ export async function rewriteCards(input: RewriteCardsInput): Promise<CardWriter
     schemaName: "revised_flashcards",
     schema: REWRITTEN_CARDS_SCHEMA,
     temperature: 0.3,
+    signal: input.signal,
   });
   if (response.error) return { cards: [], model, tokenUsage: response.tokenUsage, error: response.error };
   const raw = parseCards(response.content);

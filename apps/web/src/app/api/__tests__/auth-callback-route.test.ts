@@ -158,7 +158,27 @@ describe("GET /auth/callback", () => {
     });
     const response = await GET(new NextRequest("https://app.test/auth/callback?code=abc"));
     expect(capture).not.toHaveBeenCalled();
-    expect(response.headers.get("location")).toContain("/?error=auth");
+    expect(response.headers.get("location")).toBe("https://app.test/login?error=link");
+  });
+
+  it("sends a failed sign-in link to the sign-in page, keeping a safe destination", async () => {
+    exchangeCodeForSession.mockResolvedValue({ data: { user: null }, error: { message: "expired" } });
+    const withNext = await GET(
+      new NextRequest("https://app.test/auth/callback?code=abc&next=%2Fdecks%3Fdeck%3D1"),
+    );
+    expect(withNext.headers.get("location")).toBe(
+      "https://app.test/login?error=link&next=%2Fdecks%3Fdeck%3D1",
+    );
+
+    const unsafe = await GET(new NextRequest("https://app.test/auth/callback?code=abc&next=//evil.test"));
+    expect(unsafe.headers.get("location")).toBe("https://app.test/login?error=link");
+
+    verifyOtp.mockResolvedValue({ data: { user: null }, error: { message: "Email link is invalid" } });
+    const tokenLink = await GET(new NextRequest("https://app.test/auth/callback?token_hash=abc&type=magiclink"));
+    expect(tokenLink.headers.get("location")).toBe("https://app.test/login?error=link");
+
+    const nothing = await GET(new NextRequest("https://app.test/auth/callback"));
+    expect(nothing.headers.get("location")).toBe("https://app.test/login?error=link");
   });
 
   it("still signs the user in when analytics delivery fails", async () => {

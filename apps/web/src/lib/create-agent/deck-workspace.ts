@@ -240,6 +240,27 @@ function cardAnswer(card: WorkspaceCard): string {
   return card.type === "cloze" ? plainText(card.extra) : plainText(card.back);
 }
 
+/**
+ * Whether a patch gives the card nothing new: every field it sets (among the
+ * ones the card's type has) already reads that way. The sanitizer answers
+ * null for this and for a patch that would break the card alike, and only the
+ * second is a problem to report.
+ */
+export function leavesCardUnchanged(
+  card: Pick<WorkspaceCard, "type" | "front" | "back" | "cloze_text" | "extra" | "tags">,
+  patch: { front?: string | null; back?: string | null; cloze_text?: string | null; extra?: string | null; tags?: string[] | null },
+): boolean {
+  const same = (next: string | null | undefined, current: string | null) =>
+    next == null || next.trim() === (current ?? "").trim();
+  const sameTags =
+    patch.tags == null ||
+    (patch.tags.length === card.tags.length && patch.tags.every((tag, index) => tag.trim() === card.tags[index]));
+  if (!sameTags) return false;
+  if (card.type === "cloze") return same(patch.cloze_text, card.cloze_text) && same(patch.extra, card.extra);
+  if (card.type === "basic") return same(patch.front, card.front) && same(patch.back, card.back);
+  return same(patch.front, card.front);
+}
+
 /** One card as a compact line pair for find_cards. */
 export function cardPreview(card: WorkspaceCard, sourceTitles: ReadonlyMap<string, string>): string {
   const meta = [
@@ -314,6 +335,12 @@ export function describeContext(deck: DeckSnapshot, view: AgentView): string {
     lines.push(`The list shows only cards from ${titles.get(view.filterSourceId)}`);
   }
   if (view.showingNew) lines.push("The list shows only new cards the person hasn't opened yet");
+  const search = view.search?.trim();
+  if (search) lines.push(`The list shows only cards matching their search for “${clip(search, 80)}”`);
+  // A narrowed list shows no card numbers, so a number from the person there is their own count.
+  if (search || view.showingNew || (view.filterSourceId && titles.has(view.filterSourceId))) {
+    lines.push("While the list is narrowed the person sees no card numbers: a number they give is their own count down that list, not a deck number, so work out which card they mean");
+  }
   lines.push(`</context>`);
   return lines.join("\n");
 }
@@ -764,15 +791,16 @@ export class DeckWorkspace {
         tags: edit.tags ?? null,
       });
       if (update === null) {
+        // Null also means "nothing to change", which is not a rejection.
+        if (leavesCardUnchanged(card, edit)) {
+          unchanged.push(card.number);
+          continue;
+        }
         problems.push(
           `card ${card.number}: edit rejected (a ${card.type} card ${
             card.type === "cloze" ? "needs at least one {{c1::…}} deletion" : "can't lose its front or back"
           }, and keeps its type)`,
         );
-        continue;
-      }
-      if (Object.keys(update).length === 0) {
-        unchanged.push(card.number);
         continue;
       }
       pending.push({ card, update: { ...update } });
@@ -1089,9 +1117,10 @@ export class DeckWorkspace {
           { id: card.id, type: card.type, front: card.front, back: card.back, cloze_text: card.cloze_text, extra: card.extra, tags: card.tags },
           { id: card.id, front: revised.front, back: revised.back, cloze_text: revised.cloze_text, extra: revised.extra, tags: null },
         );
-        if (update === null) problems.push(`card ${card.number}: the rewrite broke the card, so it wasn't saved`);
-        else if (Object.keys(update).length === 0) unchanged.push(card.number);
-        else pending.push({ card, update: { ...update } });
+        // The writer returns every card, changed or not; null also means "left as it was".
+        if (update !== null) pending.push({ card, update: { ...update } });
+        else if (leavesCardUnchanged(card, revised)) unchanged.push(card.number);
+        else problems.push(`card ${card.number}: the rewrite broke the card, so it wasn't saved`);
       }
       const saved = await this.save(pending, problems);
       const credits = rewriteCredits(saved.length, level);

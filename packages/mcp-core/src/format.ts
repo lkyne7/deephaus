@@ -65,7 +65,23 @@ export function presentBrowseCard(card: BrowseCardRow): Record<string, unknown> 
   };
 }
 
+/**
+ * A cloze deletion, as packages/shared/src/cloze-hint.ts reads one: everything
+ * up to the closing `}}`, split into answer and hint at the first `::`. An
+ * answer may hold a colon or a brace ("2:1", "10:30", LaTeX, inline styles).
+ */
+const CLOZE_DELETION = /\{\{c(\d+)::((?:(?!\}\})[\s\S])*?)\}\}/g;
+
+/** Whether the text has at least one `{{cN::answer}}` deletion. */
+export function hasClozeDeletion(clozeText: string): boolean {
+  return /\{\{c\d+::[\s\S]+?\}\}/.test(clozeText);
+}
+
+/** Hide every answer; a deletion's hint stays, since it is part of the question. */
 function maskClozeAnswers(clozeText: string | null): string | null {
   if (!clozeText) return clozeText;
-  return clozeText.replace(/\{\{c(\d+)::([^:}]+)(?:::([^}]+))?\}\}/g, "{{c$1::...}}");
+  return clozeText.replace(CLOZE_DELETION, (_match, ord: string, content: string) => {
+    const sep = content.indexOf("::");
+    return sep === -1 ? `{{c${ord}::...}}` : `{{c${ord}::...::${content.slice(sep + 2)}}}`;
+  });
 }

@@ -124,6 +124,17 @@ export function stripAnkiMediaFilenameArtifacts(
   return normalizeCardTextWhitespace(kept.join("\n"));
 }
 
+// Private markers that carry structure through tag stripping and entity decoding.
+const INLINE_MATH_OPEN = "\u0002";
+const BLOCK_MATH_OPEN = "\u0004";
+const MATH_CLOSE = "\u0003";
+const MATH_SPAN = /([\u0002\u0004])([^\u0003]*)\u0003/g;
+const FORMULA_SPAN = /\u0006(\d+)\u0006/g;
+const ITEM_START = "\u0007";
+const ITEM_END = "\u0008";
+const ITEM_WITH_TEXT = /(\u0007(?:-|\d+\.))\s*(?=[^\s\u0007\u0008])/g;
+const ITEM_WITHOUT_TEXT = /\u0007(?:-|\d+\.)\s*(?=[\u0007\u0008]|$)/g;
+
 /** Pull the `src` filename out of an <img>, <audio> or <source> tag. */
 function imgSrc(tag: string): string | null {
   const match = tag.match(/\bsrc\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i);
@@ -141,6 +152,20 @@ export function ankiFieldToText(html: string | null | undefined): string {
   if (!html) return "";
 
   let out = html.replace(/\r\n/g, "\n");
+
+  // A field's own styles and scripts are not card text.
+  out = out.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "");
+
+  // Mark formulas so they come out as `$…$` / `$$…$$`, the form cards store:
+  // MathJax `\(…\)` and `\[…\]`, and the older `[$]`, `[$$]` and `[latex]` tags.
+  out = out.replace(/\[\$\$\]([\s\S]*?)\[\/\$\$\]/gi, `${BLOCK_MATH_OPEN}$1${MATH_CLOSE}`);
+  out = out.replace(/\[\$\]([\s\S]*?)\[\/\$\]/gi, `${INLINE_MATH_OPEN}$1${MATH_CLOSE}`);
+  out = out.replace(/\[latex\]([\s\S]*?)\[\/latex\]/gi, (_m, inner: string) =>
+    // A [latex] block is text that usually brings its own `$…$`.
+    inner.includes("$") ? inner : `${INLINE_MATH_OPEN}${inner}${MATH_CLOSE}`,
+  );
+  out = out.replace(/\\\(([\s\S]*?)\\\)/g, `${INLINE_MATH_OPEN}$1${MATH_CLOSE}`);
+  out = out.replace(/\\\[([\s\S]*?)\\\]/g, `${BLOCK_MATH_OPEN}$1${MATH_CLOSE}`);
 
   // Preserve images as a canonical, attribute-free marker.
   out = out.replace(/<img\b[^>]*>/gi, (tag) => {
@@ -166,6 +191,22 @@ export function ankiFieldToText(html: string | null | undefined): string {
   out = out.replace(/<(video|source)\b[^>]*>/gi, "");
   out = out.replace(/<\/(audio|video)>/gi, "");
 
+  // List items keep their bullet or number.
+  const lists: Array<{ ordered: boolean; count: number }> = [];
+  out = out.replace(/<\s*(\/?)(ul|ol|li)\b[^>]*>/gi, (_m, closing: string, name: string) => {
+    const tag = name.toLowerCase();
+    if (tag !== "li") {
+      if (!closing) lists.push({ ordered: tag === "ol", count: 0 });
+      else lists.pop();
+      // A blank line ends the list, so the text after it is not read as its last item.
+      return closing ? "\n\n" : "\n";
+    }
+    if (closing) return ITEM_END;
+    const list = lists[lists.length - 1];
+    if (list) list.count += 1;
+    return `\n${ITEM_START}${list?.ordered ? `${list.count}.` : "-"} `;
+  });
+
   // Block-level tags become line breaks.
   out = out.replace(/<\s*br\s*\/?\s*>/gi, "\n");
   out = out.replace(/<\/(p|div|li|tr|h[1-6]|blockquote)\s*>/gi, "\n");
@@ -175,10 +216,31 @@ export function ankiFieldToText(html: string | null | undefined): string {
   out = out.replace(/<[^>]+>/g, "");
 
   out = decodeEntities(out);
+
+  // A formula is LaTeX, not card markup: set it aside from the escaping below.
+  const formulas: string[] = [];
+  out = out.replace(MATH_SPAN, (_m, open: string, formula: string) => {
+    const inline = open === INLINE_MATH_OPEN;
+    // An inline formula sits on one line.
+    const source = inline ? formula.replace(/\s*\n\s*/g, " ").trim() : formula.trim();
+    if (!source) return "";
+    formulas.push(inline ? `$${source}$` : `$$${source}$$`);
+    return `\u0006${formulas.length - 1}\u0006`;
+  });
+
   // Every tag is gone, so a `<` left now is text Anki had escaped (`&lt;`).
   // Card text may carry raw HTML, so keep it escaped where it could read as a
   // tag (`List&lt;String&gt;` would otherwise render as "List").
   out = out.replace(/&(?=#?[a-z0-9]+;)/gi, "&amp;").replace(/<(?=[a-z/!?])/gi, "&lt;");
+  // Likewise a `>` that opens a line (`&gt;90%`) would read as a quotation.
+  out = out.replace(/^([ \t]*)>/gm, "$1&gt;");
+
+  // A bullet sits on the line of its text; one with no text is dropped.
+  // Items follow one another line by line, however the HTML was laid out.
+  out = out.replace(/\u0008\s+(?=\u0007)/g, "\u0008\n");
+  out = out.replace(ITEM_WITH_TEXT, "$1 ").replace(ITEM_WITHOUT_TEXT, "").replace(/[\u0007\u0008]/g, "");
+
+  out = out.replace(FORMULA_SPAN, (_m, index: string) => formulas[Number(index)] ?? "");
 
   // Restore media markers as canonical tags.
   out = out.replace(/\u0001IMG:([^\u0001]*)\u0001/g, (_m, src: string) => `<img src="${src}">`);
@@ -192,8 +254,9 @@ export function extractMediaFilenames(...fields: Array<string | null | undefined
   const names = new Set<string>();
   for (const field of fields) {
     if (!field) continue;
-    for (const match of field.matchAll(/<(?:img|audio)\s+src=["']([^"']+)["'][^>]*>/gi)) {
-      const name = decodeEntities(match[1].trim());
+    // The quote that opens the name closes it, so `Crohn's disease.jpg` is one name.
+    for (const match of field.matchAll(/<(?:img|audio)\s+src=(?:"([^"]+)"|'([^']+)')[^>]*>/gi)) {
+      const name = decodeEntities((match[1] ?? match[2]).trim());
       // Only local (apkg-bundled) filenames — leave hosted URLs untouched.
       if (name && !/^https?:\/\//i.test(name)) names.add(name);
     }
@@ -208,9 +271,9 @@ export function rewriteMediaRefs(
 ): string {
   if (!text) return "";
   const rewritten = text.replace(
-    /<(img|audio)\s+src=["']([^"']+)["'][^>]*>(?:\s*<\/audio>)?/gi,
-    (match, tag: string, rawName: string) => {
-      const name = decodeEntities(rawName.trim());
+    /<(img|audio)\s+src=(?:"([^"]+)"|'([^']+)')[^>]*>(?:\s*<\/audio>)?/gi,
+    (match, tag: string, doubleQuoted: string | undefined, singleQuoted: string | undefined) => {
+      const name = decodeEntities((doubleQuoted ?? singleQuoted ?? "").trim());
       if (/^https?:\/\//i.test(name)) return match;
       const url = filenameToUrl.get(name);
       if (!url) return "";

@@ -110,10 +110,9 @@ export type CreateCardsPaneProps = {
 };
 
 /**
- * Back-side text for a tile. Like `cardAnswerText` but keeps line structure so
- * multi-line answers (e.g. mnemonic item lists) keep their lines in the tile.
+ * The answer under a row's question as plain text. Only used to tell whether
+ * there is anything to show: the row itself renders the answer as rich text.
  */
-/** One line of plain text for the answer under a row's question. */
 function rowAnswerText(card: Pick<DraftCard, "type" | "back" | "extra">): string {
   return cardAnswerText(card)
     .replace(/<[^>]+>/g, " ")
@@ -161,7 +160,12 @@ const CardRowBody = memo(function CardRowBody({
           <span className="dhc-row__empty">Empty card</span>
         )}
       </div>
-      {answer ? <div className="dh-cards-row__answer">{answer}</div> : null}
+      {answer ? (
+        <div className="dh-cards-row__answer">
+          {/* Rendered like the question and the Cards page rows, so math reads as a formula, not its source. */}
+          <CardContentRenderer content={card.type === "basic" ? (card.back ?? card.extra) : card.extra} />
+        </div>
+      ) : null}
       {notice ? (
         <div className="dh-create-card__notice" role="status">
           <i

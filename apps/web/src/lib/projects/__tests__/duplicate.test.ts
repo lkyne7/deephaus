@@ -26,6 +26,99 @@ function makeChain(result: QueryResult) {
   return chain;
 }
 
+type CardRow = Record<string, unknown>;
+
+function cardRow(index: number): CardRow {
+  return {
+    type: "basic",
+    front: `Q${index}`,
+    back: "A",
+    cloze_text: null,
+    extra: null,
+    occlusion_data: null,
+    tags: ["heart"],
+    sort_order: index,
+    source_ref: null,
+    source_quote: null,
+  };
+}
+
+/**
+ * A `cards` table holding `rows` that, like the API, returns at most 1,000 rows
+ * per read (fewer when the read asks for a narrower range).
+ */
+function cardsTable(rows: CardRow[], inserts: Array<{ table: string; payload: unknown }>) {
+  return {
+    select: vi.fn(() => {
+      let from = 0;
+      let to = 999;
+      const read = {
+        in: () => read,
+        order: () => read,
+        range: (start: number, end: number) => {
+          from = start;
+          to = Math.min(end, start + 999);
+          return read;
+        },
+        then: (resolve: (value: QueryResult) => void) =>
+          resolve({ data: rows.slice(from, to + 1), error: null }),
+      };
+      return read;
+    }),
+    insert: vi.fn(async (payload: unknown) => {
+      inserts.push({ table: "cards", payload });
+      return { data: null, error: null };
+    }),
+  };
+}
+
+/** A deck with one generation job that owns `rows`, ready to be duplicated. */
+function deckWithCards(rows: CardRow[]) {
+  const inserts: Array<{ table: string; payload: unknown }> = [];
+  const created = (data: unknown) => ({
+    select: vi.fn(() => ({ single: vi.fn(async () => ({ data, error: null })) })),
+  });
+  const project = { id: "proj-1", name: "Cardiology", deck_name: "Cardiology", settings: { cardMix: "basic" } };
+  const supabase = {
+    from: vi.fn((table: string) => {
+      if (table === "cards") return cardsTable(rows, inserts);
+      if (table === "projects") {
+        const read = {
+          select: () => read,
+          eq: () => read,
+          delete: () => read,
+          maybeSingle: async () => ({ data: project, error: null }),
+          insert: (payload: unknown) => {
+            inserts.push({ table, payload });
+            return created({ ...project, id: "proj-2", name: "Cardiology copy", deck_name: "Cardiology copy" });
+          },
+        };
+        return read;
+      }
+      if (table === "generation_jobs") {
+        return {
+          select: () => ({
+            eq: () => ({
+              then: (resolve: (value: QueryResult) => void) => resolve({ data: [{ id: "job-1" }], error: null }),
+            }),
+          }),
+          insert: (payload: unknown) => {
+            inserts.push({ table, payload });
+            return created({ id: "job-2" });
+          },
+        };
+      }
+      return {
+        insert: (payload: unknown) => {
+          inserts.push({ table, payload });
+          return created({ id: "src-2" });
+        },
+      };
+    }),
+  };
+  return { supabase, inserts };
+}
+
 describe("duplicateProject", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -119,38 +212,7 @@ describe("duplicateProject", () => {
           return jobsSelect;
         }
 
-        if (table === "cards") {
-          return {
-            select: vi.fn(() => ({
-              in: vi.fn(() => ({
-                order: vi.fn(() => ({
-                  then: (resolve: (value: QueryResult) => void) =>
-                    resolve({
-                      data: [
-                        {
-                          type: "basic",
-                          front: "Q",
-                          back: "A",
-                          cloze_text: null,
-                          extra: null,
-                          occlusion_data: null,
-                          tags: ["heart"],
-                          sort_order: 0,
-                          source_ref: null,
-                          source_quote: null,
-                        },
-                      ],
-                      error: null,
-                    }),
-                })),
-              })),
-            })),
-            insert: vi.fn(async (payload: unknown) => {
-              inserts.push({ table, payload });
-              return { data: null, error: null };
-            }),
-          };
-        }
+        if (table === "cards") return cardsTable([cardRow(0)], inserts);
 
         if (table === "sources") {
           return {
@@ -183,4 +245,23 @@ describe("duplicateProject", () => {
     expect(inserts.some((entry) => entry.table === "projects")).toBe(true);
   });
 
+  it("copies every card of a job that holds more than one page of rows", async () => {
+    const { supabase, inserts } = deckWithCards(Array.from({ length: 2500 }, (_, index) => cardRow(index)));
+
+    const result = await duplicateProject(supabase as never, "proj-1", "user-1");
+
+    expect(result.card_count).toBe(2500);
+    const copied = inserts
+      .filter((entry) => entry.table === "cards")
+      .flatMap((entry) => entry.payload as CardRow[]);
+    expect(copied).toHaveLength(2500);
+    expect(copied[0]).toMatchObject({ front: "Q0", job_id: "job-2" });
+    expect(copied[2499]).toMatchObject({ front: "Q2499" });
+  });
+
+  it("copies a job of exactly one full page (the read after it comes back empty)", async () => {
+    const { supabase } = deckWithCards(Array.from({ length: 1000 }, (_, index) => cardRow(index)));
+    const result = await duplicateProject(supabase as never, "proj-1", "user-1");
+    expect(result.card_count).toBe(1000);
+  });
 });

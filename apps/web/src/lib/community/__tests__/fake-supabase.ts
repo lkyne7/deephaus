@@ -50,6 +50,8 @@ export type FakeOptions = {
    * or "rpc get_publication_authors", so a test can act between two of a caller's requests.
    */
   beforeRequest?: (request: string) => void | Promise<void>;
+  /** The most rows one read returns, as PostgREST caps a response (1,000 by default). */
+  maxRows?: number;
 };
 
 /** Top-level selected columns; embedded resources like `x!inner(...)` are skipped. */
@@ -125,6 +127,7 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
     let payload: Row[] = [];
     let patch: Row = {};
     let conflictKeys: string[] = [];
+    let ignoreDuplicates = false;
     let limit: number | null = null;
     let range: [number, number] | null = null;
     const orders: Array<{ column: string; ascending: boolean }> = [];
@@ -142,7 +145,7 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
       } else if (op === "upsert") {
         rows = payload.map((row) => {
           const existing = tables[table].find((r) => conflictKeys.every((key) => r[key] === row[key]));
-          if (existing) return Object.assign(existing, row);
+          if (existing) return ignoreDuplicates ? existing : Object.assign(existing, row);
           const created = { id: `${table}-${nextId++}`, ...row };
           tables[table].push(created);
           return created;
@@ -157,6 +160,7 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
       }
       if (range) rows = rows.slice(range[0], range[1] + 1);
       if (limit != null) rows = rows.slice(0, limit);
+      if (options.maxRows != null && op === "select") rows = rows.slice(0, options.maxRows);
       return {
         rows: rows.map((row) =>
           columns ? Object.fromEntries(columns.map((column) => [column, row[column]])) : { ...row },
@@ -177,10 +181,11 @@ export function fakeSupabase(tables: Tables, options: FakeOptions = {}) {
         payload = Array.isArray(rows) ? rows : [rows];
         return query;
       },
-      upsert: (rows: Row | Row[], opts?: { onConflict?: string }) => {
+      upsert: (rows: Row | Row[], opts?: { onConflict?: string; ignoreDuplicates?: boolean }) => {
         op = "upsert";
         payload = Array.isArray(rows) ? rows : [rows];
         conflictKeys = (opts?.onConflict ?? "id").split(",").map((key) => key.trim());
+        ignoreDuplicates = !!opts?.ignoreDuplicates;
         return query;
       },
       update: (values: Row) => {

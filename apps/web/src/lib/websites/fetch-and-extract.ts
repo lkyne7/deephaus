@@ -78,15 +78,57 @@ function isUnsafeIpv4(address: string): boolean {
   );
 }
 
-/** Block non-public ranges, including IPv4-mapped IPv6 addresses. */
+/** A URL's hostname as an address: IPv6 literals arrive wrapped in brackets. */
+function hostAddress(hostname: string): string {
+  return hostname.replace(/^\[|\]$/g, "");
+}
+
+/** An IPv6 address as its eight 16-bit groups, or null if it doesn't parse. */
+function ipv6Groups(address: string): number[] | null {
+  let text = address.split("%")[0]!;
+  const dotted = text.match(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number) as [number, number, number, number];
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail, ...rest] = text.split("::");
+  if (rest.length > 0) return null;
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const fill = tail === undefined ? 0 : 8 - left.length - right.length;
+  if (fill < 0) return null;
+  const groups = [...left, ...Array<string>(fill).fill("0"), ...right].map((group) => parseInt(group, 16));
+  return groups.length === 8 && groups.every((group) => group >= 0 && group <= 0xffff) ? groups : null;
+}
+
+/**
+ * The IPv4 address an IPv6 address stands for, if it wraps one: IPv4-mapped
+ * (::ffff:a.b.c.d), the old IPv4-compatible form (::a.b.c.d) and NAT64
+ * (64:ff9b::a.b.c.d). URLs print these in hex (::ffff:7f00:1), which a
+ * dotted-only check let through to loopback and link-local addresses.
+ */
+function embeddedIpv4(groups: number[]): string | null {
+  const zeros = (count: number) => groups.slice(0, count).every((group) => group === 0);
+  const wraps =
+    (zeros(5) && groups[5] === 0xffff) ||
+    zeros(6) ||
+    (groups[0] === 0x64 && groups[1] === 0xff9b && groups.slice(2, 6).every((group) => group === 0));
+  if (!wraps) return null;
+  return `${groups[6]! >> 8}.${groups[6]! & 0xff}.${groups[7]! >> 8}.${groups[7]! & 0xff}`;
+}
+
+/** Block non-public ranges, including IPv4 addresses wrapped in IPv6. */
 export function isUnsafeAddress(address: string): boolean {
   const version = isIP(address);
   if (version === 4) return isUnsafeIpv4(address);
   if (version !== 6) return true;
 
   const normalized = address.toLowerCase().replace(/^\[|\]$/g, "");
-  const mapped = normalized.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return isUnsafeIpv4(mapped[1]!);
+  const groups = ipv6Groups(normalized);
+  if (!groups) return true;
+  // Covers :: and ::1 too: they read as 0.0.0.0 and 0.0.0.1.
+  const wrapped = embeddedIpv4(groups);
+  if (wrapped) return isUnsafeIpv4(wrapped);
 
   return (
     normalized === "::" ||
@@ -129,7 +171,35 @@ function createSafeDispatcher(): Agent {
   });
 }
 
-async function readBoundedBody(response: Awaited<ReturnType<typeof undiciFetch>>): Promise<string> {
+/**
+ * The charset a page declares: the Content-Type header first, then a <meta>
+ * tag near the top of the document.
+ */
+function declaredCharset(contentType: string, bytes: Buffer): string | null {
+  const fromHeader = /charset\s*=\s*["']?([^"';\s]+)/i.exec(contentType)?.[1];
+  if (fromHeader) return fromHeader;
+  const head = bytes.subarray(0, 4096).toString("latin1");
+  return /<meta[^>]+charset\s*=\s*["']?([a-z0-9_.:-]+)/i.exec(head)?.[1] ?? null;
+}
+
+/**
+ * Pages in windows-1252, Shift_JIS, GBK and the like were read as UTF-8, which
+ * turned every accented or CJK character into "\uFFFD". Decode with the
+ * declared charset, and fall back to UTF-8 when there is none or it is unknown.
+ */
+function decodeHtml(bytes: Buffer, contentType: string): string {
+  const charset = declaredCharset(contentType, bytes);
+  if (charset) {
+    try {
+      return new TextDecoder(charset).decode(bytes);
+    } catch {
+      // Not a label TextDecoder knows.
+    }
+  }
+  return bytes.toString("utf8");
+}
+
+async function readBoundedBody(response: Awaited<ReturnType<typeof undiciFetch>>): Promise<Buffer> {
   const declaredLength = Number(response.headers.get("content-length") ?? "0");
   if (Number.isFinite(declaredLength) && declaredLength > MAX_HTML_BYTES) {
     throw new WebsiteFetchError("That webpage is too large to import.", 413);
@@ -137,7 +207,7 @@ async function readBoundedBody(response: Awaited<ReturnType<typeof undiciFetch>>
 
   const chunks: Buffer[] = [];
   let total = 0;
-  if (!response.body) return "";
+  if (!response.body) return Buffer.alloc(0);
   for await (const chunk of response.body) {
     const bytes = Buffer.from(chunk);
     total += bytes.length;
@@ -146,7 +216,7 @@ async function readBoundedBody(response: Awaited<ReturnType<typeof undiciFetch>>
     }
     chunks.push(bytes);
   }
-  return chunks.length > 0 ? Buffer.concat(chunks).toString("utf8") : "";
+  return Buffer.concat(chunks);
 }
 
 async function fetchHtml(initialUrl: URL): Promise<{ html: string; finalUrl: URL }> {
@@ -156,7 +226,11 @@ async function fetchHtml(initialUrl: URL): Promise<{ html: string; finalUrl: URL
 
   try {
     for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
-      if (isIP(current.hostname) && isUnsafeAddress(current.hostname)) {
+      // An IP literal never goes through the DNS lookup below, so it is checked
+      // here. IPv6 hostnames keep their brackets, which isIP does not accept:
+      // without stripping them, http://[::1]/ skipped both checks.
+      const host = hostAddress(current.hostname);
+      if (isIP(host) && isUnsafeAddress(host)) {
         throw new WebsiteFetchError("That address is not publicly reachable.", 400);
       }
 
@@ -185,7 +259,7 @@ async function fetchHtml(initialUrl: URL): Promise<{ html: string; finalUrl: URL
         if (!contentType.includes("text/html") && !contentType.includes("application/xhtml+xml")) {
           throw new WebsiteFetchError("That URL does not point to an HTML webpage.");
         }
-        return { html: await readBoundedBody(response), finalUrl: current };
+        return { html: decodeHtml(await readBoundedBody(response), contentType), finalUrl: current };
       } finally {
         await dispatcher.close();
       }

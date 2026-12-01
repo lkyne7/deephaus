@@ -160,10 +160,16 @@ async function fetchDeckCardSamples(
   supabase: SupabaseClient,
   deckId: string,
 ): Promise<{ samples: string[]; tags: string[]; count: number }> {
-  const { data, error } = await supabase
+  // The count is of the whole deck, not of the rows read: the sample stops at
+  // 60 and the summary would otherwise call any larger deck a 60-card one. The
+  // sample is the deck's first cards in its own order, so it is the same cards
+  // each time rather than whichever rows the database returns first.
+  const { data, count, error } = await supabase
     .from("cards")
-    .select("type, front, cloze_text, tags, generation_jobs!inner(sources!inner(project_id))")
+    .select("type, front, cloze_text, tags, generation_jobs!inner(sources!inner(project_id))", { count: "exact" })
     .eq("generation_jobs.sources.project_id", deckId)
+    .order("sort_order", { ascending: true })
+    .order("id", { ascending: true })
     .limit(60);
 
   if (error) throw new Error(error.message);
@@ -183,7 +189,7 @@ async function fetchDeckCardSamples(
     for (const tag of row.tags ?? []) tagSet.add(tag);
   }
 
-  return { samples, tags: [...tagSet].slice(0, 20), count: rows.length };
+  return { samples, tags: [...tagSet].slice(0, 20), count: count ?? rows.length };
 }
 
 async function fetchWeakCards(

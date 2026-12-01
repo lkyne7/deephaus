@@ -73,7 +73,7 @@ export function inboxTitle(entry: InboxEntry): string {
     case "member_invited":
       return entry.data.role === "learner" ? "You're invited to a deck" : "Invited to maintain a deck";
     case "member_joined":
-      return `${who(entry)} joined as a maintainer`;
+      return entry.data.role === "learner" ? `${who(entry)} joined the deck` : `${who(entry)} joined as a maintainer`;
     case "mention":
       return `${who(entry)} mentioned you`;
     default:

@@ -38,7 +38,7 @@ export function FlagsBench({
   filters: ReactNode;
   onDiscuss: (sourceCardId: string, question: string) => void;
 }) {
-  const { data, mutate } = useSWR<{ groups: FlagGroup[] }>(sharingKeys.flags(publicationId), fetchJson);
+  const { data, error: loadError, mutate } = useSWR<{ groups: FlagGroup[] }>(sharingKeys.flags(publicationId), fetchJson);
   const groups = data?.groups ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = groups.find((g) => g.source_card_id === selectedId) ?? groups[0] ?? null;
@@ -97,6 +97,11 @@ export function FlagsBench({
       <section className="dh-bench-main" aria-label="Flagged cards">
         <div className="dh-bench-top">{filters}</div>
         <div className="dh-bench-list" role="listbox" aria-label="Flagged cards">
+          {loadError ? (
+            <p className="dh-sd-error" role="alert" style={{ padding: "12px 16px" }}>
+              {loadError instanceof Error ? loadError.message : "Could not load the flags."}
+            </p>
+          ) : null}
           {data && groups.length === 0 ? (
             <div className="dh-empty">
               <h2>No flags</h2>

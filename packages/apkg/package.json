@@ -25,6 +25,7 @@
     "ankipack": "^0.1.0",
     "fzstd": "^0.1.1",
     "jszip": "^3.10.1",
+    "marked": "^15.0.12",
     "sql.js": "^1.13.0"
   },
   "devDependencies": {

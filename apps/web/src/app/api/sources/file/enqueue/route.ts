@@ -5,6 +5,7 @@ import { requireUser } from "@/lib/auth";
 import {
   getEffectivePlan,
   getPlanUploadLimit,
+  type SubscriptionPlan,
 } from "@/lib/billing/access";
 import {
   localEngineField,
@@ -32,6 +33,16 @@ function enabled(): boolean {
   return configured !== "false";
 }
 
+function planUploadLimitResponse(plan: SubscriptionPlan) {
+  return NextResponse.json(
+    {
+      error: `${plan === "basic" ? "Basic" : plan === "plus" ? "Plus" : "Pro"} supports files up to ${Math.round(getPlanUploadLimit(plan) / (1024 * 1024))} MB.${plan === "basic" ? " Upgrade to Plus or Pro for larger uploads." : plan === "plus" ? " Upgrade to Pro for larger uploads." : ""}`,
+      code: "PLAN_UPLOAD_LIMIT",
+    },
+    { status: 402 },
+  );
+}
+
 export async function POST(request: Request) {
   if (!enabled()) {
     return NextResponse.json({ error: "Hybrid PDF extraction is not enabled." }, { status: 404 });
@@ -43,13 +54,7 @@ export async function POST(request: Request) {
     const body = bodySchema.parse(await request.json());
     const plan = await getEffectivePlan(user!.id);
     if (body.file_size > getPlanUploadLimit(plan)) {
-      return NextResponse.json(
-        {
-          error: `${plan === "basic" ? "Basic" : plan === "plus" ? "Plus" : "Pro"} supports files up to ${Math.round(getPlanUploadLimit(plan) / (1024 * 1024))} MB.${plan === "basic" ? " Upgrade to Plus or Pro for larger uploads." : plan === "plus" ? " Upgrade to Pro for larger uploads." : ""}`,
-          code: "PLAN_UPLOAD_LIMIT",
-        },
-        { status: 402 },
-      );
+      return planUploadLimitResponse(plan);
     }
     const expectedPrefix = `${user!.id}/${body.project_id}/`;
     if (!body.storage_path.startsWith(expectedPrefix) || body.storage_path.includes("..")) {
@@ -80,8 +85,15 @@ export async function POST(request: Request) {
     const { data: objects, error: objectError } = await supabase.storage
       .from("pdfs")
       .list(folder, { search: objectName, limit: 10 });
-    if (objectError || !objects?.some((item) => item.name === objectName)) {
+    const stored = objectError ? undefined : objects?.find((item) => item.name === objectName);
+    // The size in the request is only what the client says it uploaded. The
+    // plan limit, and the size the worker is told, come from the stored object.
+    const storedSize = Number(stored?.metadata?.size);
+    if (!stored || !Number.isFinite(storedSize) || storedSize <= 0) {
       return NextResponse.json({ error: "Uploaded PDF was not found." }, { status: 409 });
+    }
+    if (storedSize > getPlanUploadLimit(plan)) {
+      return planUploadLimitResponse(plan);
     }
 
     const { data: source, error: sourceError } = await supabase
@@ -108,7 +120,7 @@ export async function POST(request: Request) {
         source_id: source.id,
         storage_path: body.storage_path,
         filename: body.filename,
-        file_size: body.file_size,
+        file_size: storedSize,
         extract_images: body.extract_images !== false,
         requested_generation: {
           generate: generation.generate,

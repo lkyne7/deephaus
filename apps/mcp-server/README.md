@@ -1,6 +1,6 @@
-# DeepHaus MCP Server
+# Dekki MCP Server
 
-Connect Claude Desktop, ChatGPT, Cursor, or any MCP client to your DeepHaus account for FSRS-7 spaced repetition study inside any conversation.
+Connect Claude Desktop, ChatGPT, Cursor, or any MCP client to your Dekki account for FSRS-7 spaced repetition study inside any conversation.
 
 ## Two ways to connect
 
@@ -13,8 +13,8 @@ The hosted server is multi-tenant: every request is authenticated by its own bea
 
 ## Prerequisites
 
-A DeepHaus account with a **Pro** plan. Hosted clients connect with OAuth:
-users sign in to DeepHaus and approve access without copying a token.
+A Dekki account with a **Pro** plan. Hosted clients connect with OAuth:
+users sign in to Dekki and approve access without copying a token.
 Personal access tokens remain available for local development and clients that
 support custom authorization headers.
 
@@ -23,10 +23,10 @@ support custom authorization headers.
 Production endpoint: `https://www.deephaus.ai/api/mcp` (Streamable HTTP).
 
 - **ChatGPT:** Enable Developer mode, add the endpoint from Plugins, select OAuth,
-  and complete DeepHaus sign-in. Do not configure a manual Authorization header.
+  and complete Dekki sign-in. Do not configure a manual Authorization header.
 - **Claude:** Customize → Connectors → Add custom connector. Enter the endpoint,
   then connect and authorize. No local Node.js bridge is needed.
-- **Cursor:** Use **Add to Cursor** in DeepHaus → Profile → MCP connections,
+- **Cursor:** Use **Add to Cursor** in Dekki → Settings → Connections,
   or configure `.cursor/mcp.json`:
 
 ```json
@@ -37,7 +37,7 @@ Production endpoint: `https://www.deephaus.ai/api/mcp` (Streamable HTTP).
 }
 ```
 
-Approve OAuth when prompted. Revoke access in DeepHaus → Profile → MCP connections.
+Approve OAuth when prompted. Revoke access in Dekki → Settings → Connections.
 Organization administrators may need to enable custom integrations.
 
 ## Plugin distribution
@@ -54,7 +54,7 @@ locally; no public marketplace listing has been submitted or approved.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `DEEPHAUS_API_URL` | Yes | DeepHaus web app URL (e.g. `http://localhost:3000`) |
+| `DEEPHAUS_API_URL` | Yes | Dekki web app URL (e.g. `http://localhost:3000`) |
 | `DEEPHAUS_API_TOKEN` | Yes | Personal access token (`dh_...`) |
 
 ### Build and run
@@ -113,12 +113,12 @@ Restart Claude Desktop after saving.
 
 ## Example chat prompts
 
-- "Turn this explanation into flashcards and save them to DeepHaus."
+- "Turn this explanation into flashcards and save them to Dekki."
 - "Quiz me on my due cards using spaced repetition."
 - "Create a deck from our conversation and start a study session."
 
 ## Security
 
-- Treat `DEEPHAUS_API_TOKEN` like a password; revoke it from Profile → MCP connections if exposed.
+- Treat `DEEPHAUS_API_TOKEN` like a password; revoke it in Settings → Connections if exposed.
 - Tokens are Pro-gated, SHA-256 hashed at rest, scoped (`study`/`write`), support optional expiry, and are rate-limited (best-effort 120 req/min per token).
 - The hosted route authenticates every request independently; no server-side token configuration is required.

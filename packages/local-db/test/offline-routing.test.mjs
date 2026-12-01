@@ -347,13 +347,19 @@ test("sparse card review PATCHes hydrate unchanged fields before replay", async 
   assert.equal(rpcCall.args.p_review.state, 2);
 });
 
-test("Version conflicts retain the review until reconciliation is available", async () => {
-  // A compatible server can reconcile this event after rollout.
+test("A serialization failure (40001) keeps the review queued for a retry", async () => {
+  // Since 20261207120000 the server reconciles a stale-version review itself
+  // and sends PT409 for a conflict it cannot place (dropped: see
+  // connector-permanent-rejection). 40001 is left for real serialization
+  // failures, which pass on a retry.
   let completed = false;
   const connector = new SupabaseConnector({
     client: {
       rpc: async () => ({
-        error: { code: "40001", message: "Card review changed" },
+        error: {
+          code: "40001",
+          message: "could not serialize access due to concurrent update",
+        },
       }),
     },
     powersyncUrl: "https://sync.example.test",

@@ -14,7 +14,7 @@ export function loadConfig(): McpServerConfig {
     throw new Error("DEEPHAUS_API_TOKEN is required");
   }
   if (!apiToken.startsWith("dh_")) {
-    throw new Error("DEEPHAUS_API_TOKEN must be a DeepHaus personal access token (dh_...)");
+    throw new Error("DEEPHAUS_API_TOKEN must be a Dekki personal access token (dh_...)");
   }
 
   return { apiUrl, apiToken };

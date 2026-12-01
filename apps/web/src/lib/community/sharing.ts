@@ -65,6 +65,26 @@ export async function canReadDeck(
   return false;
 }
 
+export const SECOND_MAINTAINER_MESSAGE =
+  "This deck asks a second maintainer to review maintainers' changes.";
+
+/**
+ * True when a change this person makes directly would skip the deck's second
+ * review. The owner is not held to it: they can always publish from their own deck.
+ */
+export async function needsSecondMaintainer(
+  service: SupabaseClient,
+  publicationId: string,
+  actorId: string,
+): Promise<boolean> {
+  const { data: deck } = await service
+    .from("deck_publications")
+    .select("publisher_id, require_review")
+    .eq("id", publicationId)
+    .maybeSingle();
+  return Boolean(deck?.require_review) && deck?.publisher_id !== actorId;
+}
+
 export async function loadShareSettings(
   service: SupabaseClient,
   publicationId: string,

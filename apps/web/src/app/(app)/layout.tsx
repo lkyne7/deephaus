@@ -15,6 +15,7 @@ import { loadUserProfile } from "@/lib/user/profile";
 import { SettingsProvider } from "@/components/settings/settings-context";
 import { DesktopIntegration } from "@/components/desktop/desktop-integration";
 import { ReminderDeviceSync } from "@/components/notifications/reminder-device-sync";
+import { StudyTimezoneSync } from "@/components/study/study-timezone-sync";
 
 function formatMonthYear(iso: string): string {
   return new Date(iso).toLocaleDateString("en-US", { month: "long", year: "numeric" });
@@ -64,6 +65,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               <BackgroundTasksShell>
                 <DesktopIntegration />
                 <ReminderDeviceSync />
+                <StudyTimezoneSync />
                 <AppShellLoader sidebarUser={sidebarUser}>{children}</AppShellLoader>
               </BackgroundTasksShell>
             </SettingsProvider>

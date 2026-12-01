@@ -9,6 +9,13 @@ const MIN_TEXT_CHARS = 50;
  */
 export const TRANSCRIBE_MODEL = "gpt-transcribe";
 
+/**
+ * The most one transcription request may upload: OpenAI's documented 25 MB cap
+ * for audio files (the SDK does not check it). Larger files are refused here
+ * with a message a person can act on instead of the service's 413.
+ */
+export const MAX_TRANSCRIPTION_BYTES = 25 * 1024 * 1024;
+
 export async function transcribeMedia(
   buffer: Buffer,
   filename: string,
@@ -23,6 +30,12 @@ export async function transcribeMedia(
       "Upload a video with OPENAI_API_KEY set to generate cards from real speech.",
     ].join("\n");
     return { text: mock, segmentCount: 0 };
+  }
+
+  if (buffer.length > MAX_TRANSCRIPTION_BYTES) {
+    throw new Error(
+      `This video is too large to transcribe (max ${MAX_TRANSCRIPTION_BYTES / (1024 * 1024)} MB).`,
+    );
   }
 
   const openai = new OpenAI({ apiKey: options.apiKey! });

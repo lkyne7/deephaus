@@ -32,6 +32,7 @@ import { StudySkeleton } from "@/components/study/study-chrome";
 import { apiFetch } from "@/lib/api/fetch";
 import { cacheKeys } from "@/lib/client-cache/keys";
 import { prefetchReviewQueue } from "@/lib/study/review-cache";
+import { withCardContent } from "@/lib/study/session-queue";
 import { studySitting, type SittingCard } from "@/lib/study/sitting";
 import { deckHref } from "@/lib/decks/deck-link";
 
@@ -318,9 +319,10 @@ export function StudyFinish({
       <StudyLookOver
         misses={sittingMisses(plan.state === "done" || showMore || own.misses.length === 0 ? pool : answers.session)}
         onCardUpdated={(updated) => {
+          // Content only: each gap of the card keeps its own ordinal and lapses.
           studySitting.updateCard(
             (card) => card.id === updated.id,
-            (card) => ({ ...card, ...updated, cloze_ord: card.cloze_ord }),
+            (card) => withCardContent(card, updated),
           );
           setEdits((count) => count + 1);
         }}

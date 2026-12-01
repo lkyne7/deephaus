@@ -34,6 +34,65 @@ export function timeValueToMinutes(value: string): number | null {
   return hours < 24 && minutes < 60 ? hours * 60 + minutes : null;
 }
 
+/**
+ * What a finished edit of a time field should save: the minutes, or null when
+ * the field is half-typed or unchanged.
+ */
+export function timeDraftToSave(draft: string, saved: number): number | null {
+  const minutes = timeValueToMinutes(draft);
+  return minutes === null || minutes === saved ? null : minutes;
+}
+
+/**
+ * A time of day that saves when the student is done with it (blur or Enter).
+ * Saving on every change blurred the field as soon as the hour was set, since
+ * the field was disabled while its save ran, and sent each value on the way.
+ */
+function ReminderTimeField({
+  id,
+  label,
+  value,
+  disabled,
+  onCommit,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  disabled: boolean;
+  onCommit: (minutes: number) => void;
+}) {
+  const [draft, setDraft] = useState(() => minutesToTimeValue(value));
+  // Follow the saved time: a save that failed and rolled back, or a change from another device.
+  useEffect(() => setDraft(minutesToTimeValue(value)), [value]);
+
+  const commit = () => {
+    const minutes = timeDraftToSave(draft, value);
+    if (minutes !== null) onCommit(minutes);
+    // Half-typed: back to the saved time rather than a field that looks changed.
+    else if (timeValueToMinutes(draft) === null) setDraft(minutesToTimeValue(value));
+  };
+
+  return (
+    <div className="dhs-row">
+      <label className="dhs-row__main" htmlFor={id}>
+        {label}
+      </label>
+      <input
+        id={id}
+        className="input dhs-select"
+        type="time"
+        value={draft}
+        disabled={disabled}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+        }}
+      />
+    </div>
+  );
+}
+
 const PLATFORM_LABEL: Record<NotificationDeviceDto["platform"], string> = {
   web: "Browser",
   desktop: "Desktop app",
@@ -175,6 +234,9 @@ export function RemindersSection() {
   const removeDevice = (id: string) =>
     run(async () => {
       await send("/api/notifications/devices", "DELETE", { id });
+      // If that row was this device, checking in finds it removed and turns
+      // reminders off here too, instead of signing it up again on the next load.
+      await refreshThisDevice().catch(() => undefined);
       await mutate();
       setDevice(await thisDeviceState(publicKey));
     });
@@ -192,22 +254,14 @@ export function RemindersSection() {
     value: number,
     key: "daily_time" | "quiet_start" | "quiet_end",
   ) => (
-    <div className="dhs-row">
-      <label className="dhs-row__main" htmlFor={id}>
-        {label}
-      </label>
-      <input
-        id={id}
-        className="input dhs-select"
-        type="time"
-        value={minutesToTimeValue(value)}
-        disabled={busy || !prefs.enabled}
-        onChange={(event) => {
-          const minutes = timeValueToMinutes(event.target.value);
-          if (minutes !== null && minutes !== value) void savePrefs({ [key]: minutes });
-        }}
-      />
-    </div>
+    <ReminderTimeField
+      id={id}
+      label={label}
+      value={value}
+      // Not disabled while a save runs: that would take focus from the field being edited.
+      disabled={!prefs.enabled}
+      onCommit={(minutes) => void savePrefs({ [key]: minutes })}
+    />
   );
   const switchRow = (
     label: string,

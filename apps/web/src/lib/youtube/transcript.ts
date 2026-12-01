@@ -57,11 +57,27 @@ function friendlyYouTubeError(error: unknown, videoId: string): string {
   return `Could not fetch captions for this video (${videoId}).`;
 }
 
+/**
+ * The caption library reports milliseconds for one YouTube caption format and
+ * seconds for the other, without saying which. Millisecond values are always
+ * whole numbers, so a fraction anywhere means seconds; otherwise go by the
+ * typical caption length rather than the longest one. A single caption held
+ * for over 50 seconds ("[Music]") used to flip a seconds transcript to
+ * milliseconds and fold the whole video into one 0:00 block.
+ */
+function usesMilliseconds(lines: TranscriptLine[]): boolean {
+  if (lines.some((line) => !Number.isInteger(line.offset) || !Number.isInteger(line.duration))) {
+    return false;
+  }
+  const durations = lines.map((line) => line.duration).sort((a, b) => a - b);
+  return (durations[Math.floor(durations.length / 2)] ?? 0) > 50;
+}
+
 function formatTranscript(lines: TranscriptLine[]): string {
   if (lines.length === 0) return "";
 
-  const usesMilliseconds = lines.some((line) => line.duration > 50);
-  const toSeconds = (offset: number) => (usesMilliseconds ? offset / 1000 : offset);
+  const milliseconds = usesMilliseconds(lines);
+  const toSeconds = (offset: number) => (milliseconds ? offset / 1000 : offset);
 
   const blocks: Array<{ start: number; parts: string[] }> = [];
   let current: { start: number; parts: string[] } | null = null;

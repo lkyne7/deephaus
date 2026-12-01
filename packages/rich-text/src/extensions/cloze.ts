@@ -27,7 +27,8 @@ export function parseClozeMarkdown(raw: string): (ClozeAttrs & { text: string })
 export function nextClozeId(editor: Editor): string {
   let max = 0;
   editor.state.doc.descendants((node) => {
-    if (!node.isText) return;
+    // Text, or a formula inside a deletion.
+    if (!node.isInline) return;
     for (const mark of node.marks) {
       if (mark.type.name !== "cloze") continue;
       const n = Number.parseInt(String(mark.attrs.id).replace(/^c/i, ""), 10);

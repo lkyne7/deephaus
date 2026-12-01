@@ -5,6 +5,8 @@ import { requireUser } from "@/lib/auth";
 import { isValidTimeZone } from "@/lib/exams/time";
 import {
   deviceDto,
+  loadNotificationPrefs,
+  markReminderCheckDue,
   registerDevice,
   removeDevice,
   saveNotificationPrefs,
@@ -25,6 +27,8 @@ const registerSchema = z
       .optional(),
     label: z.string().max(120).optional(),
     timezone: z.string().max(100).refine(isValidTimeZone, "Invalid IANA timezone").optional(),
+    /** The device checking in by itself on load, rather than the student turning it on. */
+    refresh: z.boolean().optional(),
   })
   // A browser is reached at its subscription, so the two must agree.
   .refine(
@@ -48,11 +52,22 @@ export const POST = withApiTiming(async function POST(request: Request) {
     );
   }
   try {
-    const device = await registerDevice(createServiceClient(), user!.id, parsed.data);
+    const service = createServiceClient();
+    const device = await registerDevice(service, user!.id, parsed.data);
+    // Removed in settings: the device is told it is off and nothing else changes.
+    if (!device.enabled) return NextResponse.json({ device: deviceDto(device) });
     // Reminder times are read in the zone the student's devices report.
+    let zoneChanged = false;
     if (parsed.data.timezone) {
+      const before = parsed.data.refresh
+        ? (await loadNotificationPrefs(supabase, user!.id)).timezone
+        : null;
       await saveNotificationPrefs(supabase, user!.id, { timezone: parsed.data.timezone });
+      zoneChanged = before !== parsed.data.timezone;
     }
+    // A device turned on, or a new zone, changes what is due and when. A plain
+    // check-in changes nothing, and runs on every load.
+    if (!parsed.data.refresh || zoneChanged) await markReminderCheckDue(service, user!.id);
     return NextResponse.json({ device: deviceDto(device) }, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not register this device";

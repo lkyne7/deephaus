@@ -6,9 +6,13 @@ import {
   fetchReviewsForCardIds,
   loadDeckCardIndex,
 } from "@/lib/fsrs/card-counts";
-import { toIsoDateKey } from "@/lib/fsrs/date-utils";
+import {
+  fetchStudyDayKeys,
+  streakWindowStart,
+  studyDays,
+  widenedStreak,
+} from "@/lib/fsrs/study-days";
 import { loadGlobalStudySettings } from "@/lib/fsrs/user-study-settings";
-import { studyDayKey, studyStreak } from "@deephaus/scheduling";
 
 /**
  * Advanced statistics powering the Insights page.
@@ -27,7 +31,6 @@ const RETENTION_WINDOW_DAYS = 30;
 const REVIEWS_SERIES_DAYS = 30;
 const FORECAST_DAYS = 14;
 const RANGED_FORECAST_DAYS = 30;
-const STREAK_WINDOW_DAYS = 200;
 
 /** Windows the Insights page offers; anything else falls back to the defaults. */
 export const ADVANCED_STATS_RANGES = [7, 30, 365] as const;
@@ -125,13 +128,6 @@ interface DeckRow {
   deck_name: string | null;
 }
 
-function startOfDay(offsetDays = 0): Date {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + offsetDays);
-  return d;
-}
-
 type StatsWindows = {
   rating: number;
   retention: number;
@@ -182,47 +178,45 @@ function emptyStats(
   };
 }
 
+/**
+ * One deck's logs are found through the join to its cards. A list of the
+ * deck's card ids would outgrow the request URL on a large deck, and the
+ * failed request read as a deck with no reviews at all.
+ */
+const DECK_LOG_JOIN = ", cards!inner ( generation_jobs!inner ( sources!inner ( project_id ) ) )";
+const DECK_LOG_FILTER = "cards.generation_jobs.sources.project_id";
+
 async function fetchLogsSince(
   supabase: SupabaseClient,
   userId: string,
   sinceIso: string,
-  cardIds: string[] | null,
+  deckId: string | null,
 ): Promise<LogRow[]> {
   const pageSize = 1000;
   const rows: LogRow[] = [];
   for (let from = 0; ; from += pageSize) {
     let query = supabase
       .from("review_logs")
-      .select("review, rating, card_id, context")
+      .select(`review, rating, card_id, context${deckId ? DECK_LOG_JOIN : ""}`)
       .eq("undone", false)
     .eq("user_id", userId)
       .gte("review", sinceIso)
       .order("review", { ascending: false })
+      // A total order, so pages neither repeat nor skip reviews saved together.
+      .order("id", { ascending: false })
       .range(from, from + pageSize - 1);
-    if (cardIds) query = query.in("card_id", cardIds);
+    if (deckId) query = query.eq(DECK_LOG_FILTER, deckId);
 
     const { data, error } = await query;
     if (error) {
       console.error("[getAdvancedStats] logs", error.message);
       break;
     }
-    const batch = (data ?? []) as LogRow[];
+    const batch = (data ?? []) as unknown as LogRow[];
     rows.push(...batch);
     if (batch.length < pageSize) break;
   }
   return rows;
-}
-
-/** Streak in the user's own study days, as the dashboard counts it. */
-function computeStreak(
-  reviewTimes: string[],
-  global: { dayStartHour: number; timezone: string | null },
-): number {
-  const dayKey = (at: Date) => studyDayKey(at, global.dayStartHour, global.timezone);
-  return studyStreak(
-    reviewTimes.map((t) => dayKey(new Date(t))),
-    dayKey(new Date()),
-  );
 }
 
 export async function getAdvancedStats(
@@ -267,39 +261,35 @@ export async function getAdvancedStats(
     return emptyStats(deckId, deckName, windows);
   }
 
-  const scopeCardIds = deckId ? cardIds : null;
+  // Every day below is one of the user's study days (saved timezone and
+  // rollover hour), the days the streak counts, never the server's.
+  const global = await loadGlobalStudySettings(supabase, userId);
+  const rightNow = new Date();
+  const days = studyDays(global, rightNow);
+  const sinceLogs = days.startOf(days.key(-(Math.max(windows.rating, windows.retention) - 1)));
+  const sinceRetention = days.startOf(days.key(-(windows.retention - 1)));
+  const sinceStreak = streakWindowStart(rightNow);
+  // A deck's streak is counted from its own logs, read once for both uses.
+  const sinceDeckLogs = sinceStreak < sinceLogs ? sinceStreak : sinceLogs;
 
-  const sinceLogs = startOfDay(-(Math.max(windows.rating, windows.retention) - 1)).toISOString();
-  const sinceRetention = startOfDay(-(windows.retention - 1));
-  const since200 = startOfDay(-STREAK_WINDOW_DAYS).toISOString();
-
-  const [reviewByCard, totalReviewsRes, streakRes, recentLogs, cardCountByDeck, global] =
+  const [reviewByCard, totalReviewsRes, loadedLogs, cardCountByDeck] =
     await Promise.all([
       fetchReviewsForCardIds(supabase, userId, cardIds),
       (() => {
         let q = supabase
           .from("review_logs")
-          .select("*", { count: "exact", head: true })
+          .select(deckId ? `id${DECK_LOG_JOIN}` : "*", { count: "exact", head: true })
           .eq("undone", false)
     .eq("user_id", userId);
-        if (scopeCardIds) q = q.in("card_id", scopeCardIds);
+        if (deckId) q = q.eq(DECK_LOG_FILTER, deckId);
         return q;
       })(),
-      (() => {
-        let q = supabase
-          .from("review_logs")
-          .select("review")
-          .eq("undone", false)
-    .eq("user_id", userId)
-          .gte("review", since200)
-          .order("review", { ascending: false });
-        if (scopeCardIds) q = q.in("card_id", scopeCardIds);
-        return q;
-      })(),
-      fetchLogsSince(supabase, userId, sinceLogs, scopeCardIds),
+      fetchLogsSince(supabase, userId, (deckId ? sinceDeckLogs : sinceLogs).toISOString(), deckId),
       deckId ? Promise.resolve(new Map<string, number>()) : fetchCardCountsByDeck(supabase, deckIds),
-      loadGlobalStudySettings(supabase, userId),
     ]);
+  const recentLogs = deckId
+    ? loadedLogs.filter((log) => Date.parse(log.review) >= sinceLogs.getTime())
+    : loadedLogs;
 
   // --- Card-state derived metrics (maturity, state breakdown, interval) ---
   const maturity: MaturityBreakdown = { new: 0, learning: 0, young: 0, mature: 0, suspended: 0 };
@@ -308,15 +298,15 @@ export async function getAdvancedStats(
   let intervalCount = 0;
   let difficultySum = 0;
   let difficultyCount = 0;
-  const now = Date.now();
+  const now = rightNow.getTime();
 
   // Forecast buckets: day 0 (includes overdue) .. FORECAST_DAYS-1.
-  const forecastEnd = startOfDay(windows.forecast).getTime();
+  const forecastEnd = days.startOf(days.key(windows.forecast)).getTime();
   const forecastMap = new Map<string, number>();
   for (let i = 0; i < windows.forecast; i++) {
-    forecastMap.set(toIsoDateKey(startOfDay(i)), 0);
+    forecastMap.set(days.key(i), 0);
   }
-  const todayKey = toIsoDateKey(startOfDay(0));
+  const todayKey = days.today;
 
   for (const cardId of cardIds) {
     const r = reviewByCard.get(cardId);
@@ -353,7 +343,7 @@ export async function getAdvancedStats(
     if (!r.suspended) {
       const dueMs = new Date(r.due).getTime();
       if (dueMs < forecastEnd) {
-        const key = dueMs <= now ? todayKey : toIsoDateKey(new Date(dueMs));
+        const key = dueMs <= now ? todayKey : days.keyOf(new Date(dueMs));
         if (forecastMap.has(key)) forecastMap.set(key, (forecastMap.get(key) ?? 0) + 1);
         else if (dueMs <= now) forecastMap.set(todayKey, (forecastMap.get(todayKey) ?? 0) + 1);
       }
@@ -375,7 +365,7 @@ export async function getAdvancedStats(
 
   const seriesMap = new Map<string, number>();
   for (let i = windows.series - 1; i >= 0; i--) {
-    seriesMap.set(toIsoDateKey(startOfDay(-i)), 0);
+    seriesMap.set(days.key(-i), 0);
   }
 
   for (const log of recentLogs) {
@@ -401,7 +391,7 @@ export async function getAdvancedStats(
         retentionTotal += 1;
         if (log.rating >= 2) retentionPassed += 1;
       }
-      const key = toIsoDateKey(new Date(reviewMs));
+      const key = days.keyOf(new Date(reviewMs));
       if (seriesMap.has(key)) seriesMap.set(key, (seriesMap.get(key) ?? 0) + 1);
     }
   }
@@ -457,10 +447,23 @@ export async function getAdvancedStats(
     perDeck.sort((a, b) => b.total_cards - a.total_cards);
   }
 
-  const streak = computeStreak(
-    ((streakRes.data ?? []) as { review: string }[]).map((l) => l.review),
-    global,
-  );
+  // From study days, not a single page of logs: a response stops at 1,000
+  // rows, which a busy week fills, and the streak then read as a few days.
+  const streak = deckId
+    ? await widenedStreak(
+        days.today,
+        rightNow,
+        async (since) =>
+          (await fetchLogsSince(supabase, userId, since.toISOString(), deckId)).map((log) =>
+            days.keyOf(log.review),
+          ),
+        loadedLogs
+          .filter((log) => Date.parse(log.review) >= sinceStreak.getTime())
+          .map((log) => days.keyOf(log.review)),
+      )
+    : await widenedStreak(days.today, rightNow, (since) =>
+        fetchStudyDayKeys(supabase, userId, since, global),
+      );
 
   return {
     scope: { deck_id: deckId, deck_name: deckName },

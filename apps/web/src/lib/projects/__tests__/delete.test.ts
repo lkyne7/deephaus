@@ -164,3 +164,97 @@ describe("deleteProject", () => {
     ).rejects.toBeInstanceOf(DeleteProjectError);
   });
 });
+
+describe("deleteProject and media another deck still shows", () => {
+  const CDN = "https://x.supabase.co/storage/v1/object/public/card-media";
+  // What is in storage under the deleted deck's card and source folders.
+  const stored: Record<string, string[]> = {
+    "user-1/card-1": ["own.png", "copied.png", "sp ace.png"],
+    "user-1/source-media/src-1": ["fig.png", "masked.png"],
+  };
+
+  /** The service client: storage listings, and the cards the other-decks query returns. */
+  function service(otherDeckCards: { data: unknown; error: { message: string } | null }) {
+    const removed: string[] = [];
+    const scan: Record<string, unknown[]> = {};
+    const chain: Record<string, unknown> = {};
+    for (const method of ["select", "eq", "neq", "or", "order", "range"]) {
+      chain[method] = vi.fn((...args: unknown[]) => {
+        (scan[method] ??= []).push(args);
+        return chain;
+      });
+    }
+    chain.then = (resolve: (value: unknown) => void) => resolve(otherDeckCards);
+    createServiceClient.mockReturnValue({
+      from: vi.fn(() => chain),
+      storage: {
+        from: vi.fn((bucket: string) => ({
+          list: vi.fn(async (prefix: string) => ({
+            data: bucket === "card-media" ? (stored[prefix] ?? []).map((name) => ({ id: name, name })) : [],
+            error: null,
+          })),
+          remove: vi.fn(async (paths: string[]) => {
+            if (bucket === "card-media") removed.push(...paths);
+            return { data: null, error: null };
+          }),
+        })),
+      },
+    });
+    return { removed, scan };
+  }
+
+  /** The user's client: one deck with one source, one job and one card. */
+  function deck() {
+    const tables: Record<string, ReturnType<typeof makeChain>> = {
+      projects: makeChain({ data: { id: "proj-1", user_id: "user-1" }, error: null }),
+      sources: makeChain({ data: [{ id: "src-1", storage_path: null, preview_storage_path: null }], error: null }),
+      generation_jobs: makeChain({ data: [{ id: "job-1", status: "ready", credit_transaction_id: null }], error: null }),
+      source_extraction_jobs: makeChain({ data: [], error: null }),
+      cards: makeChain({ data: [{ id: "card-1" }], error: null }),
+    };
+    return { from: vi.fn((table: string) => tables[table] ?? makeChain({ data: [], error: null })) };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("keeps the files a duplicate's cards use and removes the rest", async () => {
+    const { removed, scan } = service({
+      data: [
+        { id: "copy-1", front: `Q ![image](${CDN}/user-1/card-1/copied.png)`, back: null, cloze_text: null, extra: null, occlusion_data: null },
+        { id: "copy-2", front: null, back: `<img src="${CDN}/user-1/source-media/src-1/fig.png?width=400">`, cloze_text: null, extra: null, occlusion_data: null },
+        { id: "copy-3", front: "Heart", back: null, cloze_text: `{{c1::x}} ![image](${CDN}/user-1/card-1/sp%20ace.png)`, extra: null, occlusion_data: { imageUrl: `${CDN}/user-1/source-media/src-1/masked.png`, rects: [] } },
+        // Another deck's own image: not one of this deck's files.
+        { id: "other", front: `![image](${CDN}/user-1/card-9/own.png)`, back: null, cloze_text: null, extra: null, occlusion_data: null },
+      ],
+      error: null,
+    });
+
+    await deleteProject(deck() as never, "proj-1", "user-1");
+
+    expect(removed).toEqual(["user-1/card-1/own.png"]);
+    // The check reads this user's cards in every deck but the one being deleted.
+    expect(scan.eq).toEqual([["generation_jobs.sources.projects.user_id", "user-1"]]);
+    expect(scan.neq).toEqual([["generation_jobs.sources.project_id", "proj-1"]]);
+    expect(String((scan.or as unknown[][])[0]![0])).toContain("front.ilike.%/card-media/user-1/%");
+  });
+
+  it("removes every file when no other deck uses them", async () => {
+    const { removed } = service({ data: [], error: null });
+    await deleteProject(deck() as never, "proj-1", "user-1");
+    expect(removed.sort()).toEqual([
+      "user-1/card-1/copied.png",
+      "user-1/card-1/own.png",
+      "user-1/card-1/sp ace.png",
+      "user-1/source-media/src-1/fig.png",
+      "user-1/source-media/src-1/masked.png",
+    ]);
+  });
+
+  it("keeps every file when the other decks can't be read", async () => {
+    const { removed } = service({ data: null, error: { message: "timeout" } });
+    await expect(deleteProject(deck() as never, "proj-1", "user-1")).resolves.toEqual({ projectId: "proj-1" });
+    expect(removed).toEqual([]);
+  });
+});

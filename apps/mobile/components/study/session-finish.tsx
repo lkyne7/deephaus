@@ -492,7 +492,7 @@ export function SessionFinish({
           detail="Reviews get planned for it"
           onPress={() => {
             leave();
-            router.push({ pathname: "/exams/create", params: { deck: deckId } });
+            router.push({ pathname: "/exams/create", params: { deck: deckId } }, { withAnchor: true });
           }}
         />,
         <FinishRow

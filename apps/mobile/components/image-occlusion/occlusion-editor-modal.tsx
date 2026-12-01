@@ -142,6 +142,9 @@ function EditorContent({ data, initialOrd, detectOnOpen, onDetect, onDetected, o
   const cancel = () => {
     if (detecting) return;
     if (!dirty) {
+      // A detection that was undone left the masks as they were here, but it
+      // is already saved on the card: put the original back.
+      if (detected) onRevert?.(initial);
       onClose();
       return;
     }
@@ -320,6 +323,9 @@ function CardList({
   const scrollRef = useRef<ScrollView>(null);
   const rowY = useRef(new Map<number, number>());
   const selectedOrd = editor.selected ? occlusionRectOrd(editor.selected) : null;
+  // The latest editor, for MaskFields to save what was typed as it unmounts.
+  const editorRef = useRef(editor);
+  editorRef.current = editor;
 
   // Bring the chosen card into view when a mask is tapped on the picture.
   useEffect(() => {
@@ -354,6 +360,7 @@ function CardList({
               <MaskFields
                 key={editor.selected.id}
                 editor={editor}
+                editorRef={editorRef}
                 rect={editor.selected}
                 styles={styles}
                 colors={colors}
@@ -390,12 +397,14 @@ function CardList({
 /** Answer, hint and card for the chosen mask. */
 function MaskFields({
   editor,
+  editorRef,
   rect,
   styles,
   colors,
   pendingFields,
 }: {
   editor: OcclusionEditorState;
+  editorRef: MutableRefObject<OcclusionEditorState>;
   rect: OcclusionRect;
   styles: Styles;
   colors: ThemeColors;
@@ -416,6 +425,24 @@ function MaskFields({
       pendingFields.current = null;
     };
   }, [answer, hint, pendingFields, rect.id]);
+
+  // Picking another mask (its row, or on the picture) unmounts these fields
+  // without blurring them first, so what was typed is saved on the way out.
+  const typed = useRef({ answer, hint });
+  typed.current = { answer, hint };
+  useEffect(
+    () => () => {
+      const live = editorRef.current;
+      const current = live.data.rects.find((r) => r.id === rect.id);
+      // Deleted or undone away: there is no mask left to save it to.
+      if (!current) return;
+      const label = typed.current.answer.trim();
+      const nextHint = typed.current.hint.trim();
+      if (label === (current.label ?? "") && nextHint === (current.hint ?? "")) return;
+      live.patchRect(rect.id, { label: label || undefined, hint: nextHint || undefined });
+    },
+    [editorRef, rect.id],
+  );
   const ord = occlusionRectOrd(rect);
   const group = editor.groups.find((g) => g.ord === ord);
   const shared = (group?.rects.length ?? 1) > 1;

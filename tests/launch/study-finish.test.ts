@@ -68,6 +68,23 @@ describe("summarizeAnswers", () => {
     expect(summary.ms).toBe(36_000);
   });
 
+  it("keeps a missed card as it stood before today's lapse", () => {
+    // A review card with 2 lapses, missed once and recalled when it came back
+    // (its copy then already carries the third lapse).
+    const lapsed = (id: string, grade: "again" | "good", lapses: number) => ({
+      ...answer(id, "k1", grade),
+      card: { lapses },
+    });
+    const [miss] = summarizeAnswers([lapsed("1", "again", 2), lapsed("2", "good", 3)]).misses;
+    expect(miss).toMatchObject({ misses: 1, lastGrade: "good", card: { lapses: 2 } });
+    expect(missNote(miss!, miss!.card.lapses)).toBe("Missed once today. Right when it came back.");
+    // Missed again in relearning: still one lapse on the card, three in all.
+    const [twice] = summarizeAnswers([lapsed("1", "again", 2), lapsed("2", "again", 3)]).misses;
+    expect(missNote(twice!, twice!.card.lapses)).toBe(
+      "Missed 2 times today, 4 times in all. A shorter card may stick better.",
+    );
+  });
+
   it("doesn't count a phone left on the table as study time", () => {
     expect(summarizeAnswers([{ ...answer("1", "k", "good"), ms: 3_600_000 }]).ms).toBe(120_000);
   });

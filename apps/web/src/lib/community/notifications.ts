@@ -49,7 +49,9 @@ export async function maintainerIds(service: SupabaseClient, publicationId: stri
     .from("deck_members")
     .select("user_id")
     .eq("publication_id", publicationId)
-    .eq("status", "active");
+    .eq("status", "active")
+    // Invited learners of a private deck are members too, and review nothing.
+    .in("role", ["owner", "maintainer"]);
   return (data ?? []).map((row) => row.user_id as string);
 }
 
