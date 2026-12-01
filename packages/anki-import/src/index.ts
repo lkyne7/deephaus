@@ -68,6 +68,42 @@ export interface AnkiImportOptions {
   mediaUploadConcurrency?: number;
   /** First wait before a failed upload is tried again; it doubles each try. Defaults to 500 ms. */
   mediaUploadRetryMs?: number;
+  /**
+   * Stops the import between media files and card batches (a worker shutting
+   * down). The decks and media created so far are removed and
+   * {@link ImportAbortedError} is thrown.
+   */
+  signal?: AbortSignal;
+}
+
+/** Thrown when {@link AnkiImportOptions.signal} stops an import partway. */
+export class ImportAbortedError extends Error {
+  constructor() {
+    super("The import was stopped before it finished.");
+    this.name = "ImportAbortedError";
+  }
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new ImportAbortedError();
+}
+
+/** Storage removes at most this many paths per call. */
+const STORAGE_REMOVE_CHUNK = 1000;
+
+/**
+ * Best-effort removal of the media a failed or stopped import uploaded. Each
+ * import writes to fresh paths, so nothing else points at them.
+ */
+async function removeMedia(supabase: SupabaseClient, paths: string[]): Promise<void> {
+  for (const batch of chunk(paths, STORAGE_REMOVE_CHUNK)) {
+    try {
+      const { error } = await supabase.storage.from("card-media").remove(batch);
+      if (error) console.error("[anki-import] could not remove uploaded media", error.message);
+    } catch (error) {
+      console.error("[anki-import] could not remove uploaded media", error);
+    }
+  }
 }
 
 const MEDIA_CONTENT_TYPES: Record<string, string> = {
@@ -226,13 +262,15 @@ async function uploadMediaFile(
  * the package lacks, of an unsupported type, or that the bucket rejects is
  * skipped; one whose upload keeps failing is tried again after the rest and
  * counted as failed if it still will not go. Cards import either way, and a
- * reference with no hosted file is dropped on rewrite.
+ * reference with no hosted file is dropped on rewrite. Every stored path is
+ * pushed to `created` as it lands, so a failed import can remove it.
  */
 async function uploadMedia(
   supabase: SupabaseClient,
   userId: string,
   parsed: ParsedApkg,
   options: AnkiImportOptions,
+  created: string[],
 ): Promise<{ map: Map<string, string>; imported: number; skipped: number; failed: number }> {
   const refs = [...referencedMedia(parsed.decks)];
   const map = new Map<string, string>();
@@ -278,6 +316,7 @@ async function uploadMedia(
         const filename = filenames[next]!;
         next += 1;
         try {
+          throwIfAborted(options.signal);
           const bytes = options.mediaReader
             ? await options.mediaReader(filename)
             : parsed.media.get(filename) ?? null;
@@ -287,6 +326,7 @@ async function uploadMedia(
             : { status: "rejected" };
           if (outcome.status === "uploaded") {
             map.set(filename, outcome.url);
+            created.push(pathFor(filename));
             imported += 1;
           } else if (outcome.status === "rejected") {
             skipped += 1;
@@ -403,6 +443,7 @@ async function createDeck(
   fsrs7Weights: number[] | undefined,
   onCardsInserted?: (count: number) => void | Promise<void>,
   onDeckCreated?: (projectId: string) => void,
+  signal?: AbortSignal,
 ): Promise<{
   id: string;
   name: string;
@@ -452,6 +493,7 @@ async function createDeck(
   let occlusionCards = 0;
 
   for (const batch of chunk(deck.cards, CARD_INSERT_CHUNK)) {
+    throwIfAborted(signal);
     const rows: CardInsert[] = batch.map((card) => cardInsertRow(card, job.id, mediaMap));
     occlusionCards += rows.filter((row) => row.occlusion_data).length;
 
@@ -616,17 +658,20 @@ export async function importAnkiPackage(
   parsed: ParsedApkg,
   options: AnkiImportOptions = {},
 ): Promise<AnkiImportResult> {
+  const createdMedia: string[] = [];
+  let uploaded: Awaited<ReturnType<typeof uploadMedia>>;
+  try {
+    uploaded = await uploadMedia(supabase, userId, parsed, options, createdMedia);
+  } catch (error) {
+    await removeMedia(supabase, createdMedia);
+    throw error;
+  }
   const {
     map: mediaMap,
     imported: mediaImported,
     skipped: mediaSkipped,
     failed: mediaFailed,
-  } = await uploadMedia(
-    supabase,
-    userId,
-    parsed,
-    options,
-  );
+  } = uploaded;
 
   const importScheduling = options.importScheduling ?? true;
   const fsrs7Weights = importScheduling ? await loadFsrs7Weights(supabase, userId) : undefined;
@@ -687,6 +732,7 @@ export async function importAnkiPackage(
         }
       },
       (projectId) => createdDeckIds.push(projectId),
+      options.signal,
     );
     result.decks.push({ id: created.id, name: created.name, cardCount: created.cardCount });
     result.cardsImported += created.cardCount;
@@ -705,6 +751,7 @@ export async function importAnkiPackage(
         .in("id", createdDeckIds);
       if (cleanupError) console.error("[anki-import] could not remove partial decks", cleanupError.message);
     }
+    await removeMedia(supabase, createdMedia);
     throw error;
   }
 

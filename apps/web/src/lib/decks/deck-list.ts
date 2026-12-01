@@ -8,6 +8,10 @@ export type DeckListInput = {
   last_reviewed: string | null;
   total: number;
   new_card_count: number;
+  /** Cards suspended as a whole; absent from older servers. */
+  suspended_card_count?: number;
+  /** Cards with a review due now; `due` counts each cloze gap. */
+  due_card_count?: number;
   is_community?: boolean;
   is_published?: boolean;
   paused?: boolean;
@@ -21,9 +25,11 @@ export type DeckListRow = {
   dueCount: number;
   /** Share of the deck that has been seen at least once, 0 to 1. */
   progress: number;
-  /** Cards never studied. */
+  /** Cards never studied, not counting suspended ones. */
   unseenCount: number;
-  /** Cards studied and not due now. Clamped: due is counted per cloze, total per card. */
+  /** Cards suspended as a whole. */
+  suspendedCount: number;
+  /** Cards studied, not suspended and not due now. */
   onTrackCount: number;
   lastReviewedRaw: string | null;
   isCommunity: boolean;
@@ -101,10 +107,12 @@ export function nextDeckSort(current: DeckSort, key: DeckSortKey): DeckSort {
 }
 
 export function toDeckRow(deck: DeckListInput): DeckListRow {
-  const progress =
-    deck.total > 0
-      ? Math.min(1, Math.max(0, (deck.total - (deck.new_card_count ?? 0)) / deck.total))
-      : 0;
+  const unseen = Math.min(deck.total, Math.max(0, deck.new_card_count ?? 0));
+  const suspended = Math.min(deck.total - unseen, Math.max(0, deck.suspended_card_count ?? 0));
+  const started = deck.total - unseen - suspended;
+  const progress = deck.total > 0 ? Math.min(1, Math.max(0, started / deck.total)) : 0;
+  // Due in cards when the server says it; `due` counts a cloze card once per gap.
+  const dueCards = deck.due_card_count ?? deck.due;
   return {
     id: deck.deck_id,
     title: deck.name,
@@ -112,8 +120,9 @@ export function toDeckRow(deck: DeckListInput): DeckListRow {
     newCount: deck.new,
     dueCount: deck.due,
     progress,
-    unseenCount: Math.min(deck.total, Math.max(0, deck.new_card_count ?? 0)),
-    onTrackCount: Math.max(0, deck.total - (deck.new_card_count ?? 0) - deck.due),
+    unseenCount: unseen,
+    suspendedCount: suspended,
+    onTrackCount: Math.max(0, started - dueCards),
     lastReviewedRaw: deck.last_reviewed,
     isCommunity: deck.is_community ?? false,
     isPublished: deck.is_published ?? false,

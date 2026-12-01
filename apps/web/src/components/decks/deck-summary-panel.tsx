@@ -510,15 +510,21 @@ function DeckTitle({ row, onRenamed }: { row: DeckListRow; onRenamed: (name: str
   );
 }
 
-/** How far through the deck the user is: studied and fine, due now, not started. */
+/** How far through the deck the user is: studied and fine, due now, not started, suspended. */
 function DeckProgress({ row }: { row: DeckListRow }) {
-  const label = `${row.onTrackCount} on track, ${row.dueCount} due, ${row.unseenCount} not started`;
+  const suspended = row.suspendedCount > 0;
+  const label = `${row.onTrackCount} on track, ${row.dueCount} due, ${row.unseenCount} not started${
+    suspended ? `, ${row.suspendedCount} suspended` : ""
+  }`;
   return (
     <section>
       <div className="dhk-progress" role="img" aria-label={label}>
         <span style={{ flexGrow: row.onTrackCount }} className="dhk-progress__track" />
         <span style={{ flexGrow: row.dueCount }} className="dhk-progress__due" />
         <span style={{ flexGrow: row.unseenCount }} />
+        {suspended ? (
+          <span style={{ flexGrow: row.suspendedCount }} className="dhk-progress__suspended" />
+        ) : null}
       </div>
       <div className="dhk-progress__legend">
         <span>
@@ -530,6 +536,11 @@ function DeckProgress({ row }: { row: DeckListRow }) {
         <span>
           <b>{row.unseenCount.toLocaleString()}</b> not started
         </span>
+        {suspended ? (
+          <span>
+            <b>{row.suspendedCount.toLocaleString()}</b> suspended
+          </span>
+        ) : null}
       </div>
     </section>
   );

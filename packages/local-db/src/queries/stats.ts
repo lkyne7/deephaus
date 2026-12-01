@@ -125,8 +125,12 @@ export interface LocalDashboardStats {
     new: number;
     last_reviewed: string | null;
     total: number;
-    /** Unseen cards still in the deck, for the progress meter. */
+    /** Cards still new (never studied, not suspended), for the progress meter. */
     new_card_count: number;
+    /** Cards suspended as a whole. */
+    suspended_card_count: number;
+    /** Cards with a review due now (due counts each cloze gap). */
+    due_card_count: number;
     paused?: boolean;
   }>;
   last_optimized_at: string | null;
@@ -198,6 +202,8 @@ export async function getLocalDashboardStats(
       last_reviewed: deck.last_review,
       total: deck.card_count,
       new_card_count: deck.new_count,
+      suspended_card_count: deck.suspended_count,
+      due_card_count: deck.due_card_count,
       paused,
     });
   }

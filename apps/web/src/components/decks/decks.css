@@ -220,6 +220,15 @@
   background: var(--due-dot);
 }
 
+/* Suspended cards: set apart from "not started", which is the bare track. */
+.dhk-progress__suspended {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--fg-quaternary) 45%, transparent) 0 2px,
+    transparent 2px 4px
+  );
+}
+
 .dhk-progress__legend {
   display: flex;
   flex-wrap: wrap;

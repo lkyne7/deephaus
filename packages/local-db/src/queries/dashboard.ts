@@ -18,7 +18,12 @@ export interface LocalDeckSummary {
   settings: string | null;
   card_count: number;
   due_count: number;
+  /** Cards the queue can still serve as new (HAS_NEW_ORDINAL), as get_study_deck_summaries counts them. */
   new_count: number;
+  /** Cards whose review rows are all suspended. */
+  suspended_count: number;
+  /** due_count in cards rather than per cloze gap. */
+  due_card_count: number;
   last_review: string | null;
   /** Counts for today's queue, as get_study_deck_summaries returns them (see deckDayCounts). */
   new_studied_today: number;
@@ -39,7 +44,9 @@ export async function getLocalDeckSummaries(
     project_id: string;
     card_count?: number;
     due_count?: number;
+    due_card_count?: number;
     new_count?: number;
+    suspended_count?: number;
     last_review?: string | null;
     learning_due_count?: number;
     review_due_count?: number;
@@ -77,19 +84,15 @@ export async function getLocalDeckSummaries(
              ELSE 0
            END
          ) AS due_count,
-         SUM(
-           CASE
-             WHEN COALESCE(cr.suspended, 0) = 0
-              AND (cr.card_id IS NULL OR cr.state = 0) THEN 1
-             ELSE 0
-           END
-         ) AS new_count
+         COUNT(DISTINCT CASE
+           WHEN cr.suspended = 0 AND cr.due <= ? AND cr.state != 0 THEN c.id
+         END) AS due_card_count
        FROM cards c
        JOIN generation_jobs gj ON gj.id = c.job_id
        JOIN sources s ON s.id = gj.source_id
        LEFT JOIN card_reviews cr ON cr.card_id = c.id
        GROUP BY s.project_id`,
-      [nowIso],
+      [nowIso, nowIso],
     ),
     db.getAll<CountRow>(
       `SELECT s.project_id, MAX(rl.review) AS last_review
@@ -117,17 +120,26 @@ export async function getLocalDeckSummaries(
        GROUP BY s.project_id`,
       [startOfDayIso, nowIso],
     ),
+    // Per card, as get_study_deck_summaries counts them: new (the queue's
+    // HAS_NEW_ORDINAL), new less what spacing holds back today, and
+    // suspended as a whole (review rows, every one suspended).
     db.getAll<CountRow>(
-      `SELECT s.project_id, COUNT(*) AS new_cards_spaced
+      `SELECT
+         s.project_id,
+         SUM(CASE WHEN ${HAS_NEW_ORDINAL} THEN 1 ELSE 0 END) AS new_count,
+         SUM(CASE WHEN ${HAS_NEW_ORDINAL}
+           AND NOT EXISTS (SELECT 1 FROM (${studiedToday}) st WHERE st.card_id = c.id)
+           AND NOT EXISTS (
+             SELECT 1 FROM card_reviews dr
+             WHERE dr.card_id = c.id AND COALESCE(dr.suspended, 0) = 0
+               AND dr.state = 2 AND dr.due <= ?
+           ) THEN 1 ELSE 0 END) AS new_cards_spaced,
+         SUM(CASE WHEN
+           EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) != 0)
+           AND NOT EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) = 0)
+           THEN 1 ELSE 0 END) AS suspended_count
        FROM cards c
        ${DECK_JOIN}
-       WHERE ${HAS_NEW_ORDINAL}
-         AND NOT EXISTS (SELECT 1 FROM (${studiedToday}) st WHERE st.card_id = c.id)
-         AND NOT EXISTS (
-           SELECT 1 FROM card_reviews dr
-           WHERE dr.card_id = c.id AND COALESCE(dr.suspended, 0) = 0
-             AND dr.state = 2 AND dr.due <= ?
-         )
        GROUP BY s.project_id`,
       [startOfDayIso, nowIso],
     ),
@@ -166,7 +178,9 @@ export async function getLocalDeckSummaries(
       settings: (row.settings as string | null) ?? null,
       card_count: Number(cardCounts.get(id) ?? 0),
       due_count: Number(counts?.due_count ?? 0),
-      new_count: Number(counts?.new_count ?? 0),
+      due_card_count: Number(counts?.due_card_count ?? 0),
+      new_count: Number(newSpaced.get(id)?.new_count ?? 0),
+      suspended_count: Number(newSpaced.get(id)?.suspended_count ?? 0),
       last_review: lastReviews.get(id) ?? null,
       new_studied_today: Number(today.get(id)?.new_studied_today ?? 0),
       learning_due_count: Number(dueSplit.get(id)?.learning_due_count ?? 0),

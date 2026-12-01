@@ -42,6 +42,17 @@ describe("toDeckRows", () => {
     expect(row("resting")).toMatchObject({ paused: true, status: "paused" });
   });
 
+  it("leaves suspended cards out of the seen share", () => {
+    const suspendedStats = {
+      ...stats,
+      per_deck: [
+        { deck_id: "cardio", name: "Cardiology", due: 4, new: 5, last_reviewed: null, total: 412, new_card_count: 88, suspended_card_count: 200 },
+      ],
+    } as unknown as DashboardStats;
+    const [cardio] = toDeckRows(decks.filter((deck) => deck.id === "cardio"), suspendedStats);
+    expect(cardio!.seenShare).toBeCloseTo(124 / 412);
+  });
+
   it("still lists decks before the stats arrive", () => {
     const early = toDeckRows(decks, null);
     expect(early.find((item) => item.id === "photo")).toMatchObject({ total: 17, seenShare: null });

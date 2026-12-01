@@ -3,6 +3,7 @@ import { claimNextJob, createServiceClient, updateJob } from "./jobs.js";
 import { startHeartbeat } from "./heartbeat.js";
 import { removeStorageObject } from "./storage.js";
 import { processJob } from "./process-job.js";
+import { ImportAbortedError } from "@deephaus/anki-import";
 import {
   claimNextExportJob,
   failExportJob,
@@ -32,9 +33,13 @@ async function main(): Promise<void> {
 
   const stopHeartbeat = startHeartbeat(supabase, "anki-worker");
   let stopping = false;
+  // An import can run for hours, far past a host's shutdown grace period, so a
+  // stop request aborts it; the job goes back to the queue for the next worker.
+  let current: AbortController | null = null;
   const stop = (signal: string) => {
-    console.log(`[anki-worker] received ${signal}, finishing current job then exiting…`);
+    console.log(`[anki-worker] received ${signal}, stopping the current import and exiting…`);
     stopping = true;
+    current?.abort();
   };
   process.on("SIGTERM", () => stop("SIGTERM"));
   process.on("SIGINT", () => stop("SIGINT"));
@@ -85,12 +90,19 @@ async function main(): Promise<void> {
       } bytes, attempt ${job.attempts})`,
     );
     const startedAt = Date.now();
+    current = new AbortController();
     try {
-      await processJob(supabase, job);
+      await processJob(supabase, job, current.signal);
       console.log(
         `[anki-worker] job ${job.id} ready in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`,
       );
     } catch (err) {
+      if (err instanceof ImportAbortedError) {
+        // Its partial decks are gone and the package is still stored.
+        console.log(`[anki-worker] job ${job.id} stopped; queued again for the next worker`);
+        await updateJob(supabase, job.id, { status: "pending", phase: null, progress: 0, error: null });
+        continue;
+      }
       const message = err instanceof Error ? err.message : "Import failed.";
       console.error(`[anki-worker] job ${job.id} failed:`, message);
       await updateJob(supabase, job.id, {
@@ -99,6 +111,8 @@ async function main(): Promise<void> {
         error: message,
       });
       await removeStorageObject(supabase, job.storage_path);
+    } finally {
+      current = null;
     }
   }
 

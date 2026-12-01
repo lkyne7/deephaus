@@ -33,8 +33,12 @@ export type DashboardDeckRow = {
   new: number;
   last_reviewed: string | null;
   total: number;
-  /** Unseen (state 0) cards still in the deck — used for the progress meter. */
+  /** Cards still new (never studied, not suspended) — used for the progress meter. */
   new_card_count: number;
+  /** Cards suspended as a whole, kept out of the meter's "on track". */
+  suspended_card_count?: number;
+  /** Cards with a review due now (due_count counts each cloze gap). */
+  due_card_count?: number;
   /** True when this deck is a community publication the user subscribed to (cloned locally). */
   is_community?: boolean;
   /** True when this deck is published/shared to the community by the user. */
@@ -75,6 +79,8 @@ export function buildPerDeck(
       last_reviewed: row?.last_review ?? null,
       total: row?.card_count ?? 0,
       new_card_count: row?.new_card_count ?? 0,
+      ...(row?.suspended_card_count != null ? { suspended_card_count: row.suspended_card_count } : {}),
+      ...(row?.due_card_count != null ? { due_card_count: row.due_card_count } : {}),
       is_community: communityIds?.has(deck.id) ?? false,
       is_published: publishedIds?.has(deck.id) ?? false,
       paused: settings.paused === true,
