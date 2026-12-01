@@ -30,7 +30,6 @@ import {
 } from "@deephaus/shared";
 import { AnkiImportOverlay } from "@/components/anki-import-overlay";
 import type { DeckImportMode } from "@/components/deck-import-view";
-import { BrandMark } from "@/components/brand-mark";
 import { CreateStartSkeleton } from "@/components/create/create-start-skeleton";
 import { CardPanelEmptyPreview, CreateWelcome } from "@/components/create/create-empty";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
@@ -124,6 +123,8 @@ const SIDE_WIDTH = { initial: 380, min: 320, max: 820 };
 const NARROW_WIDTH = 720;
 /** Narrowest the card list gets before the open card floats over it to make room. */
 const CARDS_MIN_WIDTH = 280;
+/** How long the card panel takes to slide in or out (matches --dhc-panel-motion). */
+const CARD_PANEL_MOTION_MS = 300;
 const LEFT_OPEN_KEY = "dh-create-chat-open";
 /** Pause after typing before a card search runs. */
 const SEARCH_DELAY_MS = 250;
@@ -534,6 +535,29 @@ export function CreateDeckView({
   }, [listedFocus]);
   /** The card in the side panel; it stays open when a filter hides it from the list. */
   const focused = listedFocus ?? (panelCard && panelCard.id === focusedId ? panelCard : null);
+  /** The card panel only takes a column while a card is open; closing it gives the list the room. */
+  const cardPanelOpen = overlayOpen && focused !== null;
+  // The panel slides in and out: while it moves, the grid animates its column and
+  // the panel stays mounted until it has slid away.
+  const [panelClosing, setPanelClosing] = useState(false);
+  const [panelMoving, setPanelMoving] = useState(false);
+  const panelWasOpenRef = useRef(cardPanelOpen);
+  useEffect(() => {
+    if (panelWasOpenRef.current === cardPanelOpen) return;
+    panelWasOpenRef.current = cardPanelOpen;
+    setPanelMoving(true);
+    setPanelClosing(!cardPanelOpen);
+    const timer = window.setTimeout(() => {
+      setPanelMoving(false);
+      setPanelClosing(false);
+    }, CARD_PANEL_MOTION_MS + 40);
+    return () => window.clearTimeout(timer);
+  }, [cardPanelOpen]);
+  // The ref still says "open" on the render where it closes (the effect above
+  // updates it afterwards), so the panel stays mounted from the first frame of the slide.
+  const cardPanelMounted = cardPanelOpen || panelClosing || panelWasOpenRef.current;
+  /** On, in the same render as the column change, so the grid animates from its first frame. */
+  const cardPanelMoving = panelMoving || panelWasOpenRef.current !== cardPanelOpen;
 
   /** Evidence quotes to highlight in the source document (source → card links). */
   const cardLinks = useMemo<SourceCardLink[]>(
@@ -2321,7 +2345,10 @@ export function CreateDeckView({
     if (!cardId || !projectId || cardsLoading) return;
     pendingCardFocusRef.current = null;
     const loaded = cards.find((c) => c.id === cardId);
-    if (loaded) setFocusedId(cardId);
+    if (loaded) {
+      setFocusedId(cardId);
+      setOverlayOpen(true);
+    }
     void (async () => {
       let quote = loaded?.source_quote ?? null;
       let sourceId = initialSourceId;
@@ -2425,12 +2452,13 @@ export function CreateDeckView({
    */
   const layout = useMemo(() => {
     let leftWidth = leftPane.width;
-    let sideWidth = sidePane.width;
+    let sideWidth = cardPanelOpen ? sidePane.width : 0;
     const leftShown = leftOpen;
     let sideFloats = false;
     if (workspaceWidth > NARROW_WIDTH) {
       // Splitters are 1px each.
-      const room = () => workspaceWidth - (leftShown ? leftWidth + 1 : 0) - sideWidth - 1;
+      const room = () =>
+        workspaceWidth - (leftShown ? leftWidth + 1 : 0) - (cardPanelOpen ? sideWidth + 1 : 0);
       if (room() < CARDS_MIN_WIDTH) sideWidth = Math.max(SIDE_WIDTH.min, sideWidth - (CARDS_MIN_WIDTH - room()));
       if (leftShown && room() < CARDS_MIN_WIDTH) {
         leftWidth = Math.max(LEFT_WIDTH.min, leftWidth - (CARDS_MIN_WIDTH - room()));
@@ -2440,12 +2468,14 @@ export function CreateDeckView({
     const columns = [
       leftShown ? `${leftWidth}px 1px` : null,
       "minmax(0, 1fr)",
-      sideFloats ? null : `1px ${sideWidth}px`,
+      // The card column keeps its tracks when closed (at zero), so opening and
+      // closing animate its width instead of jumping.
+      sideFloats ? null : cardPanelOpen ? `1px ${sideWidth}px` : "0px 0px",
     ]
       .filter(Boolean)
       .join(" ");
     return { columns, leftShown, sideFloats, sideWidth };
-  }, [leftOpen, leftPane.width, sidePane.width, workspaceWidth]);
+  }, [cardPanelOpen, leftOpen, leftPane.width, sidePane.width, workspaceWidth]);
 
   useEffect(() => {
     revealLeftRef.current = () => {
@@ -2856,6 +2886,29 @@ export function CreateDeckView({
   const narrow = workspaceWidth > 0 && workspaceWidth <= NARROW_WIDTH;
   /** Too narrow for a card column: the open card floats over the list. */
   const sideFloats = !narrow && layout.sideFloats;
+  /** The panel keeps the width it had open while it slides away. */
+  const lastSideWidthRef = useRef(layout.sideWidth);
+  if (cardPanelOpen && layout.sideWidth > 0) lastSideWidthRef.current = layout.sideWidth;
+
+  // Esc closes the card panel, unless a menu, a dialog, the card being edited or
+  // a half-written field elsewhere (the message box, the source notes) should take it.
+  useEffect(() => {
+    if (!cardPanelOpen || narrow) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const target = e.target instanceof Element ? e.target : null;
+      const field = target?.closest<HTMLElement>("input, textarea, select, [contenteditable='true']");
+      if (field) {
+        if (field.closest(".dhc-side-col")) return;
+        const text = "value" in field ? String((field as HTMLInputElement).value) : (field.textContent ?? "");
+        if (text.trim()) return;
+      }
+      if (document.querySelector("[aria-modal='true'], [role='menu']")) return;
+      setOverlayOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cardPanelOpen, narrow]);
 
   /** The open card's passage, in the left pane. */
   const showSourceOfFocus = () => {
@@ -2910,7 +2963,7 @@ export function CreateDeckView({
           </button>
         ) : null
       }
-      onClose={sideFloats ? () => setOverlayOpen(false) : undefined}
+      onClose={narrow ? undefined : () => setOverlayOpen(false)}
       onSaved={handleCardSaved}
       onDelete={() => deleteCards([focused.id])}
       onViewSource={handleViewSource}
@@ -2942,65 +2995,67 @@ export function CreateDeckView({
     .filter((task) => task.kind === "source" && task.projectId === projectId && task.status === "running")
     .map((task) => ({ id: task.id, title: task.title }));
 
+  /** The open source, as the second step of the left pane's breadcrumb. */
+  const sourceCrumb = activeSource ? (
+    <>
+      <span className="dhc-crumb-sep" aria-hidden>
+        /
+      </span>
+      <SourcePicker
+        sources={sources}
+        pending={pendingSources}
+        activeId={activeSource.id}
+        disabled={working}
+        onOpen={openSource}
+        onAdd={openSourceMenu}
+        onDelete={deleteSource}
+      />
+    </>
+  ) : null;
+
+  /** How the open source is shown: linked passages, and the original file or page. */
+  const sourceTools = activeSource ? (
+    <>
+      {effectiveTab === "notes" ? (
+        <button
+          type="button"
+          className="dhc-icon-btn"
+          aria-pressed={showCardHighlights}
+          aria-label="Highlight passages linked to cards"
+          title={showCardHighlights ? "Hide passages linked to cards" : "Highlight passages linked to cards"}
+          onClick={() => setShowCardHighlightsPersisted(!showCardHighlights)}
+        >
+          <i className="ri-mark-pen-line" aria-hidden />
+        </button>
+      ) : null}
+      {originalAvailable ? (
+        <button
+          type="button"
+          className="dhc-icon-btn"
+          aria-pressed={effectiveTab === "original"}
+          aria-label="Show the original file"
+          title={effectiveTab === "original" ? "Back to the text" : "Show the original file"}
+          onClick={() => setViewTab(effectiveTab === "original" ? "notes" : "original")}
+        >
+          <i className="ri-pages-line" aria-hidden />
+        </button>
+      ) : activeSource.externalUrl ? (
+        <a
+          href={activeSource.externalUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="dhc-icon-btn"
+          aria-label="Open the original page"
+          title="Open the original page"
+        >
+          <i className="ri-external-link-line" aria-hidden />
+        </a>
+      ) : null}
+    </>
+  ) : null;
+
   const sourceView = activeSource ? (
     <>
-      <div className="dhc-left-bar">
-        <SourcePicker
-          sources={sources}
-          pending={pendingSources}
-          activeId={activeSource.id}
-          disabled={working}
-          onOpen={openSource}
-          onAdd={openSourceMenu}
-          onDelete={deleteSource}
-        />
-        <span className="dh-spacer" />
-        {effectiveTab === "notes" ? (
-          <button
-            type="button"
-            className="dhc-icon-btn"
-            aria-pressed={showCardHighlights}
-            aria-label="Highlight passages linked to cards"
-            title={
-              showCardHighlights ? "Hide passages linked to cards" : "Highlight passages linked to cards"
-            }
-            onClick={() => setShowCardHighlightsPersisted(!showCardHighlights)}
-          >
-            <i className="ri-mark-pen-line" aria-hidden />
-          </button>
-        ) : null}
-        {originalAvailable || activeSource.externalUrl ? (
-          <div className="dh-seg" role="group" aria-label="Show the source as">
-            <button
-              type="button"
-              aria-pressed={effectiveTab === "notes"}
-              onClick={() => setViewTab("notes")}
-            >
-              Text
-            </button>
-            {originalAvailable ? (
-              <button
-                type="button"
-                aria-pressed={effectiveTab === "original"}
-                onClick={() => setViewTab("original")}
-              >
-                Original
-              </button>
-            ) : null}
-            {activeSource.externalUrl ? (
-              <a
-                href={activeSource.externalUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="dhc-seg-link"
-              >
-                Original
-                <i className="ri-external-link-line" aria-hidden />
-              </a>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
       <div className="dhc-left-doc">
         <div className="dhc-source-body">
           {effectiveTab === "original" ? (
@@ -3031,8 +3086,9 @@ export function CreateDeckView({
     <div style={s.sourceEmpty}>
       <div style={s.emptyAnchor}>
         <div style={s.emptyMain}>
-          <BrandMark size={40} animated title={null} />
-          <p style={s.emptyText}>Opening your source…</p>
+          <p style={s.emptyText} className="dh-shimmer-text">
+            Opening your source…
+          </p>
         </div>
       </div>
     </div>
@@ -3100,6 +3156,7 @@ export function CreateDeckView({
             className="dhc-workspace"
             data-narrow={narrow}
             data-pane={narrowPane}
+            data-panel-moving={cardPanelMoving || undefined}
             style={narrow ? undefined : { gridTemplateColumns: layout.columns }}
           >
             {leftRendered ? (
@@ -3108,7 +3165,10 @@ export function CreateDeckView({
                 data-tab={leftTab}
                 aria-label={leftTab === "source" ? "Source and generator" : "Chat"}
               >
-                <div className="dhc-chat__header">
+                <div
+                  className="dhc-chat__header"
+                  data-crumb={leftTab === "source" && activeSource ? true : undefined}
+                >
                   <DeckSwitcher
                     decks={existingDecks}
                     currentId={projectId}
@@ -3116,7 +3176,20 @@ export function CreateDeckView({
                     disabled={decksLoading || generating}
                     onSelect={(value) => void handleDeckChange(value)}
                   />
+                  {leftTab === "source" ? sourceCrumb : null}
                   <span className="dh-spacer" />
+                  {leftTab === "source" ? sourceTools : null}
+                  {leftTab === "chat" && !showWelcome && thread.length > 0 && !working ? (
+                    <button
+                      type="button"
+                      className="dhc-icon-btn"
+                      aria-label="Clear conversation"
+                      title="Clear conversation"
+                      onClick={clearConversation}
+                    >
+                      <i className="ri-eraser-line" aria-hidden />
+                    </button>
+                  ) : null}
                   {projectId ? (
                     <DeckActionsMenu
                       deck={{
@@ -3154,16 +3227,22 @@ export function CreateDeckView({
                       <button
                         type="button"
                         aria-pressed={leftTab === "source"}
+                        aria-label="Source"
+                        title="Source"
                         onClick={() => showLeftTab("source")}
                       >
-                        Source
+                        <i className="ri-file-text-line dhc-left-tabs__icon" aria-hidden />
+                        <span className="dhc-left-tabs__label">Source</span>
                       </button>
                       <button
                         type="button"
                         aria-pressed={leftTab === "chat"}
+                        aria-label={chatUnread ? "Chat, new reply" : "Chat"}
+                        title="Chat"
                         onClick={() => showLeftTab("chat")}
                       >
-                        Chat
+                        <i className="ri-chat-3-line dhc-left-tabs__icon" aria-hidden />
+                        <span className="dhc-left-tabs__label">Chat</span>
                         {chatUnread ? (
                           <span className="dhc-new-dot" role="img" aria-label="New reply" />
                         ) : null}
@@ -3192,21 +3271,6 @@ export function CreateDeckView({
                   />
                 ) : (
                   <>
-                  <div className="dhc-left-bar dhc-left-bar--chat">
-                    <span className="dhc-left-bar__label">Conversation</span>
-                    <span className="dh-spacer" />
-                    {thread.length > 0 && !working ? (
-                      <button
-                        type="button"
-                        className="dhc-icon-btn"
-                        aria-label="Clear conversation"
-                        title="Clear conversation"
-                        onClick={clearConversation}
-                      >
-                        <i className="ri-eraser-line" aria-hidden />
-                      </button>
-                    ) : null}
-                  </div>
                   <CreateThread
                     messages={thread}
                     tasks={threadTasks}
@@ -3388,17 +3452,28 @@ export function CreateDeckView({
                 max={SIDE_WIDTH.max}
                 side="after"
                 label="Resize the card panel"
+                className={`dhc-workspace__splitter--quiet${cardPanelOpen ? "" : " is-closed"}`}
               />
             ) : null}
 
-            {!sideFloats || (overlayOpen && focused) ? (
+            {narrow || !sideFloats || cardPanelMounted ? (
               <section
                 className="dhc-side-col"
                 data-float={sideFloats}
-                style={sideFloats ? { width: layout.sideWidth } : undefined}
+                data-open={narrow || cardPanelOpen}
+                inert={!narrow && !cardPanelOpen}
+                style={
+                  sideFloats
+                    ? { width: layout.sideWidth }
+                    : narrow
+                      ? undefined
+                      : ({ "--dhc-side-width": `${lastSideWidthRef.current}px` } as React.CSSProperties)
+                }
                 aria-label="Open card"
               >
-                <div className="dh-panel dh-panel--float dh-cards-panel dhc-side">{cardSide}</div>
+                {narrow || cardPanelMounted ? (
+                  <div className="dh-panel dh-panel--float dh-cards-panel dhc-side">{cardSide}</div>
+                ) : null}
               </section>
             ) : null}
           </div>

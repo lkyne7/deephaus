@@ -109,8 +109,8 @@ function AgentReply({
             const active = running && index === message.steps.length - 1 && !message.text;
             return (
               <li key={index} className={active ? "is-active" : undefined}>
-                <i className={active ? "ri-loader-4-line icon-spin" : "ri-check-line"} aria-hidden />
-                <span>{step}</span>
+                {active ? <span className="dh-spinner" aria-hidden /> : <i className="ri-check-line" aria-hidden />}
+                <span className={active ? "dh-shimmer-text" : undefined}>{step}</span>
               </li>
             );
           })}
@@ -151,23 +151,11 @@ type Props = {
   onReviewNew?: () => void;
 };
 
-export function WorkingBars() {
-  return (
-    <span className="dh-eq-bars" aria-hidden>
-      <i />
-      <i />
-      <i />
-      <i />
-    </span>
-  );
-}
-
 function Working({ label, meta, progress }: { label: string; meta?: string | null; progress?: number }) {
   return (
     <div className="dhc-task dhc-task--running" role="status">
-      <WorkingBars />
       <div className="dhc-task__body">
-        <div>{label}</div>
+        <div className="dh-shimmer-text">{label}</div>
         {meta ? <div className="dhc-task__meta">{meta}</div> : null}
         {progress != null ? (
           <div className="dhc-progress" aria-hidden>

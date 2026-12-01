@@ -57,9 +57,16 @@
 
 /* Background task pill */
 .dh-task-host { position: fixed; right: 20px; bottom: 20px; z-index: 60; width: min(400px, calc(100vw - 40px)); pointer-events: none; }
+/* While a selection bar floats at the foot of a list (18px up, 44px tall), the
+   task card and toasts sit above it rather than over its buttons. */
+.dh-task-host,
+.dh-toast { transition: bottom var(--motion-base) var(--motion-ease); }
+body:has(.dh-bench-bulk) .dh-task-host,
+body:has(.dh-bench-bulk) .dh-toast { bottom: 74px; }
 .dh-task { position: relative; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 7px 10px; overflow: hidden; box-sizing: border-box; border: 1px solid var(--border-secondary); border-radius: 12px; background: var(--bg-surface); box-shadow: var(--shadow-sm); color: var(--fg-primary); font: 400 12.5px/18px var(--font-sans); pointer-events: auto; }
 .dh-task__icon { flex-shrink: 0; width: 18px; font-size: 17px; text-align: center; color: var(--accent); }
 .dh-task__icon--failed { color: var(--danger); }
+.dh-task__spinner { margin: 0 2px; font-size: 14px; color: var(--accent); }
 .dh-task__copy { flex: 1; min-width: 0; }
 .dh-task__line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Two lines at most: a long error shouldn't grow the banner over the page. */

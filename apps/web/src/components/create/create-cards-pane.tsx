@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -23,7 +24,6 @@ import { CardContentRenderer } from "@/components/rich-text/card-content-rendere
 import { CardListSkeleton } from "@/components/ui/skeleton-patterns";
 import { cardAnswerText, cardPreviewText } from "@/lib/browse/cards";
 import { supportsCardAiActions } from "@/lib/cards/mnemonic";
-import { BrandMark } from "@/components/brand-mark";
 import { CardsEmptyPreview } from "@/components/create/create-empty";
 import "@/components/workbench/workbench.css";
 import "@/components/browse/cards.css";
@@ -127,6 +127,81 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   return Boolean(target.closest("button, input, a, textarea, select, [role='menu']"));
 }
+
+/**
+ * A row's question, answer and details. Memoized: the question goes through the
+ * full rich-text renderer, and the list re-renders on every click, cursor move
+ * and selection change, which re-rendered every row's content each time.
+ */
+const CardRowBody = memo(function CardRowBody({
+  card,
+  isNew,
+  notice,
+  onUndoRewrite,
+  onDismissRewriteNotice,
+}: {
+  card: CreateListCard;
+  isNew: boolean;
+  notice: CardAiAction | null;
+  onUndoRewrite?: () => void;
+  onDismissRewriteNotice?: () => void;
+}) {
+  const sourceLabel = card.source_ref ? formatSegmentLabel(card.source_ref) : null;
+  const question = card.type === "cloze" ? card.cloze_text ?? "" : cardPreviewText(card);
+  const answer = rowAnswerText(card);
+  return (
+    <div className="dh-bench-row__body">
+      <div className="dh-cards-row__question">
+        {question.trim() ? (
+          <CardContentRenderer
+            content={question}
+            clozeMode={card.type === "cloze" ? "revealed" : "none"}
+          />
+        ) : (
+          <span className="dhc-row__empty">Empty card</span>
+        )}
+      </div>
+      {answer ? <div className="dh-cards-row__answer">{answer}</div> : null}
+      {notice ? (
+        <div className="dh-create-card__notice" role="status">
+          <i
+            className={
+              notice === "mnemonic"
+                ? "ri-lightbulb-flash-line"
+                : "ri-refresh-line"
+            }
+            aria-hidden
+          />
+          <span>{notice === "mnemonic" ? "Mnemonic card" : "Regenerated"}</span>
+          <button type="button" onClick={onUndoRewrite}>
+            Undo
+          </button>
+          <button
+            type="button"
+            className="dh-create-card__notice-dismiss"
+            onClick={onDismissRewriteNotice}
+            aria-label="Dismiss"
+          >
+            <i className="ri-close-line" aria-hidden />
+          </button>
+        </div>
+      ) : null}
+      <div className="dh-cards-row__meta">
+        {isNew ? (
+          <span className="dhc-row__new" title="New, not opened yet">
+            <span className="dhc-new-dot" aria-hidden />
+            New
+          </span>
+        ) : null}
+        <span className="dh-cards-row__source" title={card.source_ref ?? undefined}>
+          {[cardTypeLabel(card.type, "short"), sourceLabel, (card.tags ?? []).join(", ")]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      </div>
+    </div>
+  );
+});
 
 export function CreateCardsPane({
   cards,
@@ -459,18 +534,18 @@ export function CreateCardsPane({
                     New <span className="dhc-seg-count">{newCount}</span>
                   </button>
                 </div>
-              ) : (
-                // With nothing new there's nothing to switch between: just the count.
-                <span className="dhc-list-count">
-                  {cardsLoading ? "…" : `${allCount} ${allCount === 1 ? "card" : "cards"}`}
-                </span>
-              )}
+              ) : null}
               <label className="dhc-search">
                 <i className="ri-search-line" aria-hidden />
                 <input
                   type="search"
                   value={search}
-                  placeholder="Search cards"
+                  // With nothing new to switch between, the count lives in the search box.
+                  placeholder={
+                    showNewTab || cardsLoading || allCount === 0
+                      ? "Search cards"
+                      : `Search ${allCount.toLocaleString()} ${allCount === 1 ? "card" : "cards"}`
+                  }
                   aria-label="Search cards"
                   onChange={(e) => onSearchChange(e.target.value)}
                   onKeyDown={(e) => {
@@ -554,9 +629,8 @@ export function CreateCardsPane({
         </div>
       ) : cards.length === 0 && generating && !filtered ? (
         <div className="dhc-writing" role="status">
-          <BrandMark size={56} animated title={null} />
           <div>
-            <div className="dhc-writing__title">Generating your cards</div>
+            <div className="dhc-writing__title dh-shimmer-text">Generating your cards</div>
             They&apos;ll appear here as soon as they&apos;re ready.
           </div>
         </div>
@@ -589,9 +663,6 @@ export function CreateCardsPane({
             const selected = selectedIds.has(card.id);
             const active = card.id === focusedId && overlayOpen;
             const cursor = listFocused && cursorIndex === index;
-            const sourceLabel = card.source_ref ? formatSegmentLabel(card.source_ref) : null;
-            const question = card.type === "cloze" ? card.cloze_text ?? "" : cardPreviewText(card);
-            const answer = rowAnswerText(card);
             const aiActions = supportsCardAiActions(card.type);
             const action = actionBusy.get(card.id) ?? null;
             const isNew = unseenIds.has(card.id);
@@ -650,56 +721,13 @@ export function CreateCardsPane({
                       onClick={(e) => e.stopPropagation()}
                     />
                   </span>
-                  <div className="dh-bench-row__body">
-                    <div className="dh-cards-row__question">
-                      {question.trim() ? (
-                        <CardContentRenderer
-                          content={question}
-                          clozeMode={card.type === "cloze" ? "revealed" : "none"}
-                        />
-                      ) : (
-                        <span className="dhc-row__empty">Empty card</span>
-                      )}
-                    </div>
-                    {answer ? <div className="dh-cards-row__answer">{answer}</div> : null}
-                    {rewriteNotice?.id === card.id ? (
-                      <div className="dh-create-card__notice" role="status">
-                        <i
-                          className={
-                            rewriteNotice.action === "mnemonic"
-                              ? "ri-lightbulb-flash-line"
-                              : "ri-refresh-line"
-                          }
-                          aria-hidden
-                        />
-                        <span>{rewriteNotice.action === "mnemonic" ? "Mnemonic card" : "Regenerated"}</span>
-                        <button type="button" onClick={onUndoRewrite}>
-                          Undo
-                        </button>
-                        <button
-                          type="button"
-                          className="dh-create-card__notice-dismiss"
-                          onClick={onDismissRewriteNotice}
-                          aria-label="Dismiss"
-                        >
-                          <i className="ri-close-line" aria-hidden />
-                        </button>
-                      </div>
-                    ) : null}
-                    <div className="dh-cards-row__meta">
-                      {isNew ? (
-                        <span className="dhc-row__new" title="New, not opened yet">
-                          <span className="dhc-new-dot" aria-hidden />
-                          New
-                        </span>
-                      ) : null}
-                      <span className="dh-cards-row__source" title={card.source_ref ?? undefined}>
-                        {[cardTypeLabel(card.type, "short"), sourceLabel, (card.tags ?? []).join(", ")]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </span>
-                    </div>
-                  </div>
+                  <CardRowBody
+                    card={card}
+                    isNew={isNew}
+                    notice={rewriteNotice?.id === card.id ? rewriteNotice.action : null}
+                    onUndoRewrite={rewriteNotice?.id === card.id ? onUndoRewrite : undefined}
+                    onDismissRewriteNotice={rewriteNotice?.id === card.id ? onDismissRewriteNotice : undefined}
+                  />
                   <div className="dhc-row__actions">
                     {aiActions ? (
                       <>

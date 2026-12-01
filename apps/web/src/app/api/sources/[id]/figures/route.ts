@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
-import { getSourceFigures, scanSourceFigures } from "@/lib/occlusion/figure-finder";
+import { getSourceFigures, scanSourceFigures, type SourceFiguresResult } from "@/lib/occlusion/figure-finder";
+import { createSharedScans } from "@/lib/occlusion/shared-scan";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { createClient } from "@/lib/supabase/server";
 
@@ -10,6 +11,9 @@ export const maxDuration = 120;
 /** One scan request reads pictures for about this long, then reports back. */
 const SCAN_BUDGET_MS = 40_000;
 const MAX_PREFER = 50;
+
+/** Requests for a source that is already being scanned join that scan (per server instance). */
+const joinScan = createSharedScans<SourceFiguresResult | null>();
 
 /**
  * Labelled diagrams in a source, for image occlusion suggestions.
@@ -49,11 +53,18 @@ export const POST = withApiTiming(async function POST(
 
   const { id } = await params;
   try {
-    const result = await scanSourceFigures(await createClient(), id, user!.id, {
-      budgetMs: SCAN_BUDGET_MS,
-      prefer,
-      supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    });
+    const supabase = await createClient();
+    const result = await joinScan(
+      `${user!.id}:${id}`,
+      (signal) =>
+        scanSourceFigures(supabase, id, user!.id, {
+          budgetMs: SCAN_BUDGET_MS,
+          prefer,
+          supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL!,
+          signal,
+        }),
+      request.signal,
+    );
     if (!result) return NextResponse.json({ error: "Source not found" }, { status: 404 });
     return NextResponse.json(result);
   } catch (error) {

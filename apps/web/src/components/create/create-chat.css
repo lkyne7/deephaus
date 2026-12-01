@@ -123,16 +123,6 @@
   gap: 8px;
 }
 
-.dhc-composer__aside {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 6px;
-  font: 400 12px/18px var(--font-sans);
-  color: var(--fg-quaternary);
-}
-
 .dhc-link {
   padding: 0;
   border: 0;
@@ -229,6 +219,11 @@
   flex-shrink: 0;
 }
 
+/* Adding a source without generating: a quiet second choice beside Send. */
+.dhc-tool--add-only {
+  flex-shrink: 0;
+}
+
 .dhc-tool__detail {
   margin-left: -2px;
   color: var(--fg-quaternary);
@@ -259,9 +254,13 @@
   cursor: not-allowed;
 }
 
+/* The send slot while work that cannot be stopped runs: same button, a spinner inside. */
 .dhc-working {
-  display: inline-flex;
   flex-shrink: 0;
+  background: var(--bg-surface-2);
+  color: var(--fg-tertiary);
+  font-size: 15px;
+  cursor: default;
 }
 
 /* Attached sources and card scope */
@@ -763,6 +762,25 @@
   transition: background var(--motion-fast) var(--motion-ease);
 }
 
+/* Between the card list and the open card: no hairline, just the handle on hover. */
+.dhc-workspace__splitter--quiet {
+  background: transparent;
+}
+
+.dhc-workspace__splitter--quiet.is-closed {
+  visibility: hidden;
+}
+
+/* Closed, the handle sits at the page's right edge: drop its wider grab area,
+   which would otherwise poke past the edge and make the page scroll sideways. */
+.dhc-workspace__splitter--quiet.is-closed::before {
+  content: none;
+}
+
+.dhc-workspace__splitter--quiet.is-closed > span {
+  display: none;
+}
+
 .dhc-workspace__splitter:hover > span,
 .dhc-workspace__splitter:focus-visible > span,
 .dhc-workspace__splitter[data-dragging="true"] > span {
@@ -993,6 +1011,7 @@
 }
 
 .dhc-writing__title {
+  --shimmer-base: var(--fg-tertiary);
   font: 400 21px/27px var(--font-serif);
   color: var(--fg-primary);
 }
@@ -1092,6 +1111,70 @@
   min-height: 0;
 }
 
+/* The card panel slides in from the right: its column widens while the panel,
+   held at its open width, rides in with the column's left edge and fades in.
+   Closing runs the same in reverse. */
+.dhc-workspace {
+  /* An even ease in and out, so the slide reads as one smooth move. Kept in
+     step with CARD_PANEL_MOTION_MS in create-deck-view.tsx. */
+  --dhc-panel-motion: 300ms;
+  --dhc-panel-ease: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dhc-workspace[data-panel-moving] {
+  transition: grid-template-columns var(--dhc-panel-motion) var(--dhc-panel-ease);
+}
+
+.dhc-workspace:not([data-narrow="true"]) > .dhc-side-col:not([data-float="true"]) {
+  overflow: hidden;
+}
+
+.dhc-workspace:not([data-narrow="true"]) > .dhc-side-col:not([data-float="true"]) > .dhc-side {
+  flex: none;
+  width: calc(var(--dhc-side-width, 380px) - 24px);
+  transition: opacity var(--dhc-panel-motion) var(--dhc-panel-ease);
+  animation: dhc-panel-fade-in var(--dhc-panel-motion) var(--dhc-panel-ease);
+}
+
+.dhc-side-col[data-open="false"] > .dhc-side {
+  opacity: 0;
+}
+
+@keyframes dhc-panel-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Too narrow for a column: the floating card slides in over the list, and back out. */
+.dhc-side-col[data-float="true"] {
+  transition:
+    transform var(--dhc-panel-motion) var(--dhc-panel-ease),
+    opacity var(--dhc-panel-motion) var(--dhc-panel-ease);
+  animation: dhc-side-in var(--dhc-panel-motion) var(--dhc-panel-ease);
+}
+
+.dhc-side-col[data-float="true"][data-open="false"] {
+  transform: translateX(24px);
+  opacity: 0;
+}
+
+@keyframes dhc-side-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dhc-workspace[data-panel-moving],
+  .dhc-side-col,
+  .dhc-workspace .dhc-side-col > .dhc-side {
+    transition: none;
+    animation: none;
+  }
+}
+
 .dhc-side {
   flex: 1;
   min-width: 0;
@@ -1158,15 +1241,6 @@
 }
 
 /* --- Card list header: All / New, search, source filter, review --------- */
-
-.dhc-list-count {
-  flex-shrink: 0;
-  padding: 0 4px 0 6px;
-  font: 400 13px/19px var(--font-sans);
-  color: var(--fg-quaternary);
-  font-variant-numeric: tabular-nums lining-nums;
-  white-space: nowrap;
-}
 
 .dhc-seg-count {
   color: var(--fg-quaternary);
@@ -1449,16 +1523,6 @@
   cursor: not-allowed;
 }
 
-/* Same 4px gap as the header row, so the icon buttons stack in one column. */
-.dhc-left-bar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  min-width: 0;
-  margin-bottom: 8px;
-}
-
 /* The source reads like a page sitting in the pane. */
 .dhc-left-doc {
   flex: 1;
@@ -1607,25 +1671,59 @@
 }
 
 /* Segmented switches in the left pane match the 32px row. */
-.dhc-left .dhc-chat__header .dh-seg button,
-.dhc-left-bar .dh-seg button {
+.dhc-left .dhc-chat__header .dh-seg button {
   height: 26px;
 }
 
-/* Source | Chat and Text | Original stack at the pane's right edge: same
-   width, options split evenly, so they line up. */
-.dhc-left .dhc-chat__header .dh-seg,
-.dhc-left-bar .dh-seg {
+/* Source | Chat keeps a fixed width at the pane's right edge, options split evenly. */
+.dhc-left .dhc-chat__header .dh-seg {
   flex-shrink: 0;
   width: 136px;
   box-sizing: border-box;
 }
 
-.dhc-left .dhc-chat__header .dh-seg > :is(button, a),
-.dhc-left-bar .dh-seg > :is(button, a) {
+.dhc-left .dhc-chat__header .dh-seg > :is(button, a) {
   flex: 1 1 0;
   min-width: 0;
   justify-content: center;
+}
+
+/* Deck / source breadcrumb. The source picker drops its pill to read as the
+   second step of the title; both names shrink together, from capped widths. */
+.dhc-crumb-sep {
+  flex-shrink: 0;
+  margin: 0 -2px;
+  color: var(--fg-placeholder, var(--fg-quaternary));
+  font: 400 14px/18px var(--font-sans);
+}
+
+.dhc-chat__header .dhc-picker {
+  flex: 0 1 auto;
+  min-width: 72px;
+}
+
+.dhc-chat__header .dhc-picker__btn {
+  padding: 0 6px;
+  border-color: transparent;
+  border-radius: 9px;
+  font: 500 14px/18px var(--font-sans);
+}
+
+.dhc-chat__header .dhc-picker__title {
+  max-width: 220px;
+}
+
+.dhc-left .dhc-chat__header[data-crumb] > .dhc-menu-root--shrink:first-child {
+  flex: 0 1 auto;
+  min-width: 34px;
+}
+
+.dhc-left .dhc-chat__header[data-crumb] .create-deck-btn .create-topbar-control__label {
+  max-width: 160px;
+}
+
+a.dhc-icon-btn {
+  text-decoration: none;
 }
 
 .dhc-left .dhc-chat__header {
@@ -1738,21 +1836,53 @@
   min-width: 112px;
 }
 
-.dhc-left-bar--chat {
-  min-height: 32px;
-}
-
-.dhc-left-bar__label {
-  font: 400 13px/18px var(--font-sans);
-  color: var(--fg-quaternary);
-}
-
 @container dhc-left (max-width: 400px) {
   .dhc-left .create-deck-btn .create-topbar-control__label {
     max-width: 96px;
   }
   .dhc-picker__count {
     display: none;
+  }
+}
+
+/* With a source open in a tight pane, the deck folds to its folder icon (its name
+   is in the tooltip and the menu) so the source name stays readable. */
+@container dhc-left (max-width: 480px) {
+  .dhc-left .dhc-chat__header[data-crumb] .create-deck-btn .create-topbar-control__label,
+  .dhc-left .dhc-chat__header[data-crumb] .create-deck-btn .create-topbar-control__caret {
+    display: none;
+  }
+}
+
+.dhc-left-tabs__icon {
+  display: none;
+  font-size: 15px;
+}
+
+/* A tight pane: Source | Chat drop to their icons (named in the tooltips), so the
+   breadcrumb keeps room for the source name. */
+@container dhc-left (max-width: 460px) {
+  .dhc-left .dhc-chat__header .dh-seg.dhc-left-tabs {
+    width: auto;
+  }
+  .dhc-left .dhc-chat__header .dhc-left-tabs > button {
+    width: 32px;
+    padding: 0;
+  }
+  .dhc-left-tabs__icon {
+    display: inline-block;
+  }
+  .dhc-left-tabs__label {
+    display: none;
+  }
+  .dhc-left-tabs .dhc-new-dot {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    margin: 0;
+  }
+  .dhc-left-tabs > button {
+    position: relative;
   }
 }
 
@@ -2059,6 +2189,11 @@
   flex-shrink: 0;
   font-size: 13px;
   line-height: 18px;
+}
+
+.dhc-agent__steps li > .dh-spinner {
+  margin: 3px 0;
+  font-size: 12px;
 }
 
 .dhc-agent__steps li > span {

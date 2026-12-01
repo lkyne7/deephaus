@@ -31,7 +31,13 @@ const NAV_ITEMS: NavItem[] = [
     icon: "ri-home-5-line",
     iconActive: "ri-home-5-fill",
   },
-  { id: "create", label: "Create", href: "/create", icon: "ri-add-line", iconActive: "ri-add-fill" },
+  {
+    id: "create",
+    label: "Create",
+    href: "/create",
+    icon: "ri-add-circle-line",
+    iconActive: "ri-add-circle-fill",
+  },
   {
     id: "decks",
     label: "Decks",
