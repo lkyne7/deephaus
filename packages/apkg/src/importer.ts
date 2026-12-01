@@ -192,13 +192,26 @@ interface DeckMeta {
   configId?: number;
 }
 
+/**
+ * A deck name as Anki shows it. Newer collections store a subdeck as
+ * `Parent\u001fChild`; Anki displays, and older collections store,
+ * `Parent::Child`.
+ */
+export function ankiDeckName(stored: string): string {
+  return stored
+    .split(FIELD_SEPARATOR)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join("::");
+}
+
 function readDecks(db: Database, newSchema: boolean, col: Record<string, SqlValue>): Map<string, DeckMeta> {
   const decks = new Map<string, DeckMeta>();
   if (newSchema) {
     for (const row of queryRows(db, "select id, name, kind from decks")) {
       const kind = asBytes(row.kind);
       decks.set(asString(row.id), {
-        name: asString(row.name),
+        name: ankiDeckName(asString(row.name)),
         configId: kind ? extractDeckConfigId(kind) : undefined,
       });
     }
