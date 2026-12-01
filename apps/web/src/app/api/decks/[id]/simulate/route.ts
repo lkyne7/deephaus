@@ -4,7 +4,7 @@ import { requireAuth } from "@/lib/auth";
 import { loadUserWeights, resolveWeights } from "@/lib/fsrs/scheduler";
 import { loadDeckSettings } from "@/lib/fsrs/settings";
 import { simulateReviews, type SimulatorCardState } from "@/lib/fsrs/simulator";
-import { countNewStudyCards, fetchDeckReviewsForProject } from "@/lib/study/queue";
+import { countNewStudyCards, fetchDeckScheduledReviews } from "@/lib/study/queue";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,7 +46,7 @@ export const GET = withApiTiming(async function GET(
   const [settings, userWeights, reviewRows, newCardsRemaining] = await Promise.all([
     loadDeckSettings(supabase, deckId, user!.id),
     loadUserWeights(supabase, user!.id),
-    fetchDeckReviewsForProject(supabase, deckId, user!.id),
+    fetchDeckScheduledReviews(supabase, deckId, user!.id),
     countNewStudyCards(supabase, deckId, user!.id),
   ]);
 
@@ -59,21 +59,19 @@ export const GET = withApiTiming(async function GET(
   );
   const maxPerDay = clampInt(url.searchParams.get("maxPerDay"), 0, 0, 5000);
 
-  const cards: SimulatorCardState[] = reviewRows
-    .filter((row) => !row.suspended && row.state !== 0)
-    .map((row) => ({
-      stability: row.stability,
-      stabilityFast: row.stability_fast ?? null,
-      fsrsVersion: row.fsrs_version ?? null,
-      difficulty: row.difficulty,
-      state: row.state,
-      due: row.due,
-      lastReview: row.last_review,
-      scheduledDays: row.scheduled_days,
-      reps: row.reps,
-      lapses: row.lapses,
-      learningSteps: row.learning_steps ?? 0,
-    }));
+  const cards: SimulatorCardState[] = reviewRows.map((row) => ({
+    stability: row.stability,
+    stabilityFast: row.stability_fast ?? null,
+    fsrsVersion: row.fsrs_version ?? null,
+    difficulty: row.difficulty,
+    state: row.state,
+    due: row.due,
+    lastReview: row.last_review,
+    scheduledDays: row.scheduled_days,
+    reps: row.reps,
+    lapses: row.lapses,
+    learningSteps: row.learning_steps ?? 0,
+  }));
 
   const result = simulateReviews({
     days,

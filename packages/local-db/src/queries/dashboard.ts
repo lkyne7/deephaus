@@ -18,7 +18,12 @@ export interface LocalDeckSummary {
   settings: string | null;
   card_count: number;
   due_count: number;
+  /** Cards the queue can still serve as new (HAS_NEW_ORDINAL), as get_study_deck_summaries counts them. */
   new_count: number;
+  /** Cards whose review rows are all suspended. */
+  suspended_count: number;
+  /** due_count in cards rather than per cloze gap. */
+  due_card_count: number;
   last_review: string | null;
   /** Counts for today's queue, as get_study_deck_summaries returns them (see deckDayCounts). */
   new_studied_today: number;
@@ -39,7 +44,9 @@ export async function getLocalDeckSummaries(
     project_id: string;
     card_count?: number;
     due_count?: number;
+    due_card_count?: number;
     new_count?: number;
+    suspended_count?: number;
     last_review?: string | null;
     learning_due_count?: number;
     review_due_count?: number;
@@ -68,37 +75,30 @@ export async function getLocalDeckSummaries(
        JOIN sources s ON s.id = gj.source_id
        GROUP BY s.project_id`,
     ),
-    // Review rows and cards with none are counted separately. As one
-    // `cards LEFT JOIN card_reviews`, SQLite could not use the review index
-    // (a replicated table on the right of a LEFT JOIN is scanned), so every
-    // card was compared with every review row: minutes on an Anki-sized
-    // collection, with all other local reads waiting behind it.
+    // Read from the review rows, not as `cards LEFT JOIN card_reviews`:
+    // SQLite cannot use the review index for a replicated table on the right
+    // of a LEFT JOIN, so every card was compared with every review row
+    // (minutes on an Anki-sized collection, with all other local reads
+    // waiting behind it). A deck whose cards have no review rows has no row
+    // here and reads as zero.
     db.getAll<CountRow>(
-      `SELECT project_id, SUM(due) AS due_count, SUM(fresh) AS new_count
-       FROM (
-         SELECT
-           s.project_id AS project_id,
+      `SELECT
+         s.project_id,
+         SUM(
            CASE
              WHEN cr.suspended = 0 AND cr.due <= ? AND cr.state != 0 THEN 1
              ELSE 0
-           END AS due,
-           CASE
-             WHEN COALESCE(cr.suspended, 0) = 0 AND cr.state = 0 THEN 1
-             ELSE 0
-           END AS fresh
-         FROM card_reviews cr
-         JOIN cards c ON c.id = cr.card_id
-         JOIN generation_jobs gj ON gj.id = c.job_id
-         JOIN sources s ON s.id = gj.source_id
-         UNION ALL
-         SELECT s.project_id, 0, 1
-         FROM cards c
-         JOIN generation_jobs gj ON gj.id = c.job_id
-         JOIN sources s ON s.id = gj.source_id
-         WHERE NOT EXISTS (SELECT 1 FROM card_reviews cr WHERE cr.card_id = c.id)
-       )
-       GROUP BY project_id`,
-      [nowIso],
+           END
+         ) AS due_count,
+         COUNT(DISTINCT CASE
+           WHEN cr.suspended = 0 AND cr.due <= ? AND cr.state != 0 THEN c.id
+         END) AS due_card_count
+       FROM card_reviews cr
+       JOIN cards c ON c.id = cr.card_id
+       JOIN generation_jobs gj ON gj.id = c.job_id
+       JOIN sources s ON s.id = gj.source_id
+       GROUP BY s.project_id`,
+      [nowIso, nowIso],
     ),
     db.getAll<CountRow>(
       `SELECT s.project_id, MAX(rl.review) AS last_review
@@ -127,19 +127,28 @@ export async function getLocalDeckSummaries(
        GROUP BY s.project_id`,
       [startOfDayIso, nowIso],
     ),
+    // Per card, as get_study_deck_summaries counts them: new (the queue's
+    // HAS_NEW_ORDINAL), new less what spacing holds back today, and
+    // suspended as a whole (review rows, every one suspended).
     db.getAll<CountRow>(
-      `SELECT s.project_id, COUNT(*) AS new_cards_spaced
+      `SELECT
+         s.project_id,
+         SUM(CASE WHEN ${HAS_NEW_ORDINAL} THEN 1 ELSE 0 END) AS new_count,
+         SUM(CASE WHEN ${HAS_NEW_ORDINAL}
+           AND NOT EXISTS (
+             SELECT 1 FROM review_logs rl WHERE rl.card_id = c.id AND ${studiedToday}
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM card_reviews dr
+             WHERE dr.card_id = c.id AND COALESCE(dr.suspended, 0) = 0
+               AND dr.state = 2 AND dr.due <= ?
+           ) THEN 1 ELSE 0 END) AS new_cards_spaced,
+         SUM(CASE WHEN
+           EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) != 0)
+           AND NOT EXISTS (SELECT 1 FROM card_reviews sr WHERE sr.card_id = c.id AND COALESCE(sr.suspended, 0) = 0)
+           THEN 1 ELSE 0 END) AS suspended_count
        FROM cards c
        ${DECK_JOIN}
-       WHERE ${HAS_NEW_ORDINAL}
-         AND NOT EXISTS (
-           SELECT 1 FROM review_logs rl WHERE rl.card_id = c.id AND ${studiedToday}
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM card_reviews dr
-           WHERE dr.card_id = c.id AND COALESCE(dr.suspended, 0) = 0
-             AND dr.state = 2 AND dr.due <= ?
-         )
        GROUP BY s.project_id`,
       [startOfDayIso, nowIso],
     ),
@@ -178,7 +187,9 @@ export async function getLocalDeckSummaries(
       settings: (row.settings as string | null) ?? null,
       card_count: Number(cardCounts.get(id) ?? 0),
       due_count: Number(counts?.due_count ?? 0),
-      new_count: Number(counts?.new_count ?? 0),
+      due_card_count: Number(counts?.due_card_count ?? 0),
+      new_count: Number(newSpaced.get(id)?.new_count ?? 0),
+      suspended_count: Number(newSpaced.get(id)?.suspended_count ?? 0),
       last_review: lastReviews.get(id) ?? null,
       new_studied_today: Number(today.get(id)?.new_studied_today ?? 0),
       learning_due_count: Number(dueSplit.get(id)?.learning_due_count ?? 0),

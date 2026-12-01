@@ -214,8 +214,12 @@ export type DashboardStats = {
     new: number;
     last_reviewed: string | null;
     total: number;
-    /** Unseen cards still in the deck. */
+    /** Cards still new: never studied and not suspended. */
     new_card_count?: number;
+    /** Cards suspended as a whole. */
+    suspended_card_count?: number;
+    /** Cards with a review due now (due counts each cloze gap). */
+    due_card_count?: number;
     is_community?: boolean;
     is_published?: boolean;
     /** Paused decks keep their counts but are left out of the totals. */

@@ -18,6 +18,7 @@ export const APKG_IMPORTS_BUCKET = "apkg-imports";
 export async function downloadToTempFile(
   supabase: SupabaseClient,
   storagePath: string,
+  signal?: AbortSignal,
 ): Promise<{ path: string; cleanup: () => Promise<void> }> {
   const { data, error } = await supabase.storage
     .from(APKG_IMPORTS_BUCKET)
@@ -26,7 +27,7 @@ export async function downloadToTempFile(
     throw new Error(error?.message ?? "Could not create a signed download URL.");
   }
 
-  const res = await fetch(data.signedUrl);
+  const res = await fetch(data.signedUrl, { signal });
   if (!res.ok || !res.body) {
     throw new Error(`Download failed with status ${res.status}.`);
   }
@@ -34,21 +35,25 @@ export async function downloadToTempFile(
   // Allow pointing at a mounted volume on hosts where /tmp is small.
   const scratchDir = process.env.ANKI_WORKER_TMPDIR || tmpdir();
   const path = join(scratchDir, `anki-${randomUUID()}.apkg`);
-  await pipeline(
-    Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]),
-    createWriteStream(path),
-  );
-
-  return {
-    path,
-    cleanup: async () => {
-      try {
-        await unlink(path);
-      } catch {
-        // best-effort temp cleanup
-      }
-    },
+  const cleanup = async () => {
+    try {
+      await unlink(path);
+    } catch {
+      // best-effort temp cleanup
+    }
   };
+  try {
+    await pipeline(
+      Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]),
+      createWriteStream(path),
+      { signal },
+    );
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+
+  return { path, cleanup };
 }
 
 export async function removeStorageObject(

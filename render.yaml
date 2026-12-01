@@ -15,6 +15,9 @@ services:
     dockerfilePath: ./apps/anki-worker/Dockerfile
     dockerContext: . # build from the monorepo root
     autoDeployTrigger: "off"
+    # On a deploy or restart the worker stops its import (removing the partial
+    # decks) and puts the job back in the queue; give that cleanup time to finish.
+    maxShutdownDelaySeconds: 120
     disk:
       name: anki-scratch
       mountPath: /data # scratch space for streaming multi-GB packages to disk

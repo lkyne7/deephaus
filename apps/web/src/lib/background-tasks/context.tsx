@@ -102,6 +102,8 @@ export type BackgroundTask = {
   ankiResult?: AnkiImportResult;
   /** Server-side phase of an export job: loading, media, packaging, uploading. */
   exportPhase?: string;
+  /** Where a worker's Anki import is: queued, then preparing, media, decks. */
+  importPhase?: AnkiImportStage;
   exportDownloadUrl?: string;
   exportFilename?: string;
   exportSize?: number;
@@ -219,11 +221,14 @@ function truncateTopicTitle(topic?: string) {
  * Resumable (TUS) upload straight to Supabase Storage. Unlike a single PUT, this
  * survives flaky connections and resumes interrupted multi-GB uploads instead of
  * restarting from zero.
+ *
+ * Each request asks for the current access token: tokens last an hour, and a
+ * multi-GB upload on a slow connection outlives the one it started with.
  */
 async function resumableUpload(
   file: File,
   storagePath: string,
-  accessToken: string | undefined,
+  getAccessToken: () => Promise<string>,
   onProgress: (fraction: number) => void,
   bucketName = ANKG_IMPORTS_BUCKET,
   signal?: AbortSignal,
@@ -232,9 +237,9 @@ async function resumableUpload(
     const upload = new tus.Upload(file, {
       endpoint: `${SUPABASE_URL}/storage/v1/upload/resumable`,
       retryDelays: [0, 1000, 3000, 5000, 10000],
-      headers: {
-        authorization: accessToken ? `Bearer ${accessToken}` : "",
-        "x-upsert": "true",
+      headers: { "x-upsert": "true" },
+      onBeforeRequest: async (request) => {
+        request.setHeader("authorization", `Bearer ${await getAccessToken()}`);
       },
       uploadDataDuringCreation: true,
       removeFingerprintOnSuccess: true,
@@ -281,6 +286,16 @@ function isTerminal(status: BackgroundTaskStatus) {
   return status === "ready" || status === "failed";
 }
 
+export type AnkiImportStage = "queued" | "preparing" | "media" | "decks";
+
+/** An import job's status and phase as the stage its progress label names. */
+export function ankiImportStage(status: string, phase: string | null): AnkiImportStage {
+  if (status === "pending") return "queued";
+  if (phase === "media") return "media";
+  if (phase === "decks") return "decks";
+  return "preparing";
+}
+
 export function taskPhaseLabel(task: BackgroundTask) {
   if (task.status === "ready") {
     if (task.kind === "anki-import") return "Import complete";
@@ -305,7 +320,13 @@ export function taskPhaseLabel(task: BackgroundTask) {
   }
   if (task.phase === "creating") return "Creating deck…";
   if (task.phase === "uploading") return "Uploading…";
-  if (task.phase === "importing") return "Importing…";
+  if (task.phase === "importing") {
+    if (task.importPhase === "queued") return "Waiting for the importer…";
+    if (task.importPhase === "preparing") return "Reading the package…";
+    if (task.importPhase === "media") return "Copying images…";
+    if (task.importPhase === "decks") return "Adding cards…";
+    return "Importing…";
+  }
   if (task.phase === "extracting") {
     if (task.pagesTotal) {
       return `Extracting page ${Math.min(task.pagesCompleted ?? 0, task.pagesTotal)} of ${task.pagesTotal}…`;
@@ -995,7 +1016,7 @@ function AccountBackgroundTasks({
             await resumableUpload(
               input.file,
               storagePath,
-              session.access_token,
+              async () => (await accountSession()).access_token,
               (fraction) => {
                 updateTask(taskId, {
                   phase: "uploading",
@@ -1405,6 +1426,7 @@ function AccountBackgroundTasks({
           const display = 55 + Math.round((clamped / 100) * 44);
           updateTask(taskId, {
             phase: "importing",
+            importPhase: ankiImportStage(job.status, job.phase),
             progress: Math.max(56, display),
           });
         } catch (error) {
@@ -1581,12 +1603,10 @@ function AccountBackgroundTasks({
             prepareRes,
           );
 
-          const session = await accountSession();
-
           await resumableUpload(
             file,
             storagePath,
-            session?.access_token,
+            async () => (await accountSession()).access_token,
             (fraction) => {
               updateTask(taskId, {
                 phase: "uploading",

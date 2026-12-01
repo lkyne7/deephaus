@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
-import { loadBrowseCards } from "../cards";
+import { loadBrowseCards, loadBrowseSelectAll, MAX_SELECT_ALL } from "../cards";
 
 function rows(count: number, start = 0) {
   return Array.from({ length: count }, (_, i) => ({
@@ -34,27 +34,19 @@ describe("loadBrowseCards", () => {
     expect(result.total).toBe(120);
   });
 
-  it("returns exact totals and pages for suspended cards", async () => {
-    const { client } = supabaseWith(90);
-    const result = await loadBrowseCards(client, "user", {
-      state: "suspended",
-      limit: 10,
-      offset: 10,
-    });
+  it("leaves a state filter to the RPC in one call, however large the collection", async () => {
+    const { client, rpc } = supabaseWith(32_000);
+    await loadBrowseCards(client, "user", { state: "suspended", limit: 10, offset: 10 });
 
-    expect(result.total).toBe(30);
-    expect(result.cards).toHaveLength(10);
-    expect(result.cards[0].id).toBe("card-30");
-    expect(result.cards.every((card) => card.suspended)).toBe(true);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc.mock.calls[0][1]).toMatchObject({ p_state: "suspended", p_limit: 10, p_offset: 10 });
   });
 
-  it("walks every chunk for active cards", async () => {
-    const { client, rpc } = supabaseWith(2500);
-    const result = await loadBrowseCards(client, "user", { state: "active", limit: 50 });
+  it("doesn't send p_state without a state filter, so older databases still answer", async () => {
+    const { client, rpc } = supabaseWith(10);
+    await loadBrowseCards(client, "user", { limit: 10 });
 
-    expect(rpc).toHaveBeenCalledTimes(3);
-    expect(result.total).toBe(1666);
-    expect(result.cards.every((card) => !card.suspended)).toBe(true);
+    expect(rpc.mock.calls[0][1]).not.toHaveProperty("p_state");
   });
 
   it("returns nothing when no card is in the requested state", async () => {
@@ -62,6 +54,36 @@ describe("loadBrowseCards", () => {
     const result = await loadBrowseCards(client, "user", { state: "suspended" });
 
     expect(result).toMatchObject({ cards: [], total: 0 });
+  });
+});
+
+describe("loadBrowseSelectAll", () => {
+  function selectAllClient(row: unknown) {
+    const single = vi.fn(async () => ({ data: row, error: null }));
+    const rpc = vi.fn(() => ({ single }));
+    return { client: { rpc } as unknown as SupabaseClient, rpc };
+  }
+
+  it("asks for every matching card in one row and passes the filters on", async () => {
+    const { client, rpc } = selectAllClient({ ids: ["a", "b"], suspended: 1, total: 2, tags: ["x"] });
+    const result = await loadBrowseSelectAll(client, "user", { deckId: "deck", tag: "t", search: " q ", state: "active" });
+
+    expect(rpc).toHaveBeenCalledWith("browse_card_targets", expect.objectContaining({
+      p_user_id: "user",
+      p_deck_id: "deck",
+      p_tag: "t",
+      p_search: "q",
+      p_state: "active",
+      p_limit: MAX_SELECT_ALL,
+    }));
+    expect(result).toEqual({ ids: ["a", "b"], suspended: 1, total: 2, tags: ["x"], truncated: false });
+  });
+
+  it("says when more cards match than one selection holds", async () => {
+    const { client } = selectAllClient({ ids: ["a"], suspended: 0, total: 60_000, tags: null });
+    const result = await loadBrowseSelectAll(client, "user", {});
+
+    expect(result).toMatchObject({ ids: ["a"], total: 60_000, tags: [], truncated: true });
   });
 });
 

@@ -34,6 +34,8 @@ export function toDeckRows(decks: StudyDeckOption[], stats: DashboardStats | nul
     const stat = byId.get(deck.id);
     const total = stat?.total ?? deck.due + deck.new + deck.waiting;
     const unseen = stat?.new_card_count;
+    // Suspended cards are neither seen nor waiting to be.
+    const suspended = stat?.suspended_card_count ?? 0;
     const paused = deck.paused ?? stat?.paused ?? false;
     return {
       id: deck.id,
@@ -42,7 +44,8 @@ export function toDeckRows(decks: StudyDeckOption[], stats: DashboardStats | nul
       fresh: deck.new,
       waiting: deck.waiting,
       total,
-      seenShare: unseen != null && total > 0 ? Math.max(0, Math.min(1, (total - unseen) / total)) : null,
+      seenShare:
+        unseen != null && total > 0 ? Math.max(0, Math.min(1, (total - unseen - suspended) / total)) : null,
       lastReviewed: stat?.last_reviewed ?? null,
       isCommunity: deck.is_community ?? stat?.is_community ?? false,
       isPublished: deck.is_published ?? stat?.is_published ?? false,

@@ -1,12 +1,10 @@
-// The deck counts and the card state breakdown were first written as
-// `cards LEFT JOIN card_reviews`. On the replica that join cannot use an index,
-// so they were rewritten; these tests hold the rewritten queries to the
-// originals' answers on a mixed collection.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerHooks } from "node:module";
 import { sqliteDb } from "./sqlite-db.mjs";
 
+// dist keeps the source's extensionless relative imports (bundler
+// resolution); resolve them the way the apps' bundlers do.
 registerHooks({
   resolve(specifier, context, next) {
     try {
@@ -24,235 +22,60 @@ registerHooks({
     }
   },
 });
-const { getLocalDeckSummaries, getLocalCardStateBreakdown } = await import(
-  "../dist/queries/dashboard.js"
-);
-const { HAS_NEW_ORDINAL } = await import("../dist/queries/study.js");
+const { getLocalDeckSummaries } = await import("../dist/queries/dashboard.js");
 
 const USER = "user-1";
+const DECK = "deck-1";
 const NOW = "2026-12-01T12:00:00.000Z";
-const DAY_START = "2026-12-01T04:00:00.000Z";
+const START_OF_DAY = "2026-12-01T05:00:00.000Z";
 
-/** Small repeatable generator, so a failure can be replayed. */
-function random(seed) {
-  let state = seed;
-  return () => {
-    state = (state * 1664525 + 1013904223) % 4294967296;
-    return state / 4294967296;
-  };
-}
-
-/**
- * Three decks of cards in every shape the counts tell apart: never studied
- * (no review row), new with a row, learning, review, relearning, suspended,
- * due and not due, several cloze ordinals on one card, and grades from today
- * and earlier, some undone. One review row points at a card that is gone.
- */
-function collection(seed) {
-  const next = random(seed);
-  const pick = (values) => values[Math.floor(next() * values.length)];
-  const db = sqliteDb();
-  const decks = ["deck-a", "deck-b", "deck-c"];
-  for (const deck of decks) {
-    db.insert("projects", { id: deck, user_id: USER, name: deck, updated_at: NOW });
-    db.insert("sources", { id: `source-${deck}`, project_id: deck, user_id: USER });
-    db.insert("generation_jobs", { id: `job-${deck}`, source_id: `source-${deck}` });
-  }
-  // A deck with no cards still appears, with zero counts.
-  db.insert("projects", { id: "deck-empty", user_id: USER, name: "Empty", updated_at: NOW });
-
-  let reviewId = 0;
-  let logId = 0;
-  for (let index = 0; index < 240; index++) {
-    const deck = pick(decks);
-    const id = `card-${index}`;
-    const cloze = next() < 0.3;
-    db.insert("cards", {
-      id,
-      job_id: `job-${deck}`,
-      type: cloze ? "cloze" : "basic",
-      cloze_text: cloze ? "{{c1::a}} {{c2::b}} {{c3::c}}" : null,
-      sort_order: index,
-    });
-    if (next() < 0.25) continue; // never studied: no review row at all
-    const ordinals = cloze ? [1, 2, 3].filter(() => next() < 0.7) : [0];
-    for (const ord of ordinals) {
-      const state = pick([0, 1, 2, 2, 2, 3]);
-      db.insert("card_reviews", {
-        id: `review-${reviewId++}`,
-        card_id: id,
-        user_id: USER,
-        cloze_ord: ord,
-        state,
-        suspended: pick([0, 0, 0, 0, 1, null]),
-        due: next() < 0.6 ? "2026-11-30T09:00:00.000Z" : "2026-12-09T09:00:00.000Z",
-      });
-      if (next() < 0.5) {
-        db.insert("review_logs", {
-          id: `log-${logId++}`,
-          card_id: id,
-          user_id: USER,
-          cloze_ord: ord,
-          rating: 3,
-          state: pick([0, 2]),
-          undone: pick([0, 0, 0, 1, null]),
-          review: next() < 0.5 ? "2026-12-01T09:30:00.000Z" : "2026-11-28T09:30:00.000Z",
-        });
-      }
-    }
-  }
+let reviewId = 0;
+function review(db, card_id, cloze_ord, fields) {
   db.insert("card_reviews", {
-    id: "review-orphan",
-    card_id: "card-deleted",
+    id: `review-${++reviewId}`,
+    card_id,
     user_id: USER,
-    cloze_ord: 0,
+    cloze_ord,
+    due: "2026-11-30T10:00:00.000Z",
+    stability: 3,
+    difficulty: 5,
     state: 2,
     suspended: 0,
-    due: "2026-11-30T09:00:00.000Z",
-  });
-  return db;
-}
-
-const DECK_JOIN =
-  "JOIN generation_jobs gj ON gj.id = c.job_id JOIN sources s ON s.id = gj.source_id";
-
-/** The queries as first written. */
-const original = {
-  counts: `SELECT s.project_id,
-      SUM(CASE WHEN cr.suspended = 0 AND cr.due <= ? AND cr.state != 0 THEN 1 ELSE 0 END) AS due_count,
-      SUM(CASE WHEN COALESCE(cr.suspended, 0) = 0 AND (cr.card_id IS NULL OR cr.state = 0) THEN 1 ELSE 0 END) AS new_count
-    FROM cards c ${DECK_JOIN}
-    LEFT JOIN card_reviews cr ON cr.card_id = c.id
-    GROUP BY s.project_id`,
-  spaced: `SELECT s.project_id,
-      COUNT(DISTINCT CASE
-        WHEN cr.state = 2 AND NOT EXISTS (
-          SELECT 1 FROM (
-            SELECT DISTINCT rl.card_id, rl.cloze_ord FROM review_logs rl
-            WHERE COALESCE(rl.undone, 0) = 0 AND rl.review >= ?
-          ) st
-          WHERE st.card_id = cr.card_id AND st.cloze_ord != cr.cloze_ord
-        ) THEN cr.card_id
-      END) AS review_due_cards_spaced
-    FROM card_reviews cr
-    JOIN cards c ON c.id = cr.card_id ${DECK_JOIN}
-    WHERE COALESCE(cr.suspended, 0) = 0 AND cr.state != 0 AND cr.due <= ?
-    GROUP BY s.project_id`,
-  newSpaced: `SELECT s.project_id, COUNT(*) AS new_cards_spaced
-    FROM cards c ${DECK_JOIN}
-    WHERE ${HAS_NEW_ORDINAL}
-      AND NOT EXISTS (
-        SELECT 1 FROM (
-          SELECT DISTINCT rl.card_id, rl.cloze_ord FROM review_logs rl
-          WHERE COALESCE(rl.undone, 0) = 0 AND rl.review >= ?
-        ) st WHERE st.card_id = c.id
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM card_reviews dr
-        WHERE dr.card_id = c.id AND COALESCE(dr.suspended, 0) = 0
-          AND dr.state = 2 AND dr.due <= ?
-      )
-    GROUP BY s.project_id`,
-  breakdown: `WITH primary_review AS (
-      SELECT c.id AS card_id, cr.state AS state, COALESCE(cr.suspended, 0) AS suspended
-      FROM cards c
-      LEFT JOIN card_reviews cr ON cr.card_id = c.id
-      WHERE cr.id IS NULL
-         OR cr.cloze_ord = (SELECT MIN(cr2.cloze_ord) FROM card_reviews cr2 WHERE cr2.card_id = c.id)
-    )
-    SELECT
-      SUM(CASE WHEN COALESCE(state, 0) = 0 THEN 1 ELSE 0 END) AS new_count,
-      SUM(CASE WHEN state = 1 THEN 1 ELSE 0 END) AS learning_count,
-      SUM(CASE WHEN state = 2 THEN 1 ELSE 0 END) AS review_count,
-      SUM(CASE WHEN state = 3 THEN 1 ELSE 0 END) AS relearning_count
-    FROM primary_review
-    WHERE suspended = 0`,
-};
-
-for (const seed of [1, 7, 42]) {
-  test(`deck counts match the original LEFT JOIN query (collection ${seed})`, async () => {
-    const db = collection(seed);
-    const summaries = await getLocalDeckSummaries(db, NOW, DAY_START);
-    const counts = new Map(
-      (await db.getAll(original.counts, [NOW])).map((row) => [row.project_id, row]),
-    );
-    const spaced = new Map(
-      (await db.getAll(original.spaced, [DAY_START, NOW])).map((row) => [row.project_id, row]),
-    );
-
-    const newSpaced = new Map(
-      (await db.getAll(original.newSpaced, [DAY_START, NOW])).map((row) => [row.project_id, row]),
-    );
-
-    assert.equal(summaries.length, 4);
-    let due = 0;
-    let fresh = 0;
-    let spacedNew = 0;
-    for (const deck of summaries) {
-      assert.equal(deck.due_count, Number(counts.get(deck.id)?.due_count ?? 0), `${deck.id} due`);
-      assert.equal(deck.new_count, Number(counts.get(deck.id)?.new_count ?? 0), `${deck.id} new`);
-      assert.equal(
-        deck.review_due_cards_spaced,
-        Number(spaced.get(deck.id)?.review_due_cards_spaced ?? 0),
-        `${deck.id} spaced reviews`,
-      );
-      assert.equal(
-        deck.new_cards_spaced,
-        Number(newSpaced.get(deck.id)?.new_cards_spaced ?? 0),
-        `${deck.id} spaced new cards`,
-      );
-      due += deck.due_count;
-      fresh += deck.new_count;
-      spacedNew += deck.new_cards_spaced;
-    }
-    // The collection is meant to exercise the counts, not agree on zero.
-    assert.ok(due > 20 && fresh > 20 && spacedNew > 10, `due ${due}, new ${fresh}, spaced new ${spacedNew}`);
-    const empty = summaries.find((deck) => deck.id === "deck-empty");
-    assert.deepEqual(
-      [empty.card_count, empty.due_count, empty.new_count, empty.new_cards_spaced],
-      [0, 0, 0, 0],
-    );
-  });
-
-  test(`card state breakdown matches the original LEFT JOIN query (collection ${seed})`, async () => {
-    const db = collection(seed);
-    const expected = await db.get(original.breakdown);
-    const breakdown = await getLocalCardStateBreakdown(db);
-    assert.deepEqual(breakdown, {
-      new_count: Number(expected.new_count),
-      learning_count: Number(expected.learning_count),
-      review_count: Number(expected.review_count),
-      relearning_count: Number(expected.relearning_count),
-    });
-    assert.ok(breakdown.new_count > 20 && breakdown.review_count > 20);
+    ...fields,
   });
 }
 
-test("a card with no review row counts as new once, and a suspended card not at all", async () => {
+test("deck summaries count new and suspended cards, not review rows", async () => {
   const db = sqliteDb();
-  db.insert("projects", { id: "deck", user_id: USER, name: "Deck", updated_at: NOW });
-  db.insert("sources", { id: "source", project_id: "deck", user_id: USER });
-  db.insert("generation_jobs", { id: "job", source_id: "source" });
-  db.insert("cards", { id: "unstudied", job_id: "job", type: "basic" });
-  db.insert("cards", { id: "suspended", job_id: "job", type: "basic" });
-  db.insert("cards", { id: "due", job_id: "job", type: "basic" });
-  db.insert("card_reviews", {
-    id: "r1", card_id: "suspended", user_id: USER, cloze_ord: 0, state: 0, suspended: 1,
-    due: "2026-11-30T09:00:00.000Z",
-  });
-  db.insert("card_reviews", {
-    id: "r2", card_id: "due", user_id: USER, cloze_ord: 0, state: 2, suspended: 0,
-    due: "2026-11-30T09:00:00.000Z",
-  });
+  db.insert("projects", { id: DECK, user_id: USER, name: "Deck" });
+  db.insert("sources", { id: "source-1", project_id: DECK, user_id: USER });
+  db.insert("generation_jobs", { id: "job-1", source_id: "source-1" });
+  const card = (id, type, cloze_text = null) =>
+    db.insert("cards", { id, job_id: "job-1", type, cloze_text, sort_order: 0 });
 
-  const [deck] = await getLocalDeckSummaries(db, NOW, DAY_START);
-  assert.equal(deck.card_count, 3);
-  assert.equal(deck.new_count, 1);
-  assert.equal(deck.due_count, 1);
-  assert.deepEqual(await getLocalCardStateBreakdown(db), {
-    new_count: 1,
-    learning_count: 0,
-    review_count: 1,
-    relearning_count: 0,
-  });
+  // New: never studied, no review rows.
+  card("fresh", "basic");
+  // New: c1 studied and due, c2 never studied.
+  card("half", "cloze", "{{c1::a}} and {{c2::b}}");
+  review(db, "half", 1, {});
+  // Suspended as a whole, never studied: an imported suspended card (one row per gap).
+  card("parked", "cloze", "{{c1::a}} {{c2::b}} {{c3::c}}");
+  for (const ord of [1, 2, 3]) review(db, "parked", ord, { state: 0, suspended: 1 });
+  // Studied and due on two gaps: due counts it twice, in cards once.
+  card("due", "cloze", "{{c1::a}} {{c2::b}}");
+  review(db, "due", 1, {});
+  review(db, "due", 2, {});
+  // Studied, not due.
+  card("later", "basic");
+  review(db, "later", 0, { due: "2026-12-20T10:00:00.000Z" });
+
+  const [deck] = await getLocalDeckSummaries(db, NOW, START_OF_DAY);
+  assert.equal(deck.card_count, 5);
+  // Previously: every state-0 row (three for "parked") plus cards without rows.
+  assert.equal(deck.new_count, 2);
+  assert.equal(deck.suspended_count, 1);
+  assert.equal(deck.due_count, 3);
+  assert.equal(deck.due_card_count, 2);
+  // "half" has a review due today, so spacing holds its new gap back.
+  assert.equal(deck.new_cards_spaced, 1);
 });

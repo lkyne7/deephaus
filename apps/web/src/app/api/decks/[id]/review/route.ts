@@ -16,6 +16,7 @@ import { loadGlobalStudySettings } from "@/lib/fsrs/user-study-settings";
 import { startOfStudyDayIso } from "@/lib/study/day-start";
 import {
   buildStudySessionQueue,
+  hydrateQueueItemsContent,
   countNewReviewsTodayForDeck,
   reviewFieldsFromItem,
   type StudyQueueItem,
@@ -93,7 +94,16 @@ export const GET = withApiTiming(async function GET(
     return NextResponse.json({ error: message }, { status: 500 });
   }
 
-  const queueItems = session.ordered.slice(0, limit);
+  // The queue is ordered from every due card without its content; only the
+  // cards this response returns are loaded in full.
+  let queueItems;
+  try {
+    queueItems = await hydrateQueueItemsContent(supabase, session.ordered.slice(0, limit));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to load study queue";
+    console.error("[review queue]", message);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
 
   // Review history lets the previews match what grading will do: a card with
   // its full history is scheduled from FSRS-7 memory rebuilt from that history.

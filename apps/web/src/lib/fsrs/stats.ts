@@ -140,6 +140,8 @@ export interface DashboardStats extends DashboardOverviewStats {
     last_reviewed: string | null;
     total: number;
     new_card_count: number;
+    suspended_card_count?: number;
+    due_card_count?: number;
     is_community?: boolean;
     is_published?: boolean;
     paused?: boolean;
