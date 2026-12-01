@@ -1494,3 +1494,17 @@ Checked on both after applying: no function in `public`/`private` raises `40001`
 **Phone and desktop:** the phone fixes need a TestFlight build; none was made. No desktop change.
 
 Rollback reference: web `dpl_TnBmVX9EKTY5tDfHyoSYe7XnjyYs` (source `82df8cc`). The migrations stay: every function kept its signature, so the previous build works against them.
+
+## Database release — December 1, 2026: per-deck study counts without per-row row security
+
+Release source: `6e2cf05` on `main` (#125). Database only; no web, worker, PowerSync, environment or phone change.
+- **Problem:** the deck forecast (`GET /api/decks/[id]/simulate`) and the study queue hit Postgres statement timeouts on large decks (PostHog `$exception`, 10 on November 26 and 2 on December 1; production Postgres logs showed `count_new_study_cards` and `fetch_new_study_cards` cancelled). `count_new_study_cards`, `fetch_new_study_cards`, `count_due_study_cards` and `count_new_reviews_today_for_deck` ran as the caller, so row security re-proved ownership for every `card_reviews` / `review_logs` row through cards, generation_jobs, sources and projects. Production `pg_stat_statements` before the fix: the three counts at 66–71k calls each, means 45–174 ms, worst 7.4–7.9 s against the 8 s limit for signed-in users.
+- **Fix:** `20261211120000_study_counts_without_row_security`. All four run as their owner and check once, up front, what the owner-only policies checked per row (the caller is `p_user_id` and owns the deck and its sources). Anyone else gets nothing; the service role and direct connections get what they got; execute is revoked from `anon`. Signatures and results unchanged.
+
+**Validation:** launch tests 129 (new `tests/launch/new-study-cards-access.test.mjs`). On staging inside rolled-back transactions: identical new counts, new-card lists, due counts and reviewed-today counts for all 31 decks of the test account; four calls on its 2,683-card deck 36 ms instead of 254 ms. PR CI was still running at the merge.
+
+**Staging:** migration ledger `20261201175200`. Signed in with the test account: `/api/study/decks`, `/api/decks/{id}/stats`, `/api/decks/{id}/simulate` and `/api/decks/{id}/review` all 200 in 0.5–0.6 s with consistent numbers (14 due, 2,551 new, queue 24); a direct RPC asking about another user returns 0; a signed-out RPC gets `42501 permission denied`.
+
+**Production:** migration ledger `20261201175318`, applied after staging on December 1. All four functions are `security definer` and byte-identical to staging (`pg_get_functiondef` md5); anon cannot execute, authenticated can. No Postgres ERROR/FATAL in the minutes after; `/api/health` ok with the database and both workers ok. Not measured on production: the speed-up on its large decks (reading user data there is blocked for Claude sessions); compare `pg_stat_statements` means for these functions after a few days.
+
+Rollback reference: re-run the four function definitions from `20261019120000_per_ordinal_new_study_cards.sql` and `20260602120000_count_due_study_cards.sql` / `20260910163605_launch_active_review_metrics.sql` (security invoker).
