@@ -1759,3 +1759,28 @@ Release source: `ea98273` on `main` (#136, merged on top of the #132 release `f4
 - Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects; `/api/browse/tags` returns 401. Signed-in pages were not opened on production.
 
 Rollback reference: web `dpl_C1SrDqwxS7K8t5HsTdrGv5M7CnJB` (source `f4d112a`, the #132 release). The migration only adds a function, so it can stay in place.
+
+## Web and worker release — December 1, 2026: one slow database write no longer fails a large Anki import
+
+Release source: `83bb0af` on `main` (#137, merged on top of the #136 release `ea98273`). No migration, PowerSync, environment or phone change.
+- **Found by:** the first AnKing import on production (5.49 GB, 28,654 notes, 20:30–20:57 UTC, into the owner's account through the web app). Browser upload 10 min 47 s; the Render worker claimed the job in 4 s, downloaded and parsed in 3 min 5 s, and uploaded 40,974 images in 11 min 14 s (14–16 ms each, as on staging). In the card phase the 35th `insert into cards` (500 rows) was cancelled, "canceling statement due to statement timeout", inside `private.prevent_deleted_account_writes`: PostgREST's `authenticator` role has `statement_timeout=8s` and `service_role` sets none. The 34 batches before it took about 2.5 s each. The importer's cleanup (`delete from projects`, cascading through 17,000 cards) hit the same limit.
+- **Left in the account and removed by hand the same evening, at the owner's say-so:** a partial deck (17,000 cards, 22,094 schedules, 14,560 review logs) with one `delete from projects` over a direct connection, and 40,974 images (5.3 GB) through the Storage API. The account's review count returned to its real value.
+- **Cause:** nothing about that batch. Staging's run of the same package had 5–9 s gaps between some batches; the database stalls for seconds now and then under this load and the importer had no tolerance for it.
+- **Fix** (`packages/anki-import/src/index.ts`): cards go 200 per request; a write that times out is split in half and sent again (down to 25 rows), and one that fails on a dropped connection or a busy database is tried again, five tries in all; decks, sources, generation jobs, cards and review logs carry ids chosen by the importer and schedules their natural key, so a resend is `upsert … ignoreDuplicates` and cannot duplicate rows; a failed import's cards are deleted 100 at a time before its decks, including any batch whose outcome is unknown.
+
+**Validation:** on the PR branch (`ea124bf`): anki-import 40 tests (six new in `write-retries.test.ts`), typecheck for web, the Anki worker and anki-import, web tests 1,058, launch tests 136 node + 428 vitest. Staging, real writes through PostgREST with trouble injected at the HTTP layer (throwaway user, removed afterwards): a card batch stored but answered with a timeout and a schedule batch refused with a timeout ended with exactly 1,000 cards, 2,000 schedules and 1,000 review logs; a 3,000-card import refused after 1,400 cards left nothing behind. PR CI was still running at the merge.
+
+**Staging:** `dpl_9zUmtQW7RpGyiUvWzWiFA36jsqtP`, release ID `83bb0af`.
+- Scripts carry the release ID. `/api/health` reports the database ok.
+- Signed-in import of a 12-note package through `POST /api/import/anki` (the signed-in user's own database rights, ids chosen by the importer): 201, 12 cards, 12 images, 0 skipped, 0 failed, subdeck named `Import smoke::83bb0af`. The test deck and images were removed afterwards.
+
+**Web/API:** `dpl_27Y1oz7hzrM38eUrKtyS2WqfYv53`, release ID `83bb0af`, offline media disabled, promoted to https://www.deephaus.ai on December 1, after another session's #136 deploy (`dpl_2juLr4aAyKFnPawRfaiYBwGLcBc3`) finished.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects.
+- The first 93 requests to the new deployment: 92 at 200 and one 307, no 5xx.
+
+**Worker:** the Render Anki worker deployed to `83bb0af` with "Deploy a specific commit" (`dep-dc7kgep7lnhs73c2do00`, 1 min 15 s), because `main` had moved on to another session's #131. Its log showed no job in the hour before; production `/api/health` reports both workers ok afterwards.
+
+**Not tested:** real 8-second stalls (the staging timeouts were injected); a worker killed outright still leaves its partial deck and images. The production AnKing import is to be run again on this build.
+
+Rollback reference: web `dpl_2juLr4aAyKFnPawRfaiYBwGLcBc3` (source `ea98273`); Anki worker: the previous deploy in Render.
