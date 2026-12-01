@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
   submitLocalReview: vi.fn(),
   deleteLocalCard: vi.fn(),
   getLocalStudyDeckOptions: vi.fn(),
+  browseBatch: vi.fn(),
+  batchLocalCardAction: vi.fn(),
 }));
 
 vi.mock("@/lib/media-storage", () => ({ mediaDownloadsEnabled: false }));
@@ -18,6 +20,7 @@ vi.mock("@/lib/api", () => ({
     submitReview: state.submitReview,
     deleteCard: state.deleteCard,
     listDecks: state.listDecks,
+    browseBatch: state.browseBatch,
   },
 }));
 vi.mock("@/lib/auth-session", () => ({
@@ -43,6 +46,7 @@ vi.mock("@deephaus/local-db", async (importOriginal) => ({
   submitLocalReview: state.submitLocalReview,
   deleteLocalCard: state.deleteLocalCard,
   getLocalStudyDeckOptions: state.getLocalStudyDeckOptions,
+  batchLocalCardAction: state.batchLocalCardAction,
 }));
 
 import { offlineData } from "@/lib/offline-data";
@@ -61,6 +65,8 @@ beforeEach(() => {
     state.submitLocalReview,
     state.deleteLocalCard,
     state.getLocalStudyDeckOptions,
+    state.browseBatch,
+    state.batchLocalCardAction,
   ]) {
     mock.mockReset();
   }
@@ -128,5 +134,57 @@ describe("once the replica has synced", () => {
     state.listDecks.mockRejectedValue(Object.assign(new Error("Unauthorized"), { status: 401 }));
     await expect(offlineData.listDecks()).rejects.toThrow("Unauthorized");
     expect(state.getLocalStudyDeckOptions).not.toHaveBeenCalled();
+  });
+});
+
+describe("bulk card actions", () => {
+  const ids = (count: number) => Array.from({ length: count }, (_, index) => `card-${index}`);
+  const sentSizes = () => state.browseBatch.mock.calls.map(([body]) => body.card_ids.length);
+
+  beforeEach(() => {
+    state.browseBatch.mockResolvedValue({ updated: 1 });
+    state.batchLocalCardAction.mockResolvedValue(undefined);
+  });
+
+  it("send a big selection to the server in parts, even once the replica has synced", async () => {
+    state.syncedOnce = true;
+    await offlineData.browseBatch({ action: "suspend", card_ids: ids(450) });
+    expect(sentSizes()).toEqual([200, 200, 50]);
+    expect(state.batchLocalCardAction).not.toHaveBeenCalled();
+  });
+
+  it("keep a small selection local and instant", async () => {
+    state.syncedOnce = true;
+    await offlineData.browseBatch({ action: "delete", card_ids: ids(10) });
+    expect(state.browseBatch).not.toHaveBeenCalled();
+    expect(state.batchLocalCardAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("queue a big selection locally behind writes that haven't uploaded yet", async () => {
+    state.syncedOnce = true;
+    state.pendingWrites = true;
+    await offlineData.browseBatch({ action: "suspend", card_ids: ids(450) });
+    expect(state.browseBatch).not.toHaveBeenCalled();
+    expect(state.batchLocalCardAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("queue a big selection locally while offline", async () => {
+    state.syncedOnce = true;
+    state.online = false;
+    await offlineData.browseBatch({ action: "unsuspend", card_ids: ids(450) });
+    expect(state.browseBatch).not.toHaveBeenCalled();
+    expect(state.batchLocalCardAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("finish locally when the connection drops part-way", async () => {
+    state.syncedOnce = true;
+    state.browseBatch.mockResolvedValueOnce({ updated: 200 }).mockRejectedValueOnce(dropped());
+    await offlineData.browseBatch({ action: "delete", card_ids: ids(450) });
+    expect(state.batchLocalCardAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("stay within the server's 500-card limit before the first sync", async () => {
+    await offlineData.browseBatch({ action: "delete", card_ids: ids(1200) });
+    expect(sentSizes()).toEqual([200, 200, 200, 200, 200, 200]);
   });
 });

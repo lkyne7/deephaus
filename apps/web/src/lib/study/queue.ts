@@ -175,7 +175,6 @@ export async function fetchDeckCardMetadata(
   return (data ?? []) as StudyCardMeta[];
 }
 
-/** All review rows for a deck via join — avoids loading every card id first. */
 /**
  * A deck's started, unsuspended review rows: the ones a workload forecast
  * simulates. Suspended and new rows are left out in the query, since an

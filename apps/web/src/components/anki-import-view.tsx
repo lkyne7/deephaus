@@ -158,6 +158,13 @@ export function AnkiImportPanel({ onBack, backLabel = "Cancel" }: PanelProps) {
               <li>{result.reviewLogsImported} past reviews imported</li>
             ) : null}
             {result.mediaImported > 0 ? <li>{result.mediaImported} images imported</li> : null}
+            {(result.mediaFailed ?? 0) > 0 ? (
+              <li>
+                {result.mediaFailed} {result.mediaFailed === 1 ? "image" : "images"} could not be uploaded, so{" "}
+                {result.mediaFailed === 1 ? "its card shows" : "their cards show"} without{" "}
+                {result.mediaFailed === 1 ? "it" : "them"}
+              </li>
+            ) : null}
             {(result.occlusionCardsImported ?? 0) > 0 ? (
               <li>{result.occlusionCardsImported} image occlusion cards imported</li>
             ) : null}

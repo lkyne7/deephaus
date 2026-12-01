@@ -1,5 +1,6 @@
 "use client";
 
+import { BenchPanelClose } from "@/components/workbench/bench-resizer";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CardStudyPreviewDeck } from "@/components/card-study-preview";
@@ -278,6 +279,7 @@ export function CommunityPreviewPanel({
           <i className={copied ? "ri-check-line" : "ri-link"} aria-hidden />
           {copied ? "Copied" : "Copy link"}
         </button>
+        <BenchPanelClose />
       </div>
 
       <div className="dh-panel__body dh-community-panel__body">

@@ -408,6 +408,8 @@ export type AnkiImportResponse = {
   reviewLogsImported?: number;
   mediaImported: number;
   mediaSkipped: number;
+  /** Images and audio that could not be uploaded after every retry. Absent from older results. */
+  mediaFailed?: number;
   fsrsPresetsApplied: number;
   /** Absent from servers that predate image-occlusion import. */
   occlusionCardsImported?: number;

@@ -781,9 +781,9 @@
   display: none;
 }
 
-.dhc-workspace__splitter:hover > span,
-.dhc-workspace__splitter:focus-visible > span,
-.dhc-workspace__splitter[data-dragging="true"] > span {
+/* No highlight on hover or while dragging, only the resize cursor; the accent
+   line shows for keyboard focus alone. */
+.dhc-workspace__splitter:focus-visible > span {
   background: var(--accent);
 }
 
@@ -1115,10 +1115,10 @@
    held at its open width, rides in with the column's left edge and fades in.
    Closing runs the same in reverse. */
 .dhc-workspace {
-  /* An even ease in and out, so the slide reads as one smooth move. Kept in
-     step with CARD_PANEL_MOTION_MS in create-deck-view.tsx. */
-  --dhc-panel-motion: 300ms;
-  --dhc-panel-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  /* The shared side-panel motion, so Create and Study open at the same speed.
+     Kept in step with CARD_PANEL_MOTION_MS in create-deck-view.tsx. */
+  --dhc-panel-motion: var(--motion-panel);
+  --dhc-panel-ease: var(--motion-panel-ease);
 }
 
 .dhc-workspace[data-panel-moving] {

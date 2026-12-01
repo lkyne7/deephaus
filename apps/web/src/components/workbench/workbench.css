@@ -5,11 +5,83 @@
 }
 
 .dh-bench {
+  /* The panel's width: the default until it is dragged (bench-resizer.tsx sets
+     --dh-bench-panel-width), and never so wide the list drops under 360px. */
+  --dh-bench-panel: min(var(--dh-bench-panel-width, clamp(320px, 34vw, 420px)), calc(100% - 360px));
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(320px, 34vw, 420px);
+  grid-template-columns: minmax(0, 1fr) var(--dh-bench-panel);
   flex: 1;
   min-height: 0;
   height: 100%;
+  /* A closing panel slides off the right edge rather than widening the page. */
+  overflow-x: clip;
+}
+
+/* Closed (Escape or its X), the list takes the whole width. The column only
+   animates while it opens or shuts, at the same speed as Create and Study. */
+.dh-bench[data-panel="closed"] {
+  grid-template-columns: minmax(0, 1fr) 0px;
+}
+
+.dh-bench[data-panel-moving] {
+  transition: grid-template-columns var(--motion-panel) var(--motion-panel-ease);
+}
+
+.dh-bench > .dh-bench-panel {
+  box-sizing: border-box;
+  transition: opacity var(--motion-panel) var(--motion-panel-ease);
+}
+
+/* Held at its open width (measured by bench-resizer.tsx) while the column moves
+   and while shut, so its text never reflows as it slides. */
+.dh-bench[data-panel-moving] > .dh-bench-panel,
+.dh-bench[data-panel="closed"] > .dh-bench-panel {
+  width: var(--dh-bench-panel-held, auto);
+}
+
+.dh-bench[data-panel="closed"] > .dh-bench-panel {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--motion-panel) var(--motion-panel-ease),
+    visibility 0s linear var(--motion-panel);
+}
+
+.dh-bench[data-panel="closed"] > .dh-bench-resizer {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dh-bench[data-panel-moving],
+  .dh-bench > .dh-bench-panel {
+    transition: none;
+  }
+}
+
+/* The X in an empty panel, which has no head to sit in. */
+.dh-bench-panel__close--corner {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+
+/* An invisible grab strip on the panel's left edge, mostly over the panel's own
+   border so it leaves the list's scrollbar free. */
+.dh-bench-resizer {
+  position: absolute;
+  z-index: 5;
+  top: 12px;
+  bottom: 12px;
+  right: calc(var(--dh-bench-panel) - 8px);
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.dh-bench-resizer:focus-visible {
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .dh-bench-main {
@@ -436,6 +508,19 @@
     flex: none;
     min-height: 320px;
     margin: 0 12px 12px;
+  }
+
+  /* The panel sits beneath the list here, full width, so there is nothing to drag. */
+  .dh-bench-resizer {
+    display: none;
+  }
+
+  .dh-bench[data-panel-moving] > .dh-bench-panel {
+    width: auto;
+  }
+
+  .dh-bench[data-panel="closed"] > .dh-bench-panel {
+    display: none;
   }
 }
 

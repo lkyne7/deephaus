@@ -41,6 +41,7 @@ import { COMMUNITY_SUBJECTS } from "@/lib/community/subjects";
 import type { CommunityDeckRow, DeckPublication, SyncMode } from "@/lib/community/types";
 import "@/components/workbench/workbench.css";
 import "@/components/community/community.css";
+import { BenchPanelClose, BenchPanelProvider, BenchResizer, useBenchPanel } from "@/components/workbench/bench-resizer";
 import { deckHref } from "@/lib/decks/deck-link";
 
 /** What the side panel is showing: the focused deck, or a listing being written. */
@@ -64,6 +65,8 @@ export function CommunityView({
   /** The deck to open the page on (`/community?deck=`). */
   selectedId?: string | null;
 }) {
+  const benchPanel = useBenchPanel("community");
+  const showPanel = benchPanel.show;
   const router = useRouter();
   const { mutate } = useSWRConfig();
   const { data: stats } = useDashboardStats();
@@ -290,6 +293,7 @@ export function CommunityView({
       toggleFocused: () => undefined,
       selectAll: () => undefined,
       clearSelection: () => setMode({ kind: "browse" }),
+      hasSelection: mode.kind !== "browse",
       homeEnd: true,
       onOpen: () => {
         const deckId = focused?.is_owner ? focused.source_project_id : focused?.local_project_id;
@@ -300,11 +304,16 @@ export function CommunityView({
 
   const onRowClick = useCallback(
     (deck: CommunityDeckRow) => {
+      showPanel();
       setMode({ kind: "browse" });
       focusOnly(deck.id);
     },
-    [focusOnly],
+    [focusOnly, showPanel],
   );
+  // Publishing or editing a listing happens in the panel, so bring it back for that.
+  useEffect(() => {
+    if (mode.kind === "listing") showPanel();
+  }, [mode.kind, showPanel]);
 
   const hasFilters = Boolean(query.trim() || activeSubject);
   const pickerOptions = useMemo(() => {
@@ -320,7 +329,9 @@ export function CommunityView({
   }, [eligible, listingProjectId, listingDeck, listingPublication]);
 
   return (
-    <div className="dh-bench dh-community">
+    <BenchPanelProvider value={benchPanel}>
+    <div className="dh-bench dh-community" {...benchPanel.benchProps}>
+      <BenchResizer panel={benchPanel} />
       <div className="dh-bench-main">
         <div className="dh-bench-top">
           <div className="dh-bench-head">
@@ -513,9 +524,11 @@ export function CommunityView({
         <aside className="dh-panel dh-panel--float dh-bench-panel" aria-label="Deck preview">
           <div className="dh-bench-panel__empty">
             <span>{decks.length === 0 ? "Community decks will show up here" : "Select a deck"}</span>
+            <BenchPanelClose corner />
           </div>
         </aside>
       )}
     </div>
+    </BenchPanelProvider>
   );
 }

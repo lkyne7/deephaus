@@ -1458,3 +1458,165 @@ Release source: `82df8cc` on `main` (#123, merged on top of the #121 release `0c
 **Phone and desktop:** no change.
 
 Rollback reference: web `dpl_7ncZV17YMw1hGnEvxa5rgVBtP5F9` (source `0c19f7d`). Nothing in the database changed.
+
+## Web release — December 1, 2026: whole-app bug audit and the review-conflict sync freeze
+
+Release source: `380e7ab` on `main` (#124, merged on top of the #123 release `82df8cc`). About 100 web and phone fixes across study, Create, decks and cards, shared decks, account and settings, file extraction, and the phone's study, sync and screens; the PR description lists them.
+- **Sync freeze:** a review whose base version no longer matched the server was refused with SQLSTATE `40001`. PostgREST reruns `40001` without end, so the request never answered (gateway 504), pooled connections spun, and the device's first-in-first-out upload queue froze behind it. Any account outside the `review_reconciliation` rollout hit it by grading one card on two devices before they synced. A stale review now goes through the reconciliation path (the later answer sets the schedule), and every remaining application conflict raises `PT409` (HTTP 409 at once). Seen on staging before the fix: 198 changes held in one browser since November 26 and 17 connections retrying; after it, the queue drained and the retries stopped.
+- Behaviour changes: sign out ends only the current device's session (`scope: "local"`); onboarding's daily goal sets new cards per day; the browser or phone saves its timezone once when none is saved (that account's day boundary moves from 04:00 UTC to 04:00 local); videos over 25 MB are refused up front.
+
+**Database (applied to staging, then production, before the web deploy; signatures unchanged):**
+
+| Migration | Staging ledger | Production ledger |
+|---|---|---|
+| `20261207120000_review_conflicts_answer_instead_of_retrying` | `20261201085259` | `20261201165336` |
+| `20261208120000_fail_exhausted_extraction_jobs` | `20261201165229` | `20261201165356` |
+| `20261209120000_shared_deck_subscription_access` | `20261201165243` | `20261201165410` |
+| `20261210120000_review_heatmap_user_days` | `20261201165244` | `20261201165357` |
+
+Checked on both after applying: no function in `public`/`private` raises `40001`; `apply_card_review`, `apply_card_review_legacy` and `restore_card_review` are byte-identical on staging and production (production's two rewritten functions matched staging's before the rewrite); the claim fails exhausted jobs; both `deck_subscriptions` write policies require `can_read_publication`; anon cannot execute `publication_contributor_counts`; `review_counts_by_day` groups by study day. No PowerSync or environment change.
+
+**Validation:** on the PR branch (`a2289c6`, same tree as `380e7ab`): typecheck 28/28, web tests 1,039, launch tests 124 node + 421 vitest (including PGlite tests for each migration), local-db 69, rich-text 89, scheduling 131, pdf-extraction 48, extraction-worker 16, mcp 8, anki-import 5, lint 0 errors. PR CI passed before the merge.
+
+**Staging:** `dpl_2aqUaLV8gXXjjP9drFsNpY3B5CXd`, release ID `380e7ab`.
+- Scripts carry the release ID. `/api/health` reports the database ok (the Anki worker is down, as usual on staging).
+- Signed in with a session cookie (staging test account): `/api/tokens`, `/api/search`, `/api/browse/cards`, `/api/study/decks`, `/api/stats/dashboard`, `/api/stats/advanced`, `/api/notifications`, `/api/fsrs/settings` and `/api/stats/heatmap` all 200 (the heatmap now returns `today`); `/dashboard`, `/decks`, `/cards`, `/create`, `/exams`, `/community`, `/settings`, `/settings/billing`, `/insights` and `/inbox` load with no page errors or hydration warnings and no repeated API calls; crafted `next` redirects stay on the host.
+- In one of four runs `/dashboard` logged React error #418 (hydration mismatch); none of this release's changes touch Home or its data loading, and two runs on the previous staging build were clean. Likely cause: Home's "all caught up" line uses heatmap data the browser can have before hydration and the server never has. Left as a follow-up.
+
+**Web/API:** `dpl_6e1TUNSrgHpCBTtYhu8cbvyi3UQW`, release ID `380e7ab`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID.
+- `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects.
+- The first 84 requests to the new deployment: all 200, no 5xx. Signed-in pages were not opened on production.
+
+**Workers:** both Render workers deployed to `380e7ab` from the dashboard (extraction: job claim, protected PDFs, Mistral page batches, video limit; Anki: import and export field conversion). Both show Live on the merge commit; production `/api/health` reports both workers ok afterwards.
+
+**Phone and desktop:** the phone fixes need a TestFlight build; none was made. No desktop change.
+
+Rollback reference: web `dpl_TnBmVX9EKTY5tDfHyoSYe7XnjyYs` (source `82df8cc`). The migrations stay: every function kept its signature, so the previous build works against them.
+
+## Database release — December 1, 2026: per-deck study counts without per-row row security
+
+Release source: `6e2cf05` on `main` (#125). Database only; no web, worker, PowerSync, environment or phone change.
+- **Problem:** the deck forecast (`GET /api/decks/[id]/simulate`) and the study queue hit Postgres statement timeouts on large decks (PostHog `$exception`, 10 on November 26 and 2 on December 1; production Postgres logs showed `count_new_study_cards` and `fetch_new_study_cards` cancelled). `count_new_study_cards`, `fetch_new_study_cards`, `count_due_study_cards` and `count_new_reviews_today_for_deck` ran as the caller, so row security re-proved ownership for every `card_reviews` / `review_logs` row through cards, generation_jobs, sources and projects. Production `pg_stat_statements` before the fix: the three counts at 66–71k calls each, means 45–174 ms, worst 7.4–7.9 s against the 8 s limit for signed-in users.
+- **Fix:** `20261211120000_study_counts_without_row_security`. All four run as their owner and check once, up front, what the owner-only policies checked per row (the caller is `p_user_id` and owns the deck and its sources). Anyone else gets nothing; the service role and direct connections get what they got; execute is revoked from `anon`. Signatures and results unchanged.
+
+**Validation:** launch tests 129 (new `tests/launch/new-study-cards-access.test.mjs`). On staging inside rolled-back transactions: identical new counts, new-card lists, due counts and reviewed-today counts for all 31 decks of the test account; four calls on its 2,683-card deck 36 ms instead of 254 ms. PR CI was still running at the merge.
+
+**Staging:** migration ledger `20261201175200`. Signed in with the test account: `/api/study/decks`, `/api/decks/{id}/stats`, `/api/decks/{id}/simulate` and `/api/decks/{id}/review` all 200 in 0.5–0.6 s with consistent numbers (14 due, 2,551 new, queue 24); a direct RPC asking about another user returns 0; a signed-out RPC gets `42501 permission denied`.
+
+**Production:** migration ledger `20261201175318`, applied after staging on December 1. All four functions are `security definer` and byte-identical to staging (`pg_get_functiondef` md5); anon cannot execute, authenticated can. No Postgres ERROR/FATAL in the minutes after; `/api/health` ok with the database and both workers ok. Not measured on production: the speed-up on its large decks (reading user data there is blocked for Claude sessions); compare `pg_stat_statements` means for these functions after a few days.
+
+Rollback reference: re-run the four function definitions from `20261019120000_per_ordinal_new_study_cards.sql` and `20260602120000_count_due_study_cards.sql` / `20260910163605_launch_active_review_metrics.sql` (security invoker).
+
+## Web and worker release — December 1, 2026: large Anki imports no longer stall
+
+Release source: `3ad0cba` on `main` (#126, merged on top of the #125 database release `6e2cf05`; live production before it was `380e7ab`). No migration, PowerSync, environment or phone change.
+- **Problem:** an AnKing-sized package (about 41,000 images, 5.5 GB) could not finish importing. Production `anki_import_jobs` held six rows, all failed. The one run of that size (June 8) uploaded 40,930 images one at a time at about 200 ms each (2h17m, from `storage.objects` timestamps), then spent 34 minutes in the card phase before failing with `fetch failed`.
+- **Filename cleanup** (`packages/apkg/src/anki-html.ts`): `rewriteMediaRefs` checked every card field against every image name in the package, compiling a regex per name per line. Measured 0.84 s per card at 41,000 images, roughly 8 hours for 35,000 cards. The names are now indexed once per import and only the end of each line is looked up: about 0.01 ms per card.
+- **Image upload** (`packages/anki-import/src/index.ts`): 16 uploads at once (`ANKI_MEDIA_UPLOAD_CONCURRENCY` on the worker), media progress written every 2 seconds instead of after every 10 files.
+- Behaviour changes: an upload that fails with a server error, rate limit or dropped connection is tried up to three times (before, the image was left off the card after one failure); a line ending in several image names loses all of them, and where one name is the tail of another the longer one is removed.
+
+**Validation:** on the PR branch (`bb308ee`): package builds, web typecheck, web tests 1,039, launch tests 124 node + 421 vitest, anki-import 23 (18 new), typecheck for apkg, anki-import and the Anki worker. New cleanup output compared with a copy of the old logic on 300,000 random inputs: identical except the two cases above. Upload throughput on staging with a throwaway user and 2 KB files: 167 ms per file one at a time, 14.4 ms at 16 at once, 10.1 ms at 32, no failures (test data removed). PR CI was still running at the merge.
+
+**Staging:** `dpl_7gWit4jXxZ5xraTouqX4JErPPTCR`, release ID `3ad0cba`.
+- Scripts carry the release ID. `/api/health` reports the database ok.
+- Signed in as the staging test account (bearer token): `POST /api/import/anki` with a 12-note package, one image per note and the filename left as text beside each image, returned 201 in 1.9 s with 12 cards and 12 images imported, none skipped. Every card front reads `Smoke front N ![image](…smoke-N.png)` with its own hosted image and no leftover filename; a hosted image loads as `image/png`. The test deck and its 12 images were removed afterwards.
+
+**Web/API:** `dpl_HGb7y1vUAJ1oKdVo3LddGGeAq8hd`, release ID `3ad0cba`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects.
+- The first 93 requests to the new deployment: 92 at 200 and one 307, no 5xx. Signed-in pages were not opened on production.
+
+**Worker:** the Render Anki worker deployed `380e7ab` → `3ad0cba` from the dashboard (`dep-dc7h14uc6qcc73dbl4a0`, 53 s); no import or export job was pending or processing at the time. It logged its Supabase connection and polling line, and production `/api/health` reports both workers ok afterwards. The extraction worker is unchanged.
+
+**Not tested:** a real AnKing-sized import end to end, on staging or production, and the resumable-upload job path (the staging check used the direct upload route, which runs the same import code). At the staging rate 40,930 images would take about 10 minutes; that is an extrapolation from small files.
+
+**Known and left as it was:** the cleanup also removes an image's name without its extension from the end of a line, so with `heart.jpg` in a package a line ending in the word "heart" loses that word.
+
+Rollback reference: web `dpl_6e1TUNSrgHpCBTtYhu8cbvyi3UQW` (source `380e7ab`); Anki worker: roll back to the `380e7ab` deploy in Render.
+
+## Web and worker release — December 1, 2026: Anki import keeps words that match an image name
+
+Release source: `03970fe` on `main` (#127, merged on top of the #126 release `3ad0cba`). No migration, PowerSync, environment or phone change.
+- **Problem:** the cleanup that removes leftover media filenames from imported card text also treated each name without its extension as a leftover. With `heart.jpg` in a package, a line ending in the word "heart" lost that word, and a line that was only "Insulin" was dropped when `Insulin.png` existed. This was the item the #126 record listed as known and left.
+- **Fix** (`packages/apkg/src/anki-html.ts`): only whole filenames count. A filename at the end of a line or alone on a line is still removed, as are UUID-style names with or without an extension.
+- Behaviour change: a name written without its extension as stray text (`paste-7f3a1` for `paste-7f3a1.jpg`) now stays on the card. Cards imported earlier with a clipped word are not repaired; they need a re-import.
+
+**Validation:** on the PR branch (`600d49f`): package builds, typecheck for web, apkg, anki-import and the Anki worker, web tests 1,039, launch tests 129 node + 421 vitest, anki-import 24. PR CI was still running at the merge.
+
+**Staging:** `dpl_14G1FLfN4AxtTFpL3WUiUVTvRnTV`, release ID `03970fe`.
+- Scripts carry the release ID. `/api/health` reports the database ok.
+- Signed in as the staging test account (bearer token): `POST /api/import/anki` with a 12-note package returned 201 in 2.0 s with 12 cards and 12 images imported, none skipped. Each back reads `The answer for N is smoke-N` in full, where `smoke-N.png` is that note's image (the previous build would have dropped the last word). Each front still has its own hosted image with the leftover filename removed. The test deck and its 12 images were removed afterwards.
+
+**Web/API:** `dpl_HxkWCoahGiM3P9As9Y28qybrjhiK`, release ID `03970fe`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects.
+- The first 96 requests to the new deployment: 94 at 200, one 304 and one 307, no 5xx. Signed-in pages were not opened on production.
+
+**Worker:** the Render Anki worker deployed `3ad0cba` → `03970fe` from the dashboard (`dep-dc7h7lifngtc738rci4g`, 43 s). Its log showed no import or export job since the previous restart. It logged its Supabase connection and polling line, and production `/api/health` reports both workers ok afterwards. The extraction worker is unchanged.
+
+**Not tested:** a real AnKing-sized import end to end, and the resumable-upload job path, as for #126.
+
+Rollback reference: web `dpl_HGb7y1vUAJ1oKdVo3LddGGeAq8hd` (source `3ad0cba`); Anki worker: roll back to the `3ad0cba` deploy in Render.
+
+## Web release — December 1, 2026: faster bulk card actions, resizable and closable side panels
+
+Release source: `2402eb8` on `main` (#128, merged on top of the #127 release `03970fe`). No migration, PowerSync, environment or worker change. The phone part needs a TestFlight build.
+- **Bulk card actions** (Cards page), measured on the staging test account's 3,314 cards before the release:
+  - Select all covers every card the filters match, not just the loaded pages (`GET /api/browse/cards?select_all=1`, capped at 20,000).
+  - Online, bulk suspend/unsuspend/delete go to `POST /api/browse/batch` instead of one PowerSync write and upload per card (`lib/offline/local-api.ts`); offline, or with local writes still queued, they stay local. 3,314 cards: about 5 minutes of background uploads → 15.5 s.
+  - Tagging runs its updates 12 at a time (3,314 cards: ~2 min → 30 s) and no longer sets `user_edited`, which adaptive generation reads as hand-edited.
+  - Delete and suspend refresh the cached deck and dashboard counts.
+  - Progress line and result notices; current deck hidden from Move; plain-text checkbox labels for cloze cards.
+  - Phone (`apps/mobile/lib/offline-data.ts`): selections over 25 cards go to the server in requests of 200 while online with nothing queued; before the first sync, requests stay under the route's 500-card limit.
+- **Side panels:** Decks, Cards and Community get an invisible drag handle to resize the right panel (saved per page), and Escape or an X closes it. Create's card panel and Study's side panel share one speed (`--motion-panel`, 180 ms). Create's splitters no longer highlight on hover.
+
+**Validation:** after rebasing on `04a397a`: package builds, web typecheck, lint (no new warnings), web tests 309 across api/cards/offline/browse, phone tests 230 (6 new). On the dev site against staging: tag/untag/suspend/unsuspend on 3,314 cards, move of 2,683 and delete of 2,740 cards on throwaway deck copies (removed afterwards).
+
+**Staging:** `dpl_2q3qsNvQ2DEZiyyFXiWxCetZeUXP`, release ID `2402eb8`.
+- Scripts carry the release ID. `/api/health` reports the database and both workers ok.
+- Signed in as the staging test account (bearer token): on the 57-card Chapter 1 deck, `select_all` returned 57; batch suspend 0.6 s and unsuspend 0.45 s, each `updated: 57` with the suspended count following; tag and untag 0.76 s and 0.62 s, `updated: 57`.
+- Hosted UI sign-in was not used: the Turnstile widget keeps Sign in disabled in headless Chrome.
+
+**Web/API:** `dpl_Az2pQZcHANKZtX7ztLE5XRg4hCNW`, release ID `2402eb8`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects. Only five log entries had arrived when checked, none of them errors. Signed-in pages were not opened on production.
+
+**Found during staging checks, not caused by this release:** another session imported the AnKing deck (28,653 cards) into the staging test account at 18:59 UTC. With about 32,000 cards, `browse_cards` with no deck filter hits the 8 s statement timeout, so the Cards page list and `select_all` over the whole collection return 500 for that account. The RPC is unchanged by #128; large collections need a faster `browse_cards` (and a lighter id-only query for Select all).
+
+**Not tested:** the phone change on a device; the hosted UI (panels, Escape, progress line) beyond the dev site.
+
+Rollback reference: web `dpl_HxkWCoahGiM3P9As9Y28qybrjhiK` (source `03970fe`).
+
+## Web and worker release — December 1, 2026: Anki imports no longer lose images to a brief network outage
+
+Release source: `04abc42` on `main` (#129, merged on top of the #128 release `2402eb8`). No migration, PowerSync or environment change.
+- **Found by:** the first real AnKing import on staging (below). It finished as ready but 38 of 41,011 images were missing: each upload gave up after three tries inside 1.5 seconds, a few seconds of network trouble outlasted that, the import still reported success, and 19 of the 38 had been stored with no card pointing at them.
+- **Fix** (`packages/anki-import/src/index.ts`): six tries per image with doubling waits (about 15 seconds); an image that still fails is tried again for up to two more rounds after the rest have uploaded; every round uses the same storage path, so a file that landed while its reply was lost is recognised and used; anything left by a final failure is removed.
+- **Reporting:** new result field `mediaFailed`, apart from `mediaSkipped`; the web and phone import summaries show how many images could not be uploaded.
+- Limits: an outage longer than the retries cover still leaves images off cards (now reported, not silent); an upload that throws an unexpected error on its last try still fails the whole import.
+
+**AnKing end-to-end run on staging (December 1, on the #127 build `03970fe`):** a 5.49 GB package with review history (28,654 notes, 41,011 referenced images), resumable upload under a throwaway account, queued through the hosted API, imported by the worker's job code run from a laptop against staging (staging has no worker).
+- Times: upload 634 s; worker 1,362 s (download 630 s, parse 15 s, images 611 s at about 15 ms each, cards with schedules and history 109 s). The download and image phases were limited by a home connection. Peak worker memory about 1 GB.
+- Result against a local parse of the same package: 28,654 cards with identical text on every card, 33,968 schedules with matching states and 30,307 suspended (all FSRS-7), 20,487 review-log rows, tags on every card, 150 sampled images all loading, the uploaded package removed afterwards. The hosted job API reported each phase and finished as ready.
+- Also seen, not fixed here: the subdeck came in as `AnKing␟Instructions` (Anki's separator character kept in the name); on the 28,653-card deck staging answered slowly (deck stats 7–8 s, search 7–8 s, review queue about 5 s, forecast 22–26 s; not measured on production).
+
+**Validation:** on the PR branch (`736bcdd`): package builds, typecheck for web, phone, the Anki worker and anki-import, web lint 0 errors, web tests 1,040, launch tests 129 node + 427 vitest, anki-import 28 (four new outage cases). Staging storage with a client that fails every upload for a window, half of them after the file was stored: with a 6 s outage and with a 25 s outage, 1,600 of 1,600 images imported, 0 failed, no unused objects (test data removed). PR CI was still running at the merge.
+
+**Staging:** `dpl_6Avj9QWvjgDgmnSrRv9bpr8eZWGf`, release ID `04abc42`.
+- Scripts carry the release ID. `/api/health` reports the database ok.
+- Signed in as the staging test account (bearer token): `POST /api/import/anki` with a 12-note package returned 201 in 2.2 s with 12 cards, 12 images imported, 0 skipped and `mediaFailed: 0`; every card has its own hosted image and its full text. The test deck and images were removed afterwards.
+
+**Web/API:** `dpl_Bc27rBijQsFKQRF1MVVVAcYykYpR`, release ID `04abc42`, offline media disabled, promoted to https://www.deephaus.ai on December 1.
+- Scripts carry the release ID. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects.
+- The first 93 requests to the new deployment: 92 at 200 and one 307, no 5xx. Signed-in pages were not opened on production.
+
+**Worker:** the Render Anki worker deployed `03970fe` → `04abc42` from the dashboard (`dep-dc7i5ss0916s73ag2cag`, 51 s). Its log showed no job since the previous restart. It logged its Supabase connection and polling line, and production `/api/health` reports both workers ok afterwards. The extraction worker is unchanged.
+
+**Phone:** the summary line for failed images needs a TestFlight build; none was made.
+
+**Not tested:** an AnKing-sized import on production or on the Render worker itself; an upload slower than the one-hour sign-in token.
+
+Rollback reference: web `dpl_Az2pQZcHANKZtX7ztLE5XRg4hCNW` (source `2402eb8`); Anki worker: roll back to the `03970fe` deploy in Render.

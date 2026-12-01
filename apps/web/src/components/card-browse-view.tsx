@@ -16,6 +16,7 @@ import {
 import {
   type BrowseCardRow,
   type BrowseCardState,
+  type BrowseCardTarget,
   type BrowseFilters,
   cardAnswerText,
   cardPreviewText,
@@ -26,6 +27,8 @@ import {
   CARD_SORT_OPTIONS,
   DEFAULT_CARD_SORT,
   cardTypeLabel,
+  plainText,
+  stripClozeMarkup,
   type CardSort,
   type CardType,
   type ImageOcclusionData,
@@ -42,7 +45,7 @@ import { CardLinkedSource } from "@/components/card-editor/card-linked-source";
 import { CardPanelMenu } from "@/components/card-editor/card-panel-menu";
 import { useCardRewrite, type CardContentFields } from "@/components/card-editor/card-rewrite";
 import { useAutoSaveCard } from "@/hooks/use-auto-save-card";
-import { CardBatchRequestError, sendCardBatch, type CardBatchResult } from "@/lib/cards/batch-request";
+import { BATCH_REQUEST_SIZE, CardBatchRequestError, sendCardBatch, type CardBatchResult } from "@/lib/cards/batch-request";
 import { buildCardUpdateBody, cardUpdateSnapshot, updateCardApi } from "@/lib/cards/update";
 import { MoveCardsMenu, TagCardsMenu } from "@/components/browse/bulk-card-menus";
 import { CardsListSkeleton } from "@/components/browse/cards-skeleton";
@@ -60,6 +63,7 @@ import { swrFetcher } from "@/lib/client-cache/fetcher";
 import { invalidateDeckCaches } from "@/lib/client-cache/prefetch";
 import "@/components/workbench/workbench.css";
 import "@/components/browse/cards.css";
+import { BenchPanelClose, BenchPanelProvider, BenchResizer, useBenchPanel } from "@/components/workbench/bench-resizer";
 
 type DeckOption = { id: string; name: string };
 
@@ -86,11 +90,22 @@ async function errorText(res: Response): Promise<string> {
   }
 }
 
+/** What the progress line calls each bulk action while it runs. */
+const BATCH_VERBS: Record<BatchAction["action"], string> = {
+  move: "Moving",
+  tag: "Tagging",
+  untag: "Untagging",
+  suspend: "Suspending",
+  unsuspend: "Unsuspending",
+  delete: "Deleting",
+};
+
 function cardsNoun(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? "card" : "cards"}`;
 }
 
 export function CardBrowseView({ initialDecks }: Props) {
+  const benchPanel = useBenchPanel("cards");
   const router = useRouter();
   const searchParams = useSearchParams();
   // Defensive: dedupe by id so the deck <option> keys can never collide, even if
@@ -120,6 +135,8 @@ export function CardBrowseView({ initialDecks }: Props) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** How far a bulk action over many cards has got, while it runs. */
+  const [batchProgress, setBatchProgress] = useState<{ verb: string; done: number; total: number } | null>(null);
   const [tagsVersion, setTagsVersion] = useState(0);
   const {
     focusedId,
@@ -171,9 +188,9 @@ export function CardBrowseView({ initialDecks }: Props) {
   }, []);
 
   useSlashToSearch(searchRef);
-  // "All" is the cards loaded so far (pages of 50 as the list scrolls), not
-  // every card the filter matches: actions only reach rows the user can see.
-  useSelectAllShortcut(selectAllOnPage, listRef);
+  // "Select all" (and ⌘A) covers every card the filters match, not only the
+  // pages loaded so far: see selectAll below.
+  useSelectAllShortcut(() => selectAllRef.current(), listRef);
 
   useEffect(() => {
     setCards([]);
@@ -184,6 +201,17 @@ export function CardBrowseView({ initialDecks }: Props) {
   useEffect(() => {
     cardsLengthRef.current = cards.length;
   }, [cards.length]);
+
+  /** The list's filters as query parameters, shared by paging and "Select all". */
+  const filterParams = useCallback(() => {
+    const params = new URLSearchParams();
+    if (deckId) params.set("deck_id", deckId);
+    if (tag) params.set("tag", tag);
+    if (cardState) params.set("state", cardState);
+    if (debouncedSearch) params.set("q", debouncedSearch);
+    if (sort !== DEFAULT_CARD_SORT) params.set("sort", sort);
+    return params;
+  }, [deckId, tag, cardState, debouncedSearch, sort]);
 
   const loadCards = useCallback(async (append = false) => {
     if (append) {
@@ -198,15 +226,9 @@ export function CardBrowseView({ initialDecks }: Props) {
     const isStale = () => generation !== listGenerationRef.current;
     setError(null);
     try {
-      const params = new URLSearchParams({
-        limit: String(PAGE_SIZE),
-        offset: String(append ? cardsLengthRef.current : 0),
-      });
-      if (deckId) params.set("deck_id", deckId);
-      if (tag) params.set("tag", tag);
-      if (cardState) params.set("state", cardState);
-      if (debouncedSearch) params.set("q", debouncedSearch);
-      if (sort !== DEFAULT_CARD_SORT) params.set("sort", sort);
+      const params = filterParams();
+      params.set("limit", String(PAGE_SIZE));
+      params.set("offset", String(append ? cardsLengthRef.current : 0));
 
       const res = await apiFetch(`/api/browse/cards?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error(await res.text());
@@ -244,7 +266,7 @@ export function CardBrowseView({ initialDecks }: Props) {
         setLoading(false);
       }
     }
-  }, [deckId, tag, cardState, debouncedSearch, sort]);
+  }, [filterParams]);
 
   useEffect(() => {
     void loadCards();
@@ -344,9 +366,64 @@ export function CardBrowseView({ initialDecks }: Props) {
     setSearch("");
     router.replace("/cards");
   }, [router]);
-  const selectAllLabel = hasMore
-    ? `Select all ${loadedCount.toLocaleString()} loaded`
-    : `Select all ${loadedCount.toLocaleString()}`;
+  // "Select all" with more cards than are loaded: the loaded rows are checked at
+  // once, and every matching card's id is fetched so bulk actions reach them all.
+  const [allMatching, setAllMatching] = useState<{ cards: BrowseCardTarget[]; truncated: boolean } | null>(null);
+  const [selectingAll, setSelectingAll] = useState(false);
+  const selectAllGenerationRef = useRef(0);
+  const selectAll = useCallback(async () => {
+    selectAllOnPage();
+    if (!hasMore) return;
+    const generation = ++selectAllGenerationRef.current;
+    setSelectingAll(true);
+    try {
+      const params = filterParams();
+      params.set("select_all", "1");
+      const res = await apiFetch(`/api/browse/cards?${params}`, { credentials: "include" });
+      if (!res.ok) throw new Error(await errorText(res));
+      const data = (await res.json()) as { cards: BrowseCardTarget[]; truncated: boolean };
+      if (generation !== selectAllGenerationRef.current) return;
+      setAllMatching({ cards: data.cards, truncated: data.truncated });
+      if (data.truncated) {
+        setNotice(`Selected the first ${cardsNoun(data.cards.length)}; that's the most one selection can hold.`);
+      }
+    } catch (e) {
+      if (generation !== selectAllGenerationRef.current) return;
+      setError(e instanceof Error ? `Couldn't select every card: ${e.message}` : "Couldn't select every card");
+    } finally {
+      if (generation === selectAllGenerationRef.current) setSelectingAll(false);
+    }
+  }, [selectAllOnPage, hasMore, filterParams]);
+  const selectAllRef = useRef(selectAll);
+  selectAllRef.current = selectAll;
+
+  // Unchecking anything (a row, Clear, a new filter) leaves "all matching" behind.
+  const checkedSizeRef = useRef(0);
+  useEffect(() => {
+    const previous = checkedSizeRef.current;
+    checkedSizeRef.current = checkedIds.size;
+    if (checkedIds.size >= previous) return;
+    selectAllGenerationRef.current++;
+    setAllMatching(null);
+    setSelectingAll(false);
+  }, [checkedIds]);
+  // Pages that load while everything is selected come in checked, as do any that
+  // loaded while the ids were on their way. Only then: an unchecked row stays unchecked.
+  const loadedCountRef = useRef(cards.length);
+  const hadAllMatchingRef = useRef(false);
+  useEffect(() => {
+    const grew = cards.length > loadedCountRef.current;
+    const justSelected = Boolean(allMatching) && !hadAllMatchingRef.current;
+    loadedCountRef.current = cards.length;
+    hadAllMatchingRef.current = Boolean(allMatching);
+    if (allMatching && (grew || justSelected)) selectAllOnPage();
+  }, [cards.length, allMatching, selectAllOnPage]);
+
+  /** What bulk actions act on: every matching card once "Select all" has them, else the checked rows. */
+  const bulkTargets: BrowseCardTarget[] = allMatching ? allMatching.cards : actionTargets;
+  const selectedCount = allMatching ? allMatching.cards.length : checkedIds.size;
+  const everySelected = Boolean(allMatching) || (allChecked && !hasMore);
+  const selectAllLabel = selectingAll ? "Selecting all…" : `Select all ${total.toLocaleString()}`;
 
   const setRowRef = useCallback((id: string, el: HTMLDivElement | null) => {
     if (el) rowRefs.current.set(id, el);
@@ -355,7 +432,7 @@ export function CardBrowseView({ initialDecks }: Props) {
 
   async function runBatch(
     request: BatchAction | BatchAction["action"],
-    targets: BrowseCardRow[] = actionTargets,
+    targets: BrowseCardTarget[] = bulkTargets,
   ) {
     const batch: BatchAction =
       typeof request === "string" ? ({ action: request } as BatchAction) : request;
@@ -363,7 +440,7 @@ export function CardBrowseView({ initialDecks }: Props) {
     if (ids.length === 0) return;
 
     if (batch.action === "delete") {
-      const noun = ids.length === 1 ? "this card" : `${ids.length} cards`;
+      const noun = ids.length === 1 ? "this card" : `${ids.length.toLocaleString()} cards`;
       if (!confirm(`Delete ${noun}? This cannot be undone.`)) return;
     }
 
@@ -372,7 +449,9 @@ export function CardBrowseView({ initialDecks }: Props) {
     setNotice(null);
     try {
       const { deckName: _deckName, ...body } = { deckName: undefined, ...batch };
-      // A large selection goes out a few hundred cards at a time.
+      // A large selection goes out a few hundred cards at a time; say how far it has got.
+      const verb = BATCH_VERBS[batch.action];
+      if (ids.length > BATCH_REQUEST_SIZE) setBatchProgress({ verb, done: 0, total: ids.length });
       const result = await sendCardBatch(ids, async (cardIds) => {
         const res = await apiFetch("/api/browse/batch", {
           method: "POST",
@@ -382,6 +461,8 @@ export function CardBrowseView({ initialDecks }: Props) {
         });
         if (!res.ok) throw new Error(await errorText(res));
         return (await res.json().catch(() => ({}))) as BatchResult;
+      }, (done, total) => {
+        if (total > BATCH_REQUEST_SIZE) setBatchProgress({ verb, done, total });
       });
 
       if (batch.action === "tag" || batch.action === "untag") {
@@ -393,6 +474,9 @@ export function CardBrowseView({ initialDecks }: Props) {
             ? tags.includes(tag) ? tags : [...tags, tag]
             : tags.filter((value) => value !== tag);
         setCards((prev) => prev.map((c) => (target.has(c.id) ? { ...c, tags: retag(c.tags) } : c)));
+        setAllMatching((all) =>
+          all ? { ...all, cards: all.cards.map((c) => (target.has(c.id) ? { ...c, tags: retag(c.tags) } : c)) } : all,
+        );
         // The focused card's editor holds its own copy of the tags.
         if (focusedId && target.has(focusedId)) {
           setTagsInput((current) => retag(parseTagsInput(current)).join(", "));
@@ -421,6 +505,17 @@ export function CardBrowseView({ initialDecks }: Props) {
             .join(" "),
         );
         if (moved > 0) invalidateDeckCaches();
+      } else {
+        const done = result.updated ?? ids.length;
+        setNotice(
+          batch.action === "delete"
+            ? `Deleted ${cardsNoun(done)}.`
+            : batch.action === "suspend"
+              ? `Suspended ${cardsNoun(done)}.`
+              : `Unsuspended ${cardsNoun(done)}.`,
+        );
+        // Deck card counts and due counts changed.
+        invalidateDeckCaches();
       }
 
       clearSelection();
@@ -434,22 +529,23 @@ export function CardBrowseView({ initialDecks }: Props) {
       setError(e instanceof Error ? e.message : "Batch action failed");
     } finally {
       setBatchBusy(false);
+      setBatchProgress(null);
       // The bulk bar unmounts with the selection; keep the shortcuts live.
       listRef.current?.focus({ preventScroll: true });
     }
   }
 
   async function toggleSuspendForTargets() {
-    if (actionTargets.length === 0) return;
-    const allSuspended = actionTargets.every((c) => c.suspended);
+    if (bulkTargets.length === 0) return;
+    const allSuspended = bulkTargets.every((c) => c.suspended);
     await runBatch(allSuspended ? "unsuspend" : "suspend");
   }
 
   const selectionTags = useMemo(() => {
     const seen = new Set<string>();
-    for (const card of actionTargets) for (const value of card.tags) seen.add(value);
+    for (const card of bulkTargets) for (const value of card.tags) seen.add(value);
     return [...seen].sort((a, b) => a.localeCompare(b));
-  }, [actionTargets]);
+  }, [bulkTargets]);
 
   // How the focused card is doing, once the focus has settled on it.
   const settledFocusId = useSettled(focusedId, 160);
@@ -602,8 +698,10 @@ export function CardBrowseView({ initialDecks }: Props) {
     handleListKeyDown(e, {
       moveFocus,
       toggleFocused,
-      selectAll: selectAllOnPage,
+      selectAll: () => void selectAll(),
       clearSelection,
+      hasSelection: bulk,
+      onOpen: benchPanel.show,
       onDelete: () => void runBatch("delete"),
       extra: (event, mod) => {
         if (mod && event.key.toLowerCase() === "j") {
@@ -622,14 +720,16 @@ export function CardBrowseView({ initialDecks }: Props) {
   }
 
   function selectAllFromButton() {
-    selectAllOnPage();
+    void selectAll();
     listRef.current?.focus({ preventScroll: true });
   }
 
   const editorCardType = (draft.type ?? focused?.type) as CardType | undefined;
 
   return (
-    <div className="dh-bench dh-cards">
+    <BenchPanelProvider value={benchPanel}>
+    <div className="dh-bench dh-cards" {...benchPanel.benchProps}>
+      <BenchResizer panel={benchPanel} />
       <div className="dh-bench-main">
         <div className="dh-bench-top">
           <h1 className="dh-title dh-bench-title">Cards</h1>
@@ -725,14 +825,10 @@ export function CardBrowseView({ initialDecks }: Props) {
             </div>
             <SelectAllToggle
               rowCount={cards.length}
-              allSelected={allChecked}
+              allSelected={everySelected}
               onSelectAll={selectAllFromButton}
               onClear={clearBulkFromBar}
-              title={
-                hasMore
-                  ? `Select the ${loadedCount.toLocaleString()} loaded cards (⌘A)`
-                  : "Select every card in the list (⌘A)"
-              }
+              title={`Select all ${cardsNoun(total)} in the list (⌘A)`}
             />
             <span className="dh-bench-count">
               {loading && cards.length === 0 ? (
@@ -748,6 +844,14 @@ export function CardBrowseView({ initialDecks }: Props) {
             <div className="dh-note dh-bench-error" role="alert">
               <i className="ri-error-warning-line" aria-hidden />
               <span>{error}</span>
+            </div>
+          ) : batchProgress ? (
+            <div className="dh-note dh-bench-notice" role="status">
+              <span className="dh-spinner" aria-hidden />
+              <span>
+                {batchProgress.verb} {batchProgress.done.toLocaleString()} of{" "}
+                {cardsNoun(batchProgress.total)}…
+              </span>
             </div>
           ) : notice ? (
             <div className="dh-note dh-bench-notice" role="status">
@@ -800,7 +904,10 @@ export function CardBrowseView({ initialDecks }: Props) {
                   focused={card.id === focusedId}
                   checked={checkedIds.has(card.id)}
                   rowRef={(el) => setRowRef(card.id, el)}
-                  onClick={(e) => handleRowClick(card, index, e)}
+                  onClick={(e) => {
+                    benchPanel.show();
+                    handleRowClick(card, index, e);
+                  }}
                   onToggle={() => {
                     toggleRowChecked(card.id, index);
                     setFocusedId(card.id);
@@ -822,21 +929,22 @@ export function CardBrowseView({ initialDecks }: Props) {
 
         {bulk ? (
           <BulkBar
-            count={checkedIds.size}
+            count={selectedCount}
             label="Selected cards"
             onClear={clearBulkFromBar}
-            selectAll={allChecked ? null : { label: selectAllLabel, onSelect: selectAllFromButton }}
+            selectAll={everySelected ? null : { label: selectAllLabel, onSelect: selectAllFromButton }}
           >
             <MoveCardsMenu
-              decks={decks}
-              count={actionTargets.length}
+              // Filtered to one deck, every card is already in it.
+              decks={deckId ? decks.filter((deck) => deck.id !== deckId) : decks}
+              count={bulkTargets.length}
               disabled={batchBusy}
               onMove={(deck) => void runBatch({ action: "move", deck_id: deck.id, deckName: deck.name })}
             />
             <TagCardsMenu
               knownTags={tags}
               selectionTags={selectionTags}
-              count={actionTargets.length}
+              count={bulkTargets.length}
               disabled={batchBusy}
               onApply={(action, value) => void runBatch({ action, tag: value })}
             />
@@ -871,8 +979,8 @@ export function CardBrowseView({ initialDecks }: Props) {
       <aside className="dh-panel dh-panel--float dh-bench-panel dh-cards-panel" aria-label="Card editor">
         {bulk ? (
           <div className="dh-bench-panel__empty">
-            <span>{checkedIds.size} cards selected</span>
-            {!allChecked ? (
+            <span>{selectedCount.toLocaleString()} cards selected</span>
+            {!everySelected ? (
               <button type="button" className="btn btn-ghost btn-sm" onClick={selectAllFromButton}>
                 {selectAllLabel}
               </button>
@@ -881,6 +989,7 @@ export function CardBrowseView({ initialDecks }: Props) {
         ) : !focused || !editorCardType ? (
           <div className="dh-bench-panel__empty">
             <span>Select a card to edit</span>
+            <BenchPanelClose corner />
           </div>
         ) : (
           <>
@@ -910,6 +1019,7 @@ export function CardBrowseView({ initialDecks }: Props) {
                 rewrite={rewrite.supported ? rewrite : undefined}
                 onDelete={() => void runBatch("delete", [focused])}
               />
+              <BenchPanelClose />
             </div>
 
             {rewrite.notice}
@@ -1032,6 +1142,7 @@ export function CardBrowseView({ initialDecks }: Props) {
         )}
       </aside>
     </div>
+    </BenchPanelProvider>
   );
 }
 
@@ -1083,7 +1194,7 @@ function CardRow({
         <input
           type="checkbox"
           checked={checked}
-          aria-label={`Select ${question || "card"}`}
+          aria-label={`Select ${plainText(stripClozeMarkup(question)) || "card"}`}
           onChange={onToggle}
           onClick={(e) => e.stopPropagation()}
         />

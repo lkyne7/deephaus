@@ -6,6 +6,9 @@ import { newReviewFields } from "@/lib/fsrs/scheduler";
 /** Card ids per `.in()` filter, which keeps request URLs short. */
 export const CARD_ID_CHUNK = 100;
 
+/** Tag updates in flight at once; well under the PostgREST connection pool. */
+const TAG_UPDATE_CONCURRENCY = 12;
+
 export class CardBatchError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -283,17 +286,21 @@ export async function tagCards(
     groups.set(key, group);
   }
 
+  // Cards rarely share a whole tag list, so there is close to one update per
+  // card: run several at once (one at a time, 200 cards took 5 to 9 seconds).
+  // user_edited stays as it is: a tag isn't an edit to what the card says, and
+  // adaptive generation learns from the cards marked edited.
   const now = new Date().toISOString();
+  const updates = [...groups.values()].flatMap((group) =>
+    chunk(group.ids, 100).map((ids) => ({ tags: group.tags, ids })),
+  );
   let updated = 0;
-  for (const group of groups.values()) {
-    for (const ids of chunk(group.ids, 100)) {
-      const { error } = await supabase
-        .from("cards")
-        .update({ tags: group.tags, user_edited: true, updated_at: now })
-        .in("id", ids);
-      if (error) throw new CardBatchError(error.message, 500);
-      updated += ids.length;
-    }
-  }
+  let failure: string | null = null;
+  await inChunks(updates, TAG_UPDATE_CONCURRENCY, async ({ tags, ids }) => {
+    const { error } = await supabase.from("cards").update({ tags, updated_at: now }).in("id", ids);
+    if (error) failure ??= error.message;
+    else updated += ids.length;
+  });
+  if (failure && updated === 0) throw new CardBatchError(failure, 500);
   return { updated, tag };
 }

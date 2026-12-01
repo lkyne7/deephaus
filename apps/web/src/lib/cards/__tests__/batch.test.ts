@@ -146,6 +146,17 @@ describe("tagCards", () => {
     expect(byId(tables, "b2").tags).toEqual([]);
   });
 
+  it("doesn't mark tagged cards as edited, which adaptive generation learns from", async () => {
+    const tables = seed();
+    byId(tables, "b1").user_edited = false;
+    byId(tables, "b2").user_edited = true;
+    await tagCards(fakeSupabase(tables) as never, ["b1", "b2"], "exam", "tag");
+
+    expect(byId(tables, "b1").tags).toEqual(["exam"]);
+    expect(byId(tables, "b1").user_edited).toBe(false);
+    expect(byId(tables, "b2").user_edited).toBe(true);
+  });
+
   it("stores a tag without commas or stray spaces, and refuses an empty one", async () => {
     expect(normalizeTag(" cell,  biology ")).toBe("cell biology");
     expect(normalizeTag(" , ")).toBeNull();
