@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PLAN_USAGE_MULTIPLE } from "@deephaus/shared";
 import {
   getBillingPlan,
   getPlanCreditAllowance,
@@ -9,10 +10,18 @@ import {
 } from "@/lib/billing/plans";
 
 describe("billing plans", () => {
+  it("describes each plan's limit as the same multiple of Basic the allowances give", () => {
+    for (const plan of ["basic", "plus", "pro"] as const) {
+      expect(PLAN_USAGE_MULTIPLE[plan]).toBe(
+        getPlanCreditAllowance(plan) / getPlanCreditAllowance("basic"),
+      );
+    }
+  });
+
   it("defines the monthly allowances and queue priorities", () => {
-    expect(getPlanCreditAllowance("basic")).toBe(250);
+    expect(getPlanCreditAllowance("basic")).toBe(150);
     expect(getPlanCreditAllowance("plus")).toBe(3000);
-    expect(getPlanCreditAllowance("pro")).toBe(8000);
+    expect(getPlanCreditAllowance("pro")).toBe(7500);
     expect(["basic", "plus", "pro"].map(getPlanPriority)).toEqual([0, 0, 1]);
     expect(hasPlanFeature("plus", "priorityProcessing")).toBe(false);
     expect(hasPlanFeature("pro", "priorityProcessing")).toBe(true);

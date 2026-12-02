@@ -44,14 +44,14 @@ begin
   insert into public.ai_credit_transactions (
     user_id, idempotency_key, action, reserved_credits
   )
-  values (target_user, 'basic-reserve', 'generation', 200)
+  values (target_user, 'basic-reserve', 'generation', 100)
   returning id into transaction_id;
 
   begin
     insert into public.ai_credit_transactions (
       user_id, idempotency_key, action, reserved_credits
     )
-    values (target_user, 'basic-reserve', 'generation', 200);
+    values (target_user, 'basic-reserve', 'generation', 100);
     raise exception 'Expected duplicate idempotency key to be rejected';
   exception
     when unique_violation then null;
@@ -62,7 +62,7 @@ begin
   from public.ai_credit_periods
   where user_id = target_user;
 
-  if period_row.allowance <> 250 or period_row.reserved <> 200 or period_row.used <> 0 then
+  if period_row.allowance <> 150 or period_row.reserved <> 100 or period_row.used <> 0 then
     raise exception 'Unexpected Basic reservation state: %', row_to_json(period_row);
   end if;
 

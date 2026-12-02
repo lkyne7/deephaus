@@ -224,7 +224,7 @@ async function startRequestedGeneration(
     return {
       quotaError:
         payload.error ??
-        "Extraction completed, but generation could not start because AI credits are exhausted.",
+        "The source was added, but cards couldn't be generated because you've reached your usage limit.",
     };
   }
   if (response.status === 429) {

@@ -25,7 +25,7 @@ describe("generation credit settlement compensation", () => {
         "job-1",
         new Error("settlement unavailable"),
       ),
-    ).rejects.toThrow("inserted cards were rolled back");
+    ).rejects.toThrow("the new cards were removed");
     expect(deleteRows).toHaveBeenCalledOnce();
     expect(eq).toHaveBeenCalledWith("job_id", "job-1");
   });
@@ -53,7 +53,7 @@ describe("generation credit settlement compensation", () => {
         new Error("settlement unavailable"),
       ),
     ).rejects.toThrow(
-      "persisted cards could not be rolled back: service delete denied",
+      "saved cards could not be rolled back: service delete denied",
     );
   });
 });

@@ -679,7 +679,7 @@ function SuggestionPanel({
         {maintainer && active && !check ? (
           <button type="button" className="btn btn-secondary btn-sm" style={{ alignSelf: "flex-start" }} disabled={checking} onClick={runCheck}>
             <i className={checking ? "ri-loader-4-line icon-spin" : "ri-sparkling-line"} aria-hidden />
-            {checking ? "Checking…" : "Check with AI · 1 credit"}
+            {checking ? "Checking…" : "Check with AI"}
           </button>
         ) : null}
         {check ? (

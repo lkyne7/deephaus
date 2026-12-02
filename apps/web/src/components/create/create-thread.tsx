@@ -8,10 +8,8 @@ import {
   taskPhaseLabel,
   type BackgroundTask,
 } from "@/lib/background-tasks/context";
-import {
-  AI_CREDITS_EXHAUSTED_FRIENDLY_MESSAGE,
-  isAiCreditsExhaustedMessage,
-} from "@/lib/credits/exhausted-message";
+import { isAiCreditsExhaustedMessage, usageLimitMessage } from "@/lib/credits/exhausted-message";
+import { useUsageLimitCopy } from "@/lib/credits/use-usage-limit";
 import { taskJobIds } from "@/lib/create/new-card-review";
 
 export type ThreadSourceRef = { icon: string; label: string };
@@ -173,17 +171,18 @@ function Done({ children }: { children: ReactNode }) {
 }
 
 function Failure({ message, onOpenBilling }: { message: string; onOpenBilling: () => void }) {
-  const credits = isAiCreditsExhaustedMessage(message);
+  const limitReached = isAiCreditsExhaustedMessage(message);
+  const limit = useUsageLimitCopy();
   return (
     <div className="dhc-task dhc-task--error" role="alert">
       <i className="ri-error-warning-line dhc-task__warn" aria-hidden />
       <div className="dhc-task__body">
-        {credits ? AI_CREDITS_EXHAUSTED_FRIENDLY_MESSAGE : message}
-        {credits ? (
+        {limitReached ? limit.message : message}
+        {limitReached ? (
           <>
             {" "}
             <button type="button" className="dhc-link" onClick={onOpenBilling}>
-              View billing
+              {limit.actionLabel}
             </button>
           </>
         ) : null}
@@ -448,7 +447,7 @@ export function taskLine(task: BackgroundTask, label: string | undefined, topic:
   if (task.status === "failed") {
     const message = shortTaskError(task.error?.trim() || `${title} failed. Please try again.`);
     return {
-      text: isAiCreditsExhaustedMessage(message) ? AI_CREDITS_EXHAUSTED_FRIENDLY_MESSAGE : message,
+      text: isAiCreditsExhaustedMessage(message) ? usageLimitMessage() : message,
       working: false,
       error: true,
     };

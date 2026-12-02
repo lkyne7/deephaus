@@ -112,8 +112,8 @@
 .dhs-meter-head__strong { color: var(--fg-primary); }
 .dhs-meter-action { margin-top: 14px; }
 .dhs-meter-gap { margin-top: 10px; }
-.dhs-credits { display: flex; }
-.dhs-credits > .dhs-credits__reserved { background: var(--accent-soft); border-radius: 0; }
+.dhs-usage { display: flex; }
+.dhs-usage > .dhs-usage__fill--full { background: var(--grade-again); }
 
 .dhs-savebar { position: sticky; bottom: 16px; z-index: 2; display: flex; align-items: center; gap: 8px; margin-top: 20px; padding: 8px 8px 8px 16px; border: 1px solid var(--border-secondary); border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-md); }
 .dhs-savebar .dhs-error { margin: 0; }

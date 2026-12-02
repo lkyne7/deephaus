@@ -17,7 +17,7 @@ export type CardTypeChoice = CardMix | "both";
 /** The card options the Create composer remembers between sources. */
 export type CreateOptions = {
   detailLevel: DetailLevel;
-  /** Model strength; each level costs a different number of credits per card. */
+  /** Model strength; higher levels use more of the usage limit per card. */
   qualityLevel: QualityLevel;
   cardType: CardTypeChoice;
   focusPreset: FocusPreset;

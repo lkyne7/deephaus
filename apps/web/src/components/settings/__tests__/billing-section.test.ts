@@ -26,3 +26,23 @@ describe("billing section: is there a subscription to manage?", () => {
     expect(hasPaidSubscription(null)).toBe(false);
   });
 });
+
+describe("billing section: usage limit", () => {
+  it("reads the percent used and reset time from the server's usage field", () => {
+    const billing = status({
+      plan: "plus",
+      usage: { percentUsed: 42, resetsAt: "2027-01-01T00:00:00.000Z", limitReached: false },
+      credits: { allowance: 100, used: 40, reserved: 2, remaining: 58 },
+    });
+    expect(billing.usage).toEqual({ percentUsed: 42, resetsAt: "2027-01-01T00:00:00.000Z", limitReached: false });
+  });
+
+  it("works out a share from an older server's credit numbers without keeping them", () => {
+    const billing = status({
+      plan: "basic",
+      credits: { allowance: 250, used: 250, reserved: 0, remaining: 0, periodEnd: "2027-01-01" },
+    });
+    expect(billing.usage).toEqual({ percentUsed: 100, resetsAt: "2027-01-01", limitReached: true });
+    expect(billing).not.toHaveProperty("credits");
+  });
+});

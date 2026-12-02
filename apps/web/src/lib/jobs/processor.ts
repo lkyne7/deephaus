@@ -268,13 +268,13 @@ export async function rollbackPersistedCards(
       .eq("job_id", jobId);
     if (serviceRollbackError) {
       throw new Error(
-        `Credit settlement failed and persisted cards could not be rolled back: ${serviceRollbackError.message}`,
+        `Recording AI usage failed and saved cards could not be rolled back: ${serviceRollbackError.message}`,
         { cause: settlementError },
       );
     }
   }
   throw new Error(
-    "Credit settlement failed after card persistence; inserted cards were rolled back.",
+    "Recording AI usage failed after saving cards, so the new cards were removed. Please try again.",
     { cause: settlementError },
   );
 }

@@ -4,7 +4,7 @@ vi.mock("../../packages/llm/node_modules/openai/index.mjs", () => ({ default: cl
 vi.mock("../../packages/llm/node_modules/@anthropic-ai/sdk/index.mjs", () => ({ default: class { beta = { messages: { stream: anthropicStream } }; } }));
 import { generateCardsFromChunks } from "../../packages/llm/src/generate";
 import { GENERATION_MODELS, resolveGenerationModel } from "../../packages/llm/src/generation-models";
-import { creditsForCards, parseGenerationSettings, qualityLevelCreditsLabel } from "../../packages/shared/src/index";
+import { creditsForCards, parseGenerationSettings } from "../../packages/shared/src/index";
 
 const card = { type: "basic", front: "What does the amygdala process?", back: "Fear", clozeText: null, extra: null, sourceQuote: null, tags: [] };
 const chunk = { index: 0, sourceRef: "Notes::Chunk1", text: "The amygdala processes fear. ".repeat(40) };
@@ -29,8 +29,6 @@ describe("quality levels", () => {
     expect(creditsForCards(7, "medium")).toBe(7);
     expect(creditsForCards(7, "high")).toBe(7 * 10);
     expect(creditsForCards(0, "high")).toBe(0);
-    expect(qualityLevelCreditsLabel("low")).toBe("1 credit per 2 cards");
-    expect(qualityLevelCreditsLabel("medium")).toBe("1 credit per card");
   });
 
   it("falls back to OpenAI for Claude levels when no Anthropic key is set", () => {
