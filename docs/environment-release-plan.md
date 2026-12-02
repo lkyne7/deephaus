@@ -1907,3 +1907,23 @@ Release source: `c54c06c` on `main` (#140, merged on top of #138's release `2fae
 **Not tested:** grading a real card on production after the deploy (covered by the comparison test only); the phone and desktop builds, which take the change with their next release; the forecast chart in a browser (its data is unchanged).
 
 Rollback reference: web `dpl_HwtZvoMwpDqEKuggsTDSmXk71sHj` (source `2fae4c3`, the #138 release). No database change to undo.
+
+## Web release — December 2, 2026: Select all on the Cards page no longer crashes
+
+Release source: `ee1cdf0` on `main` (#141, merged on top of #140's release `c54c06c`). No migration, no PowerSync, environment or worker change. Web and desktop only; the phone doesn't use Select all's `select_all=1` request.
+
+- **Problem:** Select all on `/cards?deck=…` showed "This screen could not load" (PostHog `$exception` 2026-12-02 05:07 UTC on release `2fae4c3`, and twice on `/cards` on 2026-12-01: `Cannot read properties of undefined (reading 'length')` at `allMatching.ids.length`). `apiFetch` serves `/api/browse/cards?select_all=1` from the PowerSync replica when offline, when uploads are still queued, or after a failed server request; the local route ignored `select_all` and returned a page of cards, which the page stored as the selection.
+- **Fix:** `browseLocalCardTargets` in `@deephaus/local-db` mirrors the `browse_card_targets` RPC (ids in deck order up to 50,000, suspended count, top 300 tags, `truncated`, same deck/tag/search/state filters; suspended is a correlated `EXISTS` per card, no join onto `card_reviews`). The local route answers `select_all=1` with it. The Cards page reports a response without `ids` as "Couldn't select every card: …" instead of storing it.
+
+**Validation:** 80 local-db tests, including the new `browse-select-all.test.mjs`; web typecheck and lint (no errors); PR CI passed. Against staging with `pnpm dev:web` in headed Chrome, the test account's 57-card deck taken offline: the old code showed the error screen with the same TypeError, the fix selected all 57. Offline, the local answer took about 17 s in the dev build both before and after (the replica answering slowly; not changed here).
+
+**Staging:** `dpl_FfsfKDyGAfRGgfZXcjPpLtSvxJrH`, release ID `ee1cdf0` (in `main-app-*.js`).
+- `/api/health` returns 503 only because no Anki worker runs against staging (the previous staging deploy returns the same); the database and extraction worker are ok.
+- Signed in with a bearer token as the staging test account: card page 50 of 57; `select_all=1` for the deck returns 57 ids of 57 in 262 ms (25 tags, not truncated); `select_all=1` across every deck returns 31,968 ids of 31,968.
+
+**Web/API:** `dpl_CGq8Qb819KKia1dyHazQLJkqW2AK`, release ID `ee1cdf0`, offline media disabled, promoted to https://www.deephaus.ai on December 2.
+- `/api/health` is ok, with the database and both workers ok. Signed out, `/` and `/login` return 200 and `/cards` redirects. The first runtime log records show no 5xx.
+
+**Not tested:** Select all signed in on production (no production test account was used); the offline path on a deck the size of the one that crashed; the desktop app, which loads the hosted site and takes the fix with it.
+
+Rollback reference: web `dpl_7UBoJewZXXvKjF63vtbZJFpJ3anW` (source `c54c06c`, the #140 release). No database change to undo.
