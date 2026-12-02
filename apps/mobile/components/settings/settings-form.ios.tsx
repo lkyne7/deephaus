@@ -29,7 +29,7 @@ import {
   tag,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { weekendWarriorDays } from "@deephaus/shared";
+import { usageLimitReachedMessage, usageResetLabel, weekendWarriorDays } from "@deephaus/shared";
 import * as WebBrowser from "expo-web-browser";
 import { useMemo, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
@@ -46,8 +46,8 @@ import {
   UniversityPanel,
   formatBillingStatus,
   formatRelative,
-  formatShortDate,
 } from "@/components/settings/settings-panels";
+import { CONTROLLER_FOOTNOTE, ControllerPanel } from "@/components/settings/controller-panel";
 import {
   ADAPTIVE_GENERATION_FOOTNOTE,
   useAdaptiveGeneration,
@@ -58,6 +58,12 @@ import { NativeSheet } from "@/components/ui/native-sheet";
 import { UIText } from "@/components/ui/text";
 import { haptics } from "@/lib/haptics";
 import { CARD_FONT_OPTIONS, setCardFont } from "@/lib/study/card-font";
+import {
+  controllerSupported,
+  setControllerSettings,
+  useConnectedControllers,
+  useControllerSettings,
+} from "@/lib/study/controller";
 import { NEW_CARDS_PER_DAY_MAX } from "@/lib/study/retention";
 import type { ThemePreference } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
@@ -76,7 +82,7 @@ const LEGAL_LINKS = [
   { label: "Terms of use", url: "https://www.deephaus.ai/terms" },
 ] as const;
 
-type SheetKey = "profile" | "easyDays" | "plans" | "university" | "delete";
+type SheetKey = "profile" | "easyDays" | "plans" | "university" | "delete" | "controller";
 
 function sentenceCase(value: string) {
   return `${value.slice(0, 1).toUpperCase()}${value.slice(1)}`;
@@ -104,6 +110,8 @@ async function openPage(url: string) {
 export function SettingsForm({ model }: { model: SettingsModel }) {
   const { colors, colorScheme } = useTheme();
   const [sheet, setSheet] = useState<SheetKey | null>(null);
+  const controller = useControllerSettings();
+  const controllerNames = useConnectedControllers();
   const adaptiveGeneration = useAdaptiveGeneration();
   const {
     stats,
@@ -140,7 +148,7 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
     billingMessage,
     billingError,
     billingUnavailableReason,
-    creditUsage,
+    usage,
     nativeBillingAvailable,
     canManageSubscription,
   } = model;
@@ -329,6 +337,28 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
             ) : null}
           </Section>
 
+          {controllerSupported ? (
+            <Section
+              title="Game controller"
+              modifiers={row}
+              footer={<Text modifiers={footnote}>{CONTROLLER_FOOTNOTE}</Text>}
+            >
+              <Toggle
+                label="Study with a controller"
+                isOn={controller.enabled}
+                onIsOnChange={(enabled) => setControllerSettings({ ...controller, enabled })}
+                modifiers={[tint(colors.accent)]}
+              />
+              {controller.enabled
+                ? navRow(
+                    "Buttons",
+                    controllerNames.length > 0 ? controllerNames[0] : "Not connected",
+                    () => setSheet("controller"),
+                  )
+                : null}
+            </Section>
+          ) : null}
+
           {adaptiveGeneration.enabled !== null ? (
             <Section
               title="Card generation"
@@ -406,37 +436,24 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
               <ProgressView />
             ) : (
               <>
-                {billingStatus ? (
+                {billingStatus && usage ? (
                   <VStack alignment="leading" spacing={8}>
                     <HStack>
-                      <Text modifiers={primary}>Monthly AI credits</Text>
+                      <Text modifiers={primary}>Usage limit</Text>
                       <Spacer />
-                      <Text modifiers={value}>
-                        {`${
-                          billingStatus.credits.used + billingStatus.credits.reserved
-                        } of ${billingStatus.credits.allowance} used`}
-                      </Text>
+                      <Text modifiers={value}>{`${usage.percentUsed}% used`}</Text>
                     </HStack>
                     <ProgressView
-                      value={
-                        billingStatus.credits.allowance > 0
-                          ? creditUsage / billingStatus.credits.allowance
-                          : 0
-                      }
+                      value={usage.percentUsed / 100}
                       modifiers={[progressViewStyle("linear"), tint(colors.accent)]}
                     />
                     <Text modifiers={[font({ size: 13 }), ...muted]}>
-                      {[
-                        `${billingStatus.credits.remaining} remaining`,
-                        billingStatus.credits.reserved > 0
-                          ? `${billingStatus.credits.reserved} pending`
-                          : null,
-                        billingStatus.credits.periodEnd
-                          ? `resets ${formatShortDate(billingStatus.credits.periodEnd)}`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                      {usage.limitReached
+                        ? usageLimitReachedMessage({
+                            resetsAt: usage.resetsAt,
+                            canUpgrade: billingStatus.plan !== "pro",
+                          })
+                        : usageResetLabel(usage.resetsAt) ?? ""}
                     </Text>
                   </VStack>
                 ) : null}
@@ -534,6 +551,16 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
       >
         <SheetBody>
           <EasyDaysSettings value={easyDays} onChange={model.setEasyDays} disabled={savingFsrs} />
+        </SheetBody>
+      </NativeSheet>
+      <NativeSheet
+        visible={sheet === "controller"}
+        onClose={() => setSheet(null)}
+        title="Controller buttons"
+        detents={["large"]}
+      >
+        <SheetBody>
+          <ControllerPanel />
         </SheetBody>
       </NativeSheet>
       <NativeSheet

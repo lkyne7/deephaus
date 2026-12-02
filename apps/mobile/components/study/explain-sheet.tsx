@@ -55,8 +55,8 @@ const FIELD_LABELS: Record<keyof CardFieldFix, string> = {
 
 /**
  * Explain, after the answer is shown: a saved, grounded explanation with
- * follow-up questions. Reopening is free and works offline once synced; a new
- * explanation or a question costs 1 credit. Keep it mounted so it animates out.
+ * follow-up questions. Reopening works offline once synced; a new explanation
+ * or a question counts toward the usage limit. Keep it mounted so it animates out.
  */
 export function ExplainSheet({
   card,
@@ -178,7 +178,7 @@ export function ExplainSheet({
             onPress={() => void write(true)}
             disabled={!!phase}
             accessibilityRole="button"
-            accessibilityLabel="Write a new explanation, 1 credit"
+            accessibilityLabel="Write a new explanation"
             hitSlop={8}
             style={styles.headerButton}
           >
@@ -211,7 +211,7 @@ export function ExplainSheet({
           {!busy && state?.stale && explanation ? (
             <View style={styles.stale}>
               <Text style={styles.staleText}>This card changed since this was written.</Text>
-              <Button label="Write a new one · 1 credit" size="sm" variant="secondary" onPress={() => void write(true)} />
+              <Button label="Write a new one" size="sm" variant="secondary" onPress={() => void write(true)} />
             </View>
           ) : null}
 
@@ -383,7 +383,7 @@ export function ExplainSheet({
                 <Icon name="arrowUp" size={17} color={!question.trim() || phase ? colors.fgTertiary : colors.actionPrimaryFg} />
               </Pressable>
             </View>
-            <Text style={styles.note}>Reopening is free. Each question uses 1 credit.</Text>
+            <Text style={styles.note}>Saved for next time, and opens offline once synced.</Text>
           </View>
         ) : null}
       </KeyboardAvoidingView>

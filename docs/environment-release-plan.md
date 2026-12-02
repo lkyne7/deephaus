@@ -1967,3 +1967,82 @@ Release source: `ff64ac3` on `main` (#143, merged on top of #142's release `030b
 **Not tested:** the desktop app itself on this release (it uses the code measured in the browser); the phone, which needs a TestFlight build; signed in on production.
 
 Rollback reference: web `dpl_Gi66YDjnjNbTxzA1GwKSR3Zv1wmZ` (source `030b36f`, the #142 release). No database change to undo.
+
+## Web, worker and database release — December 2, 2026: reuse a finished PDF extraction within an account
+
+Release source: `460a0a5` on `main` (#144, merged on top of #143's release `ff64ac3`). Migration first, then the Render extraction worker, then web. No PowerSync or environment change. The phone shares nothing new beyond the server side: it still uploads the whole file and gets the worker-side reuse.
+
+- **What changes:** adding a PDF the same person already added (any deck) no longer uploads it again or runs OCR again. The worker records each downloaded file's SHA-256 (`source_extraction_jobs.file_sha256`); a finished job of the same owner with the same hash, `EXTRACTION_VERSION` and `extract_images` is copied instead of extracted — page rows, images (server-side copies into the new source's own `source-media/<sourceId>/`), and `source_figures` rows — with no OCR credits reserved and `reused_from_job_id` set. The browser hashes the PDF and calls `POST /api/sources/file/enqueue` with `copy_from_sha256`; the route copies the person's stored file with their own client or answers 409 `PDF_NOT_STORED`, and the browser then uploads as before. Matches never cross accounts. Any failure falls back to a normal extraction.
+- **Also fixed:** deleting a deck removed only the first 1,000 files of each storage folder, so textbook sources with more pictures left the rest behind; the listing now pages (cap 20,000).
+
+**Migration:** `20261218120000_source_extraction_reuse` (two nullable columns, one partial index) — staging `20261202175421`, production `20261202182909`, verified columns and index on production.
+
+**Validation:** the Launch checks job (GitHub started no `pull_request` run) was run locally on the merged branch: all 13 steps passed. Before release, on staging with the dev server and the staging worker: the 1,713-page Tintinalli book was reused in 54 s (vs ~25 min first time) with 0 OCR credits, 1,329 images and 684 figure rows copied; deleting its deck removed every copied file and left the original book's files; the real Create page (Playwright, Chrome) added a PDF once with upload (409, then upload) and a second time in another deck with no upload, reusing the first job.
+
+**Render extraction worker:** `380e7ab` → `460a0a5` (`dep-dc867tfb9u1s73folvk0`, 1m 34s), deployed from the owner's Chrome after checking no extraction job was pending or processing.
+
+**Staging:** `dpl_4JxrjCn887G8Mdfod1W5yMLVjuMH`, release ID `460a0a5`. Bearer-token check against the hosted site as the staging test account: an unknown hash answers 409 `PDF_NOT_STORED`; first add uploads and uses OCR (4 credits); second add in another deck is copied by hash and reuses the first job (same pages and text, images in its own folder, 0 credits); its images still load after the first source is deleted; a third add finds the copy. Test decks removed.
+
+**Web/API:** `dpl_6VaxXJUC7HbaiehZKY4Xa5GY9TSi`, release ID `460a0a5`, offline media disabled, promoted to https://www.deephaus.ai on December 2 after checking that the live release (`ff64ac3`) is an ancestor.
+- `/api/health` is ok, with the database and both workers ok. Signed out, `/`, `/login`, `/pricing` and `/download` return 200; `/api/sources/file/enqueue` returns 401. Production database and API logs since the release show no errors or 5xx.
+
+**Not tested:** reuse signed in on production (no production test account was used); the phone path, which needs no new build. Only books extracted after this worker deploy carry a hash; older extractions are not backfilled.
+
+Rollback reference: web `dpl_DiNs4tJtcwYQedGJYkXjvs4WiZHf` (source `ff64ac3`, the #143 release); Render extraction worker `380e7ab`. The migration can stay: old code ignores the new columns.
+
+## Web release — December 2, 2026: game controller support in study sessions
+
+Release source: `c4e4eff` on `main` (#146, merged on top of #144's release `460a0a5`). No migration, no PowerSync, environment or worker change. Web and the desktop app (which loads the hosted site) get it with this deploy; the phone part is a new native module and reaches testers only with a new TestFlight build.
+
+- **What changes:** a game controller can drive study sessions, as in Anki. Buttons are named by position (`south` = A / Cross) so one map fits Xbox, PlayStation and Switch pads; it is kept per device. Defaults: A shows the answer then grades Good, X/Y/B grade Again/Hard/Easy, bumpers and D-pad left/right undo/redo, D-pad up opens Hint/Explain, triggers change text size, View closes the panel. The web polls the Gamepad API while a study session is open and turns each new press into the session's own keyboard shortcut, so the deck, combined and exam reviewers, the finish page and Look over all respond. New Settings › Controller tab to turn it off and reassign buttons.
+- **Phone:** local Expo module `apps/mobile/modules/dekki-game-controller` (Apple GameController framework) and a Game controller section in iOS Settings. Older native builds load without it.
+
+**Validation:** GitHub started no `pull_request` Launch checks run, so the job was run locally on the branch rebased onto `b8b8d2d`: all 13 steps passed (1,096 web tests including 9 new controller tests, local-db, desktop, extraction-worker and launch suites; all typechecks; lint). The desktop shell's Electron (Chrome 156) exposes `navigator.getGamepads` on the app page. A local Release Staging phone build with the module was installed on the owner's iPhone; not yet tried with a physical controller.
+
+**Staging:** `dpl_8Qc6iCNK8raEYdVhnmDpMvVQ7zNz`, release ID `c4e4eff` (found in the served chunks). Signed in in the built-in browser with a simulated gamepad: the Controller tab renders; in a real study session South showed the answer, West graded Again and LB undid it (the review was restored). No console errors.
+
+**Web/API:** `dpl_4cEJpby9AmKm1fFuuZUtMJEhMEet`, release ID `c4e4eff`, offline media disabled, promoted to https://www.deephaus.ai on December 2 from the same snapshot after checking the live release (`460a0a5`) is an ancestor.
+- `/api/health` is ok, with the database and both workers ok. Release ID and controller code are in the served chunks. The first 82 requests on the new deployment were all 200.
+
+**Not tested:** a physical controller on any platform; signed in on production; the phone app beyond the local build.
+
+Rollback reference: web `dpl_6VaxXJUC7HbaiehZKY4Xa5GY9TSi` (source `460a0a5`, the #144 release). No database change to undo.
+
+## Web, worker and database release — December 2, 2026: AI usage limits replace credits
+
+Release source: `0fed5ed` on `main` (#145, merged on top of #146's release `c4e4eff`). Migration first, then web, then the Render extraction worker. No PowerSync or environment change. The phone part needs a TestFlight build.
+
+- **What changes:** no screen shows credit amounts or what an AI action costs. Settings (web and phone) shows "N% used" of the usage limit and when it resets; a reached limit says "You've reached your usage limit", when it resets, and offers an upgrade below Pro. Plans are described as 20× (Plus) and 50× (Pro) Basic's usage. `/api/billing/status` gains `usage { percentUsed, resetsAt, limitReached }`; its old `credits` field is percent-scaled (allowance 100) for older phone builds. 402 bodies carry the message and `resetsAt`, no amounts. The window stays the UTC calendar month.
+- **Limits:** monthly allowances 250 / 3,000 / 8,000 → **150 / 3,000 / 7,500** (Basic / Plus / Pro).
+
+**Migration:** `20261219120000_usage_limit_plan_sizes` (replaces `private.plan_credit_allowance`) — staging `20261202190841`, production `20261202193252`. Verified on production: no account defaults to 150, Pro returns 7,500; no Basic period this month was above 150, so nobody is newly blocked.
+
+**Validation:** web typecheck and 1,105 web tests, phone typecheck and 231 phone tests, extraction worker 23 tests, launch suite (node 141); Launch checks on `0fed5ed` passed. Local dev against staging: Settings meter showed "1% used · Resets on Dec 31 at 7:00 PM".
+
+**Staging:** `dpl_H3Nb9R3UerWfqbXLjNUjZtZpgsMT`, release ID `0fed5ed`. Bearer-token check as the staging test account: billing status returns `usage {percentUsed: 1, resetsAt: 2027-01-01T00:00:00Z}` and percent-only `credits`; `/pricing` and `/` show 20×/50× and no credit amounts. `/api/health` 503 only for the missing staging Anki worker, as before.
+
+**Web/API:** `dpl_GgMTPQRUTDRoBnXt9GfoBooAPyVq`, release ID `0fed5ed`, offline media disabled, promoted to https://www.deephaus.ai on December 2 after checking that the live release (`c4e4eff`) is an ancestor.
+- `/api/health` is ok, with the database and both workers ok. Signed out, `/`, `/login`, `/pricing` and `/download` return 200; `/api/billing/status` returns 401. `/pricing` shows 20×/50× and no credit amounts.
+
+**Render extraction worker:** `460a0a5` → `dd3cd64` (same worker code as `0fed5ed`; `dep-dc87846q1p3s73cs0sfg`), deployed from the owner's Chrome after checking no extraction job was pending or processing. Only its limit-reached wording changed.
+
+**Not tested:** signed in on production; a reached limit end to end on hosted staging (covered by unit tests); the phone, which needs a TestFlight build (older builds show the percent under their old "Monthly AI credits" label).
+
+Rollback reference: web `dpl_4cEJpby9AmKm1fFuuZUtMJEhMEet` (source `c4e4eff`, the #146 release); Render extraction worker `460a0a5`. To restore the old limits, re-run `private.plan_credit_allowance` from `20260721215335_billing_and_ai_credits.sql` (8000 / 3000 / 250).
+
+## Web release — December 2, 2026: no focus ring around the Create page card list
+
+Release source: `2215d99` on `main` (#148, merged on top of #145's release `0fed5ed`). Web only: no migration, worker, PowerSync or environment change, and nothing for the phone.
+
+- **What changes:** the Create page card list no longer draws a 2px light-green inset ring when it has keyboard focus (it looked like a stray highlight along the top and left of the cards). The `.dh-create-cards-list:focus-visible` rule is removed from `apps/web/src/app/globals.css`; the cursor row (`.dhc-row.is-cursor`) still shows where keyboard focus is.
+
+**Validation:** CSS-only change (4 lines removed). The repository's stylesheets were rendered in Chrome with the list focused by Tab (no box-shadow, no outline), and the change was looked at on the local dev site. GitHub ran no PR Launch checks (one skipped check), as with recent PRs.
+
+**Staging:** `dpl_7qv6LvV542DPJ2JtTvv6wuGP1Myu`, release ID `2215d99` (found in the served chunks); the served CSS has the card list styles and no `dh-create-cards-list:focus-visible` rule. `/api/health` 503 only for the missing staging Anki worker, as before.
+
+**Web/API:** `dpl_GMacsrpce5FhUSsLkR7ApXva7RZ3`, release ID `2215d99`, offline media disabled, promoted to https://www.deephaus.ai on December 2 from the same snapshot after checking that the live release (`0fed5ed`) is an ancestor.
+- `/api/health` is 200. Release ID in the served chunks, focus-ring rule absent from the served CSS. The first 55 requests on the new deployment were all 200.
+
+**Not tested:** signed in on hosted staging or production.
+
+Rollback reference: web `dpl_GgMTPQRUTDRoBnXt9GfoBooAPyVq` (source `0fed5ed`, the #145 release). No database change to undo.

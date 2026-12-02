@@ -222,7 +222,7 @@ export function FlagsBench({
               ) : selected.card && (selected.card.type === "basic" || selected.card.type === "cloze") ? (
                 <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => draft(selected)}>
                   <i className={busy ? "ri-loader-4-line icon-spin" : "ri-sparkling-line"} aria-hidden />
-                  Draft a fix · 1 credit
+                  Draft a fix
                 </button>
               ) : null}
             </div>

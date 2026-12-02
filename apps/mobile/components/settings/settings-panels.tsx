@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import type { BillingStatus } from "@deephaus/api-client";
+import { planUsageLabel } from "@deephaus/shared";
 import { LegalLinks } from "@/components/legal-links";
 import { BadgePill } from "@/components/ui/badge-pill";
 import { Button } from "@/components/ui/button";
@@ -220,7 +221,7 @@ export function UniversityPanel({ model }: { model: SettingsModel }) {
 
 function PlanTier({
   plan,
-  creditAllowance,
+  usageLabel,
   description,
   current,
   packages,
@@ -229,7 +230,7 @@ function PlanTier({
   onPurchase,
 }: {
   plan: BillingPlan;
-  creditAllowance: string;
+  usageLabel: string;
   description: string;
   current: boolean;
   packages: BillingPackageOption[];
@@ -251,7 +252,7 @@ function PlanTier({
       <View style={styles.headerRow}>
         <View style={{ flex: 1 }}>
           <Text style={styles.planName}>{titleCase(plan)}</Text>
-          <Text style={styles.planCredits}>{creditAllowance}</Text>
+          <Text style={styles.planUsage}>{usageLabel}</Text>
         </View>
         {current ? <BadgePill label="Current plan" /> : null}
       </View>
@@ -303,7 +304,7 @@ export function PlansPanel({ model }: { model: SettingsModel }) {
         </View>
         <PlanTier
           plan="plus"
-          creditAllowance="3,000 AI credits / month"
+          usageLabel={planUsageLabel("plus")}
           description="More AI generation and study assistance for regular use."
           current={billingStatus?.plan === "plus"}
           packages={billingPackages}
@@ -313,7 +314,7 @@ export function PlansPanel({ model }: { model: SettingsModel }) {
         />
         <PlanTier
           plan="pro"
-          creditAllowance="8,000 AI credits / month"
+          usageLabel={planUsageLabel("pro")}
           description="Higher AI limits for intensive study workflows."
           current={billingStatus?.plan === "pro"}
           packages={billingPackages}
@@ -419,7 +420,7 @@ function createStyles(colors: ThemeColors) {
       fontWeight: "600",
       color: colors.fgPrimary,
     },
-    planCredits: {
+    planUsage: {
       color: colors.fgTertiary,
       fontSize: 13,
       lineHeight: 18,

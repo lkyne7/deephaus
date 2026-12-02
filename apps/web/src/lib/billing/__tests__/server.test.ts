@@ -19,13 +19,14 @@ describe("billing status normalization", () => {
       status: "inactive",
       isActive: false,
       priority: 0,
+      usage: { percentUsed: 0, resetsAt: "2026-08-01T00:00:00.000Z", limitReached: false },
       credits: {
         periodStart: "2026-07-01",
         periodEnd: "2026-08-01",
-        allowance: 250,
+        allowance: 100,
         used: 0,
         reserved: 0,
-        remaining: 250,
+        remaining: 100,
       },
     });
   });
@@ -52,7 +53,9 @@ describe("billing status normalization", () => {
       isActive: true,
       willRenew: true,
       environment: "sandbox",
-      credits: { allowance: 3000, used: 120, reserved: 30, remaining: 2850 },
+      usage: { percentUsed: 5, resetsAt: "2026-08-01T00:00:00.000Z", limitReached: false },
+      // Legacy shape for older phone builds: percents, never credit amounts.
+      credits: { allowance: 100, used: 4, reserved: 1, remaining: 95 },
     });
   });
 
@@ -72,10 +75,11 @@ describe("billing status normalization", () => {
     expect(status.status).toBe("expired");
     expect(status.isActive).toBe(false);
     expect(status.willRenew).toBe(false);
+    expect(status.usage).toMatchObject({ percentUsed: 100, limitReached: true });
     expect(status.credits).toMatchObject({
-      allowance: 250,
-      used: 400,
-      reserved: 25,
+      allowance: 100,
+      used: 100,
+      reserved: 0,
       remaining: 0,
     });
   });

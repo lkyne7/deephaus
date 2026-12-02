@@ -1,5 +1,6 @@
 import { generateUuid } from "@deephaus/local-db";
 import type { CardExplainKind, CardExplainState } from "@deephaus/api-client";
+import { usageLimitReachedMessage } from "@deephaus/shared";
 import { api } from "@/lib/api";
 import { getCachedNetworkState } from "@/lib/network-state";
 import { offlineData } from "@/lib/offline-data";
@@ -23,7 +24,10 @@ export function hasExplainContent(state: CardExplainState | null, kind: CardExpl
 /** A message for a failed Hint/Explain request, in the app's voice. */
 export async function explainErrorMessage(error: unknown, action: "write" | "ask"): Promise<string> {
   const status = (error as { status?: number } | null)?.status;
-  if (status === 402) return "You're out of AI credits for now.";
+  if (status === 402) {
+    const body = (error as { body?: { resetsAt?: unknown } } | null)?.body;
+    return usageLimitReachedMessage({ resetsAt: typeof body?.resetsAt === "string" ? body.resetsAt : null });
+  }
   const network = await getCachedNetworkState();
   if (network.isConnected === false || network.isInternetReachable === false) {
     return action === "ask" ? "Questions need a connection." : "Writing a new one needs a connection.";
@@ -43,7 +47,7 @@ export async function readSavedExplanation(
   }
 }
 
-/** Writes a new Hint/Explain result for 1 credit (or returns the saved one). */
+/** Writes a new Hint/Explain result, counting toward the usage limit (or returns the saved one). */
 export function writeExplanation(card: ExplainCard, kind: CardExplainKind, rewrite = false) {
   return api.explainCard(card.id, { kind, clozeOrd: card.cloze_ord ?? null, rewrite }, generateUuid());
 }

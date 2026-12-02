@@ -596,10 +596,6 @@ function numbersText(cards: Array<{ number: number }>): string {
   return sorted.length > 12 ? `${sorted.slice(0, 12).join(", ")} and ${sorted.length - 12} more` : sorted.join(", ");
 }
 
-function creditsText(credits: number): string {
-  return `${credits} ${credits === 1 ? "credit" : "credits"}`;
-}
-
 function hasDeletion(text: string): boolean {
   return /\{\{c\d+::[\s\S]+?\}\}/.test(text);
 }
@@ -1007,9 +1003,11 @@ export class DeckWorkspace {
     try {
       return await this.writer.reserve(credits, kind);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : "the credits couldn't be reserved";
+      // The reason is the person-facing message (e.g. the usage limit and when
+      // it resets); never pass credit amounts on, since the agent repeats them.
+      const reason = (error instanceof Error ? error.message : "The card writer couldn't start").trim().replace(/([^.!?])$/, "$1.");
       return {
-        content: `Not done: this needs ${creditsText(credits)} at ${qualityLevelLabel(this.writer.level)} quality (${reason}). Tell the person; don't retry.`,
+        content: `Not done at ${qualityLevelLabel(this.writer.level)} quality: ${reason} Tell the person; don't retry.`,
         isError: true,
       };
     }
@@ -1068,7 +1066,7 @@ export class DeckWorkspace {
       for (const card of inserted) this.writerIds.add(card.id);
       return {
         content: [
-          `Wrote ${inserted.length} ${inserted.length === 1 ? "card" : "cards"} (${creditsText(credits)} at ${qualityLevelLabel(level)} quality), now cards ${numbersText(inserted)}. Older cards moved down by ${inserted.length}.`,
+          `Wrote ${inserted.length} ${inserted.length === 1 ? "card" : "cards"} at ${qualityLevelLabel(level)} quality, now cards ${numbersText(inserted)}. Older cards moved down by ${inserted.length}.`,
           ...inserted.map((card) => cardFullText(card)),
         ].join("\n"),
       };
@@ -1129,7 +1127,7 @@ export class DeckWorkspace {
       for (const card of saved) this.writerIds.add(card.id);
       const lines = [];
       if (saved.length) {
-        lines.push(`Rewrote ${saved.length} ${saved.length === 1 ? "card" : "cards"} (${creditsText(credits)} at ${qualityLevelLabel(level)} quality): ${numbersText(saved)}.`);
+        lines.push(`Rewrote ${saved.length} ${saved.length === 1 ? "card" : "cards"} at ${qualityLevelLabel(level)} quality: ${numbersText(saved)}.`);
         lines.push(...saved.map((card) => cardFullText(card)));
       }
       if (unchanged.length) lines.push(`Left as they were: ${unchanged.join(", ")}.`);

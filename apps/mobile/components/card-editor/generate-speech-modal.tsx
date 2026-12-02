@@ -1,4 +1,4 @@
-import { DEFAULT_TTS_VOICE, MAX_TTS_CHARS, TTS_VOICES, cardTextForSpeech, resolveTtsVoice, speechCredits } from "@deephaus/shared";
+import { DEFAULT_TTS_VOICE, MAX_TTS_CHARS, TTS_VOICES, cardTextForSpeech, resolveTtsVoice } from "@deephaus/shared";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
@@ -47,7 +47,6 @@ export function GenerateSpeechModal({ visible, onClose, cardId, fieldLabel, init
   }, [visible, initialText]);
 
   const spoken = useMemo(() => cardTextForSpeech(text), [text]);
-  const credits = speechCredits(spoken);
   const tooLong = spoken.length > MAX_TTS_CHARS;
 
   async function generate() {
@@ -118,7 +117,7 @@ export function GenerateSpeechModal({ visible, onClose, cardId, fieldLabel, init
             inputStyle={styles.textareaInput}
           />
           <Text style={[styles.hint, tooLong && { color: colors.fgError }]}>
-            {spoken.length} / {MAX_TTS_CHARS} characters · {credits} credit{credits === 1 ? "" : "s"}
+            {spoken.length} / {MAX_TTS_CHARS} characters
           </Text>
         </View>
 

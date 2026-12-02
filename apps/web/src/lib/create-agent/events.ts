@@ -68,5 +68,5 @@ export type AgentEvent =
   | { type: "deleted"; ids: string[] }
   /** Start a generation run (the page runs it like a typed request). */
   | { type: "generate"; instructions: string; sourceIds: string[] }
-  | { type: "done"; credits: number }
+  | { type: "done" }
   | { type: "error"; message: string };

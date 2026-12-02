@@ -400,7 +400,7 @@ const faqs = [
   },
   {
     q: "Can I use my own Claude or ChatGPT plan?",
-    a: "Yes, in the desktop app. If you already have Claude Code or Codex installed and signed in, Dekki can generate cards through it instead of spending AI credits. On the web and phone, generation uses your monthly credits.",
+    a: "Yes, in the desktop app. If you already have Claude Code or Codex installed and signed in, Dekki can generate cards through it instead of using your Dekki usage limit. On the web and phone, generation counts toward your plan's usage limit.",
   },
   {
     q: "Does it work with my AI assistant?",
@@ -408,6 +408,6 @@ const faqs = [
   },
   {
     q: "How much does it cost?",
-    a: "Basic is free and includes manual card creation, adaptive FSRS study, and 250 monthly AI credits. Plus is C$9.99/month or C$99.99/year with 3,000 credits; Pro is C$19.99/month or C$199.99/year with 8,000 credits.",
+    a: "Basic is free and includes manual card creation, adaptive FSRS study, and a monthly AI usage limit. Plus is C$9.99/month or C$99.99/year with 20× the AI usage of Basic; Pro is C$19.99/month or C$199.99/year with 50× the AI usage of Basic.",
   },
 ];

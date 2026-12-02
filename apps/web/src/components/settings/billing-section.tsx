@@ -11,6 +11,13 @@ import {
   useRevenueCatWeb,
 } from "@/lib/billing/revenuecat-web";
 import type { BillingStatus } from "@/lib/billing/server";
+import {
+  planUsageLabel,
+  usageLimitReachedMessage,
+  usagePercent,
+  usagePercentLabel,
+  usageResetLabel,
+} from "@deephaus/shared";
 import { OfflineNotice } from "@/components/offline-gate";
 import { SettingsLoadingState } from "@/components/settings/settings-shell";
 import { useOnline } from "@/lib/offline/use-online";
@@ -24,12 +31,11 @@ type BillingState = {
   productId: string | null;
   expiresAt: string | null;
   willRenew: boolean;
-  credits: {
-    allowance: number;
-    used: number;
-    reserved: number;
-    remaining: number;
-    periodEnd: string | null;
+  usage: {
+    /** Whole percent of the usage limit used, 0 to 100. */
+    percentUsed: number;
+    resetsAt: string | null;
+    limitReached: boolean;
   };
 };
 
@@ -66,25 +72,18 @@ function readString(record: Record<string, unknown>, ...keys: string[]): string 
 
 export function normalizeBillingStatus(value: BillingStatus): BillingState {
   const body = asRecord(value);
-  const creditSource = asRecord(
-    body.credits ?? body.aiCredits ?? body.creditUsage ?? body.currentPeriod,
-  );
+  const usageSource = asRecord(body.usage);
+  // A server from before usage limits sends only `credits`; read it as a share.
+  const legacy = asRecord(body.credits);
   const planValue = readString(body, "plan");
   const plan: Plan =
     planValue === "plus" || planValue === "pro" || planValue === "basic" ? planValue : "basic";
-  const defaultAllowance = plan === "pro" ? 8000 : plan === "plus" ? 3000 : 250;
-  const allowance =
-    readNumber(creditSource, "allowance", "limit", "total") ??
-    readNumber(body, "creditAllowance", "credit_limit") ??
-    defaultAllowance;
-  const used =
-    readNumber(creditSource, "used", "consumed") ?? readNumber(body, "creditsUsed") ?? 0;
-  const reserved =
-    readNumber(creditSource, "reserved", "pending") ?? readNumber(body, "creditsReserved") ?? 0;
-  const remaining =
-    readNumber(creditSource, "remaining", "available") ??
-    readNumber(body, "creditsRemaining") ??
-    Math.max(0, allowance - used - reserved);
+  const legacyAllowance = readNumber(legacy, "allowance") ?? 0;
+  const legacyUsed = (readNumber(legacy, "used") ?? 0) + (readNumber(legacy, "reserved") ?? 0);
+  const percentUsed = Math.min(
+    100,
+    Math.round(readNumber(usageSource, "percentUsed") ?? usagePercent(legacyUsed, legacyAllowance)),
+  );
 
   const status = readString(body, "status") ?? "inactive";
 
@@ -95,12 +94,11 @@ export function normalizeBillingStatus(value: BillingStatus): BillingState {
     productId: readString(body, "productId", "product_id"),
     expiresAt: readString(body, "expiresAt", "expires_at"),
     willRenew: body.willRenew === true || body.will_renew === true,
-    credits: {
-      allowance,
-      used,
-      reserved,
-      remaining,
-      periodEnd: readString(creditSource, "periodEnd", "period_end", "resetsAt", "resets_at"),
+    usage: {
+      percentUsed,
+      resetsAt: readString(usageSource, "resetsAt") ?? readString(legacy, "periodEnd"),
+      limitReached:
+        typeof usageSource.limitReached === "boolean" ? usageSource.limitReached : percentUsed >= 100,
     },
   };
 }
@@ -172,7 +170,7 @@ function formatDate(value: string | null, withYear = true): string | null {
 }
 
 function planSummary(billing: BillingState): string {
-  const parts = [`${billing.credits.allowance.toLocaleString()} AI credits a month`];
+  const parts = [planUsageLabel(billing.plan)];
   if (billing.plan === "basic" && billing.status === "inactive") parts.push("Free plan");
   else parts.push(statusLabel(billing.status));
   const date = formatDate(billing.expiresAt);
@@ -387,12 +385,8 @@ export function BillingSection({ email }: { email: string }) {
     return <SettingsLoadingState label="Loading billing…" />;
   }
 
-  const allowance = billing?.credits.allowance ?? 0;
-  const used = billing?.credits.used ?? 0;
-  const reserved = billing?.credits.reserved ?? 0;
-  const usedPercent = allowance > 0 ? Math.min(100, (used / allowance) * 100) : 0;
-  const reservedPercent =
-    allowance > 0 ? Math.min(100 - usedPercent, (reserved / allowance) * 100) : 0;
+  const percentUsed = billing?.usage.percentUsed ?? 0;
+  const resetLabel = usageResetLabel(billing?.usage.resetsAt);
   const hasActiveSubscription = hasPaidSubscription(billing);
 
   return (
@@ -434,29 +428,31 @@ export function BillingSection({ email }: { email: string }) {
           </section>
 
           <section className="dhs-sec">
-            <h2>AI credits</h2>
+            <h2>Usage limit</h2>
             <div className="dhs-meter-head">
-              <span className="dhs-meter-head__strong">
-                {used.toLocaleString()} of {allowance.toLocaleString()} used
-              </span>
-              {formatDate(billing.credits.periodEnd, false) ? (
-                <span>Resets {formatDate(billing.credits.periodEnd, false)}</span>
-              ) : null}
+              <span className="dhs-meter-head__strong">{percentUsed}% used</span>
+              {resetLabel ? <span>{resetLabel}</span> : null}
             </div>
             <div
-              className="dh-meter dhs-credits"
+              className="dh-meter dhs-usage"
               role="progressbar"
-              aria-label="AI credits used or reserved"
+              aria-label={usagePercentLabel(percentUsed)}
               aria-valuemin={0}
-              aria-valuemax={allowance}
-              aria-valuenow={Math.min(allowance, used + reserved)}
+              aria-valuemax={100}
+              aria-valuenow={percentUsed}
             >
-              <span style={{ width: `${usedPercent}%`, minWidth: used > 0 ? 6 : 0 }} />
-              <span className="dhs-credits__reserved" style={{ width: `${reservedPercent}%` }} />
+              <span
+                className={billing.usage.limitReached ? "dhs-usage__fill--full" : undefined}
+                style={{ width: `${percentUsed}%`, minWidth: percentUsed > 0 ? 6 : 0 }}
+              />
             </div>
             <p className="dhs-help">
-              {reserved.toLocaleString()} reserved for running jobs ·{" "}
-              {billing.credits.remaining.toLocaleString()} remaining
+              {billing.usage.limitReached
+                ? usageLimitReachedMessage({
+                    resetsAt: billing.usage.resetsAt,
+                    canUpgrade: billing.plan !== "pro",
+                  })
+                : "Generating cards, Hint and Explain, image occlusion, read-aloud audio and adding sources all count toward your limit."}
             </p>
           </section>
         </>
@@ -488,7 +484,7 @@ export function BillingSection({ email }: { email: string }) {
               <strong>Web purchases are not configured</strong>
               <p>
                 Add <code>NEXT_PUBLIC_REVENUECAT_WEB_API_KEY</code> to enable checkout. Your current
-                plan and credit usage are still available above.
+                plan and usage are still shown above.
               </p>
             </div>
           </div>
@@ -525,7 +521,7 @@ export function BillingSection({ email }: { email: string }) {
                     <span>{planLabel(plan)}</span>
                     {currentPlan ? <span className="dh-pill dh-pill--accent">Current</span> : null}
                   </div>
-                  <div className="dhs-muted">{plan === "plus" ? "3,000" : "8,000"} credits a month</div>
+                  <div className="dhs-muted">{planUsageLabel(plan)}</div>
                   <div className="dhs-plan-card__price">
                     {choice?.rcPackage.webBillingProduct.price.formattedPrice ?? "Unavailable"}
                     {choice ? <small> / {cadence === "monthly" ? "month" : "year"}</small> : null}

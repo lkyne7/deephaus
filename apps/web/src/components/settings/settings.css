@@ -27,6 +27,14 @@
 .dhs-row--flush { gap: 12px; margin-top: 8px; }
 .dhs-row__main { flex: 1; min-width: 0; }
 .dhs-row__title { font-weight: 500; }
+/* Game controller map: each action's buttons as chips, then Assign / Choose. */
+.dhs-pad-map { margin-top: 8px; }
+.dhs-pad-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.dhs-pad-chip { display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 4px 0 10px; border-radius: 999px; background: var(--bg-surface); border: 1px solid var(--border-secondary); font-size: 13px; white-space: nowrap; }
+.dhs-pad-chip button { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 999px; background: none; color: var(--fg-tertiary); cursor: pointer; }
+.dhs-pad-chip button:hover { background: var(--action-secondary-bg-hover); color: var(--fg-primary); }
+.dhs-pad-chip--listening { padding-right: 10px; border-style: dashed; color: var(--fg-secondary); }
+.dhs-pad-buttons .dhs-select { width: 104px; }
 .dhs-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .dhs-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dhs-inline__grow { flex: 1; min-width: 200px; width: auto; }
@@ -104,8 +112,8 @@
 .dhs-meter-head__strong { color: var(--fg-primary); }
 .dhs-meter-action { margin-top: 14px; }
 .dhs-meter-gap { margin-top: 10px; }
-.dhs-credits { display: flex; }
-.dhs-credits > .dhs-credits__reserved { background: var(--accent-soft); border-radius: 0; }
+.dhs-usage { display: flex; }
+.dhs-usage > .dhs-usage__fill--full { background: var(--grade-again); }
 
 .dhs-savebar { position: sticky; bottom: 16px; z-index: 2; display: flex; align-items: center; gap: 8px; margin-top: 20px; padding: 8px 8px 8px 16px; border: 1px solid var(--border-secondary); border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-md); }
 .dhs-savebar .dhs-error { margin: 0; }
