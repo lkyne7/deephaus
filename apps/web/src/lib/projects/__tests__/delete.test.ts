@@ -189,10 +189,14 @@ describe("deleteProject and media another deck still shows", () => {
       from: vi.fn(() => chain),
       storage: {
         from: vi.fn((bucket: string) => ({
-          list: vi.fn(async (prefix: string) => ({
-            data: bucket === "card-media" ? (stored[prefix] ?? []).map((name) => ({ id: name, name })) : [],
-            error: null,
-          })),
+          list: vi.fn(async (prefix: string, options?: { limit?: number; offset?: number }) => {
+            const offset = options?.offset ?? 0;
+            const names = (stored[prefix] ?? []).slice(offset, offset + (options?.limit ?? 100));
+            return {
+              data: bucket === "card-media" ? names.map((name) => ({ id: name, name })) : [],
+              error: null,
+            };
+          }),
           remove: vi.fn(async (paths: string[]) => {
             if (bucket === "card-media") removed.push(...paths);
             return { data: null, error: null };
@@ -250,6 +254,19 @@ describe("deleteProject and media another deck still shows", () => {
       "user-1/source-media/src-1/fig.png",
       "user-1/source-media/src-1/masked.png",
     ]);
+  });
+
+  it("removes every picture of a textbook source, past the first page of the listing", async () => {
+    const pictures = Array.from({ length: 1329 }, (_, index) => `pdf-v2-${index}.png`);
+    const before = stored["user-1/source-media/src-1"];
+    stored["user-1/source-media/src-1"] = pictures;
+    try {
+      const { removed } = service({ data: [], error: null });
+      await deleteProject(deck() as never, "proj-1", "user-1");
+      expect(removed.filter((path) => path.startsWith("user-1/source-media/src-1/"))).toHaveLength(1329);
+    } finally {
+      stored["user-1/source-media/src-1"] = before!;
+    }
   });
 
   it("keeps every file when the other decks can't be read", async () => {

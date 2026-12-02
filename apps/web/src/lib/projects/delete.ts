@@ -7,7 +7,9 @@ import { createServiceClient } from "@/lib/supabase/server";
 
 const PDF_BUCKET = "pdfs";
 const CARD_MEDIA_BUCKET = "card-media";
-const MAX_LIST_FILES = 2000;
+const MAX_LIST_FILES = 20_000;
+/** Entries per storage listing request (the API's page size cap). */
+const LIST_PAGE = 1000;
 /** Cards read per request when checking which media other decks use (the API's row cap). */
 const MEDIA_SCAN_PAGE = 1000;
 
@@ -292,13 +294,18 @@ async function listStorageFolder(
 
   while (queue.length > 0 && paths.length < MAX_LIST_FILES) {
     const current = queue.shift()!;
-    const { data: entries, error } = await service.storage
-      .from(bucket)
-      .list(current, { limit: 1000 });
-    if (error || !entries) break;
-    for (const entry of entries) {
-      if (entry.id) paths.push(`${current}/${entry.name}`);
-      else queue.push(`${current}/${entry.name}`);
+    // A listing returns at most one page; a textbook's source folder holds
+    // well over a thousand pictures, and only the first page used to be removed.
+    for (let offset = 0; paths.length < MAX_LIST_FILES; offset += LIST_PAGE) {
+      const { data: entries, error } = await service.storage
+        .from(bucket)
+        .list(current, { limit: LIST_PAGE, offset });
+      if (error || !entries) break;
+      for (const entry of entries) {
+        if (entry.id) paths.push(`${current}/${entry.name}`);
+        else queue.push(`${current}/${entry.name}`);
+      }
+      if (entries.length < LIST_PAGE) break;
     }
   }
 
