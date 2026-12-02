@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fullSchema } from './full-schema.mjs';
 
-// 20261216120000_deck_counts_in_one_pass.sql rewrote the deck counts and the
+// 20261217120000_deck_counts_in_one_pass.sql rewrote the deck counts and the
 // new-card functions to read each table once. They must answer exactly as the
 // versions before them did, which looked things up card by card. Those are
 // rebuilt here under other names from their own migrations and compared on a
