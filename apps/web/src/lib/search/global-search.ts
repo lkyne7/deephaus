@@ -56,7 +56,7 @@ export async function runGlobalSearch(
   const needle = trimmed.toLowerCase();
   const pattern = deckSearchPattern(trimmed);
 
-  const [projectsRes, cardsRes, communityAll, deckSummaries] = await Promise.all([
+  const [projectsRes, cardsRes, communityAll] = await Promise.all([
     pattern
       ? supabase
           .from("projects")
@@ -68,13 +68,21 @@ export async function runGlobalSearch(
       : Promise.resolve({ data: [], count: 0, error: null }),
     loadBrowseCards(supabase, userId, { search: trimmed, limit: perKind + 1, offset: 0 }),
     loadCommunityDecks(supabase, userId),
-    // Due counts are a nicety; search shouldn't fail without them.
-    fetchStudyDeckSummaries(supabase, userId).catch(() => null),
   ]);
 
   if (projectsRes.error) throw new Error(projectsRes.error.message);
 
   const deckRows = (projectsRes.data ?? []) as Array<{ id: string; name: string | null; deck_name: string | null }>;
+  // Due counts for the decks that matched, not every deck on every search.
+  // They are a nicety; search shouldn't fail without them.
+  const deckSummaries = deckRows.length
+    ? await fetchStudyDeckSummaries(
+        supabase,
+        userId,
+        undefined,
+        deckRows.map((project) => project.id),
+      ).catch(() => null)
+    : null;
   // The exact count, not the rows fetched (which stop at perKind).
   const deckTotal = projectsRes.count ?? deckRows.length;
   const deckHits: GlobalSearchHit[] = deckRows.slice(0, perKind).map((project) => {
