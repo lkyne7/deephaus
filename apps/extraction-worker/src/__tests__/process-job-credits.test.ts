@@ -133,6 +133,18 @@ function client(options: { cached?: boolean; cachedPages?: number } = {}) {
           };
           return query;
         }
+        if (table === "source_extraction_jobs") {
+          // No earlier extraction of the same file to reuse.
+          const query = {
+            select: vi.fn(() => query),
+            eq: vi.fn(() => query),
+            neq: vi.fn(() => query),
+            gt: vi.fn(() => query),
+            order: vi.fn(() => query),
+            limit: vi.fn(async () => ({ data: [], error: null })),
+          };
+          return query;
+        }
         if (table === "source_chunks") {
           return {
             delete: vi.fn(() => ({

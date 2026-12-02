@@ -35,7 +35,7 @@ const highlights = [
   {
     icon: "ri-sparkling-2-line",
     title: "Use your own AI plan",
-    body: "Signed in to Claude Code or Codex? Generate cards on your Claude or ChatGPT plan instead of spending credits.",
+    body: "Signed in to Claude Code or Codex? Generate cards on your Claude or ChatGPT plan instead of your Dekki usage limit.",
   },
   {
     icon: "ri-refresh-line",

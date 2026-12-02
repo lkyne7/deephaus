@@ -74,7 +74,24 @@ export function emphasisFont(
   fontFamily: string | undefined,
   weight: 500 | 600,
 ): TextStyle {
-  const isSerif = fontFamily === SYSTEM_SERIF || fontFamily?.startsWith("Newsreader");
-  return isSerif ? serifFont(weight) : { fontWeight: String(weight) as TextStyle["fontWeight"] };
+  return isSerifFamily(fontFamily)
+    ? serifFont(weight)
+    : { fontWeight: String(weight) as TextStyle["fontWeight"] };
+}
+
+function isSerifFamily(fontFamily: string | undefined): boolean {
+  return fontFamily === SYSTEM_SERIF || Boolean(fontFamily?.startsWith("Newsreader"));
+}
+
+/** A bold and/or italic run inside text that may be set in the serif. */
+export function markedFont(
+  fontFamily: string | undefined,
+  { bold = false, italic = false }: { bold?: boolean; italic?: boolean },
+): TextStyle {
+  if (isSerifFamily(fontFamily)) return serifFont(bold ? 600 : 400, italic);
+  return {
+    ...(bold ? { fontWeight: "600" as const } : null),
+    ...(italic ? { fontStyle: "italic" as const } : null),
+  };
 }
 

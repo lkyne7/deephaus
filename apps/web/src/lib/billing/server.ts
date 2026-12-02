@@ -1,5 +1,6 @@
 import "server-only";
 
+import { usagePercent, type AiUsageStatus } from "@deephaus/shared";
 import { createServiceClient } from "@/lib/supabase/server";
 import {
   getBillingPlan,
@@ -17,7 +18,12 @@ export type BillingAccountStatus =
 
 export type BillingEnvironment = "sandbox" | "production";
 
-export type BillingCreditsStatus = {
+/**
+ * Kept only for phone builds released before usage limits, which read this
+ * shape. Every number is a percent of the limit (allowance is always 100), so
+ * no client ever receives the internal credit amounts.
+ */
+export type LegacyBillingCreditsStatus = {
   periodStart: string;
   periodEnd: string;
   allowance: number;
@@ -38,7 +44,9 @@ export type BillingStatus = {
   expiresAt: string | null;
   willRenew: boolean;
   environment: BillingEnvironment;
-  credits: BillingCreditsStatus;
+  usage: AiUsageStatus;
+  /** @deprecated Percent-scaled copy of `usage` for older phone builds. */
+  credits: LegacyBillingCreditsStatus;
   features: BillingFeatureGates;
 };
 
@@ -99,6 +107,20 @@ export function currentCalendarMonth(now = new Date()): {
   };
 }
 
+/**
+ * The window AI usage is limited over, and when it resets. It is the UTC
+ * calendar month the database's `ai_credit_periods` rows use; change both
+ * together if the window changes.
+ */
+export function currentUsageWindow(now = new Date()): {
+  periodStart: string;
+  periodEnd: string;
+  resetsAt: string;
+} {
+  const { periodStart, periodEnd } = currentCalendarMonth(now);
+  return { periodStart, periodEnd, resetsAt: `${periodEnd}T00:00:00.000Z` };
+}
+
 export function normalizeBillingStatus(
   account: BillingAccountRow | null,
   period: CreditPeriodRow | null,
@@ -119,7 +141,11 @@ export function normalizeBillingStatus(
   // limit remains the effective plan's allowance; remaining credits stay zero
   // when historical usage is above that limit.
   const allowance = plan.monthlyCredits;
-  const { periodStart, periodEnd } = currentCalendarMonth(now);
+  const { periodStart, periodEnd, resetsAt } = currentUsageWindow(now);
+  const percentUsed = usagePercent(used + reserved, allowance);
+  // Split the percent between settled use and work still in progress for the
+  // legacy shape, keeping the two parts summing to the total.
+  const percentSettled = Math.min(percentUsed, usagePercent(used, allowance));
 
   return {
     plan: plan.key,
@@ -136,13 +162,18 @@ export function normalizeBillingStatus(
     expiresAt,
     willRenew: isActive && account?.will_renew === true,
     environment: account?.environment === "sandbox" ? "sandbox" : "production",
+    usage: {
+      percentUsed,
+      resetsAt,
+      limitReached: used + reserved >= allowance,
+    },
     credits: {
       periodStart,
       periodEnd,
-      allowance,
-      used,
-      reserved,
-      remaining: Math.max(0, allowance - used - reserved),
+      allowance: 100,
+      used: percentSettled,
+      reserved: percentUsed - percentSettled,
+      remaining: 100 - percentUsed,
     },
     features: { ...plan.features },
   };
@@ -175,7 +206,7 @@ export async function loadBillingStatus(
     throw new Error(`Failed to load billing account: ${accountResult.error.message}`);
   }
   if (periodResult.error) {
-    throw new Error(`Failed to load billing credits: ${periodResult.error.message}`);
+    throw new Error(`Failed to load AI usage: ${periodResult.error.message}`);
   }
 
   return normalizeBillingStatus(

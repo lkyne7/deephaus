@@ -53,7 +53,7 @@ export const DETAIL_LEVEL_OPTIONS: Array<{ value: DetailLevel; label: string }> 
 export const CARD_MODEL_NAME = "Haus 5.5";
 
 export const QUALITY_LEVEL_OPTIONS: Array<{ value: QualityLevel; label: string; description: string }> = [
-  { value: "low", label: "Low", description: "Quick drafts that go easy on credits." },
+  { value: "low", label: "Low", description: "Quick drafts that go easy on your usage limit." },
   { value: "medium", label: "Medium", description: "Solid cards for everyday studying." },
   { value: "high", label: "High", description: "The most careful cards, covering more of each topic." },
 ];
@@ -77,13 +77,6 @@ export const QUALITY_LEVEL_CREDITS_PER_CARD: Record<QualityLevel, number> = {
 export function creditsForCards(cards: number, level: QualityLevel): number {
   if (cards <= 0) return 0;
   return Math.ceil(cards * QUALITY_LEVEL_CREDITS_PER_CARD[level]);
-}
-
-/** "1 credit per card", "3 credits per card" or "1 credit per 2 cards". */
-export function qualityLevelCreditsLabel(level: QualityLevel): string {
-  const rate = QUALITY_LEVEL_CREDITS_PER_CARD[level];
-  if (rate < 1) return `1 credit per ${Math.round(1 / rate)} cards`;
-  return `${rate} credit${rate === 1 ? "" : "s"} per card`;
 }
 
 export function qualityLevelLabel(level: QualityLevel): string {

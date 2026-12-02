@@ -112,7 +112,7 @@ export const POST = withApiTiming(async function POST(
     });
   } catch (err) {
     if (isAiCreditsExhaustedError(err)) return aiCreditsExhaustedResponse(err);
-    return NextResponse.json({ error: err instanceof Error ? err.message : "Could not reserve credits" }, { status: 500 });
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Could not start the assistant" }, { status: 500 });
   }
 
   const encoder = new TextEncoder();
@@ -189,7 +189,6 @@ export const POST = withApiTiming(async function POST(
         }
 
         const fee = agentTurnCredits(workspace.feeChangedCount());
-        const credits = fee + workspace.writerCredits;
         // One line per message, for tracking what the assistant costs to run.
         console.info(
           `[deck-agent] ${JSON.stringify({ model: result.model, steps: result.steps, ...result.usage, changed: workspace.changedCount(), fee, writerCredits: workspace.writerCredits, level: body.qualityLevel })}`,
@@ -197,7 +196,7 @@ export const POST = withApiTiming(async function POST(
         await settleAiCredits({ userId, idempotencyKey, chargedCredits: fee }).catch((error) => {
           console.error("[deck-agent credits] failed to settle", error);
         });
-        emit({ type: "done", credits });
+        emit({ type: "done" });
       } catch (err) {
         // Charge only when the agent already changed something; otherwise release the hold.
         const changed = workspace.changedCount();
@@ -209,10 +208,7 @@ export const POST = withApiTiming(async function POST(
           // Out of time: what it finished stays, and the reply says it stopped.
           console.warn(`[deck-agent] turn stopped at its ${TURN_DEADLINE_MS / 1000}s deadline`);
           emit({ type: "text", delta: "\n\nI ran out of time before finishing. Ask me to carry on if there's more to do." });
-          emit({
-            type: "done",
-            credits: (changed > 0 ? agentTurnCredits(workspace.feeChangedCount()) : 0) + workspace.writerCredits,
-          });
+          emit({ type: "done" });
         } else if (!request.signal.aborted) {
           console.error("[deck-agent] turn failed", err);
           emit({ type: "error", message: "The assistant ran into a problem. Please try again." });

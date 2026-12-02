@@ -41,9 +41,9 @@ export const detailLevelSchema = z.enum(["low", "medium", "high"]);
 export type DetailLevel = z.infer<typeof detailLevelSchema>;
 
 /**
- * How capable a model writes the cards. Users pick a level and spend more
- * credits per card for better cards; which model serves each level stays
- * on the server.
+ * How capable a model writes the cards. Higher levels write better cards and
+ * use more of the person's usage limit per card (priced on the server); which
+ * model serves each level stays on the server.
  */
 export const qualityLevelSchema = z.enum(["low", "medium", "high"]);
 export type QualityLevel = z.infer<typeof qualityLevelSchema>;
@@ -505,7 +505,7 @@ export function resolveTtsVoice(id: unknown): TtsVoice {
   if (TTS_VOICES.some((voice) => voice.id === id)) return id as TtsVoice;
   return LEGACY_TTS_VOICES[id] ?? DEFAULT_TTS_VOICE;
 }
-/** Characters of spoken text covered by one AI credit (ElevenLabs bills per character). */
+/** Server-side pricing: characters of spoken text per internal AI credit (ElevenLabs bills per character). Never shown. */
 export const TTS_CHARS_PER_CREDIT = 40;
 /** Credits for a clip: one per started 40 characters, at least one. */
 export function speechCredits(text: string): number {

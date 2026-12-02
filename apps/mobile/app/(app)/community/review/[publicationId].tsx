@@ -106,7 +106,7 @@ export default function ReviewSuggestionsScreen() {
   const menuItems: NativeMenuEntry[] = [
     ...(check
       ? []
-      : [{ label: checking ? "Checking…" : "Check with AI · 1 credit", sfIcon: "sparkles" as const, disabled: checking, onPress: () => void runCheck() }]),
+      : [{ label: checking ? "Checking…" : "Check with AI", sfIcon: "sparkles" as const, disabled: checking, onPress: () => void runCheck() }]),
     { label: "Ask for changes", sfIcon: "arrow.uturn.backward", onPress: () => void act("request_changes") },
   ];
   if (index > 0) menuItems.push({ label: "Previous", sfIcon: "chevron.left", onPress: () => setIndex((i) => i - 1) });

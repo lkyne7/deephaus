@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { ExamSelectorOptions } from "@deephaus/shared";
+import { countCardsByTagPath, type ExamSelectorOptions } from "@deephaus/shared";
 import { ExamServiceError } from "@/lib/exams/errors";
 
 export async function loadExamSelectorOptions(
@@ -43,7 +43,9 @@ export async function loadExamSelectorOptions(
 
   const deckCounts = countBy(cards.map((card) => card.project_id));
   const sourceCounts = countBy(cards.map((card) => card.source_id));
-  const tagCounts = countBy(cards.flatMap((card) => card.tags));
+  // A tag's count takes its subtags too ("Cardiology" counts "Cardiology::AF"),
+  // as picking it does, and each tag a subtag sits under is offered as well.
+  const tagCounts = countCardsByTagPath(cards);
 
   const sources = (sourcesResult.data ?? []).map((source) => ({
     id: source.id,

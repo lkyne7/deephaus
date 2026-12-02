@@ -78,6 +78,7 @@ import {
   type SessionPage,
   type StudySource,
 } from "@/lib/study/session";
+import { useControllerActions } from "@/lib/study/controller";
 import { studySitting } from "@/lib/study/sitting";
 import { useAutoplayCardAudio } from "@/lib/study/use-autoplay-card-audio";
 import type { ThemeColors } from "@/lib/theme";
@@ -924,6 +925,60 @@ export function StudySession({
       setSuspending(false);
     }
   }
+
+  // A game controller drives the card as the dock does. While a sheet covers
+  // the card only its own toggle and Close answer; on the finish page, Undo.
+  useControllerActions(!loading && !refilling && !loadError, (action) => {
+    if (!current) {
+      if (action === "undo" && !lookOver) undo();
+      return;
+    }
+    const covered = panelMode !== null || flagOpen;
+    switch (action) {
+      case "close":
+        if (panelMode) setPanelMode(null);
+        else if (hintOpen) setHintOpen(false);
+        return;
+      case "explain":
+        if (panelMode === "explain") setPanelMode(null);
+        else if (panelMode === null && !flagOpen) {
+          if (revealed) setPanelMode("explain");
+          else setHintOpen((open) => !open);
+        }
+        return;
+    }
+    if (covered) return;
+    switch (action) {
+      case "revealOrGood":
+        if (revealed) grade("good");
+        else revealAnswer();
+        return;
+      case "again":
+      case "hard":
+      case "good":
+      case "easy":
+        if (revealed) grade(action);
+        return;
+      case "undo":
+        undo();
+        return;
+      case "redo":
+        redo();
+        return;
+      case "edit":
+        setPanelMode("edit");
+        return;
+      case "suspend":
+        if (!examOnly) void suspendCurrentCard();
+        return;
+      case "textSmaller":
+        setFontIndex((i) => Math.max(0, i - 1));
+        return;
+      case "textLarger":
+        setFontIndex((i) => Math.min(FONT_SCALES.length - 1, i + 1));
+        return;
+    }
+  });
 
   // While a page loads, the bar keeps the session's menu (disabled). An
   // empty bar centres the title, so it would jump between cards.

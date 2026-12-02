@@ -15,7 +15,7 @@ import { useTheme } from "@/lib/theme-context";
 
 /**
  * Up to three hints, one at a time, before the answer is shown. Saved hints
- * reopen free; the first set costs 1 credit. `embedded` draws it without its
+ * reopen without AI; the first set counts toward the usage limit. `embedded` draws it without its
  * own card or close button, for inside the review dock, where the Hint button
  * that opened it closes it.
  */

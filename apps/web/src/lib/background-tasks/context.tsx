@@ -5,7 +5,7 @@ import {
   getDesktopBridge,
 } from "@deephaus/shared";
 
-import { startSerialPolling } from "@deephaus/shared";
+import { startSerialPolling, USAGE_LIMIT_REACHED_TEXT } from "@deephaus/shared";
 
 import type { GenerationJob, GenerationSettings } from "@deephaus/shared";
 import posthog from "posthog-js";
@@ -40,6 +40,7 @@ import { selectedLocalEngine } from "@/lib/local-ai/preference";
 import { runLocalGeneration } from "@/lib/local-ai/run";
 import { ANKG_IMPORTS_BUCKET } from "@/lib/import/apkg-import-constants";
 import { DIRECT_UPLOAD_MAX_BYTES } from "@/lib/sources/file-types";
+import { fileSha256 } from "@/lib/sources/file-sha256";
 import { SLIM_UPLOAD_MIN_BYTES } from "@/lib/import/apkg-slim/constants";
 import { createClient } from "@/lib/supabase/client";
 import { useOptionalAppShellUser } from "@/lib/client-cache/user-context";
@@ -311,7 +312,7 @@ export function taskPhaseLabel(task: BackgroundTask) {
   }
   if (task.status === "failed") {
     if (isAiCreditsExhaustedMessage(task.error)) {
-      return "Out of AI credits. Upgrade or wait for your monthly reset.";
+      return USAGE_LIMIT_REACHED_TEXT;
     }
     return shortTaskError(task.error ?? "Failed");
   }
@@ -1016,6 +1017,70 @@ function AccountBackgroundTasks({
             if (!session?.user.id || !session.access_token) {
               throw new Error("Sign in again before uploading this file.");
             }
+            const isPdfV2 = PDF_EXTRACTION_V2 && isPdf;
+            const enqueueBody = {
+              project_id: activeProjectId,
+              filename: input.file.name,
+              file_size: input.file.size,
+              mime_type: input.file.type || "application/pdf",
+              extract_images: input.extractImages !== false,
+              generate: shouldGenerate,
+              settings: payload.settings,
+              chunk_indices: payload.chunk_indices,
+              local_engine: localEngine,
+            };
+            const startQueuedExtraction = (
+              queued: EnqueueSourceExtractionResponse,
+            ) => {
+              updateTask(taskId, {
+                extractionJobId: queued.extraction_job.id,
+                sourceId: queued.source.id,
+                phase: "extracting",
+                progress: 18,
+              });
+              startExtractionPolling(taskId, queued.extraction_job.id);
+            };
+
+            // A PDF this person added before is already stored: the server
+            // copies that file instead of taking a fresh upload, and the
+            // worker reuses its finished extraction. Anything unexpected
+            // falls back to the normal upload.
+            if (isPdfV2) {
+              const signal = accountController.current.signal;
+              const sha256 = await fileSha256(input.file, signal).catch(
+                (error: unknown) => {
+                  if (signal.aborted) throw error;
+                  return null;
+                },
+              );
+              if (sha256) {
+                const copyResponse = await fetchWithDeadline(
+                  "/api/sources/file/enqueue",
+                  {
+                    method: "POST",
+                    credentials: "include",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      ...enqueueBody,
+                      copy_from_sha256: sha256,
+                    }),
+                  },
+                ).catch((error: unknown) => {
+                  if (signal.aborted) throw error;
+                  return null;
+                });
+                // Over the plan's upload size: say so now, not after a long upload.
+                if (copyResponse?.ok || copyResponse?.status === 402) {
+                  startQueuedExtraction(
+                    await readJson<EnqueueSourceExtractionResponse>(
+                      copyResponse,
+                    ),
+                  );
+                  return;
+                }
+              }
+            }
+
             const storagePath = `${session.user.id}/${activeProjectId}/${Date.now()}-${safeStorageName(input.file.name)}`;
             await resumableUpload(
               input.file,
@@ -1031,7 +1096,7 @@ function AccountBackgroundTasks({
               accountController.current.signal,
             );
 
-            if (PDF_EXTRACTION_V2 && isPdf) {
+            if (isPdfV2) {
               updateTask(taskId, { phase: "extracting", progress: 18 });
               const enqueueResponse = await fetchWithDeadline(
                 "/api/sources/file/enqueue",
@@ -1040,30 +1105,16 @@ function AccountBackgroundTasks({
                   credentials: "include",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
-                    project_id: activeProjectId,
+                    ...enqueueBody,
                     storage_path: storagePath,
-                    filename: input.file.name,
-                    file_size: input.file.size,
-                    mime_type: input.file.type || "application/pdf",
-                    extract_images: input.extractImages !== false,
-                    generate: shouldGenerate,
-                    settings: payload.settings,
-                    chunk_indices: payload.chunk_indices,
-                    local_engine: localEngine,
                   }),
                 },
               );
-              const queued =
+              startQueuedExtraction(
                 await readJson<EnqueueSourceExtractionResponse>(
                   enqueueResponse,
-                );
-              updateTask(taskId, {
-                extractionJobId: queued.extraction_job.id,
-                sourceId: queued.source.id,
-                phase: "extracting",
-                progress: 18,
-              });
-              startExtractionPolling(taskId, queued.extraction_job.id);
+                ),
+              );
               return;
             }
 

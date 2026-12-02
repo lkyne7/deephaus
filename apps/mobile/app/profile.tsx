@@ -11,7 +11,6 @@ import {
   UniversityPanel,
   formatBillingStatus,
   formatRelative,
-  formatShortDate,
 } from "@/components/settings/settings-panels";
 import { AdaptiveGenerationRow } from "@/components/settings/adaptive-generation-row";
 import { SettingsForm } from "@/components/settings/settings-form";
@@ -19,6 +18,7 @@ import {
   FSRS_TARGET,
   useSettingsModel,
 } from "@/components/settings/use-settings-model";
+import { usageLimitReachedMessage, usageResetLabel } from "@deephaus/shared";
 import { Redirect } from "expo-router";
 import { useMemo, type ReactNode } from "react";
 import {
@@ -99,7 +99,7 @@ export default function ProfileScreen() {
     billingBusy,
     billingMessage,
     billingError,
-    creditUsage,
+    usage,
     nativeBillingAvailable,
     canManageSubscription,
     profile,
@@ -362,30 +362,20 @@ export default function ProfileScreen() {
             <ActivityIndicator color={colors.accent} />
           ) : (
             <>
-              {billingStatus ? (
+              {billingStatus && usage ? (
                 <View style={{ gap: 7 }}>
                   <View style={styles.creditRow}>
-                    <Text style={styles.creditLabel}>Monthly AI credits</Text>
-                    <Text style={styles.creditValue}>
-                      {billingStatus.credits.used + billingStatus.credits.reserved} of{" "}
-                      {billingStatus.credits.allowance} used
-                    </Text>
+                    <Text style={styles.creditLabel}>Usage limit</Text>
+                    <Text style={styles.creditValue}>{usage.percentUsed}% used</Text>
                   </View>
-                  <ProgressBar
-                    value={
-                      billingStatus.credits.allowance > 0
-                        ? creditUsage / billingStatus.credits.allowance
-                        : 0
-                    }
-                  />
+                  <ProgressBar value={usage.percentUsed / 100} />
                   <Text style={styles.fieldHint}>
-                    {billingStatus.credits.remaining} remaining
-                    {billingStatus.credits.reserved > 0
-                      ? ` · ${billingStatus.credits.reserved} pending`
-                      : ""}
-                    {billingStatus.credits.periodEnd
-                      ? ` · resets ${formatShortDate(billingStatus.credits.periodEnd)}`
-                      : ""}
+                    {usage.limitReached
+                      ? usageLimitReachedMessage({
+                          resetsAt: usage.resetsAt,
+                          canUpgrade: billingStatus.plan !== "pro",
+                        })
+                      : usageResetLabel(usage.resetsAt) ?? ""}
                   </Text>
                 </View>
               ) : null}

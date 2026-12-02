@@ -42,6 +42,7 @@ import {
   useStudyShortcuts,
 } from "@/components/study/use-study-session-controls";
 import { StudyFinish, type FinishExamInfo } from "@/components/study/study-finish";
+import { useStudyControllerBridge } from "@/lib/study/controller";
 import { discussHref, FlagCardDialog, useDeckShared } from "@/components/shared-deck/study-share";
 import { timeLeftLabel } from "@/components/exams/exam-helpers";
 import { useAiContext } from "@/lib/ai-assistant/context";
@@ -399,6 +400,8 @@ export function StudyMode({
   /** Set when the finish page asked for more than the ordinary day. */
   options?: StudyQueueOptions;
 }) {
+  // Game controller buttons drive the session, its finish page and Look over.
+  useStudyControllerBridge();
   // A string key, so a new array holding the same ids doesn't reload the queue.
   const pickedKey =
     !deckId && !examId && deckIds && deckIds.length > 0 ? deckIds.join(",") : null;

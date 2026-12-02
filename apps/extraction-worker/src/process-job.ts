@@ -14,6 +14,12 @@ import {
   settleWorkerCredits,
 } from "./credits.js";
 import { updateJob, type ExtractionJobRow } from "./jobs.js";
+import {
+  copySourceFigures,
+  copySourceImages,
+  findReusableJob,
+  sha256Hex,
+} from "./reuse.js";
 import { downloadPdf, persistExtractedImages } from "./storage.js";
 
 const OCR_CREDITS_PER_PAGE = 4;
@@ -95,7 +101,7 @@ async function persistPages(
 
 async function loadPersistedDocument(
   supabase: SupabaseClient,
-  job: ExtractionJobRow,
+  job: Pick<ExtractionJobRow, "id" | "pages_total">,
 ): Promise<ExtractedDocument | null> {
   if (!job.pages_total || job.pages_total <= 0) return null;
   // One request returns at most 1,000 rows, so a longer book never matched its
@@ -135,6 +141,64 @@ async function loadPersistedDocument(
   };
 }
 
+/**
+ * The pages of an earlier finished extraction of the same file by the same
+ * person, copied onto this job (with their own image files), or null when
+ * there is none or copying fails and the file should be extracted afresh.
+ */
+async function reuseFinishedExtraction(
+  supabase: SupabaseClient,
+  job: ExtractionJobRow,
+  userId: string,
+  fileSha256: string,
+): Promise<ExtractedDocument | null> {
+  try {
+    const donor = await findReusableJob(supabase, {
+      userId,
+      sha256: fileSha256,
+      extractorVersion: EXTRACTION_VERSION,
+      extractImages: job.extract_images,
+      excludeJobId: job.id,
+    });
+    if (!donor) return null;
+    const saved = await loadPersistedDocument(supabase, donor);
+    if (!saved) return null;
+    await updateJob(supabase, job.id, {
+      phase: "reusing",
+      progress: 10,
+      pages_total: saved.pageCount,
+      heartbeat_at: new Date().toISOString(),
+    });
+    const { document, urlMap } = await copySourceImages(
+      supabase,
+      { userId, fromSourceId: donor.source_id, toSourceId: job.source_id },
+      saved,
+    );
+    await persistPages(supabase, job, document);
+    await updateJob(supabase, job.id, { reused_from_job_id: donor.id });
+    try {
+      await copySourceFigures(
+        supabase,
+        { fromSourceId: donor.source_id, toSourceId: job.source_id },
+        urlMap,
+      );
+    } catch (error) {
+      console.warn(
+        `[extraction-worker] Could not copy figure results for ${job.id}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    console.info(
+      `[extraction-worker] Reused extraction ${donor.id} for ${job.id} (${document.pageCount} pages, ${urlMap.size} images)`,
+    );
+    return document;
+  } catch (error) {
+    console.warn(
+      `[extraction-worker] Could not reuse an earlier extraction for ${job.id}; extracting again: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return null;
+  }
+}
+
 type GenerationStartResult =
   | { generationJobId: string; quotaError?: never }
   | { generationJobId?: never; quotaError: string };
@@ -160,7 +224,7 @@ async function startRequestedGeneration(
     return {
       quotaError:
         payload.error ??
-        "Extraction completed, but generation could not start because AI credits are exhausted.",
+        "The source was added, but cards couldn't be generated because you've reached your usage limit.",
     };
   }
   if (response.status === 429) {
@@ -202,7 +266,22 @@ export async function processJob(
     job.credit_transaction_id ?? null;
 
   try {
+    const fileSha256 = sha256Hex(downloaded.bytes);
+    // Without the hash column (a database not yet migrated) the file is
+    // still extracted; it just can't be reused later.
+    const hashSaved = await updateJob(supabase, job.id, { file_sha256: fileSha256 }).then(
+      () => true,
+      (error: unknown) => {
+        console.warn(
+          `[extraction-worker] Could not record the file hash for ${job.id}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return false;
+      },
+    );
     let document = await loadPersistedDocument(supabase, job);
+    if (!document && hashSaved) {
+      document = await reuseFinishedExtraction(supabase, job, userId, fileSha256);
+    }
     if (!document) {
       const extracted = await extractPdfHybrid({
         data: downloaded.bytes,

@@ -13,18 +13,67 @@ import {
 } from "@/lib/jobs/source-with-generation";
 import { createClient } from "@/lib/supabase/server";
 
-const bodySchema = z.object({
-  project_id: z.string().uuid(),
-  storage_path: z.string().min(1),
-  filename: z.string().min(1).max(500),
-  file_size: z.number().int().positive().max(MAX_PDF_BYTES),
-  mime_type: z.string().optional(),
-  extract_images: z.boolean().optional(),
-  generate: z.boolean().optional(),
-  settings: z.record(z.unknown()).optional(),
-  chunk_indices: z.array(z.number().int().min(0)).optional(),
-  local_engine: localEngineField,
-});
+const bodySchema = z
+  .object({
+    project_id: z.string().uuid(),
+    storage_path: z.string().min(1).optional(),
+    /**
+     * Instead of an upload: the SHA-256 of a PDF this person has added before.
+     * The stored copy of that file is copied for the new source, so the browser
+     * skips the upload; the worker then reuses the earlier extraction too.
+     */
+    copy_from_sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+    filename: z.string().min(1).max(500),
+    file_size: z.number().int().positive().max(MAX_PDF_BYTES),
+    mime_type: z.string().optional(),
+    extract_images: z.boolean().optional(),
+    generate: z.boolean().optional(),
+    settings: z.record(z.unknown()).optional(),
+    chunk_indices: z.array(z.number().int().min(0)).optional(),
+    local_engine: localEngineField,
+  })
+  .refine((body) => Boolean(body.storage_path) !== Boolean(body.copy_from_sha256), {
+    message: "Send either storage_path or copy_from_sha256.",
+  });
+
+function safeStorageName(filename: string): string {
+  return filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-180);
+}
+
+/**
+ * Copy this person's stored copy of the file with this hash into the deck's
+ * folder, and return the new path; null when no finished extraction of it
+ * still has its file. Uses the person's own client, so only their own jobs
+ * and files can be read.
+ */
+async function copyStoredPdf(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  projectId: string,
+  sha256: string,
+  filename: string,
+): Promise<string | null> {
+  const { data: jobs } = await supabase
+    .from("source_extraction_jobs")
+    .select("storage_path")
+    .eq("file_sha256", sha256)
+    .eq("status", "ready")
+    .eq("kind", "extract")
+    .order("updated_at", { ascending: false })
+    .limit(5);
+  const tried = new Set<string>();
+  for (const job of (jobs ?? []) as Array<{ storage_path: string | null }>) {
+    const from = job.storage_path;
+    if (!from || tried.has(from) || !from.startsWith(`${userId}/`) || from.includes("..")) {
+      continue;
+    }
+    tried.add(from);
+    const to = `${userId}/${projectId}/${Date.now()}-${safeStorageName(filename)}`;
+    const { error } = await supabase.storage.from("pdfs").copy(from, to);
+    if (!error) return to;
+  }
+  return null;
+}
 
 function enabled(): boolean {
   const configured =
@@ -56,11 +105,8 @@ export async function POST(request: Request) {
     if (body.file_size > getPlanUploadLimit(plan)) {
       return planUploadLimitResponse(plan);
     }
-    const expectedPrefix = `${user!.id}/${body.project_id}/`;
-    if (!body.storage_path.startsWith(expectedPrefix) || body.storage_path.includes("..")) {
-      return NextResponse.json({ error: "Invalid storage path." }, { status: 400 });
-    }
     if (
+
       body.mime_type &&
       body.mime_type !== "application/pdf" &&
       !body.filename.toLowerCase().endsWith(".pdf")
@@ -79,7 +125,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Project not found." }, { status: 404 });
     }
 
-    const pathParts = body.storage_path.split("/");
+    let storagePath = body.storage_path ?? null;
+    if (body.copy_from_sha256) {
+      storagePath = await copyStoredPdf(
+        supabase,
+        user!.id,
+        body.project_id,
+        body.copy_from_sha256,
+        body.filename,
+      );
+      if (!storagePath) {
+        return NextResponse.json(
+          { error: "No stored copy of this file.", code: "PDF_NOT_STORED" },
+          { status: 409 },
+        );
+      }
+    }
+    const expectedPrefix = `${user!.id}/${body.project_id}/`;
+    if (!storagePath || !storagePath.startsWith(expectedPrefix) || storagePath.includes("..")) {
+      return NextResponse.json({ error: "Invalid storage path." }, { status: 400 });
+    }
+
+    const pathParts = storagePath.split("/");
     const objectName = pathParts.pop()!;
     const folder = pathParts.join("/");
     const { data: objects, error: objectError } = await supabase.storage
@@ -103,7 +170,7 @@ export async function POST(request: Request) {
         type: "pdf",
         title: body.filename,
         raw_text: null,
-        storage_path: body.storage_path,
+        storage_path: storagePath,
         page_count: null,
         extract_images: body.extract_images !== false,
       })
@@ -118,7 +185,7 @@ export async function POST(request: Request) {
       .from("source_extraction_jobs")
       .insert({
         source_id: source.id,
-        storage_path: body.storage_path,
+        storage_path: storagePath,
         filename: body.filename,
         file_size: storedSize,
         extract_images: body.extract_images !== false,

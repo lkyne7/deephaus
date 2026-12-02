@@ -1,5 +1,14 @@
 import type { BrowseCardRow, BrowseFilters } from "@deephaus/api-client";
-import { CARD_SORT_OPTIONS, DEFAULT_CARD_SORT, type CardSort } from "@deephaus/shared";
+import {
+  buildTagTree,
+  CARD_SORT_OPTIONS,
+  DEFAULT_CARD_SORT,
+  hasTagHierarchy,
+  tagLeafName,
+  tagMatchesFilter,
+  type CardSort,
+  type TagTreeNode,
+} from "@deephaus/shared";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -23,7 +32,7 @@ import { FeaturedIcon } from "@/components/ui/featured-icon";
 import { FilterMenuPill, FilterPills } from "@/components/ui/filter-pills";
 import { Field } from "@/components/ui/input";
 import { Icon } from "@/components/ui/icon";
-import type { NativeMenuEntry } from "@/components/ui/menu-sheet";
+import type { NativeMenuEntry, NativeMenuTreeEntry } from "@/components/ui/menu-sheet";
 import { NativeLinkMenu } from "@/components/ui/native-menu";
 import {
   ScreenHeader,
@@ -264,19 +273,37 @@ export default function BrowseScreen() {
     ],
     [filters, deckId],
   );
-  const tagEntries = useMemo<NativeMenuEntry[]>(
-    () => [
-      { label: "All tags", selected: !tag, onPress: () => setTag(undefined) },
-      {
-        items: (filters?.tags ?? []).map((name) => ({
-          label: name,
-          selected: name === tag,
-          onPress: () => setTag(name),
-        })),
-      },
-    ],
-    [filters, tag],
-  );
+  // Subtags ("Cardiology::Arrhythmia") open as submenus; choosing a tag takes
+  // its subtags too.
+  const tagEntries = useMemo<NativeMenuTreeEntry[]>(() => {
+    const all = { label: "All tags", selected: !tag, onPress: () => setTag(undefined) };
+    const tags = filters?.tags ?? [];
+    if (!hasTagHierarchy(tags)) {
+      return [
+        all,
+        {
+          items: tags.map((name) => ({
+            label: name,
+            selected: name === tag,
+            onPress: () => setTag(name),
+          })),
+        },
+      ];
+    }
+    const toEntry = (node: TagTreeNode): NativeMenuTreeEntry => {
+      const choose = { label: node.name, selected: node.path === tag, onPress: () => setTag(node.path) };
+      if (node.children.length === 0) return choose;
+      return {
+        submenu: node.name,
+        selected: tag !== undefined && tagMatchesFilter(tag, node.path),
+        entries: [
+          { items: [{ ...choose, label: `All of ${node.name}` }] },
+          ...node.children.map(toEntry),
+        ],
+      };
+    };
+    return [all, ...buildTagTree(tags).map(toEntry)];
+  }, [filters, tag]);
 
   const activeDeck = filters?.decks.find((deck) => deck.id === deckId);
   const selecting = selected.size > 0;
@@ -401,7 +428,8 @@ export default function BrowseScreen() {
                     entries={deckEntries}
                   />
                   <FilterMenuPill
-                    label={tag ?? "Tag"}
+                    label={tag ? tagLeafName(tag) : "Tag"}
+                    accessibilityLabel={tag ? `Tag: ${tag}` : "Tag"}
                     active={Boolean(tag)}
                     entries={tagEntries}
                   />

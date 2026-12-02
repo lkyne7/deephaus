@@ -1,6 +1,7 @@
 import { stripCardMedia } from "@deephaus/shared";
+import { inlineMarkupToPlainText } from "./inline-markup";
 
-/** One-line preview of card text: media tags flattened, bold markers removed. */
+/** One-line preview of card text: media tags flattened, inline formatting removed. */
 export function plainCardText(text: string | null | undefined): string {
-  return stripCardMedia(text).replace(/\*\*([^*]+)\*\*/g, "$1");
+  return inlineMarkupToPlainText(stripCardMedia(text));
 }

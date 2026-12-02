@@ -128,9 +128,15 @@ function selectionFilter(spec: ExamSelectionSpec): { where: string; params: stri
   if (spec.source_ids.length > 0) scoped.push(`s.id IN (${marks(spec.source_ids)})`);
   if (spec.chunk_ids.length > 0) scoped.push(`c.source_chunk_id IN (${marks(spec.chunk_ids)})`);
   if (spec.tags.length > 0) {
+    // Each chosen tag takes its subtags too, as in exam_units.
+    const matches = spec.tags.map((tag) => {
+      const prefix = `${tag}::`;
+      params.push(tag, String(prefix.length), prefix);
+      return "t.value = ? OR substr(t.value, 1, CAST(? AS INTEGER)) = ?";
+    });
     scoped.push(
       `EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(c.tags) THEN c.tags ELSE '[]' END) t
-               WHERE t.value IN (${marks(spec.tags)}))`,
+               WHERE ${matches.join(" OR ")})`,
     );
   }
   const parts: string[] = [];

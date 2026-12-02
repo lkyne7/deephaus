@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export class CreditsExhaustedError extends Error {
-  constructor(message = "Monthly AI credits exhausted.") {
+  constructor(message = "You've reached your usage limit. It resets at the start of next month.") {
     super(message);
     this.name = "CreditsExhaustedError";
   }
@@ -56,7 +56,7 @@ export async function reserveWorkerCredits(
         existing.status === "released"
       ) {
         throw new Error(
-          "OCR credit idempotency key does not match the original reservation.",
+          "OCR usage key does not match the original request.",
         );
       }
       return existing.id as string;
@@ -66,7 +66,7 @@ export async function reserveWorkerCredits(
   if (error && isCreditsExhausted(error.message)) {
     throw new CreditsExhaustedError();
   }
-  throw new Error(error?.message ?? "Could not reserve AI credits.");
+  throw new Error(error?.message ?? "Could not start this AI request.");
 }
 
 export async function settleWorkerCredits(

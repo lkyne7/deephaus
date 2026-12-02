@@ -29,6 +29,7 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@mozilla/readability": "^0.6.0",
     "@napi-rs/canvas": "^1.0.0",
+    "@noble/hashes": "^1.8.0",
     "@open-spaced-repetition/binding": "^0.6.0",
     "@powersync/react": "^2.0.0",
     "@powersync/web": "^2.1.1",

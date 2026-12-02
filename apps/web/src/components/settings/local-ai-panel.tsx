@@ -67,14 +67,14 @@ export function LocalAiPanel() {
   }, [refresh]);
 
   const selected = statuses?.find((status) => status.engine === engine);
-  // Falling back quietly would spend credits the user chose not to spend.
+  // Falling back quietly would use Dekki's AI, which the user chose not to use.
   const unavailable = engine && selected && !selected.signedIn;
 
   return (
     <section className="dhs-sec">
       <h2>AI accounts</h2>
       <p className="dhs-muted">
-        Generate cards on your own Claude or ChatGPT plan instead of Dekki credits. Your sign-in
+        Generate cards on your own Claude or ChatGPT plan instead of your Dekki usage limit. Your sign-in
         stays in the provider&apos;s app on this computer, and Dekki never sees it.
       </p>
 
@@ -108,7 +108,7 @@ export function LocalAiPanel() {
               </label>
               <div className="dhs-muted">
                 Text you generate from is sent to the provider under your account and its terms.
-                Video transcription and other AI features still use credits.
+                Video transcription and other AI features still count toward your Dekki usage limit.
               </div>
             </div>
             <select
@@ -117,7 +117,7 @@ export function LocalAiPanel() {
               value={engine ?? ""}
               onChange={(event) => setEngine((event.target.value || null) as LocalAiEngine | null)}
             >
-              <option value="">Dekki credits</option>
+              <option value="">Dekki AI</option>
               {LOCAL_AI_ENGINES.filter(
                 (id) => id === engine || statuses?.some((status) => status.engine === id && status.signedIn),
               ).map((id) => (
@@ -131,7 +131,7 @@ export function LocalAiPanel() {
           {unavailable ? (
             <p className="dhs-muted" role="alert">
               {ENGINES[engine].name} isn&apos;t signed in, so generation will fail until you sign in
-              or switch back to Dekki credits.
+              or switch back to Dekki AI.
             </p>
           ) : null}
 

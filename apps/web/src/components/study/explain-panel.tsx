@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { CardExplainKind, CardExplainState, CardFieldFix, ExplainThreadMessage } from "@deephaus/shared";
+import { usageLimitReachedMessage } from "@deephaus/shared";
 import { CardContentRenderer } from "@/components/rich-text/card-content-renderer";
 import { StudyPopMenu } from "@/components/study/study-chrome";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
@@ -10,8 +11,8 @@ import { apiFetch } from "@/lib/api/fetch";
 
 /**
  * The study panel's Hint (before the answer is shown) and Explain (after).
- * Saved results reopen free; writing a new one costs 1 credit, and the panel
- * only writes one when the student asked for it.
+ * Saved results reopen without using AI; writing a new one counts toward the
+ * usage limit, and the panel only writes one when the student asked for it.
  */
 
 export type ExplainPanelCard = {
@@ -36,8 +37,8 @@ const CHECK_CARD = "Is anything wrong or unclear on this card? If so, suggest a 
 const SUGGEST_CARD = "Suggest one new card that would help me remember this.";
 
 async function readError(res: Response): Promise<string> {
-  if (res.status === 402) return "You're out of AI credits for now.";
   const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (res.status === 402) return usageLimitReachedMessage({ resetsAt: (body as { resetsAt?: string } | null)?.resetsAt });
   return body?.error ?? `Something went wrong (${res.status}).`;
 }
 
@@ -218,7 +219,7 @@ export function ExplainPanel({
               className="btn btn-ghost btn-sm"
               onClick={(event) => {
                 // Opening the panel puts this under the pointer, so the second half of
-                // a double-click on Explain must not spend a credit.
+                // a double-click on Explain must not run a second AI request.
                 if (event.detail < 2) void ask(CHECK_CARD);
               }}
               disabled={!!phase}
@@ -248,7 +249,6 @@ export function ExplainPanel({
                   <MenuRow
                     icon="ri-refresh-line"
                     label="Write a new one"
-                    note="1 credit"
                     disabled={!!phase}
                     onClick={() => {
                       close();
@@ -285,7 +285,7 @@ export function ExplainPanel({
                 onClick={() => void write(true)}
                 disabled={!!phase}
               >
-                Write a new one · 1 credit
+                Write a new one
               </button>
             </span>
           </div>
@@ -528,8 +528,6 @@ export function ExplainPanel({
           <div className="dh-study__foot-status">
             <i className={state?.stale ? "ri-time-line" : "ri-check-line"} aria-hidden />
             {state?.stale ? "Older version" : "Saved"}
-            <span className="dh-spacer" />
-            <span>1 credit a question</span>
           </div>
         </div>
       ) : (
@@ -546,9 +544,7 @@ export function ExplainPanel({
             </>
           ) : (
             <>
-              <span>Reopening is free</span>
-              <span className="dh-spacer" />
-              <span>1 credit to write</span>
+              <span>Saved for next time</span>
             </>
           )}
         </div>

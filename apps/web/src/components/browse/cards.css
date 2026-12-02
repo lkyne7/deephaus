@@ -443,6 +443,40 @@
   padding: 0 6px 6px;
 }
 
+.dh-tag-filter__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dh-tag-filter__row > .dh-menu-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.dh-tag-filter__toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+button.dh-tag-filter__toggle:hover,
+button.dh-tag-filter__toggle:focus-visible {
+  background: var(--hover);
+  color: var(--fg-primary);
+  outline: none;
+}
+
 .dh-tag-filter__count {
   flex: none;
   margin-left: auto;

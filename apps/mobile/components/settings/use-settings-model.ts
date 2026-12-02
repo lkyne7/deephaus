@@ -1,4 +1,5 @@
 import {
+  billingUsage,
   DEFAULT_REVIEW_ORDER,
   parseEasyDays,
   parsePartialReviewOrder,
@@ -429,12 +430,8 @@ export function useSettingsModel() {
   const fsrsProgress = Math.min(fsrsLogCount, FSRS_TARGET);
   const optimizerReady = fsrsLogCount >= FSRS_TARGET;
   const lastOptimizedAt = optimizedAtOverride ?? stats?.last_optimized_at ?? null;
-  const creditUsage = billingStatus
-    ? Math.min(
-        billingStatus.credits.used + billingStatus.credits.reserved,
-        billingStatus.credits.allowance,
-      )
-    : 0;
+  // Share of the usage limit used and when it resets; never credit amounts.
+  const usage = billingStatus ? billingUsage(billingStatus) : null;
   const nativeBillingAvailable =
     getBillingAvailability().available && billingUnavailableReason == null;
   // "inactive" means the account never had Plus or Pro, so there is nothing to
@@ -548,7 +545,7 @@ export function useSettingsModel() {
     fsrsProgress,
     optimizerReady,
     lastOptimizedAt,
-    creditUsage,
+    usage,
     nativeBillingAvailable,
     canManageSubscription,
   };
