@@ -157,7 +157,12 @@ export function AnkiImportPanel({ onBack, backLabel = "Cancel" }: PanelProps) {
             {(result.reviewLogsImported ?? 0) > 0 ? (
               <li>{result.reviewLogsImported} past reviews imported</li>
             ) : null}
-            {result.mediaImported > 0 ? <li>{result.mediaImported} images imported</li> : null}
+            {result.mediaImported > 0 ? (
+              <li>
+                {result.mediaImported} images imported
+                {(result.mediaReused ?? 0) > 0 ? ` (${result.mediaReused} were already uploaded)` : ""}
+              </li>
+            ) : null}
             {(result.mediaFailed ?? 0) > 0 ? (
               <li>
                 {result.mediaFailed} {result.mediaFailed === 1 ? "image" : "images"} could not be uploaded, so{" "}

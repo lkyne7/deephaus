@@ -1,5 +1,4 @@
 import JSZip from "jszip";
-import { decompress as zstdDecompress } from "fzstd";
 import type { Database, SqlValue } from "sql.js";
 import { getSql } from "./sql.js";
 import { occlusionFromAnkiCloze, type OcclusionMode, type OcclusionRect } from "@deephaus/shared";
@@ -9,10 +8,18 @@ import { ankiRevlogToFsrsLogs, type AnkiRevlogRow, type FsrsReviewLogFields } fr
 import {
   extractDeckConfigId,
   extractDeckPreset,
-  parseMediaEntries,
   scanProtoFields,
   type AnkiDeckPreset,
 } from "./anki-protobuf.js";
+import {
+  AUDIO_EXT,
+  isImageMediaFilename,
+  isSupportedMediaFilename,
+  maybeDecompress,
+  parseMediaManifestBytes,
+} from "./media-manifest.js";
+
+export { isImageMediaFilename, isSupportedMediaFilename, maybeDecompress, parseMediaManifestBytes };
 
 export interface ImportedReview {
   clozeOrd: number;
@@ -96,9 +103,6 @@ export interface ParseApkgOptions {
 
 export type ApkgZipInput = Uint8Array | NodeJS.ReadableStream;
 
-const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
-const IMAGE_EXT = /\.(jpe?g|png|gif|webp|svg|bmp|tiff?|avif)$/i;
-const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|wav|webm|flac)$/i;
 const CLOZE_MARKER = /\{\{c\d+::/;
 const OCCLUSION_SHAPE = /\{\{c(\d+)::image-occlusion:(?:rect|ellipse|polygon)\b/g;
 /** DeepHaus stores cloze groups 1–9 (review RPCs reject higher ords). */
@@ -110,31 +114,6 @@ const NOTETYPE_CONFIG_STOCK_KIND_FIELD = 9;
 /** Anki's stock Image Occlusion fields, in their default order. */
 const IO_FIELDS = ["Occlusion", "Image", "Header", "Back Extra", "Comments"] as const;
 const FIELD_SEPARATOR = "\u001f";
-
-function isZstd(bytes: Uint8Array): boolean {
-  return ZSTD_MAGIC.every((b, i) => bytes[i] === b);
-}
-
-export function maybeDecompress(bytes: Uint8Array): Uint8Array {
-  if (isZstd(bytes)) {
-    try {
-      return zstdDecompress(bytes);
-    } catch {
-      return bytes;
-    }
-  }
-  return bytes;
-}
-
-/** True for image media. */
-export function isImageMediaFilename(filename: string): boolean {
-  return IMAGE_EXT.test(filename);
-}
-
-/** True for the media we import: images and audio clips (video is skipped). */
-export function isSupportedMediaFilename(filename: string): boolean {
-  return IMAGE_EXT.test(filename) || AUDIO_EXT.test(filename);
-}
 
 function tableExists(db: Database, name: string): boolean {
   const res = db.exec(
@@ -377,30 +356,6 @@ function readRevlog(db: Database): Map<number, AnkiRevlogRow[]> {
  * Build an index -> filename map from the package's `media` manifest, handling
  * both the legacy JSON format and the modern protobuf `MediaEntries` format.
  */
-/**
- * Build an index -> filename map from raw `media` manifest bytes, handling both
- * the legacy JSON format and the modern protobuf `MediaEntries` format. Exposed
- * so non-JSZip readers (e.g. the streaming worker) can reuse manifest parsing.
- */
-export function parseMediaManifestBytes(rawInput: Uint8Array): Record<string, string> {
-  const raw = maybeDecompress(rawInput);
-  // Legacy format: JSON object of { "0": "filename.jpg", ... }.
-  try {
-    const text = new TextDecoder().decode(raw).trim();
-    if (text.startsWith("{")) {
-      return JSON.parse(text) as Record<string, string>;
-    }
-  } catch {
-    // fall through to protobuf
-  }
-  // Modern format: protobuf, entry order maps to zip files "0", "1", ...
-  const manifest: Record<string, string> = {};
-  parseMediaEntries(raw).forEach((name, index) => {
-    if (name) manifest[String(index)] = name;
-  });
-  return manifest;
-}
-
 async function readMediaManifest(mapFile: JSZip.JSZipObject): Promise<Record<string, string>> {
   return parseMediaManifestBytes(await mapFile.async("uint8array"));
 }

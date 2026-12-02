@@ -40,6 +40,7 @@ import { selectedLocalEngine } from "@/lib/local-ai/preference";
 import { runLocalGeneration } from "@/lib/local-ai/run";
 import { ANKG_IMPORTS_BUCKET } from "@/lib/import/apkg-import-constants";
 import { DIRECT_UPLOAD_MAX_BYTES } from "@/lib/sources/file-types";
+import { SLIM_UPLOAD_MIN_BYTES } from "@/lib/import/apkg-slim/constants";
 import { createClient } from "@/lib/supabase/client";
 import { useOptionalAppShellUser } from "@/lib/client-cache/user-context";
 
@@ -72,6 +73,8 @@ function formatApkgUploadError(error: unknown): string {
 export type BackgroundTaskKind = "generation" | "anki-import" | "anki-export" | "source";
 export type BackgroundTaskPhase =
   | "creating"
+  /** Looking through a large Anki package for images the server already has. */
+  | "checking"
   | "uploading"
   | "generating"
   | "importing"
@@ -319,6 +322,7 @@ export function taskPhaseLabel(task: BackgroundTask) {
     return "Preparing export…";
   }
   if (task.phase === "creating") return "Creating deck…";
+  if (task.phase === "checking") return "Checking which images are already uploaded…";
   if (task.phase === "uploading") return "Uploading…";
   if (task.phase === "importing") {
     if (task.importPhase === "queued") return "Waiting for the importer…";
@@ -1599,12 +1603,65 @@ function AccountBackgroundTasks({
               body: JSON.stringify({ filename: file.name }),
             },
           );
-          const { storagePath } = await readJson<{ storagePath: string }>(
-            prepareRes,
-          );
+          const { storagePath, slimUploads } = await readJson<{
+            storagePath: string;
+            slimUploads?: boolean;
+          }>(prepareRes);
+
+          // A large package first drops the images the server already has
+          // (an earlier import of this deck, or the shared pool), so only
+          // what is new uploads. Anything unexpected: upload it whole.
+          let upload = file;
+          if (slimUploads && file.size >= SLIM_UPLOAD_MIN_BYTES) {
+            const signal = accountController.current.signal;
+            try {
+              const { buildSlimPackage, canBuildSlimPackage } = await import(
+                "@/lib/import/apkg-slim/slim-package"
+              );
+              if (canBuildSlimPackage()) {
+                updateTask(taskId, { phase: "checking", progress: 1 });
+                let lastShown = 0;
+                const slim = await buildSlimPackage(file, {
+                  signal,
+                  fetchKnown: async (keys) => {
+                    const res = await fetchWithDeadline(
+                      "/api/import/anki/media/known",
+                      {
+                        method: "POST",
+                        credentials: "include",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ keys }),
+                      },
+                    );
+                    return (await readJson<{ known: string[] }>(res)).known;
+                  },
+                  onProgress: (done, total) => {
+                    const progress = 1 + Math.round((done / total) * 5);
+                    if (progress === lastShown) return;
+                    lastShown = progress;
+                    updateTask(taskId, { phase: "checking", progress });
+                  },
+                });
+                if (slim) {
+                  upload = slim.file;
+                  posthog.capture("anki_import_slim_upload", {
+                    original_mb: Math.round(slim.stats.originalBytes / 1e6),
+                    slim_mb: Math.round(slim.stats.slimBytes / 1e6),
+                    media_entries: slim.stats.mediaEntries,
+                    already_stored: slim.stats.alreadyStored,
+                    check_seconds: Math.round(slim.stats.checkMs / 1000),
+                  });
+                }
+              }
+            } catch (error) {
+              if (signal.aborted) throw error;
+              console.warn("[anki-import] uploading the whole package", error);
+            }
+          }
+          updateTask(taskId, { phase: "uploading", progress: 6 });
 
           await resumableUpload(
-            file,
+            upload,
             storagePath,
             async () => (await accountSession()).access_token,
             (fraction) => {
@@ -1627,7 +1684,7 @@ function AccountBackgroundTasks({
               body: JSON.stringify({
                 storage_path: storagePath,
                 filename: file.name,
-                file_size: file.size,
+                file_size: upload.size,
                 deck_name: deckName,
                 scheduling,
               }),

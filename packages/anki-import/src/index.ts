@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   rewriteMediaRefs,
   extractMediaFilenames,
@@ -8,9 +8,15 @@ import {
   type ParsedApkg,
 } from "@deephaus/apkg";
 import {
+  ANKI_MEDIA_MAX_BYTES,
   DEFAULT_DESIRED_RETENTION,
   DEFAULT_NEW_CARDS_PER_DAY,
+  ankiMediaContentType,
+  ankiMediaKey,
+  ankiMediaKeyContentType,
   buildOcclusionCardFront,
+  sharedAnkiMediaPath,
+  userAnkiMediaPath,
   parseGenerationSettings,
   type ImageOcclusionData,
 } from "@deephaus/shared";
@@ -28,6 +34,8 @@ export interface AnkiImportResult {
   suspendedImported: number;
   reviewLogsImported: number;
   mediaImported: number;
+  /** Of those, files that were already stored (by an earlier import, or shared), so nothing was uploaded. */
+  mediaReused: number;
   /** Media left out because the package lacks the file, its type is unsupported, or the bucket rejected it. */
   mediaSkipped: number;
   /** Media that could not be uploaded after every retry (network or server trouble). Their cards import without them. */
@@ -62,6 +70,17 @@ export interface AnkiImportOptions {
    * in-memory {@link ParsedApkg.media} map (small/eager imports).
    */
   mediaReader?: MediaReader;
+  /**
+   * Keys of media a slim package left out because the server said it already
+   * had them (Anki filename -> key). A key is only ever resolved to the
+   * importing user's own copy or the shared pool.
+   */
+  clientMediaKeys?: ReadonlyMap<string, string>;
+  /**
+   * Client for the stored-media index (service role). Defaults to the import's
+   * own client; pass one when that client runs as the user.
+   */
+  mediaIndex?: SupabaseClient;
   /** Coarse progress reporting (0-100) for durable job tracking. */
   onProgress?: (progress: number, phase: AnkiImportPhase) => void | Promise<void>;
   /** How many media files upload at once. Defaults to {@link DEFAULT_MEDIA_UPLOAD_CONCURRENCY}. */
@@ -72,8 +91,9 @@ export interface AnkiImportOptions {
   writeRetryMs?: number;
   /**
    * Stops the import between media files and card batches (a worker shutting
-   * down). The decks and media created so far are removed and
-   * {@link ImportAbortedError} is thrown.
+   * down). The decks created so far are removed and
+   * {@link ImportAbortedError} is thrown. Stored media stays: it is named by
+   * its content, so the next try finds it instead of uploading it again.
    */
   signal?: AbortSignal;
 }
@@ -89,45 +109,6 @@ export class ImportAbortedError extends Error {
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new ImportAbortedError();
 }
-
-/** Storage removes at most this many paths per call. */
-const STORAGE_REMOVE_CHUNK = 1000;
-
-/**
- * Best-effort removal of the media a failed or stopped import uploaded. Each
- * import writes to fresh paths, so nothing else points at them.
- */
-async function removeMedia(supabase: SupabaseClient, paths: string[]): Promise<void> {
-  for (const batch of chunk(paths, STORAGE_REMOVE_CHUNK)) {
-    try {
-      const { error } = await supabase.storage.from("card-media").remove(batch);
-      if (error) console.error("[anki-import] could not remove uploaded media", error.message);
-    } catch (error) {
-      console.error("[anki-import] could not remove uploaded media", error);
-    }
-  }
-}
-
-const MEDIA_CONTENT_TYPES: Record<string, string> = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-  gif: "image/gif",
-  svg: "image/svg+xml",
-  bmp: "image/bmp",
-  avif: "image/avif",
-  tif: "image/tiff",
-  tiff: "image/tiff",
-  mp3: "audio/mpeg",
-  m4a: "audio/mp4",
-  aac: "audio/aac",
-  ogg: "audio/ogg",
-  oga: "audio/ogg",
-  opus: "audio/ogg",
-  wav: "audio/wav",
-  webm: "audio/webm",
-};
 
 /**
  * Cards per request. Each row carries the card's text and tags (about 3 KB on
@@ -306,17 +287,12 @@ const MEDIA_PROGRESS_INTERVAL_MS = 2000;
 
 /** Media upload occupies this slice of the 0-100 progress range. */
 const MEDIA_PROGRESS_START = 12;
+/** Reading and hashing the files ends here; uploading the new ones takes the rest. */
+const MEDIA_PROGRESS_HASHED = 22;
 const MEDIA_PROGRESS_END = 55;
+/** Keys per index lookup or record call. */
+const MEDIA_INDEX_CHUNK = 1000;
 const DECKS_PROGRESS_END = 98;
-
-function contentTypeFor(filename: string): string | null {
-  const ext = filename.split(".").pop()?.toLowerCase();
-  return ext ? MEDIA_CONTENT_TYPES[ext] ?? null : null;
-}
-
-function safeFileName(name: string): string {
-  return name.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "image";
-}
 
 function chunk<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
@@ -366,26 +342,32 @@ function isDuplicateUploadError(error: unknown): boolean {
   return uploadErrorCodes(error).includes(409);
 }
 
-type MediaUploadOutcome =
-  | { status: "uploaded"; url: string }
+export type MediaStoreOutcome =
+  /** The file is in the bucket at this path (stored now, or it was there already). */
+  | "stored"
   /** The bucket will not take this file; trying again cannot help. */
-  | { status: "rejected" }
+  | "rejected"
   /** Every try hit a failure that could have passed. */
-  | { status: "failed" };
+  | "failed";
+
+/** SHA-256 of a file, in lower-case hex. */
+export function sha256Hex(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
 
 /**
- * Upload one media file to `storagePath`. A failure that could pass (rate
- * limit, server error, dropped connection) is tried again with a growing wait.
+ * Store one media file at `storagePath`, a path named by the file's content.
+ * A failure that could pass (rate limit, server error, dropped connection) is
+ * tried again with a growing wait. "Already exists" is success on any try:
+ * the path says what the bytes are, so the file there is this file.
  */
-async function uploadMediaFile(
+export async function storeAnkiMediaFile(
   supabase: SupabaseClient,
   storagePath: string,
   bytes: Uint8Array,
   contentType: string,
-  retryMs: number,
-  /** True when an earlier round already tried this path, so the file may be there. */
-  triedBefore: boolean,
-): Promise<MediaUploadOutcome> {
+  retryMs = MEDIA_UPLOAD_RETRY_MS,
+): Promise<MediaStoreOutcome> {
   const bucket = supabase.storage.from("card-media");
 
   for (let attempt = 1; attempt <= MEDIA_UPLOAD_ATTEMPTS; attempt += 1) {
@@ -394,138 +376,254 @@ async function uploadMediaFile(
       const { error } = await bucket.upload(storagePath, bytes, {
         contentType,
         upsert: false,
-        // Each import writes to fresh paths that never change — cache aggressively
-        // so images load instantly on repeat views instead of refetching every hour.
+        // The path is the file's content hash, so what is there never changes.
         cacheControl: "31536000",
       });
-      // "Already exists" on a retry means an earlier try landed though its
-      // reply never arrived.
-      if (!error || ((attempt > 1 || triedBefore) && isDuplicateUploadError(error))) {
-        return { status: "uploaded", url: bucket.getPublicUrl(storagePath).data.publicUrl };
-      }
-      if (isPermanentUploadError(error)) return { status: "rejected" };
+      if (!error || isDuplicateUploadError(error)) return "stored";
+      if (isPermanentUploadError(error)) return "rejected";
     } catch (error) {
       if (lastAttempt) throw error;
     }
     if (!lastAttempt) await sleep(Math.min(retryMs * 2 ** (attempt - 1), MEDIA_UPLOAD_RETRY_MAX_MS));
   }
-  return { status: "failed" };
+  return "failed";
+}
+
+type IndexError = { message?: string; code?: string | null; status?: number } | null;
+
+/** Call an index function, trying again after a failure that could pass. */
+async function callMediaIndex(
+  index: SupabaseClient,
+  fn: "lookup_anki_media" | "record_anki_media",
+  args: Record<string, unknown>,
+): Promise<{ data: unknown; error: IndexError }> {
+  for (let attempt = 1; ; attempt += 1) {
+    let data: unknown = null;
+    let error: IndexError;
+    try {
+      ({ data, error } = await index.rpc(fn, args));
+    } catch (thrown) {
+      error = { message: thrown instanceof Error ? thrown.message : String(thrown) };
+    }
+    if (!error || !isRetryableWriteError(error) || attempt >= WRITE_ATTEMPTS) return { data, error };
+    await sleep(Math.min(WRITE_RETRY_MS * 2 ** (attempt - 1), WRITE_RETRY_MAX_MS));
+  }
 }
 
 /**
- * Upload referenced image and audio media to the public card-media bucket and
- * return a filename -> hosted URL map. Several files upload at once. A file
- * the package lacks, of an unsupported type, or that the bucket rejects is
- * skipped; one whose upload keeps failing is tried again after the rest and
- * counted as failed if it still will not go. Cards import either way, and a
- * reference with no hosted file is dropped on rewrite. Every stored path is
- * pushed to `created` as it lands, so a failed import can remove it.
+ * Which of `keys` are already stored for `owner` or in the shared pool. The
+ * value is true for a shared file. Pass `owner` null to ask about the shared
+ * pool alone. A lookup that fails throws.
+ */
+export async function lookupAnkiMedia(
+  index: SupabaseClient,
+  owner: string | null,
+  keys: string[],
+): Promise<Map<string, boolean>> {
+  const known = new Map<string, boolean>();
+  for (const batch of chunk(keys, MEDIA_INDEX_CHUNK)) {
+    const { data, error } = await callMediaIndex(index, "lookup_anki_media", { p_owner: owner, p_keys: batch });
+    if (error) throw new Error(error.message || "Could not look up stored media");
+    for (const row of (data ?? []) as Array<{ key: string; shared: boolean }>) {
+      // The shared copy wins when both exist.
+      if (row.shared || !known.has(row.key)) known.set(row.key, Boolean(row.shared));
+    }
+  }
+  return known;
+}
+
+/** Record files as stored for `owner` (null for the shared pool). */
+export async function recordAnkiMedia(
+  index: SupabaseClient,
+  owner: string | null,
+  files: Array<{ key: string; size: number }>,
+): Promise<void> {
+  for (const batch of chunk(files, MEDIA_INDEX_CHUNK)) {
+    const { error } = await callMediaIndex(index, "record_anki_media", {
+      p_owner: owner,
+      p_keys: batch.map((file) => file.key),
+      p_sizes: batch.map((file) => file.size),
+    });
+    if (error) throw new Error(error.message || "Could not record stored media");
+  }
+}
+
+/** Run `work` over `items`, `limit` at a time. The first error stops new work and is thrown. */
+async function runPool<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  let failure: { error: unknown } | null = null;
+  const run = async () => {
+    while (!failure && next < items.length) {
+      const item = items[next]!;
+      next += 1;
+      try {
+        await work(item);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  if (failure) throw (failure as { error: unknown }).error;
+}
+
+/**
+ * Make sure every referenced image and audio file is in the public card-media
+ * bucket and return a filename -> hosted URL map.
+ *
+ * Each file is named by its content (`<sha256>.<ext>`), so a file is stored
+ * once however many imports or filenames use it. The files are hashed, the
+ * index says which are already stored (in the user's own folder, or in the
+ * shared pool), and only the rest upload, several at once. A file the package
+ * lacks, of a type or size the bucket refuses, is skipped; one whose upload
+ * keeps failing is tried again after the rest and counted as failed if it
+ * still will not go. Cards import either way, and a reference with no hosted
+ * file is dropped on rewrite.
+ *
+ * Nothing stored here is removed if the import later fails: an earlier deck
+ * may use the same file, and the next try will find it instead of uploading.
  */
 async function uploadMedia(
   supabase: SupabaseClient,
   userId: string,
   parsed: ParsedApkg,
   options: AnkiImportOptions,
-  created: string[],
-): Promise<{ map: Map<string, string>; imported: number; skipped: number; failed: number }> {
+): Promise<{ map: Map<string, string>; imported: number; reused: number; skipped: number; failed: number }> {
   const refs = [...referencedMedia(parsed.decks)];
-  const map = new Map<string, string>();
-  let imported = 0;
-  let skipped = 0;
-  let processed = 0;
-  let failure: { error: unknown } | null = null;
-  let lastProgressAt = Date.now();
+  const index = options.mediaIndex ?? supabase;
+  const publicUrl = (path: string) => supabase.storage.from("card-media").getPublicUrl(path).data.publicUrl;
   const retryMs = Math.max(0, options.mediaUploadRetryMs ?? MEDIA_UPLOAD_RETRY_MS);
-  /** One storage path per file for the whole import, so a later round finds an upload that did land. */
-  const storagePaths = new Map<string, string>();
-  const pathFor = (filename: string) => {
-    let path = storagePaths.get(filename);
-    if (!path) {
-      path = `${userId}/anki/${randomUUID()}-${safeFileName(filename)}`;
-      storagePaths.set(filename, path);
-    }
-    return path;
-  };
+  const requested = Math.floor(options.mediaUploadConcurrency ?? DEFAULT_MEDIA_UPLOAD_CONCURRENCY);
+  const limit = Math.max(1, Math.min(MAX_MEDIA_UPLOAD_CONCURRENCY, requested || 1));
+  const readFile = async (filename: string): Promise<Uint8Array | null> =>
+    options.mediaReader ? options.mediaReader(filename) : parsed.media.get(filename) ?? null;
 
-  const reportProgress = async () => {
+  let lastProgressAt = Date.now();
+  const reportProgress = async (from: number, to: number, done: number, total: number) => {
     if (!options.onProgress) return;
     const now = Date.now();
     if (now - lastProgressAt < MEDIA_PROGRESS_INTERVAL_MS) return;
-    // Claimed before awaiting, so one uploader reports per interval.
+    // Claimed before awaiting, so one worker reports per interval.
     lastProgressAt = now;
-    const frac = processed / refs.length;
-    await options.onProgress(
-      Math.round(MEDIA_PROGRESS_START + frac * (MEDIA_PROGRESS_END - MEDIA_PROGRESS_START)),
-      "media",
-    );
+    await options.onProgress(Math.round(from + (done / Math.max(1, total)) * (to - from)), "media");
   };
 
-  const requested = Math.floor(options.mediaUploadConcurrency ?? DEFAULT_MEDIA_UPLOAD_CONCURRENCY);
-  const limit = Math.max(1, Math.min(MAX_MEDIA_UPLOAD_CONCURRENCY, requested || 1));
-
-  /** Upload `filenames` several at once; returns the ones whose upload kept failing. */
-  const uploadRound = async (filenames: string[], firstRound: boolean): Promise<string[]> => {
-    const stillFailing: string[] = [];
-    let next = 0;
-    const uploadNext = async () => {
-      while (!failure && next < filenames.length) {
-        const filename = filenames[next]!;
-        next += 1;
-        try {
-          throwIfAborted(options.signal);
-          const bytes = options.mediaReader
-            ? await options.mediaReader(filename)
-            : parsed.media.get(filename) ?? null;
-          const contentType = contentTypeFor(filename);
-          const outcome: MediaUploadOutcome = bytes && contentType
-            ? await uploadMediaFile(supabase, pathFor(filename), bytes, contentType, retryMs, !firstRound)
-            : { status: "rejected" };
-          if (outcome.status === "uploaded") {
-            map.set(filename, outcome.url);
-            created.push(pathFor(filename));
-            imported += 1;
-          } else if (outcome.status === "rejected") {
-            skipped += 1;
-          } else {
-            stillFailing.push(filename);
-          }
-          if (firstRound) processed += 1;
-          // Later rounds change no count, but the write shows the job is alive.
-          await reportProgress();
-        } catch (error) {
-          // Stop the other uploaders taking new files; the import fails as it
-          // did when a single upload threw.
-          failure ??= { error };
-        }
+  // 1. A key for every file: hashed from the package's bytes, or the one the
+  //    client gave for a file it left out of a slim package.
+  const keyOf = new Map<string, string>();
+  /** For each key hashed here: a filename that has those bytes, and their size. */
+  const inPackage = new Map<string, { filename: string; size: number }>();
+  let skipped = 0;
+  let hashed = 0;
+  await runPool(refs, limit, async (filename) => {
+    throwIfAborted(options.signal);
+    const contentType = ankiMediaContentType(filename);
+    const bytes = contentType ? await readFile(filename) : null;
+    if (bytes) {
+      const key = bytes.length > 0 && bytes.length <= ANKI_MEDIA_MAX_BYTES
+        ? ankiMediaKey(sha256Hex(bytes), filename)
+        : null;
+      if (key) {
+        keyOf.set(filename, key);
+        if (!inPackage.has(key)) inPackage.set(key, { filename, size: bytes.length });
+      } else {
+        skipped += 1;
       }
-    };
-    await Promise.all(Array.from({ length: Math.min(limit, filenames.length) }, uploadNext));
-    if (failure) throw (failure as { error: unknown }).error;
+    } else {
+      const claimed = contentType ? options.clientMediaKeys?.get(filename) : undefined;
+      if (claimed && ankiMediaKeyContentType(claimed) === contentType) keyOf.set(filename, claimed);
+      else skipped += 1;
+    }
+    hashed += 1;
+    await reportProgress(MEDIA_PROGRESS_START, MEDIA_PROGRESS_HASHED, hashed, refs.length);
+  });
+
+  // 2. What is already stored. If the index cannot be read, every file is
+  //    sent; one that is already there answers "already exists".
+  const keys = [...new Set(keyOf.values())];
+  let known = new Map<string, boolean>();
+  try {
+    known = await lookupAnkiMedia(index, userId, keys);
+  } catch (error) {
+    console.error("[anki-import] could not read the stored-media index; uploading every file", error);
+  }
+
+  // 3. Upload what is new, and record each file as it lands.
+  const toUpload = [...inPackage.keys()].filter((key) => !known.has(key));
+  const stored = new Set<string>();
+  const rejected = new Set<string>();
+  let unrecorded: Array<{ key: string; size: number }> = [];
+  const flushRecords = async () => {
+    const batch = unrecorded;
+    unrecorded = [];
+    if (batch.length === 0) return;
+    try {
+      await recordAnkiMedia(index, userId, batch);
+    } catch (error) {
+      // The file is stored either way; the next import finds it by "already exists".
+      console.error("[anki-import] could not record stored media", error);
+    }
+  };
+
+  let uploaded = 0;
+  /** Upload `batch` several at once; returns the keys whose upload kept failing. */
+  const uploadRound = async (batch: string[], firstRound: boolean): Promise<string[]> => {
+    const stillFailing: string[] = [];
+    await runPool(batch, limit, async (key) => {
+      throwIfAborted(options.signal);
+      const source = inPackage.get(key)!;
+      const bytes = await readFile(source.filename);
+      const contentType = ankiMediaKeyContentType(key);
+      const outcome: MediaStoreOutcome = bytes && contentType
+        ? await storeAnkiMediaFile(supabase, userAnkiMediaPath(userId, key), bytes, contentType, retryMs)
+        : "rejected";
+      if (outcome === "stored") {
+        stored.add(key);
+        unrecorded.push({ key, size: source.size });
+        if (unrecorded.length >= MEDIA_INDEX_CHUNK) await flushRecords();
+      } else if (outcome === "rejected") {
+        rejected.add(key);
+      } else {
+        stillFailing.push(key);
+      }
+      if (firstRound) uploaded += 1;
+      // Later rounds change no count, but the write shows the job is alive.
+      await reportProgress(MEDIA_PROGRESS_HASHED, MEDIA_PROGRESS_END, uploaded, toUpload.length);
+    });
     return stillFailing;
   };
 
-  let failing = await uploadRound(refs, true);
-  for (let round = 0; round < MEDIA_UPLOAD_EXTRA_ROUNDS && failing.length > 0; round += 1) {
-    // Whatever broke the first tries (a dropped connection, a busy server) has
-    // had the rest of the upload to clear.
-    await sleep(Math.min(retryMs * 4, MEDIA_UPLOAD_RETRY_MAX_MS));
-    failing = await uploadRound(failing, false);
+  try {
+    let failing = await uploadRound(toUpload, true);
+    for (let round = 0; round < MEDIA_UPLOAD_EXTRA_ROUNDS && failing.length > 0; round += 1) {
+      // Whatever broke the first tries (a dropped connection, a busy server) has
+      // had the rest of the upload to clear.
+      await sleep(Math.min(retryMs * 4, MEDIA_UPLOAD_RETRY_MAX_MS));
+      failing = await uploadRound(failing, false);
+    }
+  } finally {
+    await flushRecords();
   }
 
-  if (failing.length > 0) {
-    // A try whose reply was lost may still have stored the file; nothing will
-    // point at it, so remove what is there.
-    const leftovers = failing.map((filename) => pathFor(filename));
-    for (const batch of chunk(leftovers, 100)) {
-      try {
-        await supabase.storage.from("card-media").remove(batch);
-      } catch {
-        // Best effort: an unused file is harmless.
-      }
+  // 4. Point each filename at its hosted file.
+  const map = new Map<string, string>();
+  let reused = 0;
+  let failed = 0;
+  for (const [filename, key] of keyOf) {
+    const shared = known.get(key);
+    if (shared !== undefined || stored.has(key)) {
+      const path = shared ? sharedAnkiMediaPath(key) : userAnkiMediaPath(userId, key);
+      map.set(filename, publicUrl(path));
+      if (shared !== undefined) reused += 1;
+    } else if (rejected.has(key)) {
+      skipped += 1;
+    } else {
+      // Its upload kept failing, or the client named a file the server does not have.
+      failed += 1;
     }
   }
 
-  return { map, imported, skipped, failed: failing.length };
+  return { map, imported: map.size, reused, skipped, failed };
 }
 
 function deckSettings(deck: ImportedDeck, importScheduling: boolean) {
@@ -812,20 +910,13 @@ export async function importAnkiPackage(
   parsed: ParsedApkg,
   options: AnkiImportOptions = {},
 ): Promise<AnkiImportResult> {
-  const createdMedia: string[] = [];
-  let uploaded: Awaited<ReturnType<typeof uploadMedia>>;
-  try {
-    uploaded = await uploadMedia(supabase, userId, parsed, options, createdMedia);
-  } catch (error) {
-    await removeMedia(supabase, createdMedia);
-    throw error;
-  }
   const {
     map: mediaMap,
     imported: mediaImported,
+    reused: mediaReused,
     skipped: mediaSkipped,
     failed: mediaFailed,
-  } = uploaded;
+  } = await uploadMedia(supabase, userId, parsed, options);
 
   const importScheduling = options.importScheduling ?? true;
   const fsrs7Weights = importScheduling ? await loadFsrs7Weights(supabase, userId) : undefined;
@@ -850,6 +941,7 @@ export async function importAnkiPackage(
     suspendedImported: 0,
     reviewLogsImported: 0,
     mediaImported,
+    mediaReused,
     mediaSkipped,
     mediaFailed,
     fsrsPresetsApplied: 0,
@@ -911,7 +1003,6 @@ export async function importAnkiPackage(
     } catch (cleanupError) {
       console.error("[anki-import] could not remove partial decks", cleanupError);
     }
-    await removeMedia(supabase, createdMedia);
     throw error;
   }
 

@@ -2,10 +2,10 @@ import { readFile } from "node:fs/promises";
 import { NextResponse } from "next/server";
 import JSZip from "jszip";
 import { parseApkg, parseApkgFromZip, readApkgMediaFile } from "@deephaus/apkg";
-import { MAX_APKG_BYTES } from "@deephaus/shared";
+import { ANKI_MEDIA_KEYS_ENTRY, MAX_APKG_BYTES, parseAnkiMediaKeys } from "@deephaus/shared";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { FSRS6_PARAM_COUNT } from "@/lib/fsrs/scheduler";
 import { importAnkiPackage } from "@/lib/import/anki-import";
 import { assertApkgStoragePathOwned } from "@/lib/import/apkg-import-constants";
@@ -121,6 +121,11 @@ export const POST = withApiTiming(async function POST(request: Request) {
       deckNameOverride,
       importScheduling,
       mediaReader: zip ? (name) => readApkgMediaFile(zip, name) : undefined,
+      clientMediaKeys: zip
+        ? parseAnkiMediaKeys((await zip.file(ANKI_MEDIA_KEYS_ENTRY)?.async("uint8array")) ?? null)
+        : undefined,
+      // This import runs as the user; the stored-media index is server-only.
+      mediaIndex: createServiceClient(),
     });
     return NextResponse.json({ ...result, source: parsed.stats }, { status: 201 });
   } catch (error) {
