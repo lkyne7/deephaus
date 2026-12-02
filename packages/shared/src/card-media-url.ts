@@ -3,41 +3,14 @@ import { extractCardMediaUrls, isAllowedImageSrc } from "./card-content.js";
 /** Public bucket for card images embedded in field markdown. */
 export const CARD_MEDIA_BUCKET = "card-media";
 
-export type CardMediaResizeMode = "cover" | "contain" | "fill";
-
-/** Preset widths for common UI surfaces (height follows aspect ratio). */
+/** The surface an image is shown on. Kept for callers; every surface gets the stored file. */
 export type CardMediaDisplaySize = "thumb" | "browse" | "study" | "preview";
-
-const DISPLAY_PRESETS: Record<
-  CardMediaDisplaySize,
-  { width: number; quality: number; resize: CardMediaResizeMode }
-> = {
-  thumb: { width: 320, quality: 72, resize: "contain" },
-  browse: { width: 560, quality: 75, resize: "contain" },
-  preview: { width: 720, quality: 76, resize: "contain" },
-  study: { width: 960, quality: 78, resize: "contain" },
-};
 
 const OBJECT_PUBLIC_RE =
   /^(https?:\/\/[^/]+)\/storage\/v1\/object\/public\/card-media\/(.+)$/i;
 
 const RENDER_PUBLIC_RE =
   /^(https?:\/\/[^/]+)\/storage\/v1\/render\/image\/public\/card-media\/([^?]+)/i;
-
-export type CardMediaTransformOptions = {
-  width?: number;
-  quality?: number;
-  resize?: CardMediaResizeMode;
-};
-
-function buildRenderUrl(
-  origin: string,
-  objectPath: string,
-  opts: Required<CardMediaTransformOptions>,
-): string {
-  const query = `width=${opts.width}&quality=${opts.quality}&resize=${encodeURIComponent(opts.resize)}`;
-  return `${origin}/storage/v1/render/image/public/${CARD_MEDIA_BUCKET}/${objectPath}?${query}`;
-}
 
 /** True when `src` points at our public card-media bucket (object or render URL). */
 export function isSupabaseCardMediaUrl(src: string): boolean {
@@ -73,52 +46,44 @@ export function isCardMediaUrlOnOrigin(
 }
 
 /**
- * Return a Supabase Storage image-transformation URL for card-media assets.
- * Non–card-media URLs are returned unchanged (external images, data URLs, etc.).
+ * The address to show a card image from: the stored file itself.
  *
- * @see https://supabase.com/docs/guides/storage/serving/image-transformations
+ * Images used to be requested through Storage's resizing service
+ * (`/render/image/…`). That service is billed per distinct image resized in a
+ * month, with 100 included, and once the allowance is used it refuses every
+ * request. One imported deck can hold tens of thousands of images, so studying
+ * it used the allowance up and every card image on the site stopped loading
+ * (December 2026). Stored files have no such limit and are cached for a year.
+ *
+ * A resizing address already saved in a card is turned back into the file's
+ * address. Anything that is not a card-media address is returned unchanged
+ * (external images, data URLs, and so on).
  */
-export function cardMediaDisplayUrl(
-  src: string,
-  opts: CardMediaTransformOptions = {},
-): string {
+export function cardMediaDisplayUrl(src: string): string {
   const trimmed = src.trim();
   if (!trimmed || !isAllowedImageSrc(trimmed)) return trimmed;
-
-  const width = clampInt(opts.width ?? 960, 1, 2500);
-  const quality = clampInt(opts.quality ?? 75, 20, 100);
-  const resize = opts.resize ?? "contain";
 
   const renderMatch = trimmed.match(RENDER_PUBLIC_RE);
   if (renderMatch) {
     const [, origin, objectPath] = renderMatch;
-    return buildRenderUrl(origin, objectPath, { width, quality, resize });
+    return `${origin}/storage/v1/object/public/${CARD_MEDIA_BUCKET}/${objectPath}`;
   }
-
-  const objectMatch = trimmed.match(OBJECT_PUBLIC_RE);
-  if (objectMatch) {
-    const [, origin, objectPath] = objectMatch;
-    return buildRenderUrl(origin, objectPath, { width, quality, resize });
-  }
-
   return trimmed;
 }
 
+/** The address to show a card image from on a given surface. See {@link cardMediaDisplayUrl}. */
 export function cardMediaDisplayUrlSized(
   src: string,
-  size: CardMediaDisplaySize,
+  // Kept so call sites say where the image goes; no surface gets a resized copy.
+  _size: CardMediaDisplaySize,
 ): string {
-  return cardMediaDisplayUrl(src, DISPLAY_PRESETS[size]);
+  return cardMediaDisplayUrl(src);
 }
 
-/** Image URLs from card fields, rewritten for Supabase image transforms when applicable. */
+/** Image addresses from card fields, as they should be shown. */
 export function extractCardMediaDisplayUrls(
   size: CardMediaDisplaySize,
   ...fields: Array<string | null | undefined>
 ): string[] {
   return extractCardMediaUrls(...fields).map((url) => cardMediaDisplayUrlSized(url, size));
-}
-
-function clampInt(value: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, Math.round(value)));
 }
