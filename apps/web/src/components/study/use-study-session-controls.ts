@@ -117,6 +117,8 @@ export function useStudyShortcuts({
         onRedo();
         return;
       }
+      // Enter on a focused card link opens the link, as anywhere else.
+      if (key === "Enter" && event.target instanceof Element && event.target.closest("a[href]")) return;
       if (key === " " || key === "Enter") {
         event.preventDefault();
         if (!revealed) onReveal();

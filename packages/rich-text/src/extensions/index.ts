@@ -7,6 +7,7 @@ import TextStyle from "@tiptap/extension-text-style";
 import Underline from "@tiptap/extension-underline";
 import StarterKit from "@tiptap/starter-kit";
 import type { Extensions } from "@tiptap/core";
+import { safeLinkHref } from "@deephaus/shared";
 import { AudioClip } from "./audio-clip.js";
 import { CardCode } from "./card-code.js";
 import { ClozeMark } from "./cloze.js";
@@ -39,6 +40,15 @@ export function getCardEditorExtensions(options: CardEditorExtensionOptions = {}
       openOnClick: false,
       autolink: true,
       linkOnPaste: true,
+      defaultProtocol: "https",
+      // Only web pages and email addresses: a `javascript:`/`data:` href is
+      // dropped when parsed, never autolinked, and rendered with no href.
+      isAllowedUri: (url) => safeLinkHref(url) != null,
+      HTMLAttributes: {
+        target: "_blank",
+        rel: "noopener noreferrer",
+        class: null,
+      },
     }),
     ResizableImage.configure({
       inline: false,

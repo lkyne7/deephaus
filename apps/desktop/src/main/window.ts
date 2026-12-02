@@ -2,6 +2,7 @@ import { BrowserWindow, net, screen, session, shell, type Session } from "electr
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DesktopConfig } from "./config";
+import { isExternalLinkUrl } from "./external-links";
 import { IPC } from "./ipc";
 import { saveState, type DesktopState } from "./state";
 
@@ -150,16 +151,17 @@ export function createAppWindow(config: DesktopConfig, state: DesktopState): App
 
   const contents = window.webContents;
 
-  // Everything outside the app origin opens in the system browser.
+  // Everything outside the app origin opens in the system browser (card links
+  // included); an address that is not a web page or email goes nowhere.
   contents.on("will-navigate", (event, url) => {
     if (isAppUrl(config, url) || isOfflinePage(url)) return;
     event.preventDefault();
-    void shell.openExternal(url);
+    if (isExternalLinkUrl(url)) void shell.openExternal(url);
   });
   contents.setWindowOpenHandler(({ url }) => {
     if (isAppUrl(config, url)) {
       void contents.loadURL(url);
-    } else if (/^(https?|mailto):/i.test(url)) {
+    } else if (isExternalLinkUrl(url)) {
       void shell.openExternal(url);
     }
     return { action: "deny" };

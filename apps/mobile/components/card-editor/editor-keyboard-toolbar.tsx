@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { normalizeUserLinkInput } from "@deephaus/shared";
 import { useEditorToolbar } from "@/components/card-editor/editor-toolbar-context";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { TextPromptModal } from "@/components/ui/text-prompt-modal";
@@ -230,6 +231,13 @@ export function EditorKeyboardToolbar({
                 disabled={disabled}
                 onPress={() => handle?.toggleCode()}
               />
+              <ToolButton
+                label={state?.link ? "Edit link" : "Add link"}
+                icon="link"
+                active={Boolean(state?.link)}
+                disabled={disabled}
+                onPress={() => openPrompt({ kind: "link", fieldId: active.id, href: state?.link ?? "" })}
+              />
               <View style={styles.separator} />
               <ToolButton
                 label="Bullet list"
@@ -335,6 +343,36 @@ export function EditorKeyboardToolbar({
           if (prompt.pos != null) target?.setLatexFormula(prompt.pos, trimmed);
           else target?.insertLatex(trimmed, prompt.display);
           // The modal took the keyboard; the editor can't bring it back itself.
+          target?.blur();
+        }}
+        onClose={closePrompt}
+      />
+      <TextPromptModal
+        visible={prompt?.kind === "link"}
+        title={prompt?.kind === "link" && prompt.href ? "Edit link" : "Add link"}
+        description="A web address or email. Selected text becomes the link; with nothing selected, the address is added."
+        placeholder="https://example.com"
+        initialValue={prompt?.kind === "link" ? prompt.href : ""}
+        submitLabel={prompt?.kind === "link" && prompt.href ? "Update" : "Add"}
+        clearLabel={prompt?.kind === "link" && prompt.href ? "Remove link" : undefined}
+        accessibilityLabel="Link address"
+        autoCapitalize="none"
+        keyboardType="url"
+        onSubmit={(value) => {
+          const target = promptField();
+          const href = normalizeUserLinkInput(value);
+          if (!href) {
+            if (value.trim()) {
+              Alert.alert("Can't add that link", "Use a web address (https://…) or an email address.");
+            }
+            return;
+          }
+          target?.setLink(href);
+          target?.blur();
+        }}
+        onClear={() => {
+          const target = promptField();
+          target?.removeLink();
           target?.blur();
         }}
         onClose={closePrompt}

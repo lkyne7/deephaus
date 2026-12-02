@@ -7,14 +7,11 @@ import {
   type TextStyle,
 } from "react-native";
 import { InlineMath, inlineMathDepth } from "@/components/math-formula";
+import { clozeAnswers, parseInlineSegments, type InlineSegment } from "@/lib/card-inline-markup";
+import { openCardLink } from "@/lib/open-card-link";
 import { emphasisFont } from "@/lib/fonts";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
-
-// `$…$` and `$$…$$` mirror @deephaus/rich-text's markdown parser. RichCardContent lifts
-// `$$…$$` onto its own line first; anywhere else (list rows) it renders inline.
-const TOKEN_PATTERN =
-  /\{\{c(\d+)::([^:}]*)(?:::([^}]*))?\}\}|\*\*([^*]+)\*\*|(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)|\$\$([\s\S]+?)\$\$/g;
 
 type Mode = "hidden" | "revealed" | "plain" | "list";
 
@@ -29,47 +26,12 @@ type Props = {
   studyView?: boolean;
   textStyle?: StyleProp<TextStyle>;
   numberOfLines?: number;
+  /**
+   * Whether a tap on a link opens it. Defaults to on, except in truncated list
+   * rows (`numberOfLines`), where a tap opens the card.
+   */
+  linksPressable?: boolean;
 };
-
-type Segment =
-  | { kind: "text"; value: string }
-  | { kind: "bold"; value: string }
-  | { kind: "math"; formula: string }
-  | { kind: "cloze"; ord: number; answer: string; hint?: string };
-
-function parseSegments(text: string): Segment[] {
-  const segments: Segment[] = [];
-  let lastIndex = 0;
-  TOKEN_PATTERN.lastIndex = 0;
-
-  for (const match of text.matchAll(TOKEN_PATTERN)) {
-    const index = match.index ?? 0;
-    if (index > lastIndex) {
-      segments.push({ kind: "text", value: text.slice(lastIndex, index) });
-    }
-    if (match[1] != null) {
-      segments.push({
-        kind: "cloze",
-        ord: Number.parseInt(match[1], 10),
-        answer: match[2] ?? "",
-        hint: match[3] || undefined,
-      });
-    } else if (match[4] != null) {
-      segments.push({ kind: "bold", value: match[4] });
-    } else if (match[5] != null) {
-      segments.push({ kind: "math", formula: match[5] });
-    } else if (match[6] != null) {
-      segments.push({ kind: "math", formula: match[6].trim() });
-    }
-    lastIndex = index + match[0].length;
-  }
-
-  if (lastIndex < text.length) {
-    segments.push({ kind: "text", value: text.slice(lastIndex) });
-  }
-
-  return segments;
-}
 
 type ClozeLook = "blank" | "answer" | "text";
 
@@ -152,17 +114,7 @@ function ClozeBlank({
   );
 }
 
-/** Distinct deletions in the order they first appear, for a list's answer column. */
-export function clozeAnswers(text: string | null | undefined): { ord: number; answer: string }[] {
-  const seen = new Map<number, string[]>();
-  for (const segment of parseSegments(text ?? "")) {
-    if (segment.kind !== "cloze") continue;
-    const answers = seen.get(segment.ord) ?? [];
-    answers.push(segment.answer);
-    seen.set(segment.ord, answers);
-  }
-  return [...seen].map(([ord, answers]) => ({ ord, answer: answers.join(" … ") }));
-}
+export { clozeAnswers };
 
 export function ClozeText({
   text,
@@ -171,6 +123,7 @@ export function ClozeText({
   studyView = false,
   textStyle,
   numberOfLines,
+  linksPressable = numberOfLines == null,
 }: Props) {
   const { colors } = useTheme();
 
@@ -197,11 +150,16 @@ export function ClozeText({
           textDecorationLine: "underline",
           textDecorationColor: colors.accent,
         },
+        link: {
+          color: colors.accentInk,
+          textDecorationLine: "underline",
+          textDecorationColor: colors.accent,
+        },
       }),
     [metrics.fontSize, metrics.lineHeight, metrics.fontFamily, colors],
   );
 
-  const segments = useMemo(() => parseSegments(text), [text]);
+  const segments = useMemo(() => parseInlineSegments(text), [text]);
 
   if (!text || segments.length === 0) return null;
 
@@ -210,39 +168,74 @@ export function ClozeText({
     mode === "list" &&
     new Set(segments.flatMap((segment) => (segment.kind === "cloze" ? [segment.ord] : []))).size > 1;
 
-  const nodes: ReactNode[] = segments.map((segment, index) => {
-    if (segment.kind === "text") {
-      return segment.value;
-    }
-
+  /** Text, bold, formulas and links; a deletion's own parts are drawn the same way. */
+  const renderInline = (segment: InlineSegment, key: string): ReactNode => {
+    if (segment.kind === "text") return segment.value;
     if (segment.kind === "math") {
       return (
         <InlineMath
-          key={`m-${index}`}
+          key={key}
           formula={segment.formula}
           fontSize={metrics.fontSize}
           color={flatTextStyle.color ?? colors.fgPrimary}
         />
       );
     }
-
     if (segment.kind === "bold") {
       return (
-        <Text key={`b-${index}`} style={styles.bold}>
-          {segment.value}
+        <Text key={key} style={styles.bold}>
+          {segment.parts.map((part, index) => renderInline(part, `${key}-${index}`))}
         </Text>
       );
     }
+    if (segment.kind === "link") {
+      if (!segment.href) return segment.text;
+      const href = segment.href;
+      return (
+        <Text
+          key={key}
+          style={styles.link}
+          // A pressable Text takes the touch, so tapping a link on a study card
+          // opens it without revealing or grading the card.
+          onPress={linksPressable ? () => void openCardLink(href) : undefined}
+          suppressHighlighting={!linksPressable}
+          accessibilityRole={linksPressable ? "link" : undefined}
+          accessibilityHint={linksPressable ? "Opens in the browser" : undefined}
+        >
+          {segment.text}
+        </Text>
+      );
+    }
+    // A deletion inside a deletion is not read; draw its answer plainly.
+    return segment.answer;
+  };
+
+  const nodes: ReactNode[] = segments.map((segment, index) => {
+    if (segment.kind !== "cloze") return renderInline(segment, `s-${index}`);
 
     const look = clozeLook(segment.ord, mode, activeClozeOrd, studyView);
-    if (look === "text") return segment.answer;
+    if (look === "text") {
+      return (
+        <Text key={`c-${index}`}>
+          {segment.parts.map((part, partIndex) => renderInline(part, `c-${index}-${partIndex}`))}
+        </Text>
+      );
+    }
     if (look === "answer") {
       // A short answer stays on one line; a long one may wrap.
-      const answer =
-        segment.answer.length <= 24 ? segment.answer.replace(/ /g, "\u00A0") : segment.answer;
+      const keepTogether = segment.answer.length <= 24;
       return (
         <Text key={`c-${index}`} style={styles.answer}>
-          {answer}
+          {segment.parts.map((part, partIndex) =>
+            renderInline(
+              keepTogether && part.kind === "text"
+                ? { kind: "text", value: part.value.replace(/ /g, "\u00A0") }
+                : keepTogether && part.kind === "link"
+                  ? { ...part, text: part.text.replace(/ /g, "\u00A0") }
+                  : part,
+              `c-${index}-${partIndex}`,
+            ),
+          )}
         </Text>
       );
     }

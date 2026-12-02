@@ -2,6 +2,7 @@ import {
   MAX_IMAGE_DISPLAY_WIDTH,
   clampImageDisplayWidth,
   normalizeImageAspectRatio,
+  safeLinkHref,
 } from "@deephaus/shared";
 
 /**
@@ -61,7 +62,8 @@ const ALLOWED_TAGS = new Set([
 
 const GLOBAL_ALLOWED_ATTRS = new Set(["class", "aria-hidden"]);
 const TAG_ALLOWED_ATTRS: Record<string, Set<string>> = {
-  a: new Set(["href", "target", "rel"]),
+  // `target` and `rel` are written by the sanitizer itself, never copied.
+  a: new Set(["href"]),
   img: new Set([
     "src",
     "alt",
@@ -164,7 +166,8 @@ function sanitizeTag(tagName: string, attrs: string, closing: boolean): string {
     const value = match[3] ?? match[4] ?? match[5] ?? "";
     if (!isAllowedAttr(tagName, attrName)) continue;
     const lowerName = attrName.toLowerCase();
-    if (lowerName === "href" && isUnsafeUrl(value, true)) continue;
+    // A link may only go to a web page or an email address.
+    if (lowerName === "href" && safeLinkHref(value) == null) continue;
     if (lowerName === "src" && isUnsafeUrl(value, false)) continue;
     if (tagName === "img" && lowerName === "data-display-width") {
       imageDisplayWidth = clampImageDisplayWidth(value);
@@ -198,6 +201,12 @@ function sanitizeTag(tagName: string, attrs: string, closing: boolean): string {
           )
         : imageStyle;
     if (controlledStyle) allowedAttrs.push(`style="${controlledStyle}"`);
+  }
+
+  if (tagName === "a" && allowedAttrs.some((attr) => attr.startsWith("href="))) {
+    // Card links open in a new tab (the desktop app sends that to the system
+    // browser) and give the page they open no handle back to the app.
+    allowedAttrs.push('target="_blank"', 'rel="noopener noreferrer"');
   }
 
   return allowedAttrs.length > 0

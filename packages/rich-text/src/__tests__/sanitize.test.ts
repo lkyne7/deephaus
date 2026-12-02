@@ -133,14 +133,33 @@ describe("sanitizeCardHtml", () => {
     }
     expect(sanitizeCardHtml(`<img src="data:image/svg+xml,<svg onload=alert(1)>">`)).toBe("<img>");
 
-    for (const html of [
-      '<a href="https://example.com/javascript:guide?x=1&amp;y=2">t</a>',
-      '<a href="mailto:a@example.com">t</a>',
-      '<a href="/decks?deck=1#javascript:">t</a>',
-      '<img src="https://cdn.example.com/a.png">',
-    ]) {
+    for (const html of ['<img src="https://cdn.example.com/a.png">']) {
       expect(sanitizeCardHtml(html)).toBe(html);
     }
+    for (const href of ["https://example.com/javascript:guide?x=1&amp;y=2", "mailto:a@example.com"]) {
+      expect(sanitizeCardHtml(`<a href="${href}">t</a>`)).toBe(
+        `<a href="${href}" target="_blank" rel="noopener noreferrer">t</a>`,
+      );
+    }
+  });
+
+  it("keeps only http(s) and mailto links, opening in a new tab", () => {
+    for (const href of [
+      "/decks?deck=1#javascript:",
+      "data:text/html,<b>x</b>",
+      "file:///etc/passwd",
+      "ftp://example.com",
+      "tel:123",
+      "dekki://decks",
+      "#top",
+      "https://exa mple.com",
+    ]) {
+      expect(sanitizeCardHtml(`<a href="${href}">t</a>`)).toBe("<a>t</a>");
+    }
+    // The page's own target and rel never come through.
+    expect(
+      sanitizeCardHtml('<a href="https://example.com" target="_self" rel="opener">t</a>'),
+    ).toBe('<a href="https://example.com" target="_blank" rel="noopener noreferrer">t</a>');
   });
 
   it("turns a tag that is never closed into text", () => {

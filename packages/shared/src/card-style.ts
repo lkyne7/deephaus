@@ -1,4 +1,5 @@
 import { stripCardMedia } from "./card-content.js";
+import { stripMarkdownLinks } from "./safe-link.js";
 
 /**
  * Adaptive generation: what card generation learns about how a person likes
@@ -134,7 +135,7 @@ export function clozeShape(text: string | null | undefined): ClozeShape {
 /** Card text as a reader sees it: no media, markup or cloze syntax. */
 export function plainCardText(text: string | null | undefined): string {
   if (!text) return "";
-  return stripCardMedia(text)
+  return stripMarkdownLinks(stripCardMedia(text))
     .replace(/\[(?:image|audio)\]/g, " ")
     .replace(CLOZE_RE, (_match, _n, inner: string) => {
       const sep = inner.indexOf("::");

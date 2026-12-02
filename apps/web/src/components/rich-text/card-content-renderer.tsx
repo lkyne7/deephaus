@@ -14,7 +14,7 @@ import {
   parseCardContent,
   type CardMediaDisplaySize,
 } from "@deephaus/shared";
-import { memo, useMemo, type CSSProperties } from "react";
+import { memo, useMemo, type CSSProperties, type MouseEvent } from "react";
 import "./rich-text.css";
 
 type RenderPart =
@@ -42,6 +42,16 @@ export type CardContentRendererProps = {
   className?: string;
   style?: CSSProperties;
 };
+
+/**
+ * A click on a card link opens the link (in a new tab; the desktop app sends
+ * that to the system browser) and does nothing else: a row it sits in is not
+ * selected, and a study card is not revealed or graded.
+ */
+function keepLinkClickToItself(event: MouseEvent<HTMLDivElement>) {
+  const target = event.target as Element | null;
+  if (target?.closest?.("a[href]")) event.stopPropagation();
+}
 
 /**
  * Read-only card renderer.
@@ -98,6 +108,8 @@ export const CardContentRenderer = memo(function CardContentRenderer({
 
   return (
     <div
+      onClick={keepLinkClickToItself}
+      onAuxClick={keepLinkClickToItself}
       className={`dh-card-content-renderer${clozeMode === "hidden" ? " is-hidden" : ""}${clozeMode === "revealed" ? " is-revealed" : ""}${studyView ? " is-study" : ""}${className ? ` ${className}` : ""}`}
       style={style}
     >
