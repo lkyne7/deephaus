@@ -4,7 +4,7 @@ import { AppState, Switch, View } from "react-native";
 import { useStatus, useQuery } from "@powersync/react";
 import * as Network from "expo-network";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { getLibraryMedia } from "@deephaus/local-db";
+import { createLibraryMediaSource, type LibraryMediaSource } from "@deephaus/local-db";
 import {
   OfflineMediaLibrary,
   setActiveMediaVerifier,
@@ -52,6 +52,7 @@ function AccountLibrary({ userId, children }: { userId: string; children: ReactN
     policy = useRef({ cellular, paused });
   policy.current = { cellular, paused };
   const refresh = useRef<() => Promise<void>>(async () => {});
+  const media = useRef<LibraryMediaSource | null>(null);
   const lastSyncedAt = status.lastSyncedAt?.getTime();
   useEffect(() => {
     void AsyncStorage.getItem(`deephaus:media-cellular:${userId}`).then((v) =>
@@ -72,6 +73,9 @@ function AccountLibrary({ userId, children }: { userId: string; children: ReactN
       },
     );
     manager.current = library;
+    // Rescans card text only after cards change, in short batches.
+    const source = createLibraryMediaSource(getPowerSync(), userId);
+    media.current = source;
     setActiveMediaVerifier((urls) => library.verify(urls));
     const update = async () => {
       library.setDataReady(false);
@@ -87,7 +91,7 @@ function AccountLibrary({ userId, children }: { userId: string; children: ReactN
         library.setPaused(shouldPauseMediaDownloads(AppState.currentState, policy.current, network));
         await library.verify();
         await library.reconcile(
-          await getLibraryMedia(getPowerSync(), userId),
+          await source.read(),
           !!getPowerSync().currentStatus.hasSynced &&
             (network.isConnected === false ||
               network.isInternetReachable === false ||
@@ -129,6 +133,8 @@ function AccountLibrary({ userId, children }: { userId: string; children: ReactN
       active = false;
       library.stop();
       manager.current = null;
+      source.dispose();
+      media.current = null;
       clearInterval(timer);
       listener.remove();
       networkListener.remove();
@@ -163,7 +169,10 @@ function AccountLibrary({ userId, children }: { userId: string; children: ReactN
         setCellular(enabled);
         void AsyncStorage.setItem(`deephaus:media-cellular:${userId}`, String(enabled));
       },
-      retry: () => { void refresh.current().then(() => manager.current?.run(true)); },
+      retry: () => {
+        media.current?.invalidate();
+        void refresh.current().then(() => manager.current?.run(true));
+      },
     }}>
       {children}
     </LibraryContext.Provider>
