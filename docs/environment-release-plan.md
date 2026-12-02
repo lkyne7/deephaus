@@ -2007,3 +2007,25 @@ Release source: `c4e4eff` on `main` (#146, merged on top of #144's release `460a
 **Not tested:** a physical controller on any platform; signed in on production; the phone app beyond the local build.
 
 Rollback reference: web `dpl_6VaxXJUC7HbaiehZKY4Xa5GY9TSi` (source `460a0a5`, the #144 release). No database change to undo.
+
+## Web, worker and database release — December 2, 2026: AI usage limits replace credits
+
+Release source: `0fed5ed` on `main` (#145, merged on top of #146's release `c4e4eff`). Migration first, then web, then the Render extraction worker. No PowerSync or environment change. The phone part needs a TestFlight build.
+
+- **What changes:** no screen shows credit amounts or what an AI action costs. Settings (web and phone) shows "N% used" of the usage limit and when it resets; a reached limit says "You've reached your usage limit", when it resets, and offers an upgrade below Pro. Plans are described as 20× (Plus) and 50× (Pro) Basic's usage. `/api/billing/status` gains `usage { percentUsed, resetsAt, limitReached }`; its old `credits` field is percent-scaled (allowance 100) for older phone builds. 402 bodies carry the message and `resetsAt`, no amounts. The window stays the UTC calendar month.
+- **Limits:** monthly allowances 250 / 3,000 / 8,000 → **150 / 3,000 / 7,500** (Basic / Plus / Pro).
+
+**Migration:** `20261219120000_usage_limit_plan_sizes` (replaces `private.plan_credit_allowance`) — staging `20261202190841`, production `20261202193252`. Verified on production: no account defaults to 150, Pro returns 7,500; no Basic period this month was above 150, so nobody is newly blocked.
+
+**Validation:** web typecheck and 1,105 web tests, phone typecheck and 231 phone tests, extraction worker 23 tests, launch suite (node 141); Launch checks on `0fed5ed` passed. Local dev against staging: Settings meter showed "1% used · Resets on Dec 31 at 7:00 PM".
+
+**Staging:** `dpl_H3Nb9R3UerWfqbXLjNUjZtZpgsMT`, release ID `0fed5ed`. Bearer-token check as the staging test account: billing status returns `usage {percentUsed: 1, resetsAt: 2027-01-01T00:00:00Z}` and percent-only `credits`; `/pricing` and `/` show 20×/50× and no credit amounts. `/api/health` 503 only for the missing staging Anki worker, as before.
+
+**Web/API:** `dpl_GgMTPQRUTDRoBnXt9GfoBooAPyVq`, release ID `0fed5ed`, offline media disabled, promoted to https://www.deephaus.ai on December 2 after checking that the live release (`c4e4eff`) is an ancestor.
+- `/api/health` is ok, with the database and both workers ok. Signed out, `/`, `/login`, `/pricing` and `/download` return 200; `/api/billing/status` returns 401. `/pricing` shows 20×/50× and no credit amounts.
+
+**Render extraction worker:** `460a0a5` → `dd3cd64` (same worker code as `0fed5ed`; `dep-dc87846q1p3s73cs0sfg`), deployed from the owner's Chrome after checking no extraction job was pending or processing. Only its limit-reached wording changed.
+
+**Not tested:** signed in on production; a reached limit end to end on hosted staging (covered by unit tests); the phone, which needs a TestFlight build (older builds show the percent under their old "Monthly AI credits" label).
+
+Rollback reference: web `dpl_4cEJpby9AmKm1fFuuZUtMJEhMEet` (source `c4e4eff`, the #146 release); Render extraction worker `460a0a5`. To restore the old limits, re-run `private.plan_credit_allowance` from `20260721215335_billing_and_ai_credits.sql` (8000 / 3000 / 250).
