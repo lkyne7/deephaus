@@ -1810,3 +1810,15 @@ Release source: `e09dae0` on `main` (#131, merged on top of another session's #1
 **Not tested:** the phone (the shared query and retry changes were typechecked only); the image check in a browser tab (measured in the desktop shell only); local reads in a browser tab on a collection this size still take about 7 s with the 50 MB cache.
 
 Rollback reference: web `dpl_27Y1oz7hzrM38eUrKtyS2WqfYv53` (source `83bb0af`, the #137 release). No database change to undo.
+
+## Desktop release — December 1, 2026: 1.0.3
+
+Release source: `9f917f8` on `main` (the version bump on top of #131's shell changes, the Exams menu item and the Dekki icon), tag `desktop-v1.0.3` (electron-builder also made `v1.0.3`), GitHub release `v1.0.3`, workflow run 46783401817, published 01:09 UTC on December 2.
+
+- **What changed in the shell.** A window reopened from the Dock, by launching the app again or from a notification click now loads the app instead of staying empty, and the session is set up once, so the user agent is tagged once. Permission checks accept the app's workers (storage, notifications) by their origin. The bundled offline page is the only `file:` page the window may navigate to, so its Retry works. `⌘4` opens Exams. New Dekki icon; the product name stays DeepHaus.
+- **Process.** The first draft request was rejected (a short SHA is not a valid target); the draft was created again with target `main` 13 seconds after the tag push, while the build was still queued, so `releases/latest` never moved early. It was published after the files were checked.
+- **Checked on the release files.** 15 assets, the same set as 1.0.2. The macOS app in the `.zip` is 1.0.3, universal, passes `codesign --deep --strict`, is accepted by `spctl` as Notarized Developer ID and is stapled, and its `app.asar` contains the new window code. The packaged app, launched with a throwaway profile, opened `www.deephaus.ai/login` with the desktop bridge and one `DeepHausDesktop/1.0.3` user-agent tag. The Windows x64 installer has an empty certificate table and no Apple certificate name. After publishing, all seven `/download` links return 200 and all three update feeds report 1.0.3. Desktop tests (14) and typecheck pass.
+
+**Not tested:** the staging pre-release step was skipped; Windows and Linux were built but not run; Windows stays unsigned, so SmartScreen may warn; sign-in and an update from an installed 1.0.2 were not tried.
+
+Rollback reference: unpublish `v1.0.3`, which makes `v1.0.2` latest again. Updaters that already installed 1.0.3 stay on it; to move them back, publish the 1.0.2 build under a higher version.
