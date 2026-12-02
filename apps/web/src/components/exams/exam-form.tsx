@@ -14,6 +14,11 @@ import {
   type ExamSummaryDto,
   type PreviewExamBody,
   type UpdateExamBody,
+  buildTagTree,
+  hasTagHierarchy,
+  tagAncestorPaths,
+  tagMatchesFilter,
+  type TagTreeNode,
 } from "@deephaus/shared";
 import { UntitledSearchInput } from "@/components/ui/untitled-controls";
 import { CardPickerSkeleton } from "@/components/ui/skeleton-patterns";
@@ -228,7 +233,13 @@ export function ExamForm({
     setSelected((current) => {
       const next = new Set(current[group]);
       if (next.has(id)) next.delete(id);
-      else next.add(id);
+      else {
+        next.add(id);
+        // A tag covers its subtags, so any of them already chosen are dropped.
+        if (group === "tags") {
+          for (const other of next) if (other !== id && tagMatchesFilter(other, id)) next.delete(other);
+        }
+      }
       return { ...current, [group]: next };
     });
   }
@@ -565,6 +576,17 @@ function ContentPicker({
   const [pickerTop, setPickerTop] = useState<number | null>(null);
   const [activeGroup, setActiveGroup] = useState<OptionGroup>("decks");
   const [query, setQuery] = useState("");
+  // Subtags ("Cardiology::Arrhythmia") show as a tree on the Tags tab.
+  const [openTags, setOpenTags] = useState<Set<string>>(() => new Set());
+  const tagTree = useMemo(() => {
+    const paths = items.tags.map((item) => item.id);
+    if (!hasTagHierarchy(paths)) return null;
+    return buildTagTree(paths, new Map(items.tags.map((item) => [item.id, item.count])));
+  }, [items.tags]);
+  const showTagTree = activeGroup === "tags" && tagTree !== null && !query.trim();
+  /** The chosen tag that already covers this subtag, if any. */
+  const coveringTag = (path: string) =>
+    tagAncestorPaths(path).slice(0, -1).find((ancestor) => selected.tags.has(ancestor)) ?? null;
 
   useEffect(() => {
     if (!open) return;
@@ -606,7 +628,7 @@ function ContentPicker({
       {chips.map(({ group, id, title }) => (
         <span key={`${group.id}:${id}`} className="dh-pill exam-chip">
           <i className={group.icon} aria-hidden />
-          <span className="exam-chip__label">{title}</span>
+          <span className="exam-chip__label" title={title}>{title}</span>
           <button type="button" aria-label={`Remove ${title}`} onClick={() => onToggle(group.id, id)}>
             <i className="ri-close-line" aria-hidden />
           </button>
@@ -669,6 +691,25 @@ function ContentPicker({
                 Try again
               </button>
             </div>
+          ) : showTagTree ? (
+            <div className="exam-options" role="tree" aria-label="Tags">
+              <TagTreeRows
+                nodes={tagTree}
+                depth={0}
+                open={openTags}
+                selected={selected.tags}
+                coveringTag={coveringTag}
+                onOpen={(path) =>
+                  setOpenTags((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(path)) next.delete(path);
+                    else next.add(path);
+                    return next;
+                  })
+                }
+                onToggle={(path) => onToggle("tags", path)}
+              />
+            </div>
           ) : visibleItems.length === 0 ? (
             <div className="dh-empty exam-picker__state">
               <h2>No {activeLabel} found</h2>
@@ -681,11 +722,18 @@ function ContentPicker({
             </div>
           ) : (
             <div className="exam-options">
-              {visibleItems.map((item) => (
-                <label key={item.id} className="exam-option">
+              {visibleItems.map((item) => {
+                const covered = activeGroup === "tags" ? coveringTag(item.id) : null;
+                return (
+                <label
+                  key={item.id}
+                  className="exam-option"
+                  title={covered ? `Included with ${covered}` : undefined}
+                >
                   <input
                     type="checkbox"
-                    checked={selected[activeGroup].has(item.id)}
+                    checked={covered !== null || selected[activeGroup].has(item.id)}
+                    disabled={covered !== null}
                     onChange={() => onToggle(activeGroup, item.id)}
                   />
                   <span className="exam-option__main">
@@ -694,7 +742,8 @@ function ContentPicker({
                   </span>
                   <span className="exam-option__count">{cardsLabel(item.count)}</span>
                 </label>
-              ))}
+                );
+              })}
             </div>
           )}
           <div className="exam-picker__foot">
@@ -713,6 +762,72 @@ function ContentPicker({
       ) : null}
     </div>
   );
+}
+
+/** The Tags tab as a tree: each tag opens to its subtags, and picking one covers them all. */
+function TagTreeRows({
+  nodes,
+  depth,
+  open,
+  selected,
+  coveringTag,
+  onOpen,
+  onToggle,
+}: {
+  nodes: TagTreeNode[];
+  depth: number;
+  open: ReadonlySet<string>;
+  selected: ReadonlySet<string>;
+  coveringTag: (path: string) => string | null;
+  onOpen: (path: string) => void;
+  onToggle: (path: string) => void;
+}) {
+  return nodes.map((node) => {
+    const hasChildren = node.children.length > 0;
+    const isOpen = open.has(node.path);
+    const covered = coveringTag(node.path);
+    return (
+      <div key={node.path} role="treeitem" aria-expanded={hasChildren ? isOpen : undefined} aria-selected={selected.has(node.path)}>
+        <div className="exam-tag-row" style={{ paddingLeft: depth * 16 }}>
+          {hasChildren ? (
+            <button
+              type="button"
+              className="exam-tag-row__toggle"
+              aria-label={`${isOpen ? "Hide" : "Show"} tags under ${node.name}`}
+              onClick={() => onOpen(node.path)}
+            >
+              <i className={isOpen ? "ri-arrow-down-s-line" : "ri-arrow-right-s-line"} aria-hidden />
+            </button>
+          ) : (
+            <span className="exam-tag-row__toggle" aria-hidden />
+          )}
+          <label className="exam-option" title={covered ? `Included with ${covered}` : node.path}>
+            <input
+              type="checkbox"
+              checked={covered !== null || selected.has(node.path)}
+              disabled={covered !== null}
+              onChange={() => onToggle(node.path)}
+            />
+            <span className="exam-option__main">
+              <span className="exam-option__title">{node.name}</span>
+            </span>
+            <span className="exam-option__count">{cardsLabel(node.count ?? 0)}</span>
+          </label>
+        </div>
+        {hasChildren && isOpen ? (
+          <TagTreeRows
+            nodes={node.children}
+            depth={depth + 1}
+            open={open}
+            selected={selected}
+            coveringTag={coveringTag}
+            onOpen={onOpen}
+            onToggle={onToggle}
+          />
+        ) : null}
+      </div>
+    );
+  });
 }
 
 function PlanPreview({

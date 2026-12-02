@@ -29,15 +29,17 @@ import {
 } from "react-native";
 import {
   isMenuGroup,
+  isMenuSubmenu,
   type NativeMenuEntry,
   type NativeMenuItem,
+  type NativeMenuTreeEntry,
 } from "@/components/ui/menu-sheet";
 import { useTheme } from "@/lib/theme-context";
 
 export type NativeMenuProps = {
   label: string;
   message?: string;
-  entries: NativeMenuEntry[];
+  entries: NativeMenuTreeEntry[];
   children: ReactNode;
   disabled?: boolean;
   fill?: boolean;
@@ -74,8 +76,19 @@ function renderItem(item: NativeMenuItem, index: number) {
 }
 
 /** SwiftUI items for a menu's entries, for any native `Menu`. */
-export function renderEntries(entries: NativeMenuEntry[]) {
+export function renderEntries(entries: NativeMenuTreeEntry[]): ReactNode[] {
   return entries.map((entry, index) => {
+    if (isMenuSubmenu(entry)) {
+      return (
+        <Menu
+          key={`${index}-${entry.submenu}`}
+          label={entry.submenu}
+          systemImage={entry.selected ? "checkmark" : undefined}
+        >
+          {renderEntries(entry.entries)}
+        </Menu>
+      );
+    }
     if (!isMenuGroup(entry)) return renderItem(entry, index);
     if (entry.title) {
       return (

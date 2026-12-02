@@ -11,7 +11,7 @@ import {
 import { Icon } from "@/components/ui/icon";
 import type { IconName } from "@/components/ui/icon-names";
 import { NativeMenu } from "@/components/ui/native-menu";
-import type { NativeMenuEntry } from "@/components/ui/menu-sheet";
+import type { NativeMenuTreeEntry } from "@/components/ui/menu-sheet";
 import { haptics } from "@/lib/haptics";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
@@ -59,7 +59,7 @@ export function FilterMenuPill({
 }: {
   label: string;
   active: boolean;
-  entries: NativeMenuEntry[];
+  entries: NativeMenuTreeEntry[];
   /** A mark before the label, e.g. for a sort rather than a filter. */
   icon?: IconName;
   accessibilityLabel?: string;
