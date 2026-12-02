@@ -1989,3 +1989,21 @@ Release source: `460a0a5` on `main` (#144, merged on top of #143's release `ff64
 **Not tested:** reuse signed in on production (no production test account was used); the phone path, which needs no new build. Only books extracted after this worker deploy carry a hash; older extractions are not backfilled.
 
 Rollback reference: web `dpl_DiNs4tJtcwYQedGJYkXjvs4WiZHf` (source `ff64ac3`, the #143 release); Render extraction worker `380e7ab`. The migration can stay: old code ignores the new columns.
+
+## Web release — December 2, 2026: game controller support in study sessions
+
+Release source: `c4e4eff` on `main` (#146, merged on top of #144's release `460a0a5`). No migration, no PowerSync, environment or worker change. Web and the desktop app (which loads the hosted site) get it with this deploy; the phone part is a new native module and reaches testers only with a new TestFlight build.
+
+- **What changes:** a game controller can drive study sessions, as in Anki. Buttons are named by position (`south` = A / Cross) so one map fits Xbox, PlayStation and Switch pads; it is kept per device. Defaults: A shows the answer then grades Good, X/Y/B grade Again/Hard/Easy, bumpers and D-pad left/right undo/redo, D-pad up opens Hint/Explain, triggers change text size, View closes the panel. The web polls the Gamepad API while a study session is open and turns each new press into the session's own keyboard shortcut, so the deck, combined and exam reviewers, the finish page and Look over all respond. New Settings › Controller tab to turn it off and reassign buttons.
+- **Phone:** local Expo module `apps/mobile/modules/dekki-game-controller` (Apple GameController framework) and a Game controller section in iOS Settings. Older native builds load without it.
+
+**Validation:** GitHub started no `pull_request` Launch checks run, so the job was run locally on the branch rebased onto `b8b8d2d`: all 13 steps passed (1,096 web tests including 9 new controller tests, local-db, desktop, extraction-worker and launch suites; all typechecks; lint). The desktop shell's Electron (Chrome 156) exposes `navigator.getGamepads` on the app page. A local Release Staging phone build with the module was installed on the owner's iPhone; not yet tried with a physical controller.
+
+**Staging:** `dpl_8Qc6iCNK8raEYdVhnmDpMvVQ7zNz`, release ID `c4e4eff` (found in the served chunks). Signed in in the built-in browser with a simulated gamepad: the Controller tab renders; in a real study session South showed the answer, West graded Again and LB undid it (the review was restored). No console errors.
+
+**Web/API:** `dpl_4cEJpby9AmKm1fFuuZUtMJEhMEet`, release ID `c4e4eff`, offline media disabled, promoted to https://www.deephaus.ai on December 2 from the same snapshot after checking the live release (`460a0a5`) is an ancestor.
+- `/api/health` is ok, with the database and both workers ok. Release ID and controller code are in the served chunks. The first 82 requests on the new deployment were all 200.
+
+**Not tested:** a physical controller on any platform; signed in on production; the phone app beyond the local build.
+
+Rollback reference: web `dpl_6VaxXJUC7HbaiehZKY4Xa5GY9TSi` (source `460a0a5`, the #144 release). No database change to undo.
