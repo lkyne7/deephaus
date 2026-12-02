@@ -12,6 +12,7 @@ import { sourceDocToPlainText } from "@deephaus/rich-text";
 import type { JSONContent } from "@tiptap/core";
 import {
   batchLocalCardAction,
+  browseLocalCardTargets,
   browseLocalCards,
   createLocalCard,
   deleteLocalCard,
@@ -334,12 +335,19 @@ const routes: Array<{
       const limit = search.get("limit");
       const offset = search.get("offset");
       const state = search.get("state");
+      const scope = {
+        deck_id: search.get("deck_id") ?? undefined,
+        tag: search.get("tag") ?? undefined,
+        q: search.get("q") ?? undefined,
+        state: state === "active" || state === "suspended" ? state : undefined,
+      } as const;
+      // "Select all" wants every matching card's id, not a page of cards.
+      if (search.get("select_all") === "1") {
+        return json(await browseLocalCardTargets(getPowerSync(), scope));
+      }
       return json(
         await browseLocalCards(getPowerSync(), {
-          deck_id: search.get("deck_id") ?? undefined,
-          tag: search.get("tag") ?? undefined,
-          q: search.get("q") ?? undefined,
-          state: state === "active" || state === "suspended" ? state : undefined,
+          ...scope,
           limit: limit ? Number.parseInt(limit, 10) : undefined,
           offset: offset ? Number.parseInt(offset, 10) : undefined,
           filters: search.get("filters") === "1",

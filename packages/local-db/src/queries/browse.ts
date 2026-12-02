@@ -247,6 +247,63 @@ export async function browseLocalCards(
   };
 }
 
+/** What "Select all" acts on; mirrors the web BrowseSelectAll. */
+export interface LocalBrowseSelectAll {
+  /** The matching cards' ids, in deck order, at most `limit`. */
+  ids: string[];
+  /** How many of those are suspended. */
+  suspended: number;
+  /** How many cards match in all. */
+  total: number;
+  /** Their most used tags, at most `tagLimit`. */
+  tags: string[];
+  truncated: boolean;
+}
+
+/**
+ * Local mirror of the browse_card_targets RPC: every card the filters match
+ * (not one page of them), for "Select all" on the Cards page. Counting tags
+ * and suspended cards happens here rather than in SQL, so the per-card
+ * suspended check runs once per card.
+ */
+export async function browseLocalCardTargets(
+  db: AbstractPowerSyncDatabase,
+  params: Pick<LocalBrowseParams, "deck_id" | "tag" | "q" | "state"> = {},
+  { limit = 50_000, tagLimit = 300 }: { limit?: number; tagLimit?: number } = {},
+): Promise<LocalBrowseSelectAll> {
+  const { where, args } = buildBrowseWhere(params);
+  const [rows, countRow] = await Promise.all([
+    db.getAll<{ id: string; tags: unknown; suspended: number }>(
+      `SELECT
+         c.id,
+         c.tags,
+         EXISTS (
+           SELECT 1 FROM card_reviews cr WHERE cr.card_id = c.id AND cr.suspended = 1
+         ) AS suspended,
+         COALESCE(NULLIF(p.deck_name, ''), p.name) AS deck_name
+       ${BROWSE_FROM} ${where}
+       ORDER BY deck_name, c.sort_order, c.id
+       LIMIT ?`,
+      [...args, Math.max(0, limit)],
+    ),
+    db.get<{ count: number }>(`SELECT COUNT(*) AS count ${BROWSE_FROM} ${where}`, args),
+  ]);
+
+  let suspended = 0;
+  const tagCounts = new Map<string, number>();
+  for (const row of rows) {
+    if (Number(row.suspended) !== 0) suspended += 1;
+    for (const tag of parseTags(row.tags)) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+  }
+  const tags = [...tagCounts]
+    .sort(([a, aCount], [b, bCount]) => bCount - aCount || (a < b ? -1 : a > b ? 1 : 0))
+    .slice(0, Math.max(0, tagLimit))
+    .map(([tag]) => tag);
+  const ids = rows.map((row) => String(row.id));
+  const total = Number(countRow?.count ?? ids.length);
+  return { ids, suspended, total, tags, truncated: total > ids.length };
+}
+
 /** Single card with deck context, matching GET /api/cards/[id]. */
 export async function getLocalBrowseCard(
   db: AbstractPowerSyncDatabase,
