@@ -11,6 +11,8 @@ PODS:
     - PromisesObjC (~> 2.4)
     - PromisesSwift (~> 2.4)
     - RecaptchaInterop (~> 101.0)
+  - DekkiGameController (1.0.0):
+    - ExpoModulesCore
   - EXApplication (57.0.3):
     - ExpoModulesCore
   - EXConstants (57.0.22):
@@ -2669,6 +2671,7 @@ PODS:
   - Yoga (0.0.0)
 
 DEPENDENCIES:
+  - DekkiGameController (from `../modules/dekki-game-controller/ios`)
   - "EXApplication (from `../../../node_modules/.pnpm/expo-application@57.0.3_expo@57.0.31/node_modules/expo-application/ios`)"
   - "EXConstants (from `../../../node_modules/.pnpm/expo-constants@57.0.22_expo@57.0.31_react-native@0.86.3_@babel+core@7.29.0_@react-native+metr_4a3355jsyk7jhxh6wuvjwq4woy/node_modules/expo-constants/ios`)"
   - "EXJSONUtils (from `../../../node_modules/.pnpm/expo-json-utils@57.0.2/node_modules/expo-json-utils/ios`)"
@@ -2821,6 +2824,8 @@ SPEC REPOS:
     - RevenueCatUI
 
 EXTERNAL SOURCES:
+  DekkiGameController:
+    :path: "../modules/dekki-game-controller/ios"
   EXApplication:
     :path: "../../../node_modules/.pnpm/expo-application@57.0.3_expo@57.0.31/node_modules/expo-application/ios"
   EXConstants:
@@ -3090,6 +3095,7 @@ EXTERNAL SOURCES:
 SPEC CHECKSUMS:
   AppAuth: b19b479e4e20f31869ce3fc2302312dc3fce98b8
   AppCheckCore: be8fce5469f68d7f6a29aa94b25f097409ff7fdc
+  DekkiGameController: 377f5cbc25d32ca8809fbf189479eabd744cc14c
   EXApplication: a727f05eb8592f0bc764f6ab8d51eacc158652ec
   EXConstants: 8a0eb5e2553569c0e6710b73a8d90d1ce358c153
   EXJSONUtils: a49e3ef80dff762108e5690c7b2f360675dcf7f6
