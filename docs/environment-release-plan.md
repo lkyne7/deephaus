@@ -2065,3 +2065,21 @@ Release source: `81d5273` on `main` (#149, merged on top of #148's release `2215
 **Not tested:** signed in on production; the phone, which needs a TestFlight build (older builds keep exact tag matching locally, while server results include subtags). Tags differing only in case (`#AK_Step1_v12` / `_V12`) show as separate entries.
 
 Rollback reference: web `dpl_GMacsrpce5FhUSsLkR7ApXva7RZ3` (source `2215d99`, the #148 release). The migration is additive in effect (a tag without subtags matches as before) and can stay with the old web; to undo it, re-run the three functions from `20261217120000_deck_counts_in_one_pass.sql` (`browse_cards`), `20261212120000_browse_cards_large_collections.sql` (`browse_card_scope`) and `20261109130000_exams.sql` (`exam_units`), and drop `browse_tag_children`.
+
+## Web release — December 2, 2026: long subtag paths in exams (+ phone exam tag picker)
+
+Release source: `d381d91` on `main` (#151, on top of #149's release `81d5273`; #150 in between is phone-only). Web only on the server side: no migration, worker, PowerSync or environment change. The phone tag picker needs a TestFlight build.
+
+- **What changes:** exam requests take tag paths up to 500 characters (was 100; still at most 100 tags). On staging's AnKing test account 6,177 of 48,844 offered tags were over 100 characters (longest 211), so an exam on any of them was refused, on web and phone. The phone's New exam screen gets a Tags picker (tree with subtags, search); decks and tags narrow each other as on the web.
+
+**Validation:** web typecheck and exam schema tests (a 200+ character path accepted, 501 refused); phone typecheck and 245 phone tests, including new picker logic tests. GitHub ran no PR checks (one skipped).
+
+**Staging:** `dpl_HbYaSWAXJtf6axGtBW3UXLFpqUdU`, release ID `d381d91`. Bearer-token check as the staging test account: exam preview on 202–211 character subtags returns 200 (10 and 7 cards for two of them), a 501-character tag returns 400.
+
+**Production:** `dpl_EJgKN3DaM35SsNk8dyq9MPxCJxFJ`, release ID `d381d91` found in `main-app-*.js`. `/api/health` ok, database and both workers ok; `/`, `/login`, `/pricing`, `/download` return 200; `/api/exams/preview` signed out returns 401. The live release `81d5273` was an ancestor of `d381d91` before deploying.
+
+**Found, not fixed:** exam options' tag and deck counts include suspended cards when an account has more than 1,000 suspended review rows (`loadExamSelectorOptions` reads the suspended list without paging; the AnKing test account has 30,307). The exam itself leaves suspended cards out, so the preview can show fewer cards, or none, where a tag's count says some. Pre-existing.
+
+**Not tested:** signed in on production; the phone picker on a device beyond install and launch.
+
+Rollback reference: web `dpl_FmCnLmM9ZM2nfjZQixEbN5nJmanj` (source `81d5273`, the #149 release).
