@@ -15,11 +15,6 @@ import {
 import { startOfStudyDayIso } from "@/lib/study/day-start";
 import { deckDayCounts, studyDayKey } from "@deephaus/scheduling";
 import { fetchStudyDeckSummaries } from "@/lib/study/deck-summaries";
-import {
-  countDueStudyCards,
-  countNewReviewsTodayForDeck,
-  countNewStudyCards,
-} from "@/lib/study/queue";
 
 export interface DeckCounts {
   total: number;
@@ -60,16 +55,14 @@ export async function getDeckCounts(
   }
 
   const now = new Date();
-  const nowIso = now.toISOString();
   const startOfDayIso = startOfStudyDayIso(now, global.dayStartHour, global.timezone);
 
   // One call has everything: the deck's size, what is due, its new cards and
-  // today's work as the queue serves it (spacing, the review cap). The four
-  // separate counts this used to run beside it each read the deck again.
-  const summaries = await fetchStudyDeckSummaries(supabase, userId, startOfDayIso, [deckId]).catch(
-    () => null,
-  );
-  if (!summaries) return countDeckSeparately(supabase, deckId, userId, settings, nowIso, startOfDayIso);
+  // today's work as the queue serves it (spacing, the review cap). A failure
+  // is reported as one: retrying with separate counts reads the deck four
+  // more times, which turned a database timeout into a 20-second wait.
+  const summaries = await fetchStudyDeckSummaries(supabase, userId, startOfDayIso, [deckId]);
+  if (!summaries) throw new Error("Deck counts are unavailable");
 
   // A deck without cards has no summary row.
   const summary = summaries.find((row) => row.project_id === deckId);
@@ -95,47 +88,6 @@ export async function getDeckCounts(
     learning: today?.learning ?? 0,
     review_only: today?.reviews ?? 0,
     new_today_remaining: today?.new ?? Math.min(summary.new_card_count, newSupply),
-  };
-}
-
-/** The counts one by one, for when the summary call is missing or fails. */
-async function countDeckSeparately(
-  supabase: SupabaseClient,
-  deckId: string,
-  userId: string,
-  settings: { newCardsPerDay: number },
-  nowIso: string,
-  startOfDayIso: string,
-): Promise<DeckCounts> {
-  const [{ data: cardCountRows }, newToday, due, newCount] = await Promise.all([
-    supabase.rpc("count_cards_by_projects", { p_project_ids: [deckId] }),
-    countNewReviewsTodayForDeck(supabase, deckId, userId, startOfDayIso),
-    countDueStudyCards(supabase, deckId, userId, nowIso),
-    countNewStudyCards(supabase, deckId, userId),
-  ]);
-
-  const total = Number(
-    ((cardCountRows ?? []) as Array<{ card_count: number }>)[0]?.card_count ?? 0,
-  );
-  if (total === 0) {
-    return {
-      total: 0,
-      due: 0,
-      new: 0,
-      learning: 0,
-      review_only: 0,
-      new_today_remaining: settings.newCardsPerDay,
-    };
-  }
-
-  const newSupply = Math.max(0, settings.newCardsPerDay - newToday);
-  return {
-    total,
-    due,
-    new: newCount,
-    learning: 0,
-    review_only: 0,
-    new_today_remaining: Math.min(newCount, newSupply),
   };
 }
 
