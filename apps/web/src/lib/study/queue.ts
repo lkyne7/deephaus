@@ -45,63 +45,58 @@ export type {
 } from "@deephaus/scheduling";
 
 type DueReviewRow = StudyReviewRow & {
-  // Only what ordering needs is selected; content is filled in for the cards
+  // The card's type and position. Its content is filled in only for the cards
   // a response returns (see hydrateQueueItemsContent).
-  cards: Pick<StudyCardRow, "id" | "type" | "sort_order"> & Partial<StudyCardRow> & {
-    generation_jobs:
-      | { sources: { project_id: string } | { project_id: string }[] }
-      | Array<{ sources: { project_id: string } | { project_id: string }[] }>;
-  };
+  type: string;
+  sort_order: number;
 };
 
-function unwrapProjectId(row: DueReviewRow): string | null {
-  const gj = Array.isArray(row.cards.generation_jobs)
-    ? row.cards.generation_jobs[0]
-    : row.cards.generation_jobs;
-  if (!gj) return null;
-  const src = Array.isArray(gj.sources) ? gj.sources[0] : gj.sources;
-  return src?.project_id ?? null;
-}
-
-const DUE_ROW_SELECT = `card_id, cloze_ord, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, learning_steps, stability_fast, fsrs_version, suspended,
-      cards!inner (
-        id, type, sort_order,
-        generation_jobs!inner ( sources!inner ( project_id ) )
-      )`;
+type DueWindow = {
+  /** Due strictly after this time. */
+  after?: string;
+  /** Due at or before this time. */
+  through?: string;
+  /** Due strictly before this time. */
+  before?: string;
+  states?: number[];
+};
 
 /**
- * A deck's unsuspended review rows, with each card's type and position but not
- * its content: a large deck has thousands due, the queue is ordered from all
- * of them, and only the few a response returns need their text (1,000 AnKing
- * cards are about 5 MB of it). Callers page through with a stable order,
- * since PostgREST caps a response at 1,000 rows.
+ * A deck's unsuspended, already-studied schedules due in a window, with each
+ * card's type and position but not its content: a large deck has thousands
+ * due, the queue is ordered from all of them, and only the few a response
+ * returns need their text (1,000 AnKing cards are about 5 MB of it).
+ *
+ * One call (get_deck_due_reviews), sorted by card and gap. Reading the table
+ * through the API took a request per 1,000 rows, each row checked by row
+ * security.
  */
-function dueRowsQuery(supabase: SupabaseClient, deckId: string, userId: string) {
-  return supabase
-    .from("card_reviews")
-    .select(DUE_ROW_SELECT)
-    .eq("user_id", userId)
-    .eq("suspended", false)
-    .eq("cards.generation_jobs.sources.project_id", deckId);
+async function fetchDeckDueReviews(
+  supabase: SupabaseClient,
+  deckId: string,
+  userId: string,
+  window: DueWindow,
+): Promise<DueReviewRow[]> {
+  const { data, error } = await supabase.rpc("get_deck_due_reviews", {
+    p_deck_id: deckId,
+    p_user_id: userId,
+    ...(window.after ? { p_due_after: window.after } : {}),
+    ...(window.through ? { p_due_through: window.through } : {}),
+    ...(window.before ? { p_due_before: window.before } : {}),
+    ...(window.states ? { p_states: window.states } : {}),
+  });
+  if (error) throw new Error(error.message);
+  return (Array.isArray(data) ? data : []) as DueReviewRow[];
 }
 
-/** Due reviews for a deck with card content — one row per (card, cloze_ord). */
+/** Due reviews for a deck, without card content: one row per (card, cloze_ord). */
 export async function fetchDueStudyRows(
   supabase: SupabaseClient,
   deckId: string,
   userId: string,
   nowIso: string,
 ) {
-  const data = await fetchAllRows((from, to) =>
-    dueRowsQuery(supabase, deckId, userId)
-      .lte("due", nowIso)
-      .neq("state", 0)
-      .order("card_id")
-      .order("cloze_ord")
-      .range(from, to),
-  );
-
-  return normalizeDueRows(data, deckId);
+  return fetchDeckDueReviews(supabase, deckId, userId, { through: nowIso });
 }
 
 /**
@@ -119,17 +114,11 @@ export async function fetchLearnAheadStudyRows(
     new Date(nowIso).getTime() + learnAheadMinutes * 60_000,
   ).toISOString();
 
-  const data = await fetchAllRows((from, to) =>
-    dueRowsQuery(supabase, deckId, userId)
-      .gt("due", nowIso)
-      .lte("due", horizonIso)
-      .in("state", [1, 3])
-      .order("card_id")
-      .order("cloze_ord")
-      .range(from, to),
-  );
-
-  return normalizeDueRows(data, deckId);
+  return fetchDeckDueReviews(supabase, deckId, userId, {
+    after: nowIso,
+    through: horizonIso,
+    states: [1, 3],
+  });
 }
 
 /** Review cards that aren't due yet but will be by `untilIso`, for studying ahead. */
@@ -140,29 +129,14 @@ export async function fetchUpcomingStudyRows(
   nowIso: string,
   untilIso: string,
 ) {
-  const data = await fetchAllRows((from, to) =>
-    dueRowsQuery(supabase, deckId, userId)
-      .eq("state", 2)
-      .gt("due", nowIso)
-      .lt("due", untilIso)
-      .order("due")
-      .order("card_id")
-      .order("cloze_ord")
-      .range(from, to),
-  );
-
-  return normalizeDueRows(data, deckId);
-}
-
-function normalizeDueRows(data: unknown, deckId: string): DueReviewRow[] {
-  return ((data ?? []) as unknown[]).flatMap((raw) => {
-    const row = raw as Record<string, unknown>;
-    const cardsRaw = row.cards;
-    const card = Array.isArray(cardsRaw) ? cardsRaw[0] : cardsRaw;
-    if (!card || typeof card !== "object") return [];
-    const normalized = { ...row, cards: card } as DueReviewRow;
-    return unwrapProjectId(normalized) === deckId ? [normalized] : [];
+  const rows = await fetchDeckDueReviews(supabase, deckId, userId, {
+    after: nowIso,
+    before: untilIso,
+    states: [2],
   });
+  // Soonest first; the answer is already sorted by card and gap, and the sort
+  // is stable, so cards due at the same moment keep that order.
+  return rows.sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
 }
 
 export async function fetchDeckCardMetadata(
@@ -384,24 +358,31 @@ export async function countDueStudyCards(
   return Number(data ?? 0);
 }
 
-/** New-card candidates for a deck — pre-filtered and sorted in SQL (with content). */
-export async function fetchNewStudyCandidates(
+/**
+ * A deck's new cards in one call: how many the queue can still serve
+ * (suspended ones excluded), and the first `limit` in deck order with their
+ * content. Separately these were two passes over the whole deck.
+ */
+export async function fetchNewStudyCards(
   supabase: SupabaseClient,
   deckId: string,
   userId: string,
   limit: number,
-): Promise<StudyCardRow[]> {
-  if (limit <= 0) return [];
-  const { data, error } = await supabase.rpc("fetch_new_study_cards", {
+): Promise<{ total: number; cards: StudyCardRow[] }> {
+  const { data, error } = await supabase.rpc("get_new_study_cards", {
     p_deck_id: deckId,
     p_user_id: userId,
-    p_limit: limit,
+    p_limit: Math.max(0, limit),
   });
   if (error) throw new Error(error.message);
-  return ((data ?? []) as Array<Omit<StudyCardRow, "tags">>).map((row) => ({
-    ...row,
-    tags: [],
-  }));
+  const result = (data ?? {}) as {
+    total?: number;
+    cards?: Array<Omit<StudyCardRow, "tags">>;
+  };
+  return {
+    total: Number(result.total ?? 0),
+    cards: (result.cards ?? []).map((row) => ({ ...row, tags: [] })),
+  };
 }
 
 /** Full per-(card, ord) review rows for a small set of cards (new-ordinal detection). */
@@ -424,9 +405,9 @@ export async function fetchReviewsForCards(
 }
 
 /**
- * Build a study session without loading the whole deck. Due rows come straight
- * from an indexed join; new candidates are fetched pre-filtered/sorted in SQL
- * (bounded by the new-card supply) instead of scanning every card + review.
+ * Build a study session without loading the whole deck. Due rows come from one
+ * call without card content; new candidates are filtered and sorted in SQL and
+ * bounded by the new-card supply.
  */
 export async function buildStudySessionQueue(
   supabase: SupabaseClient,
@@ -441,12 +422,12 @@ export async function buildStudySessionQueue(
   // holds back) is enough to fill the new slice.
   const candidateLimit = newSupply > 0 ? newSupply * 4 + 50 : 0;
 
-  const [dueRows, newTotal, candidates, studied] = await Promise.all([
+  const [dueRows, fresh, studied] = await Promise.all([
     fetchDueStudyRows(supabase, deckId, userId, nowIso),
-    countNewStudyCards(supabase, deckId, userId),
-    fetchNewStudyCandidates(supabase, deckId, userId, candidateLimit),
+    fetchNewStudyCards(supabase, deckId, userId, candidateLimit),
     fetchStudiedToday(supabase, deckId, userId, day.startOfDayIso),
   ]);
+  const { total: newTotal, cards: candidates } = fresh;
 
   let allNew: StudyQueueItem[] = [];
   if (newSupply > 0 && candidates.length > 0) {
@@ -521,17 +502,18 @@ export async function countNewReviewsTodayForDeck(
   return Number(data ?? 0);
 }
 
+/** The card of a due row, without content (see hydrateQueueItemsContent). */
 export function dueRowToCard(row: DueReviewRow): StudyCardRow {
   return {
-    id: row.cards.id,
-    type: row.cards.type,
-    front: row.cards.front ?? null,
-    back: row.cards.back ?? null,
-    cloze_text: row.cards.cloze_text ?? null,
-    extra: row.cards.extra ?? null,
-    occlusion_data: row.cards.occlusion_data ?? null,
-    tags: row.cards.tags ?? [],
-    sort_order: row.cards.sort_order,
+    id: row.card_id,
+    type: row.type,
+    front: null,
+    back: null,
+    cloze_text: null,
+    extra: null,
+    occlusion_data: null,
+    tags: [],
+    sort_order: row.sort_order,
   };
 }
 

@@ -3,7 +3,7 @@ import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireAuth } from "@/lib/auth";
 import { loadUserWeights, resolveWeights } from "@/lib/fsrs/scheduler";
 import { loadDeckSettings } from "@/lib/fsrs/settings";
-import { simulateReviews, type SimulatorCardState } from "@/lib/fsrs/simulator";
+import { simulateReviewsInSlices, type SimulatorCardState } from "@/lib/fsrs/simulator";
 import { countNewStudyCards, fetchDeckScheduledReviews } from "@/lib/study/queue";
 
 export const runtime = "nodejs";
@@ -73,7 +73,8 @@ export const GET = withApiTiming(async function GET(
     learningSteps: row.learning_steps ?? 0,
   }));
 
-  const result = simulateReviews({
+  // In slices, so a big deck's forecast does not hold up other requests.
+  const result = await simulateReviewsInSlices({
     days,
     newPerDay,
     newCardsRemaining,
