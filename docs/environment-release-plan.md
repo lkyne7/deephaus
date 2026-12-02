@@ -1885,3 +1885,25 @@ Release source: `2fae4c3` on `main` (#138, merged on top of another session's #1
 **Not tested:** the phone (no phone build; it gets the server-side part only); a first-time import of a deck that is not in the pool on production (no faster than before); a real 4 GB slim upload over the network (built and read back locally only).
 
 Rollback reference: web `dpl_4Td4ySJDtn2KRdUeYZwWNKZz9hnE` (source `0f16d3d`), which uploads whole packages; the new worker handles those as before, so the worker can stay. If the worker is rolled back too, roll the web app back first. The migration only adds a table and two functions and can stay. Cards imported since point at `anki/sha256/` and `shared/` files, which nothing deletes.
+
+## Web release — December 2, 2026: the forecast grades one rating at a time
+
+Release source: `c54c06c` on `main` (#140, merged on top of #138's release `2fae4c3`). No migration, no PowerSync, environment or worker change. The scheduling change reaches the phone with its next build.
+
+- **Problem:** after #139 and the move to Small compute, the forecast was the slowest deck request: 3.2–3.9 s for the AnKing deck, nearly all of it the simulation on the web server. It grades about 23,500 simulated reviews over 90 days, and each one worked out all four ratings and kept one.
+- **Fix:** `grade()` in `@deephaus/scheduling` asks ts-fsrs for the chosen rating only (`scheduler.review`); the library runs the same per-rating code from the same prepared card for a preview and a review, so the result is the same. With easy days active it still computes all four, because easy days adjust a rating's interval against its neighbours'. New `advance()` returns only the next state, for simulations. Real grading on web, phone and desktop goes through `grade()` and so takes the one-rating path.
+- **Also:** deck stats reports a failed summary call instead of retrying with the four older counts, which had turned a database timeout into a 20 s wait.
+
+**Validation:** on the commit in a clean checkout: package builds, web typecheck, 1,080 web tests, 77 local-db tests and 136 scheduling tests, including the new `grade-one-rating.test.ts`: `grade()` and `advance()` equal the preview's entry for every rating on 400 random cards (new, learning, review, relearning; FSRS-6 and FSRS-7) with fuzz off, fuzz on, 85% retention and easy days, plus a card rebuilt from a complete history. PR CI passed. The simulation on the staging AnKing deck's data (3,661 scheduled cards, 1,002 new, 90 days) on a Mac: 515 ms before, about 205 ms after, with an identical result.
+
+**Staging:** `dpl_Bd6LCnMLHxkd4Xj8EzMKtzj62Wi5`, release ID `c54c06c`.
+- `/api/health` reports the database and extraction worker ok (no Anki worker runs against staging). Signed out, `/` and `/login` return 200; `/api/study/decks` returns 401.
+- Signed in as the staging AnKing account: forecast alone 1.5–2.0 s after a first 2.4 s (was 3.2–3.4 s); with the six deck requests fired together 2.7–3.2 s (was about 4.5 s). Deck stats 0.46–0.56 s, study queue 0.73–0.79 s, card list 0.37–0.50 s, as before.
+
+**Web/API:** `dpl_7UBoJewZXXvKjF63vtbZJFpJ3anW`, release ID `c54c06c`, offline media disabled, promoted to https://www.deephaus.ai on December 2.
+- `/api/health` is ok, with the database and both workers ok. Signed out, `/`, `/login`, `/pricing` and `/download` return 200; `/community` redirects; `/api/study/decks` returns 401.
+- Signed in as Luke on the AnKing 2 deck (four runs, one at a time): forecast 1.5–2.2 s (was 3.3–3.9 s on Small before this release), deck stats 0.42–0.52 s, study queue 0.81–0.93 s, search 0.64–0.72 s after a first 2.1 s, card list 0.31–0.45 s. Six at once (two rounds): all 200, every request done in 2.3–2.4 s (was 4.5–5.8 s). The forecast answers for 3,661 scheduled cards: 20,823 reviews and 900 new cards over 90 days.
+
+**Not tested:** grading a real card on production after the deploy (covered by the comparison test only); the phone and desktop builds, which take the change with their next release; the forecast chart in a browser (its data is unchanged).
+
+Rollback reference: web `dpl_HwtZvoMwpDqEKuggsTDSmXk71sHj` (source `2fae4c3`, the #138 release). No database change to undo.
