@@ -47,6 +47,8 @@ export type JobPatch = Partial<
   generation_error?: string | null;
   credit_transaction_id?: string | null;
   error?: string | null;
+  file_sha256?: string;
+  reused_from_job_id?: string;
 };
 
 export async function claimNextJob(

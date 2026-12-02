@@ -42,8 +42,14 @@ const PROJECT = "00000000-0000-4000-8000-000000000001";
 const MB = 1024 * 1024;
 
 /** A client whose storage holds one object of `storedBytes` at the requested path. */
-function client(objectName: string, storedBytes: number | null) {
+function client(
+  objectName: string,
+  storedBytes: number | null,
+  options: { earlierJobs?: Array<{ storage_path: string }>; copyFails?: string[] } = {},
+) {
   const inserts: Record<string, Record<string, unknown>> = {};
+  const copies: Array<[string, string]> = [];
+  const jobFilters: Array<[string, unknown]> = [];
   const download = vi.fn(async () => ({ data: new Blob([new Uint8Array(8)]), error: null }));
   const supabase = {
     from: vi.fn((table: string) => {
@@ -55,7 +61,16 @@ function client(objectName: string, storedBytes: number | null) {
         };
         return chain;
       }
+      const lookup = {
+        eq: vi.fn((column: string, value: unknown) => {
+          jobFilters.push([column, value]);
+          return lookup;
+        }),
+        order: vi.fn(() => lookup),
+        limit: vi.fn(async () => ({ data: options.earlierJobs ?? [], error: null })),
+      };
       return {
+        select: vi.fn(() => lookup),
         insert: vi.fn((row: Record<string, unknown>) => {
           inserts[table] = row;
           return { select: () => ({ single: async () => ({ data: { id: `${table}-1`, ...row }, error: null }) }) };
@@ -69,10 +84,15 @@ function client(objectName: string, storedBytes: number | null) {
           error: null,
         })),
         download,
+        copy: vi.fn(async (from: string, to: string) => {
+          if (options.copyFails?.includes(from)) return { error: { message: "Object not found" } };
+          copies.push([from, to]);
+          return { error: null };
+        }),
       })),
     },
   };
-  return { supabase, inserts, download };
+  return { supabase, inserts, download, copies, jobFilters };
 }
 
 function post(path: string, body: Record<string, unknown>) {
@@ -118,6 +138,66 @@ describe("POST /api/sources/file/enqueue", () => {
     createClient.mockResolvedValue(supabase);
     const response = await enqueue(post("/api/sources/file/enqueue", { ...body, file_size: 3 * MB }));
     expect(response.status).toBe(409);
+  });
+});
+
+describe("POST /api/sources/file/enqueue with a stored copy", () => {
+  const SHA = "a".repeat(64);
+  const body = { copy_from_sha256: SHA, filename: "book.pdf", mime_type: "application/pdf", file_size: 3 * MB };
+
+  it("copies the person's earlier upload of the same file instead of taking an upload", async () => {
+    const { supabase, inserts, copies, jobFilters } = client("", 3 * MB, {
+      earlierJobs: [{ storage_path: "user-1/other-deck/9-book.pdf" }],
+    });
+    // The listing answers for whatever name the copy got.
+    supabase.storage.from = vi.fn(() => ({
+      list: vi.fn(async (_folder: string, { search }: { search: string }) => ({
+        data: [{ name: search, metadata: { size: 3 * MB } }],
+        error: null,
+      })),
+      download: vi.fn(),
+      copy: vi.fn(async (from: string, to: string) => {
+        copies.push([from, to]);
+        return { error: null };
+      }),
+    })) as never;
+    createClient.mockResolvedValue(supabase);
+
+    const response = await enqueue(post("/api/sources/file/enqueue", body));
+    expect(response.status).toBe(202);
+    expect(jobFilters).toEqual(expect.arrayContaining([["file_sha256", SHA], ["status", "ready"]]));
+    expect(copies).toHaveLength(1);
+    expect(copies[0]![0]).toBe("user-1/other-deck/9-book.pdf");
+    expect(copies[0]![1]).toMatch(new RegExp(`^user-1/${PROJECT}/\\d+-book\\.pdf$`));
+    expect(inserts.source_extraction_jobs).toMatchObject({ storage_path: copies[0]![1], file_size: 3 * MB });
+    expect(inserts.sources).toMatchObject({ storage_path: copies[0]![1] });
+  });
+
+  it("answers PDF_NOT_STORED when no earlier file can be copied, so the browser uploads", async () => {
+    const { supabase, inserts, copies } = client("", 3 * MB, {
+      earlierJobs: [
+        { storage_path: "someone-else/deck/1-book.pdf" },
+        { storage_path: "user-1/../someone-else/1-book.pdf" },
+        { storage_path: "user-1/deck/gone.pdf" },
+      ],
+      copyFails: ["user-1/deck/gone.pdf"],
+    });
+    createClient.mockResolvedValue(supabase);
+
+    const response = await enqueue(post("/api/sources/file/enqueue", body));
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { code: string }).code).toBe("PDF_NOT_STORED");
+    expect(copies).toEqual([]);
+    expect(inserts.sources).toBeUndefined();
+  });
+
+  it("refuses a request with both an upload path and a hash", async () => {
+    const { supabase } = client("1-book.pdf", 3 * MB);
+    createClient.mockResolvedValue(supabase);
+    const response = await enqueue(
+      post("/api/sources/file/enqueue", { ...body, storage_path: `user-1/${PROJECT}/1-book.pdf` }),
+    );
+    expect(response.status).toBe(400);
   });
 });
 
