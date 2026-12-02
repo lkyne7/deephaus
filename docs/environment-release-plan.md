@@ -1967,3 +1967,25 @@ Release source: `ff64ac3` on `main` (#143, merged on top of #142's release `030b
 **Not tested:** the desktop app itself on this release (it uses the code measured in the browser); the phone, which needs a TestFlight build; signed in on production.
 
 Rollback reference: web `dpl_Gi66YDjnjNbTxzA1GwKSR3Zv1wmZ` (source `030b36f`, the #142 release). No database change to undo.
+
+## Web, worker and database release — December 2, 2026: reuse a finished PDF extraction within an account
+
+Release source: `460a0a5` on `main` (#144, merged on top of #143's release `ff64ac3`). Migration first, then the Render extraction worker, then web. No PowerSync or environment change. The phone shares nothing new beyond the server side: it still uploads the whole file and gets the worker-side reuse.
+
+- **What changes:** adding a PDF the same person already added (any deck) no longer uploads it again or runs OCR again. The worker records each downloaded file's SHA-256 (`source_extraction_jobs.file_sha256`); a finished job of the same owner with the same hash, `EXTRACTION_VERSION` and `extract_images` is copied instead of extracted — page rows, images (server-side copies into the new source's own `source-media/<sourceId>/`), and `source_figures` rows — with no OCR credits reserved and `reused_from_job_id` set. The browser hashes the PDF and calls `POST /api/sources/file/enqueue` with `copy_from_sha256`; the route copies the person's stored file with their own client or answers 409 `PDF_NOT_STORED`, and the browser then uploads as before. Matches never cross accounts. Any failure falls back to a normal extraction.
+- **Also fixed:** deleting a deck removed only the first 1,000 files of each storage folder, so textbook sources with more pictures left the rest behind; the listing now pages (cap 20,000).
+
+**Migration:** `20261218120000_source_extraction_reuse` (two nullable columns, one partial index) — staging `20261202175421`, production `20261202182909`, verified columns and index on production.
+
+**Validation:** the Launch checks job (GitHub started no `pull_request` run) was run locally on the merged branch: all 13 steps passed. Before release, on staging with the dev server and the staging worker: the 1,713-page Tintinalli book was reused in 54 s (vs ~25 min first time) with 0 OCR credits, 1,329 images and 684 figure rows copied; deleting its deck removed every copied file and left the original book's files; the real Create page (Playwright, Chrome) added a PDF once with upload (409, then upload) and a second time in another deck with no upload, reusing the first job.
+
+**Render extraction worker:** `380e7ab` → `460a0a5` (`dep-dc867tfb9u1s73folvk0`, 1m 34s), deployed from the owner's Chrome after checking no extraction job was pending or processing.
+
+**Staging:** `dpl_4JxrjCn887G8Mdfod1W5yMLVjuMH`, release ID `460a0a5`. Bearer-token check against the hosted site as the staging test account: an unknown hash answers 409 `PDF_NOT_STORED`; first add uploads and uses OCR (4 credits); second add in another deck is copied by hash and reuses the first job (same pages and text, images in its own folder, 0 credits); its images still load after the first source is deleted; a third add finds the copy. Test decks removed.
+
+**Web/API:** `dpl_6VaxXJUC7HbaiehZKY4Xa5GY9TSi`, release ID `460a0a5`, offline media disabled, promoted to https://www.deephaus.ai on December 2 after checking that the live release (`ff64ac3`) is an ancestor.
+- `/api/health` is ok, with the database and both workers ok. Signed out, `/`, `/login`, `/pricing` and `/download` return 200; `/api/sources/file/enqueue` returns 401. Production database and API logs since the release show no errors or 5xx.
+
+**Not tested:** reuse signed in on production (no production test account was used); the phone path, which needs no new build. Only books extracted after this worker deploy carry a hash; older extractions are not backfilled.
+
+Rollback reference: web `dpl_DiNs4tJtcwYQedGJYkXjvs4WiZHf` (source `ff64ac3`, the #143 release); Render extraction worker `380e7ab`. The migration can stay: old code ignores the new columns.
