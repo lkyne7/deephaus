@@ -2083,3 +2083,19 @@ Release source: `d381d91` on `main` (#151, on top of #149's release `81d5273`; #
 **Not tested:** signed in on production; the phone picker on a device beyond install and launch.
 
 Rollback reference: web `dpl_FmCnLmM9ZM2nfjZQixEbN5nJmanj` (source `81d5273`, the #149 release).
+
+## Web release — December 2, 2026: exam picker counts leave out every suspended card
+
+Release source: `3844ed9` on `main` (#153, on top of #151's release `d381d91`). Server only: no migration, worker, PowerSync or environment change; no phone build needed (the phone reads the same counts). #152, merged after, is phone-only and not part of this deploy.
+
+- **What changes:** `/api/exams/options` reads the suspended list page by page. One request stopped at the API's 1,000-row cap, so in accounts with more suspended review rows (the AnKing test account has 30,307) most suspended cards were still in the deck, source and tag counts, and a tag could show "7 cards" while the exam found none.
+
+**Validation:** web typecheck; exam tests including new `options.test.ts` (reads 2,500 rows over three requests; one request when there are few).
+
+**Staging:** `dpl_PfTwDEomnwDhaD4VYr2br4xD2o4i`, release ID `3844ed9`. As the staging test account: offered tags went from 48,844 to 28,318 (tags whose cards are all suspended are gone, e.g. the `*Metachromatic_Leukodystrophy` subtags); `#AK_Step1_v12` shows 3,325 cards, and `exam_units` for it has exactly 3,325 distinct cards (4,122 units: the preview's "Cards" counts cloze blanks one by one, so it reads higher than the picker).
+
+**Production:** `dpl_AS6v5NhbpcpJkzTTyoFzH3KHwfoB`, release ID `3844ed9` found in `main-app-*.js`. `/api/health` ok, database and both workers ok; `/`, `/login`, `/pricing`, `/download` return 200; `/api/exams/options` signed out returns 401. The live release `d381d91` was an ancestor of `3844ed9` before deploying.
+
+**Not tested:** signed in on production.
+
+Rollback reference: web `dpl_EJgKN3DaM35SsNk8dyq9MPxCJxFJ` (source `d381d91`, the #151 release).
