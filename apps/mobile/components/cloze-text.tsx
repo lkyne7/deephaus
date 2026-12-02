@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import {
   StyleSheet,
   Text,
@@ -7,14 +7,15 @@ import {
   type TextStyle,
 } from "react-native";
 import { InlineMath, inlineMathDepth } from "@/components/math-formula";
-import { emphasisFont } from "@/lib/fonts";
+import { emphasisFont, markedFont } from "@/lib/fonts";
+import {
+  inlineMarkupToPlainText,
+  parseInlineMarkup,
+  type InlineMarks,
+} from "@/lib/inline-markup";
+import { hasMarks, mergeMarks, parseSegments } from "@/lib/cloze-segments";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
-
-// `$…$` and `$$…$$` mirror @deephaus/rich-text's markdown parser. RichCardContent lifts
-// `$$…$$` onto its own line first; anywhere else (list rows) it renders inline.
-const TOKEN_PATTERN =
-  /\{\{c(\d+)::([^:}]*)(?:::([^}]*))?\}\}|\*\*([^*]+)\*\*|(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)|\$\$([\s\S]+?)\$\$/g;
 
 type Mode = "hidden" | "revealed" | "plain" | "list";
 
@@ -31,44 +32,28 @@ type Props = {
   numberOfLines?: number;
 };
 
-type Segment =
-  | { kind: "text"; value: string }
-  | { kind: "bold"; value: string }
-  | { kind: "math"; formula: string }
-  | { kind: "cloze"; ord: number; answer: string; hint?: string };
-
-function parseSegments(text: string): Segment[] {
-  const segments: Segment[] = [];
-  let lastIndex = 0;
-  TOKEN_PATTERN.lastIndex = 0;
-
-  for (const match of text.matchAll(TOKEN_PATTERN)) {
-    const index = match.index ?? 0;
-    if (index > lastIndex) {
-      segments.push({ kind: "text", value: text.slice(lastIndex, index) });
-    }
-    if (match[1] != null) {
-      segments.push({
-        kind: "cloze",
-        ord: Number.parseInt(match[1], 10),
-        answer: match[2] ?? "",
-        hint: match[3] || undefined,
-      });
-    } else if (match[4] != null) {
-      segments.push({ kind: "bold", value: match[4] });
-    } else if (match[5] != null) {
-      segments.push({ kind: "math", formula: match[5] });
-    } else if (match[6] != null) {
-      segments.push({ kind: "math", formula: match[6].trim() });
-    }
-    lastIndex = index + match[0].length;
-  }
-
-  if (lastIndex < text.length) {
-    segments.push({ kind: "text", value: text.slice(lastIndex) });
-  }
-
-  return segments;
+/** The style a formatted run adds to the text around it. */
+function marksStyle(
+  marks: InlineMarks,
+  metrics: { fontSize: number; fontFamily?: string },
+  base: { bold?: boolean; underline?: boolean } = {},
+): TextStyle {
+  const bold = base.bold || marks.bold;
+  const underline = base.underline || marks.underline;
+  const decoration =
+    underline && marks.strike
+      ? "underline line-through"
+      : underline
+        ? "underline"
+        : marks.strike
+          ? "line-through"
+          : undefined;
+  return {
+    ...(bold || marks.italic ? markedFont(metrics.fontFamily, { bold, italic: marks.italic }) : null),
+    ...(decoration ? { textDecorationLine: decoration } : null),
+    ...(marks.color ? { color: marks.color } : null),
+    ...(marks.sup || marks.sub ? { fontSize: Math.round(metrics.fontSize * 0.72) } : null),
+  };
 }
 
 type ClozeLook = "blank" | "answer" | "text";
@@ -188,7 +173,6 @@ export function ClozeText({
           fontSize: metrics.fontSize,
           lineHeight: metrics.lineHeight,
         },
-        bold: emphasisFont(metrics.fontFamily, 600),
         // The answer put back in the blank's colours. No background: iOS paints a nested
         // Text's background from the line start once centred text wraps.
         answer: {
@@ -210,9 +194,35 @@ export function ClozeText({
     mode === "list" &&
     new Set(segments.flatMap((segment) => (segment.kind === "cloze" ? [segment.ord] : []))).size > 1;
 
+  /** A deletion's answer, with the formatting written inside it. */
+  const answerNodes = (answer: string, outer: InlineMarks, asAnswer: boolean, key: string) => {
+    const runs = parseInlineMarkup(answer);
+    // A short answer stays on one line; a long one may wrap.
+    const keepTogether = asAnswer && runs.reduce((length, run) => length + run.text.length, 0) <= 24;
+    return runs.map((run, runIndex) => {
+      const marks = mergeMarks(outer, run.marks);
+      const value = keepTogether ? run.text.replace(/ /g, "\u00A0") : run.text;
+      if (!hasMarks(marks)) return value;
+      return (
+        <Text
+          key={`${key}-${runIndex}`}
+          // Inside an answer the enclosing Text already draws it bold and underlined.
+          style={marksStyle(marks, metrics, asAnswer ? { bold: true, underline: true } : {})}
+        >
+          {value}
+        </Text>
+      );
+    });
+  };
+
   const nodes: ReactNode[] = segments.map((segment, index) => {
     if (segment.kind === "text") {
-      return segment.value;
+      if (!hasMarks(segment.marks)) return segment.value;
+      return (
+        <Text key={`t-${index}`} style={marksStyle(segment.marks, metrics)}>
+          {segment.value}
+        </Text>
+      );
     }
 
     if (segment.kind === "math") {
@@ -226,34 +236,27 @@ export function ClozeText({
       );
     }
 
-    if (segment.kind === "bold") {
-      return (
-        <Text key={`b-${index}`} style={styles.bold}>
-          {segment.value}
-        </Text>
-      );
-    }
-
     const look = clozeLook(segment.ord, mode, activeClozeOrd, studyView);
-    if (look === "text") return segment.answer;
+    if (look === "text") return answerNodes(segment.answer, segment.marks, false, `c-${index}`);
     if (look === "answer") {
-      // A short answer stays on one line; a long one may wrap.
-      const answer =
-        segment.answer.length <= 24 ? segment.answer.replace(/ /g, "\u00A0") : segment.answer;
       return (
         <Text key={`c-${index}`} style={styles.answer}>
-          {answer}
+          {answerNodes(segment.answer, segment.marks, true, `c-${index}`)}
         </Text>
       );
     }
     return (
-      <ClozeBlank
-        key={`c-${index}`}
-        hint={segment.hint}
-        number={numbered ? segment.ord : undefined}
-        fontSize={metrics.fontSize}
-        colors={colors}
-      />
+      // The zero-width space keeps a line that holds only a blank centred: iOS lays out a
+      // line of nothing but an inline view from the leading edge.
+      <Fragment key={`c-${index}`}>
+        {"\u200B"}
+        <ClozeBlank
+          hint={segment.hint ? inlineMarkupToPlainText(segment.hint) : undefined}
+          number={numbered ? segment.ord : undefined}
+          fontSize={metrics.fontSize}
+          colors={colors}
+        />
+      </Fragment>
     );
   });
 
