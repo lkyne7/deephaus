@@ -2046,3 +2046,22 @@ Release source: `2215d99` on `main` (#148, merged on top of #145's release `0fed
 **Not tested:** signed in on hosted staging or production.
 
 Rollback reference: web `dpl_GgMTPQRUTDRoBnXt9GfoBooAPyVq` (source `0fed5ed`, the #145 release). No database change to undo.
+
+## Web and database release — December 2, 2026: subtags as a hierarchy in the Cards filter and Exams
+
+Release source: `81d5273` on `main` (#149, merged on top of #148's release `2215d99`). Migration first, then web. No worker, PowerSync or environment change. The phone part needs a TestFlight build.
+
+- **What changes:** Anki-style subtags (`Cardiology::Arrhythmia`) work as a hierarchy wherever cards are chosen by tag. Choosing a tag also takes its subtags (`Cardiology` matches `Cardiology::Arrhythmia::AF`, not `Cardiology II`); a tag without subtags matches exactly as before, and stored tags are unchanged. The web Cards Tag filter opens as a tree loaded one level at a time (search as before); the web exam picker's Tags tab is a checkbox tree whose counts include subtags; the phone Cards Tag filter uses native submenus. Same matching in the local replica (phone, web offline). `GET /api/browse/tags?tree=1&parent=…` is new, with an offline local route.
+
+**Migration:** `20261220120000_tag_hierarchy` (`browse_cards`, `browse_card_scope`, `exam_units` with only the tag condition changed; new `browse_tag_children`) — staging `20261202194308` + `20261202194426` (`tag_hierarchy_tree_speed`, the faster tree query now in the file), production `20261202201442`. On both, md5 of all four function bodies matches the file. Production database logs after it: only 200/204 and LOG lines.
+
+**Validation:** on the branch merged with main: web typecheck and 1,110 web tests, phone typecheck and 436 phone tests, local-db 90 tests (new real-SQLite subtag tests). GitHub ran no PR Launch checks (one skipped check), as with recent PRs. Local dev against staging as the test account (AnKing tags): Cards tree, `#Costanzo` filter "50 of 2,209", exam on `#AK_Step3_v12` previews 4,092 units (it said "No cards match" before the migration). On staging's 32k-card account the tree takes 0.6 s (top) / 1.1 s (child), parent-tag filter 0.35 s, `exam_units` for a parent tag 0.85 s.
+
+**Staging:** `dpl_DdafwAkgVABJLAGPDLVRDQxSQnyq`, release ID `81d5273` (found in the served chunks). Bearer-token check as the staging test account: tree top level 200 (1,192 tags, `#AK_Step1_v12` 25,748 cards), child level 200 (29 tags, `#Costanzo` 2,209), Cards filter on `#AK_Step1_v12::#Costanzo` 2,209, tag search 200, exam preview on `#AK_Step3_v12` 200 covering 4,092 units (21.7 s, almost all in the exam planner; the database part is 0.85 s). `/api/health` 503 only for the missing staging Anki worker, as before.
+
+**Web/API:** `dpl_FmCnLmM9ZM2nfjZQixEbN5nJmanj`, release ID `81d5273`, offline media disabled, promoted to https://www.deephaus.ai on December 2 from a fresh snapshot after checking that the live release (`2215d99`) is an ancestor.
+- `/api/health` is ok, with the database and both workers ok. Signed out, `/`, `/login`, `/pricing` and `/download` return 200; `/api/browse/tags?tree=1` returns 401. Release ID in the served chunks.
+
+**Not tested:** signed in on production; the phone, which needs a TestFlight build (older builds keep exact tag matching locally, while server results include subtags). Tags differing only in case (`#AK_Step1_v12` / `_V12`) show as separate entries.
+
+Rollback reference: web `dpl_GMacsrpce5FhUSsLkR7ApXva7RZ3` (source `2215d99`, the #148 release). The migration is additive in effect (a tag without subtags matches as before) and can stay with the old web; to undo it, re-run the three functions from `20261217120000_deck_counts_in_one_pass.sql` (`browse_cards`), `20261212120000_browse_cards_large_collections.sql` (`browse_card_scope`) and `20261109130000_exams.sql` (`exam_units`), and drop `browse_tag_children`.
