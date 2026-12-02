@@ -408,6 +408,6 @@ const faqs = [
   },
   {
     q: "How much does it cost?",
-    a: "Basic is free and includes manual card creation, adaptive FSRS study, and a monthly AI usage limit. Plus is C$9.99/month or C$99.99/year with 12× the AI usage of Basic; Pro is C$19.99/month or C$199.99/year with 32× the AI usage of Basic.",
+    a: "Basic is free and includes manual card creation, adaptive FSRS study, and a monthly AI usage limit. Plus is C$9.99/month or C$99.99/year with 20× the AI usage of Basic; Pro is C$19.99/month or C$199.99/year with 50× the AI usage of Basic.",
   },
 ];

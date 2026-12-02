@@ -63,7 +63,7 @@ describe("usage limits as people see them", () => {
 
   it("describes plans relative to Basic, never in credits", () => {
     expect(planUsageLabel("basic")).toBe("Standard usage limit");
-    expect(planUsageLabel("plus")).toBe("12× the usage of Basic");
-    expect(planUsageLabel("pro")).toBe("32× the usage of Basic");
+    expect(planUsageLabel("plus")).toBe("20× the usage of Basic");
+    expect(planUsageLabel("pro")).toBe("50× the usage of Basic");
   });
 });

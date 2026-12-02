@@ -22,7 +22,7 @@ const plans = [
   },
   {
     name: "Plus",
-    description: "12× the AI usage of Basic for regular classes and study projects.",
+    description: "20× the AI usage of Basic for regular classes and study projects.",
     monthly: "C$9.99",
     cadence: "per month",
     annual: "or C$99.99 billed yearly",
@@ -41,7 +41,7 @@ const plans = [
     annual: "or C$199.99 billed yearly",
     features: [
       "Everything in Plus",
-      "32× the AI usage of Basic",
+      "50× the AI usage of Basic",
       "MCP access and highest queue priority",
     ],
     featured: false,
@@ -52,7 +52,7 @@ const matrix = [
   ["Manual flashcards and decks", true, true, true],
   ["Adaptive FSRS review scheduling", true, true, true],
   ["Anki import and export", true, true, true],
-  ["AI usage limit", "Standard", "12× Basic", "32× Basic"],
+  ["AI usage limit", "Standard", "20× Basic", "50× Basic"],
   ["Cloud sources", false, true, true],
   ["Automatic occlusion", false, true, true],
   ["Advanced analytics", false, true, true],

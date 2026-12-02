@@ -19,9 +19,9 @@ describe("billing plans", () => {
   });
 
   it("defines the monthly allowances and queue priorities", () => {
-    expect(getPlanCreditAllowance("basic")).toBe(250);
+    expect(getPlanCreditAllowance("basic")).toBe(150);
     expect(getPlanCreditAllowance("plus")).toBe(3000);
-    expect(getPlanCreditAllowance("pro")).toBe(8000);
+    expect(getPlanCreditAllowance("pro")).toBe(7500);
     expect(["basic", "plus", "pro"].map(getPlanPriority)).toEqual([0, 0, 1]);
     expect(hasPlanFeature("plus", "priorityProcessing")).toBe(false);
     expect(hasPlanFeature("pro", "priorityProcessing")).toBe(true);

@@ -131,9 +131,9 @@ export function billingUsage(status: {
  * described to people. Must match the ratio of the server's plan allowances
  * (apps/web/src/lib/billing/plans.ts; a test checks it).
  */
-export const PLAN_USAGE_MULTIPLE = { basic: 1, plus: 12, pro: 32 } as const;
+export const PLAN_USAGE_MULTIPLE = { basic: 1, plus: 20, pro: 50 } as const;
 
-/** "12× the usage of Basic", or "Standard usage limit" for Basic. */
+/** "20× the usage of Basic", or "Standard usage limit" for Basic. */
 export function planUsageLabel(plan: keyof typeof PLAN_USAGE_MULTIPLE): string {
   const multiple = PLAN_USAGE_MULTIPLE[plan] ?? 1;
   return multiple > 1 ? `${multiple}× the usage of Basic` : "Standard usage limit";
