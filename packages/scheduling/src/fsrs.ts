@@ -171,6 +171,12 @@ export interface IntervalPreview {
 export interface DeckScheduler {
   /** Apply one rating and return the card's next state plus its log entry. */
   grade(input: GradeInput & { rating: FsrsGrade }): GradeResult;
+  /**
+   * Apply one rating and return only the card's next state: `grade(...).next`
+   * without the log entry or the interval, for simulations that grade tens of
+   * thousands of imagined reviews.
+   */
+  advance(input: GradeInput & { rating: FsrsGrade }): ReviewFields;
   /** The outcome of each of the four ratings, without applying any. */
   preview(input: GradeInput): Record<FsrsGrade, GradeResult>;
   previewIntervals(input: GradeInput): IntervalPreview;
@@ -513,66 +519,84 @@ export function buildScheduler(options: SchedulerOptions = {}): DeckScheduler {
     };
   }
 
+  /** The stored fields of the card a rating leads to. */
+  function nextFields(
+    prepared: Prepared,
+    now: Date,
+    next: Fsrs7Card | Fsrs6Card,
+    elapsedDays: number,
+  ): ReviewFields {
+    return {
+      due: next.dueAt.toISOString(),
+      stability: next.stability,
+      stability_fast: "stabilityFast" in next ? next.stabilityFast : null,
+      difficulty: next.difficulty,
+      elapsed_days: elapsedDays,
+      scheduled_days: next.scheduledDays,
+      learning_steps: next.learningStep,
+      reps: next.reps,
+      lapses: next.lapses,
+      state: next.state,
+      last_review: (next.lastReviewAt ?? now).toISOString(),
+      fsrs_version: prepared.model,
+    };
+  }
+
+  /** One rating's outcome as stored fields, from the library's card for it. */
+  function toResult(
+    prepared: Prepared,
+    now: Date,
+    grade: FsrsGrade,
+    next: Fsrs7Card | Fsrs6Card,
+    elapsedDays: number,
+  ): GradeResult {
+    const previous = prepared.previous;
+    const wasNew = !previous || clampState(previous.state) === State.New;
+    const memory = prepared.card;
+    return {
+      model: prepared.model,
+      intervalDays: Math.max(0, (next.dueAt.getTime() - now.getTime()) / DAY_MS),
+      next: nextFields(prepared, now, next, elapsedDays),
+      log: {
+        rating: grade,
+        state: wasNew ? State.New : clampState(previous.state),
+        due: (wasNew || !previous.last_review ? prepared.card.dueAt : new Date(previous.last_review)).toISOString(),
+        stability: memory.stability,
+        difficulty: memory.difficulty,
+        elapsed_days: elapsedDays,
+        last_elapsed_days: previous?.elapsed_days ?? 0,
+        scheduled_days: previous?.scheduled_days ?? 0,
+        review: now.toISOString(),
+      },
+    };
+  }
+
+  /** Days since the card was last reviewed, as the model that grades it counts them. */
+  function elapsedDaysFor(prepared: Prepared, now: Date): number {
+    if (prepared.model === 7) {
+      const wasNew = !prepared.previous || clampState(prepared.previous.state) === State.New;
+      return wasNew || !prepared.card.lastReviewAt
+        ? 0
+        : fsrs7.chrono.difference(prepared.card.lastReviewAt, now);
+    }
+    return prepared.card.lastReviewAt
+      ? getFsrs6().chrono.difference(prepared.card.lastReviewAt, now)
+      : 0;
+  }
+
   function candidates(input: GradeInput): Record<FsrsGrade, GradeResult> {
     const prepared = prepare(input);
     const { now } = input;
-    const previous = prepared.previous;
-    const wasNew = !previous || clampState(previous.state) === State.New;
+    const elapsedDays = elapsedDaysFor(prepared, now);
     const out = {} as Record<FsrsGrade, GradeResult>;
 
-    const record = (
-      grade: FsrsGrade,
-      next: Fsrs7Card | Fsrs6Card,
-      elapsedDays: number,
-      memory: { stability: number; difficulty: number },
-    ) => {
-      out[grade] = {
-        model: prepared.model,
-        intervalDays: Math.max(0, (next.dueAt.getTime() - now.getTime()) / DAY_MS),
-        next: {
-          due: next.dueAt.toISOString(),
-          stability: next.stability,
-          stability_fast: "stabilityFast" in next ? next.stabilityFast : null,
-          difficulty: next.difficulty,
-          elapsed_days: elapsedDays,
-          scheduled_days: next.scheduledDays,
-          learning_steps: next.learningStep,
-          reps: next.reps,
-          lapses: next.lapses,
-          state: next.state,
-          last_review: (next.lastReviewAt ?? now).toISOString(),
-          fsrs_version: prepared.model,
-        },
-        log: {
-          rating: grade,
-          state: wasNew ? State.New : clampState(previous.state),
-          due: (wasNew || !previous.last_review ? prepared.card.dueAt : new Date(previous.last_review)).toISOString(),
-          stability: memory.stability,
-          difficulty: memory.difficulty,
-          elapsed_days: elapsedDays,
-          last_elapsed_days: previous?.elapsed_days ?? 0,
-          scheduled_days: previous?.scheduled_days ?? 0,
-          review: now.toISOString(),
-        },
-      };
-    };
-
-    if (prepared.model === 7) {
-      const elapsedDays =
-        wasNew || !prepared.card.lastReviewAt
-          ? 0
-          : fsrs7.chrono.difference(prepared.card.lastReviewAt, now);
-      for (const candidate of fsrs7.preview({ card: prepared.card, now })) {
-        record(candidate.grade as FsrsGrade, candidate.card, elapsedDays, prepared.card);
-      }
-    } else {
-      const scheduler = getFsrs6();
-      const elapsedDays = prepared.card.lastReviewAt
-        ? scheduler.chrono.difference(prepared.card.lastReviewAt, now)
-        : 0;
-      for (const candidate of scheduler.preview({ card: prepared.card, now })) {
-        record(candidate.grade as FsrsGrade, candidate.card, elapsedDays, prepared.card);
-      }
+    const preview =
+      prepared.model === 7
+        ? fsrs7.preview({ card: prepared.card, now })
+        : getFsrs6().preview({ card: prepared.card, now });
+    for (const candidate of preview) {
+      const grade = candidate.grade as FsrsGrade;
+      out[grade] = toResult(prepared, now, grade, candidate.card, elapsedDays);
     }
 
     if (easyDaysActive) {
@@ -584,9 +608,39 @@ export function buildScheduler(options: SchedulerOptions = {}): DeckScheduler {
     return out;
   }
 
+  /**
+   * One rating applied. The library works each rating out separately from the
+   * same prepared card, so asking for one gives exactly what the preview holds
+   * for it at a quarter of the work, which is what a forecast of tens of
+   * thousands of simulated reviews spends its time on. Easy days adjust a
+   * rating's interval against its neighbours', so they need all four.
+   */
+  function reviewed(prepared: Prepared, now: Date, rating: FsrsGrade): Fsrs7Card | Fsrs6Card {
+    return prepared.model === 7
+      ? fsrs7.review({ card: prepared.card, now, grade: rating }).card
+      : getFsrs6().review({ card: prepared.card, now, grade: rating }).card;
+  }
+
+  function gradeOne(input: GradeInput & { rating: FsrsGrade }): GradeResult {
+    if (easyDaysActive) return candidates(input)[input.rating];
+    const prepared = prepare(input);
+    const { now, rating } = input;
+    const next = reviewed(prepared, now, rating);
+    return toResult(prepared, now, rating, next, elapsedDaysFor(prepared, now));
+  }
+
+  function advance(input: GradeInput & { rating: FsrsGrade }): ReviewFields {
+    if (easyDaysActive) return candidates(input)[input.rating].next;
+    const prepared = prepare(input);
+    const { now, rating } = input;
+    const next = reviewed(prepared, now, rating);
+    return nextFields(prepared, now, next, elapsedDaysFor(prepared, now));
+  }
+
   return {
     preview: candidates,
-    grade: (input) => candidates(input)[input.rating],
+    grade: gradeOne,
+    advance,
     previewIntervals(input) {
       const preview = candidates(input);
       return {

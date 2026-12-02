@@ -251,7 +251,7 @@ function* simulationSteps(options: SimulatorOptions): Generator<void, SimulatorR
                 ? 0.9
                 : scheduler.retrievability(current, when),
             );
-      current = scheduler.grade({ cardKey, review: current, now: when, rating: grade }).next;
+      current = scheduler.advance({ cardKey, review: current, now: when, rating: grade });
       const dueMs = Date.parse(current.due);
       if (dueMs >= nextDayMs) return current;
       // Learning step due later today — study it again when it comes up.
