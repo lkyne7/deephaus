@@ -2007,3 +2007,61 @@ Release source: `c4e4eff` on `main` (#146, merged on top of #144's release `460a
 **Not tested:** a physical controller on any platform; signed in on production; the phone app beyond the local build.
 
 Rollback reference: web `dpl_6VaxXJUC7HbaiehZKY4Xa5GY9TSi` (source `460a0a5`, the #144 release). No database change to undo.
+
+## Web, worker and database release — December 2, 2026: AI usage limits replace credits
+
+Release source: `0fed5ed` on `main` (#145, merged on top of #146's release `c4e4eff`). Migration first, then web, then the Render extraction worker. No PowerSync or environment change. The phone part needs a TestFlight build.
+
+- **What changes:** no screen shows credit amounts or what an AI action costs. Settings (web and phone) shows "N% used" of the usage limit and when it resets; a reached limit says "You've reached your usage limit", when it resets, and offers an upgrade below Pro. Plans are described as 20× (Plus) and 50× (Pro) Basic's usage. `/api/billing/status` gains `usage { percentUsed, resetsAt, limitReached }`; its old `credits` field is percent-scaled (allowance 100) for older phone builds. 402 bodies carry the message and `resetsAt`, no amounts. The window stays the UTC calendar month.
+- **Limits:** monthly allowances 250 / 3,000 / 8,000 → **150 / 3,000 / 7,500** (Basic / Plus / Pro).
+
+**Migration:** `20261219120000_usage_limit_plan_sizes` (replaces `private.plan_credit_allowance`) — staging `20261202190841`, production `20261202193252`. Verified on production: no account defaults to 150, Pro returns 7,500; no Basic period this month was above 150, so nobody is newly blocked.
+
+**Validation:** web typecheck and 1,105 web tests, phone typecheck and 231 phone tests, extraction worker 23 tests, launch suite (node 141); Launch checks on `0fed5ed` passed. Local dev against staging: Settings meter showed "1% used · Resets on Dec 31 at 7:00 PM".
+
+**Staging:** `dpl_H3Nb9R3UerWfqbXLjNUjZtZpgsMT`, release ID `0fed5ed`. Bearer-token check as the staging test account: billing status returns `usage {percentUsed: 1, resetsAt: 2027-01-01T00:00:00Z}` and percent-only `credits`; `/pricing` and `/` show 20×/50× and no credit amounts. `/api/health` 503 only for the missing staging Anki worker, as before.
+
+**Web/API:** `dpl_GgMTPQRUTDRoBnXt9GfoBooAPyVq`, release ID `0fed5ed`, offline media disabled, promoted to https://www.deephaus.ai on December 2 after checking that the live release (`c4e4eff`) is an ancestor.
+- `/api/health` is ok, with the database and both workers ok. Signed out, `/`, `/login`, `/pricing` and `/download` return 200; `/api/billing/status` returns 401. `/pricing` shows 20×/50× and no credit amounts.
+
+**Render extraction worker:** `460a0a5` → `dd3cd64` (same worker code as `0fed5ed`; `dep-dc87846q1p3s73cs0sfg`), deployed from the owner's Chrome after checking no extraction job was pending or processing. Only its limit-reached wording changed.
+
+**Not tested:** signed in on production; a reached limit end to end on hosted staging (covered by unit tests); the phone, which needs a TestFlight build (older builds show the percent under their old "Monthly AI credits" label).
+
+Rollback reference: web `dpl_4cEJpby9AmKm1fFuuZUtMJEhMEet` (source `c4e4eff`, the #146 release); Render extraction worker `460a0a5`. To restore the old limits, re-run `private.plan_credit_allowance` from `20260721215335_billing_and_ai_credits.sql` (8000 / 3000 / 250).
+
+## Web release — December 2, 2026: no focus ring around the Create page card list
+
+Release source: `2215d99` on `main` (#148, merged on top of #145's release `0fed5ed`). Web only: no migration, worker, PowerSync or environment change, and nothing for the phone.
+
+- **What changes:** the Create page card list no longer draws a 2px light-green inset ring when it has keyboard focus (it looked like a stray highlight along the top and left of the cards). The `.dh-create-cards-list:focus-visible` rule is removed from `apps/web/src/app/globals.css`; the cursor row (`.dhc-row.is-cursor`) still shows where keyboard focus is.
+
+**Validation:** CSS-only change (4 lines removed). The repository's stylesheets were rendered in Chrome with the list focused by Tab (no box-shadow, no outline), and the change was looked at on the local dev site. GitHub ran no PR Launch checks (one skipped check), as with recent PRs.
+
+**Staging:** `dpl_7qv6LvV542DPJ2JtTvv6wuGP1Myu`, release ID `2215d99` (found in the served chunks); the served CSS has the card list styles and no `dh-create-cards-list:focus-visible` rule. `/api/health` 503 only for the missing staging Anki worker, as before.
+
+**Web/API:** `dpl_GMacsrpce5FhUSsLkR7ApXva7RZ3`, release ID `2215d99`, offline media disabled, promoted to https://www.deephaus.ai on December 2 from the same snapshot after checking that the live release (`0fed5ed`) is an ancestor.
+- `/api/health` is 200. Release ID in the served chunks, focus-ring rule absent from the served CSS. The first 55 requests on the new deployment were all 200.
+
+**Not tested:** signed in on hosted staging or production.
+
+Rollback reference: web `dpl_GgMTPQRUTDRoBnXt9GfoBooAPyVq` (source `0fed5ed`, the #145 release). No database change to undo.
+
+## Web and database release — December 2, 2026: subtags as a hierarchy in the Cards filter and Exams
+
+Release source: `81d5273` on `main` (#149, merged on top of #148's release `2215d99`). Migration first, then web. No worker, PowerSync or environment change. The phone part needs a TestFlight build.
+
+- **What changes:** Anki-style subtags (`Cardiology::Arrhythmia`) work as a hierarchy wherever cards are chosen by tag. Choosing a tag also takes its subtags (`Cardiology` matches `Cardiology::Arrhythmia::AF`, not `Cardiology II`); a tag without subtags matches exactly as before, and stored tags are unchanged. The web Cards Tag filter opens as a tree loaded one level at a time (search as before); the web exam picker's Tags tab is a checkbox tree whose counts include subtags; the phone Cards Tag filter uses native submenus. Same matching in the local replica (phone, web offline). `GET /api/browse/tags?tree=1&parent=…` is new, with an offline local route.
+
+**Migration:** `20261220120000_tag_hierarchy` (`browse_cards`, `browse_card_scope`, `exam_units` with only the tag condition changed; new `browse_tag_children`) — staging `20261202194308` + `20261202194426` (`tag_hierarchy_tree_speed`, the faster tree query now in the file), production `20261202201442`. On both, md5 of all four function bodies matches the file. Production database logs after it: only 200/204 and LOG lines.
+
+**Validation:** on the branch merged with main: web typecheck and 1,110 web tests, phone typecheck and 436 phone tests, local-db 90 tests (new real-SQLite subtag tests). GitHub ran no PR Launch checks (one skipped check), as with recent PRs. Local dev against staging as the test account (AnKing tags): Cards tree, `#Costanzo` filter "50 of 2,209", exam on `#AK_Step3_v12` previews 4,092 units (it said "No cards match" before the migration). On staging's 32k-card account the tree takes 0.6 s (top) / 1.1 s (child), parent-tag filter 0.35 s, `exam_units` for a parent tag 0.85 s.
+
+**Staging:** `dpl_DdafwAkgVABJLAGPDLVRDQxSQnyq`, release ID `81d5273` (found in the served chunks). Bearer-token check as the staging test account: tree top level 200 (1,192 tags, `#AK_Step1_v12` 25,748 cards), child level 200 (29 tags, `#Costanzo` 2,209), Cards filter on `#AK_Step1_v12::#Costanzo` 2,209, tag search 200, exam preview on `#AK_Step3_v12` 200 covering 4,092 units (21.7 s, almost all in the exam planner; the database part is 0.85 s). `/api/health` 503 only for the missing staging Anki worker, as before.
+
+**Web/API:** `dpl_FmCnLmM9ZM2nfjZQixEbN5nJmanj`, release ID `81d5273`, offline media disabled, promoted to https://www.deephaus.ai on December 2 from a fresh snapshot after checking that the live release (`2215d99`) is an ancestor.
+- `/api/health` is ok, with the database and both workers ok. Signed out, `/`, `/login`, `/pricing` and `/download` return 200; `/api/browse/tags?tree=1` returns 401. Release ID in the served chunks.
+
+**Not tested:** signed in on production; the phone, which needs a TestFlight build (older builds keep exact tag matching locally, while server results include subtags). Tags differing only in case (`#AK_Step1_v12` / `_V12`) show as separate entries.
+
+Rollback reference: web `dpl_GMacsrpce5FhUSsLkR7ApXva7RZ3` (source `2215d99`, the #148 release). The migration is additive in effect (a tag without subtags matches as before) and can stay with the old web; to undo it, re-run the three functions from `20261217120000_deck_counts_in_one_pass.sql` (`browse_cards`), `20261212120000_browse_cards_large_collections.sql` (`browse_card_scope`) and `20261109130000_exams.sql` (`exam_units`), and drop `browse_tag_children`.

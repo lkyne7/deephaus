@@ -1,4 +1,5 @@
 import type { AbstractPowerSyncDatabase } from "@powersync/common";
+import { tagTreeLevel } from "@deephaus/shared";
 
 /** Mirrors the web BrowseCardRow (api-client shape). */
 export interface LocalBrowseCardRow {
@@ -96,8 +97,14 @@ function buildBrowseWhere(params: LocalBrowseParams): { where: string; args: unk
     args.push(params.deck_id);
   }
   if (params.tag) {
-    clauses.push("EXISTS (SELECT 1 FROM json_each(c.tags) WHERE json_each.value = ?)");
-    args.push(params.tag);
+    // The tag or one of its subtags ("Cardiology" takes "Cardiology::Arrhythmia"),
+    // as in browse_cards. substr, not LIKE: tags can hold % and _.
+    clauses.push(
+      `EXISTS (SELECT 1 FROM json_each(c.tags)
+               WHERE json_each.value = ? OR substr(json_each.value, 1, ?) = ?)`,
+    );
+    const prefix = `${params.tag}::`;
+    args.push(params.tag, prefix.length, prefix);
   }
   if (params.state) {
     clauses.push(
@@ -212,6 +219,57 @@ export async function getLocalBrowseFilters(
   return {
     decks: projects.map((p) => ({ id: p.id, name: p.deck_name || p.name })),
     tags: tagRows.map((r) => r.tag).filter((t) => typeof t === "string" && t.length > 0),
+  };
+}
+
+export interface LocalTagOption {
+  tag: string;
+  cards: number;
+  /** Set for a tree level: the tag's last part and whether it has subtags. */
+  name?: string;
+  has_children?: boolean;
+}
+
+/**
+ * Local mirror of GET /api/browse/tags: with `tree`, one level of the tag tree
+ * under `parent` (browse_tag_children); otherwise the tags containing `q`, an
+ * exact match first, then tags starting with it, then the most used
+ * (browse_tag_options). `total` counts every match before `limit`.
+ */
+export async function getLocalTagOptions(
+  db: AbstractPowerSyncDatabase,
+  params: { deck_id?: string; q?: string; tree?: boolean; parent?: string; limit?: number } = {},
+): Promise<{ tags: LocalTagOption[]; total: number }> {
+  const rows = await db.getAll<{ tags: string | null }>(
+    `SELECT c.tags ${BROWSE_FROM}
+     WHERE c.tags IS NOT NULL AND c.tags <> '[]'${params.deck_id ? " AND p.id = ?" : ""}`,
+    params.deck_id ? [params.deck_id] : [],
+  );
+  const cardTags = rows.map((row) => parseTags(row.tags).filter((tag) => tag !== ""));
+  if (params.tree) {
+    const level = tagTreeLevel(cardTags, params.parent?.trim() ? params.parent : null);
+    const limit = Math.max(1, Math.min(1000, params.limit ?? 500));
+    return { tags: level.slice(0, limit), total: level.length };
+  }
+  const counts = new Map<string, number>();
+  for (const tags of cardTags) {
+    for (const tag of new Set(tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  }
+  const q = params.q?.trim().toLowerCase() ?? "";
+  const matches = [...counts]
+    .filter(([tag]) => !q || tag.toLowerCase().includes(q))
+    .map(([tag, cards]) => ({ tag, cards, lower: tag.toLowerCase() }))
+    .sort(
+      (a, b) =>
+        Number(b.lower === q) - Number(a.lower === q) ||
+        Number(q !== "" && b.lower.startsWith(q)) - Number(q !== "" && a.lower.startsWith(q)) ||
+        b.cards - a.cards ||
+        (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0),
+    );
+  const limit = Math.max(1, Math.min(500, params.limit ?? 200));
+  return {
+    tags: matches.slice(0, limit).map(({ tag, cards }) => ({ tag, cards })),
+    total: matches.length,
   };
 }
 

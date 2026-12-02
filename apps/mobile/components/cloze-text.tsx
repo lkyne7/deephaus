@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import {
   StyleSheet,
   Text,
@@ -7,9 +7,14 @@ import {
   type TextStyle,
 } from "react-native";
 import { InlineMath, inlineMathDepth } from "@/components/math-formula";
-import { clozeAnswers, parseInlineSegments, type InlineSegment } from "@/lib/card-inline-markup";
+import { emphasisFont, markedFont } from "@/lib/fonts";
+import {
+  inlineMarkupToPlainText,
+  parseInlineMarkup,
+  type InlineMarks,
+} from "@/lib/inline-markup";
+import { hasMarks, mergeMarks, parseSegments } from "@/lib/cloze-segments";
 import { openCardLink } from "@/lib/open-card-link";
-import { emphasisFont } from "@/lib/fonts";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 
@@ -32,6 +37,30 @@ type Props = {
    */
   linksPressable?: boolean;
 };
+
+/** The style a formatted run adds to the text around it. */
+function marksStyle(
+  marks: InlineMarks,
+  metrics: { fontSize: number; fontFamily?: string },
+  base: { bold?: boolean; underline?: boolean } = {},
+): TextStyle {
+  const bold = base.bold || marks.bold;
+  const underline = base.underline || marks.underline;
+  const decoration =
+    underline && marks.strike
+      ? "underline line-through"
+      : underline
+        ? "underline"
+        : marks.strike
+          ? "line-through"
+          : undefined;
+  return {
+    ...(bold || marks.italic ? markedFont(metrics.fontFamily, { bold, italic: marks.italic }) : null),
+    ...(decoration ? { textDecorationLine: decoration } : null),
+    ...(marks.color ? { color: marks.color } : null),
+    ...(marks.sup || marks.sub ? { fontSize: Math.round(metrics.fontSize * 0.72) } : null),
+  };
+}
 
 type ClozeLook = "blank" | "answer" | "text";
 
@@ -114,7 +143,17 @@ function ClozeBlank({
   );
 }
 
-export { clozeAnswers };
+/** Distinct deletions in the order they first appear, for a list's answer column. */
+export function clozeAnswers(text: string | null | undefined): { ord: number; answer: string }[] {
+  const seen = new Map<number, string[]>();
+  for (const segment of parseSegments(text ?? "")) {
+    if (segment.kind !== "cloze") continue;
+    const answers = seen.get(segment.ord) ?? [];
+    answers.push(segment.answer);
+    seen.set(segment.ord, answers);
+  }
+  return [...seen].map(([ord, answers]) => ({ ord, answer: answers.join(" … ") }));
+}
 
 export function ClozeText({
   text,
@@ -141,7 +180,6 @@ export function ClozeText({
           fontSize: metrics.fontSize,
           lineHeight: metrics.lineHeight,
         },
-        bold: emphasisFont(metrics.fontFamily, 600),
         // The answer put back in the blank's colours. No background: iOS paints a nested
         // Text's background from the line start once centred text wraps.
         answer: {
@@ -159,7 +197,7 @@ export function ClozeText({
     [metrics.fontSize, metrics.lineHeight, metrics.fontFamily, colors],
   );
 
-  const segments = useMemo(() => parseInlineSegments(text), [text]);
+  const segments = useMemo(() => parseSegments(text), [text]);
 
   if (!text || segments.length === 0) return null;
 
@@ -168,85 +206,86 @@ export function ClozeText({
     mode === "list" &&
     new Set(segments.flatMap((segment) => (segment.kind === "cloze" ? [segment.ord] : []))).size > 1;
 
-  /** Text, bold, formulas and links; a deletion's own parts are drawn the same way. */
-  const renderInline = (segment: InlineSegment, key: string): ReactNode => {
-    if (segment.kind === "text") return segment.value;
+  /** One run of text with its formatting; a link is drawn underlined and opens on tap. */
+  const runNode = (
+    value: string,
+    marks: InlineMarks,
+    key: string,
+    base: { bold?: boolean; underline?: boolean } = {},
+  ): ReactNode => {
+    if (!hasMarks(marks)) return value;
+    const href = marks.link;
+    if (!href) {
+      return (
+        <Text key={key} style={marksStyle(marks, metrics, base)}>
+          {value}
+        </Text>
+      );
+    }
+    return (
+      <Text
+        key={key}
+        style={[styles.link, marksStyle(marks, metrics, { ...base, underline: true })]}
+        // A pressable Text takes the touch, so tapping a link on a study card
+        // opens it without revealing or grading the card.
+        onPress={linksPressable ? () => void openCardLink(href) : undefined}
+        suppressHighlighting={!linksPressable}
+        accessibilityRole={linksPressable ? "link" : undefined}
+        accessibilityHint={linksPressable ? "Opens in the browser" : undefined}
+      >
+        {value}
+      </Text>
+    );
+  };
+
+  /** A deletion's answer, with the formatting written inside it. */
+  const answerNodes = (answer: string, outer: InlineMarks, asAnswer: boolean, key: string) => {
+    const runs = parseInlineMarkup(answer);
+    // A short answer stays on one line; a long one may wrap.
+    const keepTogether = asAnswer && runs.reduce((length, run) => length + run.text.length, 0) <= 24;
+    return runs.map((run, runIndex) => {
+      const marks = mergeMarks(outer, run.marks);
+      const value = keepTogether ? run.text.replace(/ /g, "\u00A0") : run.text;
+      // Inside an answer the enclosing Text already draws it bold and underlined.
+      return runNode(value, marks, `${key}-${runIndex}`, asAnswer ? { bold: true, underline: true } : {});
+    });
+  };
+
+  const nodes: ReactNode[] = segments.map((segment, index) => {
+    if (segment.kind === "text") return runNode(segment.value, segment.marks, `t-${index}`);
+
     if (segment.kind === "math") {
       return (
         <InlineMath
-          key={key}
+          key={`m-${index}`}
           formula={segment.formula}
           fontSize={metrics.fontSize}
           color={flatTextStyle.color ?? colors.fgPrimary}
         />
       );
     }
-    if (segment.kind === "bold") {
-      return (
-        <Text key={key} style={styles.bold}>
-          {segment.parts.map((part, index) => renderInline(part, `${key}-${index}`))}
-        </Text>
-      );
-    }
-    if (segment.kind === "link") {
-      if (!segment.href) return segment.text;
-      const href = segment.href;
-      return (
-        <Text
-          key={key}
-          style={styles.link}
-          // A pressable Text takes the touch, so tapping a link on a study card
-          // opens it without revealing or grading the card.
-          onPress={linksPressable ? () => void openCardLink(href) : undefined}
-          suppressHighlighting={!linksPressable}
-          accessibilityRole={linksPressable ? "link" : undefined}
-          accessibilityHint={linksPressable ? "Opens in the browser" : undefined}
-        >
-          {segment.text}
-        </Text>
-      );
-    }
-    // A deletion inside a deletion is not read; draw its answer plainly.
-    return segment.answer;
-  };
-
-  const nodes: ReactNode[] = segments.map((segment, index) => {
-    if (segment.kind !== "cloze") return renderInline(segment, `s-${index}`);
 
     const look = clozeLook(segment.ord, mode, activeClozeOrd, studyView);
-    if (look === "text") {
-      return (
-        <Text key={`c-${index}`}>
-          {segment.parts.map((part, partIndex) => renderInline(part, `c-${index}-${partIndex}`))}
-        </Text>
-      );
-    }
+    if (look === "text") return answerNodes(segment.answer, segment.marks, false, `c-${index}`);
     if (look === "answer") {
-      // A short answer stays on one line; a long one may wrap.
-      const keepTogether = segment.answer.length <= 24;
       return (
         <Text key={`c-${index}`} style={styles.answer}>
-          {segment.parts.map((part, partIndex) =>
-            renderInline(
-              keepTogether && part.kind === "text"
-                ? { kind: "text", value: part.value.replace(/ /g, "\u00A0") }
-                : keepTogether && part.kind === "link"
-                  ? { ...part, text: part.text.replace(/ /g, "\u00A0") }
-                  : part,
-              `c-${index}-${partIndex}`,
-            ),
-          )}
+          {answerNodes(segment.answer, segment.marks, true, `c-${index}`)}
         </Text>
       );
     }
     return (
-      <ClozeBlank
-        key={`c-${index}`}
-        hint={segment.hint}
-        number={numbered ? segment.ord : undefined}
-        fontSize={metrics.fontSize}
-        colors={colors}
-      />
+      // The zero-width space keeps a line that holds only a blank centred: iOS lays out a
+      // line of nothing but an inline view from the leading edge.
+      <Fragment key={`c-${index}`}>
+        {"\u200B"}
+        <ClozeBlank
+          hint={segment.hint ? inlineMarkupToPlainText(segment.hint) : undefined}
+          number={numbered ? segment.ord : undefined}
+          fontSize={metrics.fontSize}
+          colors={colors}
+        />
+      </Fragment>
     );
   });
 

@@ -14,6 +14,7 @@ import {
   batchLocalCardAction,
   browseLocalCardTargets,
   browseLocalCards,
+  getLocalTagOptions,
   createLocalCard,
   deleteLocalCard,
   getLocalBrowseCard,
@@ -364,6 +365,23 @@ const routes: Array<{
         search.get("deck_id") ?? undefined,
       );
       return json({ filters });
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/api\/browse\/tags$/,
+    handler: async (_match, search) => {
+      const limit = Number.parseInt(search.get("limit") ?? "", 10);
+      const q = search.get("q") ?? undefined;
+      return json(
+        await getLocalTagOptions(getPowerSync(), {
+          deck_id: search.get("deck_id") ?? undefined,
+          q,
+          tree: search.get("tree") === "1" && !q?.trim(),
+          parent: search.get("parent") ?? undefined,
+          limit: Number.isFinite(limit) ? limit : undefined,
+        }),
+      );
     },
   },
   {

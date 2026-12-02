@@ -12,13 +12,13 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { MenuSheet, type NativeMenuEntry } from "@/components/ui/menu-sheet";
+import { MenuSheet, type NativeMenuEntry, type NativeMenuTreeEntry } from "@/components/ui/menu-sheet";
 
 export type NativeMenuProps = {
   /** Accessibility label for the trigger and title of the Android sheet. */
   label: string;
   message?: string;
-  entries: NativeMenuEntry[];
+  entries: NativeMenuTreeEntry[];
   /** The trigger. Rendered as is; it should not handle presses itself. */
   children: ReactNode;
   disabled?: boolean;

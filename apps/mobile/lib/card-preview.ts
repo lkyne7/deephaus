@@ -1,6 +1,7 @@
-import { stripCardMedia, stripMarkdownLinks } from "@deephaus/shared";
+import { stripCardMedia } from "@deephaus/shared";
+import { inlineMarkupToPlainText } from "./inline-markup";
 
-/** One-line preview of card text: media tags flattened, links as their text, bold markers removed. */
+/** One-line preview of card text: media tags flattened, inline formatting removed, links shown by their text. */
 export function plainCardText(text: string | null | undefined): string {
-  return stripMarkdownLinks(stripCardMedia(text)).replace(/\*\*([^*]+)\*\*/g, "$1");
+  return inlineMarkupToPlainText(stripCardMedia(text));
 }
