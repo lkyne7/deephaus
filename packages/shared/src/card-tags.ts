@@ -48,3 +48,162 @@ export function normalizeGeneratedTags(tags: string[] | null | undefined): strin
 
   return out;
 }
+
+/**
+ * Anki-style subtags: `Cardiology::Arrhythmia` is the tag `Arrhythmia` under
+ * `Cardiology`. Tags are stored as full paths; these helpers read the
+ * hierarchy out of them. Matching is by exact path prefix, as on the server
+ * (browse_cards, exam_units) and in the local replica.
+ */
+export const TAG_PATH_SEPARATOR = "::";
+
+/** True when `tag` is `filter` itself or one of its subtags. */
+export function tagMatchesFilter(tag: string, filter: string): boolean {
+  return tag === filter || tag.startsWith(filter + TAG_PATH_SEPARATOR);
+}
+
+/** True when any of `tags` is one of `filters` or a subtag of one. */
+export function tagsMatchAnyFilter(tags: readonly string[], filters: readonly string[]): boolean {
+  return tags.some((tag) => filters.some((filter) => tagMatchesFilter(tag, filter)));
+}
+
+/** The last part of a tag path: `Arrhythmia` for `Cardiology::Arrhythmia`. */
+export function tagLeafName(tag: string): string {
+  const at = tag.lastIndexOf(TAG_PATH_SEPARATOR);
+  return at === -1 ? tag : tag.slice(at + TAG_PATH_SEPARATOR.length);
+}
+
+/** The tag a subtag sits under, or null for a top-level tag. */
+export function tagParentPath(tag: string): string | null {
+  const at = tag.lastIndexOf(TAG_PATH_SEPARATOR);
+  return at <= 0 ? null : tag.slice(0, at);
+}
+
+/**
+ * Every path a tag sits under, then the tag itself: `A::B::C` gives
+ * `A`, `A::B`, `A::B::C`. Empty parts (`A::::B`, a trailing `::`) make no path.
+ */
+export function tagAncestorPaths(tag: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (;;) {
+    const at = tag.indexOf(TAG_PATH_SEPARATOR, from);
+    const end = at === -1 ? tag.length : at;
+    if (end > from) out.push(tag.slice(0, end));
+    if (at === -1) return out;
+    from = at + TAG_PATH_SEPARATOR.length;
+  }
+}
+
+/**
+ * For each tag path (and every path above it), how many cards carry it or one
+ * of its subtags. A card counts once per path however many subtags it has.
+ */
+export function countCardsByTagPath(cards: ReadonlyArray<{ tags: readonly string[] }>): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const card of cards) {
+    const paths = new Set<string>();
+    for (const tag of card.tags) for (const path of tagAncestorPaths(tag)) paths.add(path);
+    for (const path of paths) counts.set(path, (counts.get(path) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export type TagTreeNode = {
+  /** The full path, which is what a filter or an exam stores. */
+  path: string;
+  /** The last part of the path, for display. */
+  name: string;
+  /** Cards with this tag or a subtag, when known. */
+  count?: number;
+  children: TagTreeNode[];
+};
+
+/**
+ * Tag paths as a tree, each level sorted by name (any case). Paths above a tag
+ * that aren't tags themselves still get a node, so `A::B` alone gives `A` with
+ * `B` under it. `counts` fills each node's count.
+ */
+export function buildTagTree(
+  tags: Iterable<string>,
+  counts?: ReadonlyMap<string, number>,
+): TagTreeNode[] {
+  const roots: TagTreeNode[] = [];
+  const byPath = new Map<string, TagTreeNode>();
+  for (const tag of tags) {
+    let siblings = roots;
+    for (const path of tagAncestorPaths(tag)) {
+      let node = byPath.get(path);
+      if (!node) {
+        node = { path, name: tagLeafName(path), children: [] };
+        const count = counts?.get(path);
+        if (count !== undefined) node.count = count;
+        byPath.set(path, node);
+        siblings.push(node);
+      }
+      siblings = node.children;
+    }
+  }
+  const sort = (nodes: TagTreeNode[]) => {
+    nodes.sort((a, b) => compareTagNames(a.name, b.name));
+    for (const node of nodes) sort(node.children);
+  };
+  sort(roots);
+  return roots;
+}
+
+/** True when any tag has a subtag, so a tree view says more than a flat list. */
+export function hasTagHierarchy(tags: Iterable<string>): boolean {
+  for (const tag of tags) if (tagParentPath(tag) !== null) return true;
+  return false;
+}
+
+function compareTagNames(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+export type TagLevelEntry = {
+  /** Full path of the tag. */
+  tag: string;
+  /** Its last part. */
+  name: string;
+  /** Cards with this tag or a subtag. */
+  cards: number;
+  has_children: boolean;
+};
+
+/**
+ * One level of the tag tree from each card's tags: the tags directly under
+ * `parent` (the top level when null), sorted by name. The same as the
+ * browse_tag_children database function, for the local replica.
+ */
+export function tagTreeLevel(
+  cardTags: Iterable<readonly string[]>,
+  parent: string | null,
+): TagLevelEntry[] {
+  const prefix = parent ? parent + TAG_PATH_SEPARATOR : "";
+  const byName = new Map<string, { cards: number; has_children: boolean }>();
+  for (const tags of cardTags) {
+    const seen = new Set<string>();
+    for (const tag of tags) {
+      if (prefix && !tag.startsWith(prefix)) continue;
+      const rest = tag.slice(prefix.length);
+      const at = rest.indexOf(TAG_PATH_SEPARATOR);
+      const name = at === -1 ? rest : rest.slice(0, at);
+      if (!name) continue;
+      let entry = byName.get(name);
+      if (!entry) {
+        entry = { cards: 0, has_children: false };
+        byName.set(name, entry);
+      }
+      if (at !== -1) entry.has_children = true;
+      if (!seen.has(name)) {
+        seen.add(name);
+        entry.cards += 1;
+      }
+    }
+  }
+  return [...byName]
+    .sort(([a], [b]) => compareTagNames(a, b))
+    .map(([name, entry]) => ({ tag: prefix + name, name, ...entry }));
+}

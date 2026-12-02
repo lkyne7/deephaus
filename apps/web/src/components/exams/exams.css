@@ -738,6 +738,41 @@ button.exam-cal__day {
   overflow-y: auto;
 }
 
+.exam-tag-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.exam-tag-row > .exam-option {
+  flex: 1;
+  min-width: 0;
+}
+
+.exam-tag-row__toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+button.exam-tag-row__toggle:hover,
+button.exam-tag-row__toggle:focus-visible {
+  background: var(--hover);
+  color: var(--fg-primary);
+  outline: none;
+}
+
 .exam-option {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

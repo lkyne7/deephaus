@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/components/ui/icon";
@@ -30,8 +30,23 @@ export type NativeMenuGroup = {
 
 export type NativeMenuEntry = NativeMenuItem | NativeMenuGroup;
 
-export function isMenuGroup(entry: NativeMenuEntry): entry is NativeMenuGroup {
+/** A nested menu, for pull-down menus only (NativeMenu, MenuSheet). */
+export type NativeMenuSubmenu = {
+  submenu: string;
+  entries: NativeMenuTreeEntry[];
+  /** True when the current choice is inside; iOS marks the row. */
+  selected?: boolean;
+};
+
+/** An entry of a pull-down menu, which may also open a submenu. */
+export type NativeMenuTreeEntry = NativeMenuEntry | NativeMenuSubmenu;
+
+export function isMenuGroup(entry: NativeMenuTreeEntry): entry is NativeMenuGroup {
   return "items" in entry;
+}
+
+export function isMenuSubmenu(entry: NativeMenuTreeEntry): entry is NativeMenuSubmenu {
+  return "submenu" in entry;
 }
 
 /** Android stand-in for a native menu: a plain bottom sheet of rows. */
@@ -45,12 +60,20 @@ export function MenuSheet({
   visible: boolean;
   title: string;
   message?: string;
-  entries: NativeMenuEntry[];
+  entries: NativeMenuTreeEntry[];
   onClose: () => void;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  // Submenus open in place, one level at a time, with a row to go back.
+  const [stack, setStack] = useState<NativeMenuSubmenu[]>([]);
+  const current = stack.at(-1);
+  const shown = current ? current.entries : entries;
+  const close = () => {
+    setStack([]);
+    onClose();
+  };
 
   const renderItem = (item: NativeMenuItem, index: number) => (
     <Pressable
@@ -59,7 +82,7 @@ export function MenuSheet({
       accessibilityRole="menuitem"
       accessibilityState={{ disabled: item.disabled, selected: item.selected }}
       onPress={() => {
-        onClose();
+        close();
         item.onPress();
       }}
       style={({ pressed }) => [
@@ -79,19 +102,46 @@ export function MenuSheet({
   );
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.scrim} onPress={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
+      <Pressable style={styles.scrim} onPress={close}>
         <View
           style={[styles.sheet, { paddingBottom: insets.bottom + 8 }]}
           onTouchEnd={(event) => event.stopPropagation()}
         >
           <Text style={styles.title} numberOfLines={2}>
-            {title}
+            {current?.submenu ?? title}
           </Text>
-          {message ? <Text style={styles.message}>{message}</Text> : null}
+          {message && !current ? <Text style={styles.message}>{message}</Text> : null}
           <ScrollView>
-            {entries.map((entry, index) =>
-              isMenuGroup(entry) ? (
+            {current ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Back"
+                onPress={() => setStack((prev) => prev.slice(0, -1))}
+                style={({ pressed }) => [styles.row, styles.backRow, pressed && styles.rowPressed]}
+              >
+                <Icon name="arrowLeft" size={16} color={colors.accent} />
+                <Text style={[styles.rowLabel, { color: colors.accent }]} numberOfLines={1}>
+                  {stack.at(-2)?.submenu ?? title}
+                </Text>
+              </Pressable>
+            ) : null}
+            {shown.map((entry, index) =>
+              isMenuSubmenu(entry) ? (
+                <Pressable
+                  key={`${index}-${entry.submenu}`}
+                  accessibilityRole="menuitem"
+                  accessibilityState={{ selected: entry.selected }}
+                  onPress={() => setStack((prev) => [...prev, entry])}
+                  style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+                >
+                  <Text style={styles.rowLabel} numberOfLines={2}>
+                    {entry.submenu}
+                  </Text>
+                  {entry.selected ? <Icon name="check" size={18} color={colors.accent} /> : null}
+                  <Icon name="arrowRightSmall" size={16} color={colors.fgTertiary} />
+                </Pressable>
+              ) : isMenuGroup(entry) ? (
                 <View key={entry.title ?? index} style={index > 0 && styles.group}>
                   {entry.title ? <Text style={styles.groupTitle}>{entry.title}</Text> : null}
                   {entry.items.map(renderItem)}
@@ -158,6 +208,7 @@ function createStyles(colors: ThemeColors) {
       paddingHorizontal: 20,
       paddingVertical: 14,
     },
+    backRow: { justifyContent: "flex-start" },
     rowPressed: { backgroundColor: colors.bgHover },
     rowDisabled: { opacity: 0.4 },
     rowLabel: {

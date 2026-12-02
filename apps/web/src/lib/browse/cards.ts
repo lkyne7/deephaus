@@ -48,7 +48,64 @@ export type BrowseResult = {
 /** Most tags one Tag-filter search returns. */
 export const TAG_SEARCH_LIMIT = 200;
 
-export type BrowseTagOption = { tag: string; cards: number };
+export type BrowseTagOption = {
+  tag: string;
+  /** Cards with this tag (a tree level: or one of its subtags). */
+  cards: number;
+  /** Set for a tree level: the tag's last part and whether it has subtags. */
+  name?: string;
+  has_children?: boolean;
+};
+
+/** Most tags one level of the Tag filter's tree returns. */
+export const TAG_LEVEL_LIMIT = 500;
+
+/**
+ * One level of the user's tag tree: the tags directly under `parent` (the top
+ * level when null), each with how many cards carry it or a subtag. `total`
+ * counts the whole level, so the menu can say there are more.
+ */
+export async function loadBrowseTagLevel(
+  supabase: SupabaseClient,
+  userId: string,
+  opts: { deckId?: string | null; parent?: string | null; limit?: number },
+): Promise<{ tags: BrowseTagOption[]; total: number }> {
+  const limit = Math.min(Math.max(opts.limit ?? TAG_LEVEL_LIMIT, 1), TAG_LEVEL_LIMIT);
+  const { data, error } = await supabase.rpc("browse_tag_children", {
+    p_user_id: userId,
+    p_deck_id: opts.deckId ?? null,
+    p_parent: opts.parent || null,
+    p_limit: limit,
+  });
+  if (error) {
+    // A database from before 20261220120000_tag_hierarchy: no tree, so the top
+    // level is the flat list, as before.
+    if (error.code === "PGRST202" && !opts.parent) {
+      const flat = await searchBrowseTags(supabase, userId, { deckId: opts.deckId, limit: TAG_SEARCH_LIMIT });
+      return {
+        tags: flat.tags.map((option) => ({ ...option, name: option.tag, has_children: false })),
+        total: flat.total,
+      };
+    }
+    throw new Error(error.message);
+  }
+  const rows = (data ?? []) as Array<{
+    tag: string;
+    name: string;
+    cards: number;
+    has_children: boolean;
+    total_count: number;
+  }>;
+  return {
+    tags: rows.map((row) => ({
+      tag: row.tag,
+      name: row.name,
+      cards: Number(row.cards),
+      has_children: Boolean(row.has_children),
+    })),
+    total: rows.length > 0 ? Number(rows[0].total_count) : 0,
+  };
+}
 
 /**
  * The user's tags containing `query` (any case), with how many cards carry
