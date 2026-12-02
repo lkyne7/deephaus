@@ -32,6 +32,8 @@ export const NO_SESSION_COUNTS: SessionCounts = { due: 0, learning: 0, new: 0 };
 type DeckQueuePage = StudyQueueResponse & {
   /** Sent when the page was filled by pulling learning cards ahead of time. */
   learn_ahead?: boolean;
+  /** Where the deck puts new cards; "after" holds them until every deck's reviews are done. */
+  new_card_position?: string;
 };
 type ExamQueuePage = ExamQueueResponse & { offline_media_deferred?: number };
 

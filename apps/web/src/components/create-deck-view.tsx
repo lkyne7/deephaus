@@ -345,6 +345,8 @@ export function CreateDeckView({
   /** Every card in the deck, whatever the list shows. */
   const [deckTotal, setDeckTotal] = useState(0);
   const [cardsLoading, setCardsLoading] = useState(false);
+  /** The deck whose card list has loaded at least once (cardsLoading starts false, before any load). */
+  const [cardsLoadedFor, setCardsLoadedFor] = useState<string | null>(null);
   const [cardsRefreshing, setCardsRefreshing] = useState(false);
   const [loadingMoreCards, setLoadingMoreCards] = useState(false);
   const [decksLoading, setDecksLoading] = useState(true);
@@ -811,6 +813,7 @@ export function CreateDeckView({
         } else {
           setCards(nextCards);
         }
+        if (!append) setCardsLoadedFor(deckId);
         setTotalCards(pagingDone ? cardsLengthRef.current : Math.max(0, data.total - hidden.size));
         if (query.filter === "all" && !query.search.trim() && !query.sourceId) {
           setDeckTotal(Math.max(0, data.total - hidden.size));
@@ -2367,7 +2370,9 @@ export function CreateDeckView({
   const pendingCardFocusRef = useRef<string | null>(initialCardId);
   useEffect(() => {
     const cardId = pendingCardFocusRef.current;
-    if (!cardId || !projectId || cardsLoading) return;
+    // Wait for this deck's list to load: before its first load the list is
+    // empty and not yet loading, and the card would never be found.
+    if (!cardId || !projectId || cardsLoading || cardsLoadedFor !== projectId) return;
     pendingCardFocusRef.current = null;
     const loaded = cards.find((c) => c.id === cardId);
     if (loaded) {
@@ -2391,7 +2396,7 @@ export function CreateDeckView({
       }
       if (sourceId) handleViewSource({ sourceId, snippet: quote ?? "" });
     })();
-  }, [projectId, cardsLoading, cards, handleViewSource, initialSourceId]);
+  }, [projectId, cardsLoading, cardsLoadedFor, cards, handleViewSource, initialSourceId]);
 
   const openSourceMenu = useCallback(() => {
     setNarrowPane("left");

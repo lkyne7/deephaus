@@ -20,7 +20,7 @@ import { DecksListSkeleton } from "@/components/decks/decks-skeleton";
 import { FadeIn } from "@/components/motion/fade-in";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
-import { BulkBar, SelectAllToggle } from "@/components/workbench/bulk-bar";
+import { BulkBar } from "@/components/workbench/bulk-bar";
 import { ConfirmDialog } from "@/components/workbench/confirm-dialog";
 import {
   handleListKeyDown,
@@ -501,13 +501,6 @@ export function DeckLibrary({
               </button>
             ) : null}
             <span className="dh-spacer" />
-            <SelectAllToggle
-              rowCount={visible.length}
-              allSelected={allChecked}
-              onSelectAll={selectAllRows}
-              onClear={clearSelectionToList}
-              title={hasFilters ? "Select every deck that matches (⌘A)" : "Select every deck (⌘A)"}
-            />
             {decksProp ? (
               <span className="dh-bench-count">
                 {cardlessCount(visible.length)}

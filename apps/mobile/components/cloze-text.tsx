@@ -111,7 +111,8 @@ function ClozeBlank({
       accessibilityLabel={hint ? `Blank, hint: ${hint}` : "Blank"}
       style={{
         // Inline views don't grow to a minWidth inside Text, so an empty blank needs a width.
-        width: hint ? undefined : Math.round(fontSize * 2.4),
+        // 2.8em matches the web blank (3.5 × its 0.8em text), so every blank is one size.
+        width: hint ? undefined : Math.round(fontSize * 2.8),
         height,
         paddingHorizontal: hint ? 6 : 0,
         marginHorizontal: 2,
@@ -130,8 +131,8 @@ function ClozeBlank({
             color: colors.accentInk,
             fontSize: Math.round(fontSize * (hint ? 0.8 : 0.62)),
             lineHeight: height - 2,
-            fontWeight: hint ? "500" : "700",
-            fontStyle: hint ? "italic" : "normal",
+            fontWeight: hint ? "400" : "700",
+            fontStyle: "normal",
           }}
           numberOfLines={1}
         >

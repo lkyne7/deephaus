@@ -751,7 +751,8 @@ export function StudySession({
     answeredRef.current.delete(entry.card.queue_key);
     studySitting.remove(entry.answer.id);
     setIndex(entry.cardIndex);
-    setRevealed(true);
+    // Back to the question, so the card is answered again from recall.
+    setRevealed(false);
 
     offlineData
       .restoreReview(entry.card.id, {
@@ -847,7 +848,7 @@ export function StudySession({
         answeredRef.current.delete(entry.card.queue_key);
         studySitting.remove(entry.answer.id);
         setIndex(entry.cardIndex);
-        setRevealed(true);
+        setRevealed(false);
         Alert.alert("Redo failed", e instanceof Error ? e.message : "Unknown error");
       })
       .finally(() => setBusy(false));

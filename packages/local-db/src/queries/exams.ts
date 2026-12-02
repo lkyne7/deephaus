@@ -442,6 +442,7 @@ export async function getLocalExamQueue(
     day_start_hour: student.global.day_start_hour,
     timezone: student.global.timezone ?? exam.timezone,
     learn_ahead: queue.learnAhead,
+    new_card_position: student.global.review_order.newCardPosition,
     exam: summary,
     skipped: queue.skipped,
     next_ready_at: queue.nextReadyAt ? queue.nextReadyAt.toISOString() : null,

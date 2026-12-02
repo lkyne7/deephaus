@@ -124,6 +124,76 @@ describe("chainStudyQueues", () => {
     await expect(chain.next(nothing)).resolves.toBeNull();
   });
 
+  describe("new cards set to come after reviews", () => {
+    type Card = { queue_key: string; is_new: boolean };
+    type DeckPage = { cards: Card[]; new_card_position?: string };
+    /** Each deck always answers with its cards not yet excluded, like the queue routes. */
+    const decks = (cards: Record<string, Card[]>, position: Record<string, string>) =>
+      vi.fn(async (deckId: string): Promise<DeckPage> => ({
+        cards: cards[deckId] ?? [],
+        new_card_position: position[deckId],
+      }));
+    const review = (key: string): Card => ({ queue_key: key, is_new: false });
+    const fresh = (key: string): Card => ({ queue_key: key, is_new: true });
+
+    /** Plays a whole session: every page shown in turn, each card excluded once shown. */
+    async function studyOrder(chain: ReturnType<typeof chainStudyQueues<Card, DeckPage>>) {
+      const shown: string[] = [];
+      for (let page = await chain.next(new Set()); page; page = await chain.next(new Set(shown))) {
+        shown.push(...page.queue.cards.map((card) => card.queue_key));
+        if (shown.length > 50) throw new Error("runaway session");
+      }
+      return shown;
+    }
+
+    it("studies every deck's reviews before any deck's new cards", async () => {
+      const fetchDeck = decks(
+        { a: [review("a1"), fresh("a-new")], b: [review("b1"), fresh("b-new")] },
+        { a: "after", b: "after" },
+      );
+      expect(await studyOrder(chainStudyQueues(["a", "b"], fetchDeck))).toEqual([
+        "a1",
+        "b1",
+        "a-new",
+        "b-new",
+      ]);
+    });
+
+    it("leaves decks set to mix or lead with new cards as they are", async () => {
+      const fetchDeck = decks(
+        { a: [fresh("a-new"), review("a1")], b: [review("b1")] },
+        { a: "before", b: "after" },
+      );
+      expect(await studyOrder(chainStudyQueues(["a", "b"], fetchDeck))).toEqual([
+        "a-new",
+        "a1",
+        "b1",
+      ]);
+    });
+
+    it("studies an exam's reviews first, and its new cards after every deck's reviews", async () => {
+      // The exam ranks a new card above its own review, as its planner can.
+      const fetchDeck = decks(
+        { exam: [fresh("e-new"), review("e1")], b: [review("b1"), fresh("b-new")] },
+        { exam: "after", b: "after" },
+      );
+      expect(await studyOrder(chainStudyQueues(["exam", "b"], fetchDeck))).toEqual([
+        "e1",
+        "b1",
+        "e-new",
+        "b-new",
+      ]);
+    });
+
+    it("leaves an exam queue from an older server, with no setting, as it is", async () => {
+      const fetchDeck = decks({ exam: [fresh("e-new")], b: [review("b1")] }, { b: "after" });
+      expect(await studyOrder(chainStudyQueues(["exam", "b"], fetchDeck))).toEqual([
+        "e-new",
+        "b1",
+      ]);
+    });
+  });
+
   it("passes each fetched page to onPage, before exclusion", async () => {
     const { fetchDeck } = scripted({ a: [page(["a1"])] });
     const onPage = vi.fn();
