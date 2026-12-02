@@ -1850,3 +1850,38 @@ Release source: `0f16d3d` on `main` (#139). Migration first, then web. No PowerS
 **Not tested:** the phone (no phone change); the forecast slicing under real concurrent load. The forecast's own simulation takes about 3 s on the hosted servers for 3,661 scheduled cards and is now the slowest deck request on staging. When the summaries call fails, deck stats falls back to the four older counts, which makes a timeout slower; that fallback was for the release window and can go.
 
 Rollback reference: web `dpl_C6X9ymegwuCg66D3288HK7cAEDvg` (source `e09dae0`), which works against the new functions. Database: re-run the functions from `20261214120000_deck_summaries_count_new_cards.sql`, `20261213120000_study_reads_without_row_security.sql` and `20261215120000_browse_tag_search.sql` (drop `get_deck_scheduled_reviews` first; its return type differs).
+
+## Database, worker and web release — December 2, 2026 (UTC): Anki import images are stored once
+
+Release source: `2fae4c3` on `main` (#138, merged on top of another session's #139 release `0f16d3d`). Migration first, then the Anki worker, then web; the order matters, because a worker without this change would treat the images a slim package leaves out as missing. No PowerSync, environment or phone-build change.
+
+- **Problem:** every Anki import stored every image again under a random path. A production AnKing import (5.76 GB, 41,017 media entries) took about 40 minutes (24 uploading the package, 16 on the worker) and added 5.6 GB of storage, every time.
+- **Fix:**
+  - Import media is named by its content (`<sha256>.<ext>`): a user's own copy in `<userId>/anki/sha256/`, or a shared pool (`shared/`) for decks that are already public. `anki_media_blobs` records what is stored. The importer hashes its files, looks them up and uploads only the missing ones.
+  - For packages over 50 MB the web app reads the zip's file list from the file, hashes the media, asks `POST /api/import/anki/media/known` which keys the server has, and uploads a slim package without them. `ANKI_SLIM_UPLOADS=0` turns this off.
+  - A failed or stopped import keeps the images it stored (an earlier deck may use them; the retry finds them). Files of a type or size the bucket refuses are skipped before upload.
+  - The phone still uploads the whole file; the server then skips what it already has.
+
+**Validation:** on the merged branch: package builds, typecheck for web and the Anki worker, anki-import 55 tests, web 1,080 tests, launch 432 tests. PR CI passed. The launch-staging trial with the real AnKing package is in `docs/anki-upload-acceptance.md` ("Media stored once").
+
+**Database:** `20261216120000_anki_media_blobs` (table plus `lookup_anki_media` and `record_anki_media`, `service_role` only; it only adds). Applied to staging on December 1 during the trial and to production before the merge. Function bodies match on both (md5 `1d77ccc8…` and `aff039ee…`); row security is on with no policies.
+
+**Worker:** the Render Anki worker deployed `83bb0af` → `2fae4c3` with "Deploy a specific commit" (`dep-dc7pp4p7lnhs73futbog`, 1 min 26 s), with no import or export pending or processing. Production `/api/health` reported both workers ok afterwards.
+
+**Staging:** `dpl_Bg4QdAKZQSiXWkkppbpVXTpXxPNR`, release ID `2fae4c3`.
+- Scripts carry the deployment. `/api/health` reports the database and extraction worker ok (no Anki worker runs against staging; one was run on a Mac for these checks).
+- Signed in through the API as a new synthetic account, with the staging pool seeded: `prepare` returns `slimUploads: true`; `media/known` recognised 40,967 of 40,967 AnKing keys in 5.8 s, answers 400 for a malformed key and 401 signed out; a slim AnKing package (22 MB, built in Chrome from the real file) imported on the worker in 111 s: 28,654 cards, 40,974 images all reused, 0 failed, nothing stored in the account.
+- The hosted sign-in page has a Turnstile check that an automated browser does not pass, so the browser flow was run against a local production build of the same commit pointed at staging: 20 s checking images, 22.4 MB uploaded in 5 s, worker 108 s, 2 min 18 s in all.
+- The synthetic account was removed afterwards.
+
+**Web/API:** `dpl_HwtZvoMwpDqEKuggsTDSmXk71sHj`, release ID `2fae4c3`, offline media disabled, promoted to https://www.deephaus.ai at about 04:35 UTC on December 2, after checking that the live release (`0f16d3d`) is an ancestor.
+- Scripts carry the deployment. `/api/health` is ok, with the database and both workers ok.
+- Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects; `POST /api/import/anki/media/known` and `/prepare` return 401.
+
+**Shared pool:** production seeded from the AnKing package with `scripts/media/seed-shared-anki-media.mjs --production`: 40,967 files, 5.64 GB, 40,967 index rows, none without a file. The first run (8 at a time) stopped at about 19,500 files when Postgres restarted for the move to Small compute at 04:47 UTC; the second run (16 at a time) added the other 21,967 in 575 s. The script now carries on past a record or upload it cannot make and says to run it again.
+
+**Production import** (05:01 UTC, the owner's account, his Chrome, the real AnKing package, scheduling kept, deck "AnKing dedup test"): the worker claimed the job 4 s after it was queued and finished in 53 s: 28,654 cards, 33,968 schedules, 20,487 past reviews, 40,974 images all reused from the pool, 37 skipped, 0 failed, nothing stored in the account. Every card but one equals the same position in the "AnKing 2" deck imported on December 1 (text with image addresses reduced, tags and type); the one that differs was edited in that deck at 04:55 UTC. A sampled image loads from `shared/` and hashes to its name. The time the browser spent checking and uploading was not recorded, because the import was started by hand. The test deck was removed afterwards with one `delete from projects` over a direct connection; the account is back to 10 decks and its review count to the value before plus the 11 reviews made in between.
+
+**Not tested:** the phone (no phone build; it gets the server-side part only); a first-time import of a deck that is not in the pool on production (no faster than before); a real 4 GB slim upload over the network (built and read back locally only).
+
+Rollback reference: web `dpl_4Td4ySJDtn2KRdUeYZwWNKZz9hnE` (source `0f16d3d`), which uploads whole packages; the new worker handles those as before, so the worker can stay. If the worker is rolled back too, roll the web app back first. The migration only adds a table and two functions and can stay. Cards imported since point at `anki/sha256/` and `shared/` files, which nothing deletes.

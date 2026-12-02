@@ -8,6 +8,8 @@
 // Targets launch-staging by default. For production pass --production and set
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the environment.
 // Safe to run again: files already in the pool are skipped.
+// SEED_CONCURRENCY sets how many files upload at once (default 16); use fewer
+// on a small database.
 // Needs the dist builds of packages/shared, packages/apkg, packages/anki-import
 // and apps/anki-worker.
 import { createRequire } from 'node:module';
@@ -21,6 +23,7 @@ const args = process.argv.slice(2);
 const input = args.find((arg) => !arg.startsWith('--'));
 const dryRun = args.includes('--dry-run');
 const production = args.includes('--production');
+const uploadsAtOnce = Math.max(1, Math.min(32, Number(process.env.SEED_CONCURRENCY) || 16));
 if (!input) throw new Error('Usage: node scripts/media/seed-shared-anki-media.mjs <package.apkg> [--dry-run] [--production]');
 
 let url, serviceKey;
@@ -80,17 +83,28 @@ try {
   // 3. Upload and record.
   let stored = 0, rejected = 0, failed = 0, sent = 0;
   let unrecorded = [];
+  let unrecordedFailures = 0;
+  // A record that cannot be written (the database restarting, say) must not
+  // stop the run: the files are stored, and the next run records them when
+  // their upload answers "already exists".
   const flush = async () => {
     const batch = unrecorded;
     unrecorded = [];
-    if (batch.length) await recordAnkiMedia(supabase, null, batch);
+    if (!batch.length) return;
+    try {
+      await recordAnkiMedia(supabase, null, batch);
+    } catch (error) {
+      unrecordedFailures += batch.length;
+      console.log(`could not record ${batch.length} stored files: ${String(error?.message ?? error).slice(0, 120)}`);
+    }
   };
   try {
-    await pool(todo, 16, async (key) => {
+    await pool(todo, uploadsAtOnce, async (key) => {
       const file = files.get(key);
       const bytes = await read(file.index);
+      // An upload that keeps throwing (the service down) counts as failed; the next run retries it.
       const outcome = bytes
-        ? await storeAnkiMediaFile(supabase, sharedAnkiMediaPath(key), bytes, ankiMediaKeyContentType(key))
+        ? await storeAnkiMediaFile(supabase, sharedAnkiMediaPath(key), bytes, ankiMediaKeyContentType(key)).catch(() => 'failed')
         : 'failed';
       if (outcome === 'stored') {
         stored += 1;
@@ -106,8 +120,8 @@ try {
   } finally {
     await flush();
   }
-  console.log(`Added ${stored} files (${(sent / 1e9).toFixed(2)} GB) in ${Math.round((Date.now() - started) / 1000)} s; ${rejected} refused by the bucket, ${failed} failed${failed ? ' (run again to retry them)' : ''}`);
-  process.exitCode = failed ? 1 : 0;
+  console.log(`Added ${stored} files (${(sent / 1e9).toFixed(2)} GB) in ${Math.round((Date.now() - started) / 1000)} s; ${rejected} refused by the bucket, ${failed} failed, ${unrecordedFailures} stored but not recorded${failed || unrecordedFailures ? ' (run again to finish them)' : ''}`);
+  process.exitCode = failed || unrecordedFailures ? 1 : 0;
 } finally {
   archive.close();
 }
