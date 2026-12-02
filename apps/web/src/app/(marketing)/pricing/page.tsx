@@ -22,7 +22,7 @@ const plans = [
   },
   {
     name: "Plus",
-    description: "More AI generation for regular classes and study projects.",
+    description: "12× the AI usage of Basic for regular classes and study projects.",
     monthly: "C$9.99",
     cadence: "per month",
     annual: "or C$99.99 billed yearly",
@@ -35,13 +35,13 @@ const plans = [
   },
   {
     name: "Pro",
-    description: "Our largest monthly AI allowance for intensive study.",
+    description: "Our highest AI usage limit for intensive study.",
     monthly: "C$19.99",
     cadence: "per month",
     annual: "or C$199.99 billed yearly",
     features: [
       "Everything in Plus",
-      "8,000 monthly AI credits",
+      "32× the AI usage of Basic",
       "MCP access and highest queue priority",
     ],
     featured: false,
@@ -52,7 +52,7 @@ const matrix = [
   ["Manual flashcards and decks", true, true, true],
   ["Adaptive FSRS review scheduling", true, true, true],
   ["Anki import and export", true, true, true],
-  ["AI generation credits / month", "250", "3,000", "8,000"],
+  ["AI usage limit", "Standard", "12× Basic", "32× Basic"],
   ["Cloud sources", false, true, true],
   ["Automatic occlusion", false, true, true],
   ["Advanced analytics", false, true, true],
@@ -80,8 +80,8 @@ export default async function PricingPage() {
           <div className="lp-container pricing-hero-copy">
             <h1 className="pricing-title">Study for free. Add more AI when you need it.</h1>
             <p className="pricing-subtitle">
-              Manual card creation and adaptive FSRS study stay free. Paid plans increase your
-              monthly AI generation allowance.
+              Manual card creation and adaptive FSRS study stay free. Paid plans raise your AI
+              usage limit.
             </p>
           </div>
         </header>
@@ -161,9 +161,9 @@ export default async function PricingPage() {
               </table>
             </div>
             <p className="pricing-note">
-              Prices in Canadian dollars. AI credits reset monthly. A generated card costs 1 credit at
-              Medium effort, half a credit at Low and 10 credits at High. Taxes, if applicable, are
-              calculated during checkout.
+              Prices in Canadian dollars. AI usage limits reset monthly, and Settings shows how much
+              of yours you&apos;ve used. Higher quality levels use more of your limit per card. Taxes,
+              if applicable, are calculated during checkout.
               Subscriptions renew automatically until cancelled.
             </p>
           </div>

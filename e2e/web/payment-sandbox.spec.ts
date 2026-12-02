@@ -42,7 +42,7 @@ test('sandbox checkout rejects a declined card and completes a test purchase', a
   await expect.poll(async()=>{
     const result=await page.request.get('/api/billing/status');
     return result.ok() ? await result.json() : null;
-  },{timeout:60000}).toMatchObject({plan:'plus',status:'active',environment:'sandbox',credits:{allowance:3000}});
+  },{timeout:60000}).toMatchObject({plan:'plus',status:'active',environment:'sandbox',usage:{limitReached:false}});
 });
 
 test('sandbox purchase persists after reload and restore',async({page})=>{
@@ -54,7 +54,7 @@ test('sandbox purchase persists after reload and restore',async({page})=>{
   await page.reload();
   await expect(page.getByRole('button',{name:'Restore purchases',exact:true})).toBeEnabled({timeout:30000});
   const before=await (await page.request.get('/api/billing/status')).json();
-  expect(before).toMatchObject({plan:'plus',isActive:true,environment:'sandbox',credits:{allowance:3000}});
+  expect(before).toMatchObject({plan:'plus',isActive:true,environment:'sandbox',usage:{limitReached:false}});
   await page.getByRole('button',{name:'Restore purchases',exact:true}).click();
   await expect(page.getByRole('button',{name:'Restore purchases',exact:true})).toBeEnabled();
   expect(await (await page.request.get('/api/billing/status')).json()).toMatchObject({plan:before.plan,status:before.status,productId:before.productId,expiresAt:before.expiresAt,credits:before.credits});

@@ -1,6 +1,6 @@
 "use client";
 
-import { DEFAULT_TTS_VOICE, MAX_TTS_CHARS, TTS_VOICES, cardTextForSpeech, resolveTtsVoice, speechCredits } from "@deephaus/shared";
+import { DEFAULT_TTS_VOICE, MAX_TTS_CHARS, TTS_VOICES, cardTextForSpeech, resolveTtsVoice, usageLimitReachedMessage } from "@deephaus/shared";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 
 type Props = {
@@ -53,7 +53,6 @@ export function GenerateSpeechDialog({ open, onClose, cardId, fieldLabel, initia
   }, [open, initialText]);
 
   const spoken = useMemo(() => cardTextForSpeech(text), [text]);
-  const credits = speechCredits(spoken);
   const tooLong = spoken.length > MAX_TTS_CHARS;
 
   async function generate() {
@@ -69,7 +68,7 @@ export function GenerateSpeechDialog({ open, onClose, cardId, fieldLabel, initia
       });
       const body = (await res.json().catch(() => null)) as { url?: string; title?: string; error?: string } | null;
       if (!res.ok || !body?.url) {
-        throw new Error(body?.error ?? (res.status === 402 ? "You're out of AI credits." : `Could not generate speech (${res.status}).`));
+        throw new Error(body?.error ?? (res.status === 402 ? usageLimitReachedMessage() : `Could not generate speech (${res.status}).`));
       }
       writeStored(VOICE_STORAGE_KEY, voice);
       writeStored(LANGUAGE_STORAGE_KEY, language.trim());
@@ -103,7 +102,7 @@ export function GenerateSpeechDialog({ open, onClose, cardId, fieldLabel, initia
             disabled={busy}
           />
           <span style={{ ...s.hint, color: tooLong ? "var(--grade-again)" : "var(--ink-500)" }}>
-            {spoken.length} / {MAX_TTS_CHARS} characters · {credits} credit{credits === 1 ? "" : "s"}
+            {spoken.length} / {MAX_TTS_CHARS} characters
           </span>
         </label>
 

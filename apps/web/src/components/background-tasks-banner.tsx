@@ -10,6 +10,7 @@ import {
   type BackgroundTask,
 } from "@/lib/background-tasks/context";
 import { isAiCreditsExhaustedMessage } from "@/lib/credits/exhausted-message";
+import { useUsageLimitCopy } from "@/lib/credits/use-usage-limit";
 import { useSettings } from "@/components/settings/settings-context";
 import { useAutoDismiss } from "@/lib/use-auto-dismiss";
 
@@ -33,6 +34,7 @@ function taskHref(task: BackgroundTask) {
 export function BackgroundTasksBanner() {
   const { tasks, activeCount, dismissTask, inlineProjectId } = useBackgroundTasks();
   const { openSettings } = useSettings();
+  const usageLimit = useUsageLimitCopy();
   // The Create page reports its open deck's progress in the conversation.
   const task = pickBannerTask(
     inlineProjectId
@@ -107,7 +109,7 @@ export function BackgroundTasksBanner() {
 
         {task.status === "failed" && isAiCreditsExhaustedMessage(task.error) ? (
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => openSettings("billing")}>
-            View billing
+            {usageLimit.actionLabel}
           </button>
         ) : task.kind === "anki-export" && task.status === "ready" && task.exportDownloadUrl ? (
           <a href={task.exportDownloadUrl} download={task.exportFilename} className="btn btn-ghost btn-sm">

@@ -5,7 +5,7 @@ import {
   getDesktopBridge,
 } from "@deephaus/shared";
 
-import { startSerialPolling } from "@deephaus/shared";
+import { startSerialPolling, USAGE_LIMIT_REACHED_TEXT } from "@deephaus/shared";
 
 import type { GenerationJob, GenerationSettings } from "@deephaus/shared";
 import posthog from "posthog-js";
@@ -312,7 +312,7 @@ export function taskPhaseLabel(task: BackgroundTask) {
   }
   if (task.status === "failed") {
     if (isAiCreditsExhaustedMessage(task.error)) {
-      return "Out of AI credits. Upgrade or wait for your monthly reset.";
+      return USAGE_LIMIT_REACHED_TEXT;
     }
     return shortTaskError(task.error ?? "Failed");
   }

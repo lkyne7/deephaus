@@ -95,10 +95,8 @@ import {
 import { deckHref } from "@/lib/decks/deck-link";
 import { readJson as readApiJson } from "@/lib/background-tasks/api";
 import { useBackgroundTasks, type BackgroundTask } from "@/lib/background-tasks/context";
-import {
-  AI_CREDITS_EXHAUSTED_FRIENDLY_MESSAGE,
-  isAiCreditsExhaustedMessage,
-} from "@/lib/credits/exhausted-message";
+import { isAiCreditsExhaustedMessage } from "@/lib/credits/exhausted-message";
+import { useUsageLimitCopy } from "@/lib/credits/use-usage-limit";
 import { useSettings } from "@/components/settings/settings-context";
 import { prefetchSourceDocument } from "@/lib/sources/source-document-cache";
 import { sourceTypeIconClass, sourceTypeLabel } from "@/lib/sources/file-types";
@@ -2864,29 +2862,7 @@ export function CreateDeckView({
   };
 
   const errorBanner = error ? (
-    <div className="notice notice-error dhc-notice" role="alert">
-      <i className="ri-error-warning-line" aria-hidden />
-      <span style={{ flex: 1, minWidth: 0 }}>
-        {isAiCreditsExhaustedMessage(error) ? AI_CREDITS_EXHAUSTED_FRIENDLY_MESSAGE : error}
-      </span>
-      {isAiCreditsExhaustedMessage(error) ? (
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={() => openSettings("billing")}
-        >
-          View billing
-        </button>
-      ) : null}
-      <button
-        type="button"
-        className="dhc-error__close"
-        onClick={() => setError(null)}
-        aria-label="Dismiss error"
-      >
-        <i className="ri-close-line" />
-      </button>
-    </div>
+    <CreateErrorBanner error={error} onOpenBilling={() => openSettings("billing")} onDismiss={() => setError(null)} />
   ) : null;
 
   const threadIntro =
@@ -3658,6 +3634,34 @@ function DeckSwitcher({
           }}
         />
       ) : null}
+    </div>
+  );
+}
+
+/** The Create page's error notice; a reached usage limit gets its own wording and action. */
+function CreateErrorBanner({
+  error,
+  onOpenBilling,
+  onDismiss,
+}: {
+  error: string;
+  onOpenBilling: () => void;
+  onDismiss: () => void;
+}) {
+  const limit = useUsageLimitCopy();
+  const reached = isAiCreditsExhaustedMessage(error);
+  return (
+    <div className="notice notice-error dhc-notice" role="alert">
+      <i className="ri-error-warning-line" aria-hidden />
+      <span style={{ flex: 1, minWidth: 0 }}>{reached ? limit.message : error}</span>
+      {reached ? (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenBilling}>
+          {limit.actionLabel}
+        </button>
+      ) : null}
+      <button type="button" className="dhc-error__close" onClick={onDismiss} aria-label="Dismiss error">
+        <i className="ri-close-line" />
+      </button>
     </div>
   );
 }

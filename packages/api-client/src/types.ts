@@ -1,4 +1,4 @@
-import type { EasyDays, ReviewContext, ReviewOrderSettings } from "@deephaus/shared";
+import type { AiUsageStatus, EasyDays, ReviewContext, ReviewOrderSettings } from "@deephaus/shared";
 import type {
   DraftCard,
   GenerationJob,
@@ -514,7 +514,6 @@ export type CardSpeechResponse = {
   path: string;
   title: string;
   characters: number;
-  credits: number;
 };
 
 export type QuizletSkippedRow = {
@@ -656,6 +655,12 @@ export type BillingStatus = {
   expiresAt: string | null;
   willRenew: boolean;
   environment: "sandbox" | "production";
+  /** Share of the usage limit used and when it resets. Absent from servers before usage limits. */
+  usage?: AiUsageStatus;
+  /**
+   * @deprecated Percent-scaled (allowance 100) for builds before usage
+   * limits; read `usage` through `billingUsage` instead.
+   */
   credits: {
     periodStart: string;
     periodEnd: string;
@@ -736,13 +741,13 @@ export type {
   UpdateExamBody,
 } from "@deephaus/shared";
 
+/** 402 when the usage limit is reached. The code keeps its old name for older clients. */
 export type AiCreditsExhaustedResponse = {
   error: string;
   code: "AI_CREDITS_EXHAUSTED";
-  allowance: number;
-  consumed: number;
-  required: number;
-  remaining: number;
+  usageLimitReached: true;
+  /** When the limit resets, as an ISO timestamp. */
+  resetsAt: string;
 };
 
 export type PlanUpgradeRequiredResponse = {

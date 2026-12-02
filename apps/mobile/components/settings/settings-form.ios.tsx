@@ -29,7 +29,7 @@ import {
   tag,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { weekendWarriorDays } from "@deephaus/shared";
+import { usageLimitReachedMessage, usageResetLabel, weekendWarriorDays } from "@deephaus/shared";
 import * as WebBrowser from "expo-web-browser";
 import { useMemo, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
@@ -46,7 +46,6 @@ import {
   UniversityPanel,
   formatBillingStatus,
   formatRelative,
-  formatShortDate,
 } from "@/components/settings/settings-panels";
 import {
   ADAPTIVE_GENERATION_FOOTNOTE,
@@ -140,7 +139,7 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
     billingMessage,
     billingError,
     billingUnavailableReason,
-    creditUsage,
+    usage,
     nativeBillingAvailable,
     canManageSubscription,
   } = model;
@@ -406,37 +405,24 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
               <ProgressView />
             ) : (
               <>
-                {billingStatus ? (
+                {billingStatus && usage ? (
                   <VStack alignment="leading" spacing={8}>
                     <HStack>
-                      <Text modifiers={primary}>Monthly AI credits</Text>
+                      <Text modifiers={primary}>Usage limit</Text>
                       <Spacer />
-                      <Text modifiers={value}>
-                        {`${
-                          billingStatus.credits.used + billingStatus.credits.reserved
-                        } of ${billingStatus.credits.allowance} used`}
-                      </Text>
+                      <Text modifiers={value}>{`${usage.percentUsed}% used`}</Text>
                     </HStack>
                     <ProgressView
-                      value={
-                        billingStatus.credits.allowance > 0
-                          ? creditUsage / billingStatus.credits.allowance
-                          : 0
-                      }
+                      value={usage.percentUsed / 100}
                       modifiers={[progressViewStyle("linear"), tint(colors.accent)]}
                     />
                     <Text modifiers={[font({ size: 13 }), ...muted]}>
-                      {[
-                        `${billingStatus.credits.remaining} remaining`,
-                        billingStatus.credits.reserved > 0
-                          ? `${billingStatus.credits.reserved} pending`
-                          : null,
-                        billingStatus.credits.periodEnd
-                          ? `resets ${formatShortDate(billingStatus.credits.periodEnd)}`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                      {usage.limitReached
+                        ? usageLimitReachedMessage({
+                            resetsAt: usage.resetsAt,
+                            canUpgrade: billingStatus.plan !== "pro",
+                          })
+                        : usageResetLabel(usage.resetsAt) ?? ""}
                     </Text>
                   </VStack>
                 ) : null}

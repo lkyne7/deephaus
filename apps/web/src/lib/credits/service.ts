@@ -3,6 +3,8 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import { usageLimitReachedMessage } from "@deephaus/shared";
+import { currentUsageWindow } from "@/lib/billing/server";
 import { createServiceClient } from "@/lib/supabase/server";
 
 export const AI_CREDITS_EXHAUSTED = "AI_CREDITS_EXHAUSTED";
@@ -45,13 +47,15 @@ export class AiCreditsExhaustedError extends Error {
     readonly consumed: number,
     readonly required: number,
   ) {
-    super("AI credits exhausted.");
+    // People see a usage limit, never credit amounts; the numbers stay on the
+    // error for server logs only.
+    super(usageLimitReachedMessage({ resetsAt: currentUsageWindow().resetsAt, timeZone: "UTC" }));
     this.name = "AiCreditsExhaustedError";
   }
 }
 
 export class AiCreditIdempotencyError extends Error {
-  constructor(message = "AI credit idempotency key was reused for a different operation.") {
+  constructor(message = "This request key was already used for a different request.") {
     super(message);
     this.name = "AiCreditIdempotencyError";
   }
@@ -86,15 +90,18 @@ export function isAiCreditsExhaustedError(
   return error instanceof AiCreditsExhaustedError;
 }
 
+/**
+ * 402 for a reached usage limit. The body names when the limit resets and
+ * keeps the `AI_CREDITS_EXHAUSTED` code older clients match on, but carries no
+ * credit amounts.
+ */
 export function aiCreditsExhaustedResponse(error: AiCreditsExhaustedError) {
   return NextResponse.json(
     {
       error: error.message,
       code: error.code,
-      allowance: error.allowance,
-      consumed: error.consumed,
-      required: error.required,
-      remaining: Math.max(0, error.allowance - error.consumed),
+      usageLimitReached: true,
+      resetsAt: currentUsageWindow().resetsAt,
     },
     { status: 402 },
   );
@@ -204,7 +211,7 @@ export async function reserveAiCredits(
     }
   }
 
-  throw parseAiCreditError(error ?? new Error("Failed to reserve AI credits."));
+  throw parseAiCreditError(error ?? new Error("Could not start this AI request."));
 }
 
 async function reconcileAiCredits(
@@ -215,7 +222,7 @@ async function reconcileAiCredits(
   const client = serviceClient();
   const existing = await loadTransaction(client, input.userId, input.idempotencyKey);
   if (!existing) {
-    throw new Error("AI credit transaction not found.");
+    throw new Error("AI usage record not found.");
   }
 
   // A reservation is a hold: the database rejects settling above it
@@ -240,8 +247,8 @@ async function reconcileAiCredits(
     }
     throw new AiCreditIdempotencyError(
       existing.status === "released"
-        ? "AI credit transaction was already released."
-        : "AI credit transaction was already settled with a different charge.",
+        ? "AI usage record was already released."
+        : "AI usage record was already settled differently.",
     );
   }
 
@@ -270,10 +277,10 @@ async function reconcileAiCredits(
       return concurrent;
     }
     throw new AiCreditIdempotencyError(
-      "AI credit transaction was finalized concurrently.",
+      "AI usage record was finalized concurrently.",
     );
   }
-  throw new Error("AI credit transaction disappeared during reconciliation.");
+  throw new Error("AI usage record disappeared while being finalized.");
 }
 
 export async function settleAiCredits(

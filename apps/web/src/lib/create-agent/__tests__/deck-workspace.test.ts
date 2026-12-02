@@ -432,12 +432,13 @@ describe("rewrite_cards", () => {
     expect(ws.writerCredits).toBe(0);
   });
 
-  it("explains when the person is out of credits instead of writing", async () => {
-    const { writer } = fakeWriter({ reserve: async () => { throw new Error("You're out of AI credits"); } });
+  it("explains when the person reached their usage limit instead of writing", async () => {
+    const { writer } = fakeWriter({ reserve: async () => { throw new Error("You've reached your usage limit. It resets on Jan 1."); } });
     const rewrite = vi.fn(writer.rewrite);
     const { ws } = workspace(updatingClient().client, {}, { writer: { ...writer, rewrite } });
     const result = await ws.execute("rewrite_cards", { numbers: [2], instructions: "Shorten" });
-    expect(result.content).toContain("needs 1 credit at Medium");
+    expect(result.content).toContain("Not done at Medium quality: You've reached your usage limit. It resets on Jan 1.");
+    expect(result.content).not.toMatch(/credit/i);
     expect(rewrite).not.toHaveBeenCalled();
   });
 });
