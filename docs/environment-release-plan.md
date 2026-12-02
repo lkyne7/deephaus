@@ -1946,3 +1946,24 @@ Release source: `030b36f` on `main` (#142, merged on top of another session's #1
 **Not fixed by this release:** phone builds already installed keep asking the resizing service until a new build ships (or until the spend cap is turned off).
 
 Rollback reference: web `dpl_CGq8Qb819KKia1dyHazQLJkqW2AK` (source `ee1cdf0`), which brings the broken images back while the allowance is used up.
+
+## Web release — December 2, 2026: the offline image library scans in short batches
+
+Release source: `ff64ac3` on `main` (#143, merged on top of #142's release `030b36f`). No migration, no PowerSync, environment or worker change. It takes effect where offline images are on: the desktop app (which loads the hosted site) and hosted staging. Production web keeps offline images off (`NEXT_PUBLIC_OFFLINE_MEDIA_ENABLED=false`), so browsers there see no change. The phone shares the code and needs a new build.
+
+- **Problem:** the offline image library listed its images with one query over every card's text, sorted by due date. On a 32k-card replica that held the single local database connection for about 2.5 s, and it reran at startup, every 60 s, on focus, on each online/offline change and after every sync. Any local read made meanwhile waited: offline Select all took 5.2 s with a fully synced replica, though its own query takes 1–2 ms.
+- **Fix:** `getLibraryMedia` walks cards by id 500 at a time and sorts by due date in JS (the same order). The due lookup uses `+cr.user_id` so it stays on the `card_id` index. `createLibraryMediaSource` keeps the last list until a card, deck, source or job row changes (PowerSync `onChange`), a Retry, or 15 minutes; web and phone libraries use it.
+
+**Validation:** on a synced 32k-card staging replica in headed Chrome (dev build, offline images on): the longest wait for any local read during the startup scan went from ~2 s to 67 ms; in the 15 s after going offline from ~2 s to 2 ms (no rescan); offline Select all from 5.2 s to 63 ms. The batched scan returned the same order as the old query for all 31,968 cards. GitHub never started the PR's `pull_request` run (also not after a push), so the full Launch checks job was run locally on the merged branch with freshly built packages: every step passed (1,080 web, 86 local-db, 141 launch, desktop and extraction-worker tests; all typechecks; lint without errors).
+
+**Staging:** `dpl_GEM2arP2BDS8xjriPMSXzELBKKp9`, release ID `ff64ac3`.
+- `/api/health` returns 503 only for the missing staging Anki worker, as before.
+- Signed in with a bearer token as the staging test account: `select_all=1` returns 57 of 57 ids for its deck (297 ms) and 31,968 of 31,968 across every deck.
+- Signed-in `/dashboard`, `/cards` and `/decks` (session cookie) load the batched scan (`CROSS JOIN generation_jobs g CROSS JOIN sources s`, `+cr.user_id`); the old single query is in none of their chunks.
+
+**Web/API:** `dpl_DiNs4tJtcwYQedGJYkXjvs4WiZHf`, release ID `ff64ac3`, offline media disabled, promoted to https://www.deephaus.ai on December 2.
+- `/api/health` is ok, with the database and both workers ok. Signed out, `/`, `/login`, `/pricing` and `/download` return 200, `/cards` redirects and `/api/study/decks` returns 401. The first runtime log records show no 5xx.
+
+**Not tested:** the desktop app itself on this release (it uses the code measured in the browser); the phone, which needs a TestFlight build; signed in on production.
+
+Rollback reference: web `dpl_Gi66YDjnjNbTxzA1GwKSR3Zv1wmZ` (source `030b36f`, the #142 release). No database change to undo.
