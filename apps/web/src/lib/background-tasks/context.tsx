@@ -1684,7 +1684,10 @@ function AccountBackgroundTasks({
               body: JSON.stringify({
                 storage_path: storagePath,
                 filename: file.name,
-                file_size: upload.size,
+                // The original size, even when a slim package was sent: it
+                // decides whether the worker takes the job, and a slim
+                // AnKing (a few MB) is still 28,000 cards of work.
+                file_size: file.size,
                 deck_name: deckName,
                 scheduling,
               }),

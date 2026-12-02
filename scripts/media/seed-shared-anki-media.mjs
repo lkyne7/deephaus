@@ -96,11 +96,12 @@ try {
         stored += 1;
         sent += file.size;
         unrecorded.push({ key, size: file.size });
-        if (unrecorded.length >= 500) await flush();
       } else if (outcome === 'rejected') rejected += 1;
       else failed += 1;
+      // Counted before any wait, so no thousand is skipped.
       const n = stored + rejected + failed;
       if (n % 1000 === 0) console.log(`${n}/${todo.length} (${(sent / 1e9).toFixed(2)} GB) after ${Math.round((Date.now() - started) / 1000)} s`);
+      if (unrecorded.length >= 500) await flush();
     });
   } finally {
     await flush();
