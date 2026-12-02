@@ -84,21 +84,41 @@ function fakeSupabase(options: { failCards?: boolean } = {}) {
     }),
   });
 
-  return { client: { from, storage } as unknown as SupabaseClient, uploaded, removed, deletedDecks, deletedCards };
+  /** Keys the import recorded in the stored-media index. */
+  const recorded: string[] = [];
+  const rpc = async (fn: string, args: { p_keys: string[] }) => {
+    if (fn === "record_anki_media") recorded.push(...args.p_keys);
+    return { data: fn === "lookup_anki_media" ? [] : null, error: null };
+  };
+
+  return {
+    client: { from, storage, rpc } as unknown as SupabaseClient,
+    uploaded,
+    removed,
+    recorded,
+    deletedDecks,
+    deletedCards,
+  };
 }
 
+/** The key at the end of a stored path. */
+const keysOf = (paths: string[]) => paths.map((path) => path.split("/").pop()!).sort();
+
 describe("cleaning up after an import that doesn't finish", () => {
-  it("removes the decks and media it created when inserting cards fails", async () => {
+  // Media is named by its content and may be used by an earlier deck, so a
+  // failed import leaves it stored and recorded: the next try uploads nothing.
+  it("removes the decks it created when inserting cards fails, and keeps the media", async () => {
     const fake = fakeSupabase({ failCards: true });
     await expect(
       importAnkiPackage(fake.client, "user-1", parsedPackage(5), { mediaReader: reader }),
     ).rejects.toThrow("insert failed");
     expect(fake.deletedDecks).toHaveLength(1);
     expect(fake.uploaded).toHaveLength(5);
-    expect([...fake.removed].sort()).toEqual([...fake.uploaded].sort());
+    expect(fake.removed).toEqual([]);
+    expect([...fake.recorded].sort()).toEqual(keysOf(fake.uploaded));
   });
 
-  it("stops between media files when aborted and removes what it uploaded", async () => {
+  it("stops while reading the media when aborted, before anything uploads", async () => {
     const fake = fakeSupabase();
     const controller = new AbortController();
     let reads = 0;
@@ -110,8 +130,27 @@ describe("cleaning up after an import that doesn't finish", () => {
       signal: controller.signal,
     });
     await expect(run).rejects.toBeInstanceOf(ImportAbortedError);
+    expect(fake.uploaded).toHaveLength(0);
+    expect(fake.deletedDecks).toHaveLength(0);
+  });
+
+  it("stops between uploads when aborted, and records what it had stored", async () => {
+    const fake = fakeSupabase();
+    const controller = new AbortController();
+    let reads = 0;
+    const run = importAnkiPackage(fake.client, "user-1", parsedPackage(200), {
+      mediaReader: async (name) => {
+        // Each file is read once to hash it and once more to upload it.
+        if (++reads === 200 + 40) controller.abort();
+        return reader(name);
+      },
+      signal: controller.signal,
+    });
+    await expect(run).rejects.toBeInstanceOf(ImportAbortedError);
+    expect(fake.uploaded.length).toBeGreaterThan(0);
     expect(fake.uploaded.length).toBeLessThan(200);
-    expect([...fake.removed].sort()).toEqual([...fake.uploaded].sort());
+    expect(fake.removed).toEqual([]);
+    expect([...fake.recorded].sort()).toEqual(keysOf(fake.uploaded));
     expect(fake.deletedDecks).toHaveLength(0);
   });
 
@@ -127,6 +166,6 @@ describe("cleaning up after an import that doesn't finish", () => {
     });
     await expect(run).rejects.toBeInstanceOf(ImportAbortedError);
     expect(fake.deletedDecks).toHaveLength(1);
-    expect(fake.removed).toHaveLength(3);
+    expect(fake.removed).toEqual([]);
   });
 });

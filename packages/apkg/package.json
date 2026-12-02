@@ -9,6 +9,11 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./media-manifest": {
+      "types": "./dist/media-manifest.d.ts",
+      "import": "./dist/media-manifest.js",
+      "default": "./dist/media-manifest.js"
     }
   },
   "bin": {

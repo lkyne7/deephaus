@@ -42,6 +42,9 @@ export const POST = withApiTiming(async function POST(request: Request) {
       storagePath,
       importId,
       maxApkgBytes: APKG_BUCKET_MAX_BYTES,
+      // The browser may leave out media the server already has (see
+      // lib/import/apkg-slim). ANKI_SLIM_UPLOADS=0 turns that off.
+      slimUploads: process.env.ANKI_SLIM_UPLOADS !== "0",
       // The apkg-imports bucket allows up to 10 GB, but Supabase also enforces a
       // separate *global* Storage file-size limit (Dashboard → Storage → Settings).
       // If that global cap is still at the default (~50 MB), uploads fail with

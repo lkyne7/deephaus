@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseApkgCollectionBytes, type ParsedApkg } from "@deephaus/apkg";
 import { ImportAbortedError, importAnkiPackage } from "@deephaus/anki-import";
+import { ANKI_MEDIA_KEYS_ENTRY, parseAnkiMediaKeys } from "@deephaus/shared";
 import {
   ApkgArchive,
   createArchiveMediaReader,
@@ -53,6 +54,10 @@ export async function processJob(
     if (signal?.aborted) throw new ImportAbortedError();
 
     const mediaReader = await createArchiveMediaReader(archive);
+    // A slim package leaves out media the server already has and lists their keys instead.
+    const clientMediaKeys = parseAnkiMediaKeys(
+      archive.has(ANKI_MEDIA_KEYS_ENTRY) ? await archive.readRaw(ANKI_MEDIA_KEYS_ENTRY) : null,
+    );
 
     const parsed: ParsedApkg = {
       decks: parsedCollection.decks,
@@ -64,6 +69,7 @@ export async function processJob(
       deckNameOverride: job.deck_name_override ?? undefined,
       importScheduling: job.scheduling,
       mediaReader,
+      clientMediaKeys,
       mediaUploadConcurrency: Number(process.env.ANKI_MEDIA_UPLOAD_CONCURRENCY) || undefined,
       onProgress: (progress, phase) => updateJob(supabase, job.id, { progress, phase }),
       signal,

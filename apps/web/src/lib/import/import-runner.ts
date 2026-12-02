@@ -8,6 +8,7 @@ import {
   type AnkiImportOptions,
   type AnkiImportResult,
 } from "@deephaus/anki-import";
+import { ANKI_MEDIA_KEYS_ENTRY, parseAnkiMediaKeys } from "@deephaus/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { FSRS6_PARAM_COUNT } from "@/lib/fsrs/scheduler";
 import { downloadApkgToTempFile } from "@/lib/import/apkg-storage-server";
@@ -45,10 +46,15 @@ export async function runApkgImportFromStorage(
     if (parsed.decks.length === 0 || parsed.stats.cardCount === 0) {
       throw new Error("No importable cards were found in this package.");
     }
+    // A slim package leaves out media the server already has and lists their keys instead.
+    const clientMediaKeys = parseAnkiMediaKeys(
+      (await zip.file(ANKI_MEDIA_KEYS_ENTRY)?.async("uint8array")) ?? null,
+    );
     return await importAnkiPackage(supabase, userId, parsed, {
       deckNameOverride: options.deckNameOverride,
       importScheduling: options.importScheduling,
       mediaReader: (name) => readApkgMediaFile(zip, name),
+      clientMediaKeys,
       onProgress: options.onProgress,
     });
   } finally {

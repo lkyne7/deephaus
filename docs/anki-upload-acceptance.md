@@ -168,3 +168,40 @@ Bugs this trial found and fixed:
   downloaded whole and checked against `Content-Length` before it is written,
   with four attempts, so a drop anywhere is retried and a truncated image can
   never be packaged. Skipped images are logged with the reason.
+
+## Media stored once (December 1, 2026)
+
+Import images and audio are named by their content (`<sha256>.<ext>`) and
+stored once: in the user's folder (`<userId>/anki/sha256/`), or in a shared
+pool (`shared/`) that we seed from decks that are already public with
+`node scripts/media/seed-shared-anki-media.mjs <package.apkg>`. The table
+`anki_media_blobs` records what is stored. The web app checks a package
+over 50 MB against the server before uploading and sends a slim package
+without the files already stored (`apps/web/src/lib/import/apkg-slim`).
+
+Tested on launch-staging with the real AnKing package (5.76 GB, 41,017
+media entries, 28,654 cards) and synthetic accounts, with the worker run on
+a Mac:
+
+| Check | Result |
+|---|---|
+| First import, nothing stored (worker code, package read from disk) | Pass: 40,974 images, 37 skipped, 0 failed; 40,949 files stored (duplicates inside the package share one). Hashing 16 s, uploading 1,137 s (limited by the home uplink), cards 89 s |
+| Same account, same package again | Pass: 0 uploads; image step 18 s; whole import 111 s |
+| Same account through the web app in Chrome | Pass: 24 s checking images, 32 MB uploaded in 8 s, worker 110 s; about 2.5 minutes in all; no new files stored |
+| Shared pool seeded, brand-new account through the web app | Pass: 22 MB uploaded, worker 99 s, 2 min 11 s in all; nothing stored in the account; every image address points at `shared/` |
+| "New version" of the package (513 images replaced) | Pass: 40,461 images reused, only the replaced ones uploaded |
+| Card text across all four imports | Pass: identical fingerprint (type, fields with image addresses reduced to their key, tags) |
+| 300 MB older-format package (4,400 images), worker stopped during images | Pass: job requeued; the second attempt reused the 1,589 files already stored and uploaded the other 2,811 |
+| Same package as a slim upload, worker stopped while writing cards | Pass: 0.8 MB uploaded; partial deck removed, images kept, second attempt finished; the earlier deck's images still load |
+| Whole-file upload (the phone's path) with every image already stored | Pass: 0 uploads, 4,400 reused |
+| Slim package over 4 GB built in Chrome and read by the worker's reader | Pass: 4.95 GB (AnKing with one eighth left out), all 35,887 kept files byte-identical, all 5,105 listed keys correct |
+| Older-format package, 4.6 GB, 67,000 images, deflated and stored members | Pass: checked in Chrome in 8 s; 58,666 kept files identical, 8,334 keys correct |
+| Export a de-duplicated deck and import the export | Pass: 198 of 198 images reused, 0 uploads |
+| Publish to Community, another user copies it | Pass: own files are copied to `community/<id>/` as before; shared-pool files stay at `shared/`; images load in the copy |
+| Cleanup | Pass: synthetic accounts, their files and index rows removed; the staging shared pool (41,183 files, 5.66 GB) was left in place |
+
+Chrome checks all 41,017 AnKing media entries (5.7 GB) in about 12 seconds.
+
+Release order: the migration, then the Anki worker, then the web app. A
+worker without this change would treat the files a slim package leaves out
+as missing. `ANKI_SLIM_UPLOADS=0` on the web app turns slim uploads off.

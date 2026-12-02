@@ -97,6 +97,8 @@ export type AnkiImportResult = {
   /** Absent from servers that predate review-history import. */
   reviewLogsImported?: number;
   mediaImported: number;
+  /** Of those, files the server already had, so nothing was uploaded. Absent from older results. */
+  mediaReused?: number;
   mediaSkipped: number;
   /** Images and audio that could not be uploaded after every retry. Absent from older results. */
   mediaFailed?: number;
