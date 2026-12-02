@@ -4,7 +4,7 @@ import posthog from "posthog-js";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useStatus } from "@powersync/react";
-import { getLibraryMedia } from "@deephaus/local-db";
+import { createLibraryMediaSource, type LibraryMediaSource } from "@deephaus/local-db";
 import {
   isDesktopApp,
   OfflineMediaLibrary,
@@ -91,6 +91,7 @@ function AccountLibrary({
     [paused, setPaused] = useState(false);
   const manager = useRef<OfflineMediaLibrary | null>(null);
   const refresh = useRef<() => Promise<void>>(async () => {});
+  const media = useRef<LibraryMediaSource | null>(null);
   const lastSyncedAt = status.lastSyncedAt?.getTime();
   useEffect(() => {
     let active = true,
@@ -109,6 +110,9 @@ function AccountLibrary({
       { concurrency: isDesktopApp() ? DESKTOP_MEDIA_DOWNLOADS : 1 },
     );
     manager.current = library;
+    // Rescans card text only after cards change, in short batches.
+    const source = createLibraryMediaSource(getPowerSync(), userId);
+    media.current = source;
     setActiveMediaVerifier((urls) => library.verify(urls));
     const update = async () => {
       library.setDataReady(false);
@@ -123,7 +127,7 @@ function AccountLibrary({
           throw new Error("Sign in to verify your library");
         await library.verify();
         await library.reconcile(
-          await getLibraryMedia(getPowerSync(), userId),
+          await source.read(),
           !!getPowerSync().currentStatus.hasSynced &&
             (!navigator.onLine || !getPowerSync().currentStatus.dataFlowStatus.downloading),
         );
@@ -158,6 +162,8 @@ function AccountLibrary({
       active = false;
       library.stop();
       manager.current = null;
+      source.dispose();
+      media.current = null;
       clearInterval(timer);
       window.removeEventListener("focus", focus);
       setActiveMediaVerifier(null);
@@ -191,7 +197,10 @@ function AccountLibrary({
     onControls({
       state, pending: pendingCount, uploadError,
       paused, togglePaused: () => setPaused(value => !value),
-      retry: () => { void refresh.current().then(() => manager.current?.run(true)); },
+      retry: () => {
+        media.current?.invalidate();
+        void refresh.current().then(() => manager.current?.run(true));
+      },
     });
   }, [onControls, state, pendingCount, uploadError, paused]);
   useEffect(() => () => onControls(null), [onControls]);

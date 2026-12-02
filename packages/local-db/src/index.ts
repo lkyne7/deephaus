@@ -15,4 +15,9 @@ export * from "./queries/card-explanation";
 export * from "./queries/user-scope";
 export * from "./mutations/reviews";
 export * from "./mutations/cards";
-export { getLibraryMedia } from './queries/media.js';
+export {
+  createLibraryMediaSource,
+  getLibraryMedia,
+  LIBRARY_MEDIA_TABLES,
+  type LibraryMediaSource,
+} from './queries/media.js';
