@@ -403,11 +403,21 @@ export function CardBrowseView({ initialDecks }: Props) {
       params.set("select_all", "1");
       const res = await apiFetch(`/api/browse/cards?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error(await errorText(res));
-      const data = (await res.json()) as BrowseSelectAll;
+      const data = (await res.json()) as Partial<BrowseSelectAll> | null;
+      // Anything without ids (an older local route answered with a page of
+      // cards) is not a selection; rendering it as one took the screen down.
+      if (!data || !Array.isArray(data.ids)) throw new Error("the card list didn't come back");
+      const selection: BrowseSelectAll = {
+        ids: data.ids,
+        suspended: Number(data.suspended ?? 0),
+        total: Number(data.total ?? data.ids.length),
+        tags: Array.isArray(data.tags) ? data.tags : [],
+        truncated: Boolean(data.truncated),
+      };
       if (generation !== selectAllGenerationRef.current) return;
-      setAllMatching(data);
-      if (data.truncated) {
-        setNotice(`Selected the first ${cardsNoun(data.ids.length)}; that's the most one selection can hold.`);
+      setAllMatching(selection);
+      if (selection.truncated) {
+        setNotice(`Selected the first ${cardsNoun(selection.ids.length)}; that's the most one selection can hold.`);
       }
     } catch (e) {
       if (generation !== selectAllGenerationRef.current) return;
