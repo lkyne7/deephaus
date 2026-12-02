@@ -13,6 +13,7 @@ import { Link, router, type Href } from "expo-router";
 import {
   cloneElement,
   useEffect,
+  useMemo,
   useState,
   type ComponentProps,
   type ReactElement,
@@ -115,6 +116,9 @@ export function NativeMenu({
 }: NativeMenuProps) {
   const { colorScheme } = useTheme();
   const match = fill ? { vertical: true } : true;
+  // Same elements while the entries are, so a render for the trigger alone
+  // doesn't update (and re-clone) every native item in a long menu.
+  const items = useMemo(() => renderEntries(entries), [entries]);
   return (
     <Host
       ignoreSafeArea="all"
@@ -139,7 +143,7 @@ export function NativeMenu({
           </RNHostView>
         }
       >
-        {renderEntries(entries)}
+        {items}
       </Menu>
     </Host>
   );

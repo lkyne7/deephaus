@@ -196,6 +196,13 @@ export async function listLocalProjects(db: AbstractPowerSyncDatabase): Promise<
   }));
 }
 
+/**
+ * How many tags the filter options list, as the API does: browse_card_tags
+ * comes back in at most 1,000 rows. A whole AnKing collection has over 45,000,
+ * and the phone's Tag menu makes a native menu item for every one.
+ */
+export const LOCAL_FILTER_TAG_LIMIT = 1000;
+
 /** Local filter options: decks by recency plus distinct tags (scoped to deck). */
 export async function getLocalBrowseFilters(
   db: AbstractPowerSyncDatabase,
@@ -212,7 +219,8 @@ export async function getLocalBrowseFilters(
        JOIN sources s ON s.id = gj.source_id
        JOIN projects p ON p.id = s.project_id, json_each(c.tags)
        ${deckId ? "WHERE p.id = ?" : ""}
-       ORDER BY tag`,
+       ORDER BY tag
+       LIMIT ${LOCAL_FILTER_TAG_LIMIT}`,
       deckId ? [deckId] : [],
     ),
   ]);
