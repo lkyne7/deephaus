@@ -1927,3 +1927,22 @@ Release source: `ee1cdf0` on `main` (#141, merged on top of #140's release `c54c
 **Not tested:** Select all signed in on production (no production test account was used); the offline path on a deck the size of the one that crashed; the desktop app, which loads the hosted site and takes the fix with it.
 
 Rollback reference: web `dpl_7UBoJewZXXvKjF63vtbZJFpJ3anW` (source `c54c06c`, the #140 release). No database change to undo.
+
+## Web release — December 2, 2026: card images load again
+
+Release source: `030b36f` on `main` (#142, merged on top of another session's #141 release `ee1cdf0`). No migration, PowerSync, environment, worker or phone-build change.
+
+- **Problem:** card images stopped loading everywhere (review, card lists, image occlusion) on production and staging. The app showed every card image through Storage's image resizing service (`/storage/v1/render/image/public/card-media/…`). The organization's Pro plan includes 100 distinct resized images per billing period; with the spend cap on, the service then answers every request with "Too many requests". Studying the imported AnKing deck (41,000 images) used the allowance up. The stored files themselves were fine.
+- **Fix** (`packages/shared/src/card-media-url.ts`): `cardMediaDisplayUrl` and `cardMediaDisplayUrlSized`, which every web and phone surface goes through, return the stored file's address; a resizing address saved in a card is turned back into the file's address. Images are no longer downscaled or converted to WebP on the way out.
+
+**Validation:** new `tests/launch/card-media-url.test.ts`; web typecheck and 1,080 web tests, launch suite 436 tests, phone typecheck; PR CI passed. Local web app against staging: 25 cards of an imported image deck reviewed in Chrome, 214 image requests, all for stored files, none failed.
+
+**Staging:** `dpl_FZExuoggr1FoV6R4zFighVMudiQ1`, release ID `030b36f`. The page scripts build stored-file addresses and no resizing addresses (production's previous scripts built resizing addresses).
+
+**Web/API:** `dpl_Gi66YDjnjNbTxzA1GwKSR3Zv1wmZ`, release ID `030b36f`, offline media disabled, promoted to https://www.deephaus.ai on December 2, after checking that the live release (`ee1cdf0`) is an ancestor.
+- `/api/health` is ok, with the database and both workers ok. Signed out, `/`, `/login` and `/pricing` return 200; `/community` redirects. Page scripts build stored-file addresses only.
+- Signed in as the owner in his Chrome: an AnKing heart-sound card in Cards shows its image (loaded from `…/anki/…`), every card-media image on the page answers 200, and none is requested through the resizing service. Nothing was edited or graded.
+
+**Not fixed by this release:** phone builds already installed keep asking the resizing service until a new build ships (or until the spend cap is turned off).
+
+Rollback reference: web `dpl_CGq8Qb819KKia1dyHazQLJkqW2AK` (source `ee1cdf0`), which brings the broken images back while the allowance is used up.
