@@ -1,6 +1,6 @@
 {
   "name": "@deephaus/desktop",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "DeepHaus desktop app for macOS, Windows and Linux",
   "author": {
