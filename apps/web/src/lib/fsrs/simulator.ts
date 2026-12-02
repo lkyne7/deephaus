@@ -133,7 +133,44 @@ function toIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+/** Simulated reviews between two points where the simulation can pause. */
+const REVIEWS_PER_STEP = 64;
+/** How long the simulation runs before letting other requests have a turn. */
+const SLICE_MS = 12;
+
 export function simulateReviews(options: SimulatorOptions): SimulatorResult {
+  const run = simulationSteps(options);
+  for (;;) {
+    const step = run.next();
+    if (step.done) return step.value;
+  }
+}
+
+/**
+ * The same projection, computed in short slices. A large deck (3,700
+ * scheduled cards over 90 days) is about half a second of solid computing;
+ * done in one go on the server it holds up every other request the same
+ * process is answering. This hands the thread back every few milliseconds.
+ */
+export async function simulateReviewsInSlices(
+  options: SimulatorOptions,
+  sliceMs = SLICE_MS,
+): Promise<SimulatorResult> {
+  const run = simulationSteps(options);
+  let sliceStart = performance.now();
+  for (;;) {
+    const step = run.next();
+    if (step.done) return step.value;
+    if (performance.now() - sliceStart >= sliceMs) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      sliceStart = performance.now();
+    }
+  }
+}
+
+/** The simulation as a generator that pauses every {@link REVIEWS_PER_STEP} reviews. */
+function* simulationSteps(options: SimulatorOptions): Generator<void, SimulatorResult, void> {
+  let sinceStep = 0;
   const days = Math.max(1, Math.floor(options.days));
   const newPerDay = Math.max(0, Math.floor(options.newPerDay));
   const rng = mulberry32(options.seed ?? 1337);
@@ -248,6 +285,10 @@ export function simulateReviews(options: SimulatorOptions): SimulatorResult {
       reviewCount++;
       const nextDay = dayIndexOf(new Date(updated.due));
       if (nextDay > day && nextDay < days) buckets[nextDay].push(index);
+      if (++sinceStep >= REVIEWS_PER_STEP) {
+        sinceStep = 0;
+        yield;
+      }
     }
 
     // Introduce new cards (respecting the daily review cap).
@@ -259,6 +300,10 @@ export function simulateReviews(options: SimulatorOptions): SimulatorResult {
       cards.push(updated);
       const nextDay = dayIndexOf(new Date(updated.due));
       if (nextDay > day && nextDay < days) buckets[nextDay].push(index);
+      if (++sinceStep >= REVIEWS_PER_STEP) {
+        sinceStep = 0;
+        yield;
+      }
     }
     newRemaining -= introduced;
 

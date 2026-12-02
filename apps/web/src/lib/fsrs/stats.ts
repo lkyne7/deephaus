@@ -43,9 +43,7 @@ import { fetchUserProjects } from "@/lib/data/server-auth";
 import type { StudyDeckSummaryRow } from "@/lib/study/deck-summaries";
 import { getUserReviewLogCount } from "@/lib/fsrs/user-stats";
 
-/**
- * Per-deck queue counts via indexed RPCs (no full card/review scan).
- */
+/** One deck's queue counts, as its page and the study screen show them. */
 export async function getDeckCounts(
   supabase: SupabaseClient,
   deckId: string,
@@ -65,20 +63,60 @@ export async function getDeckCounts(
   const nowIso = now.toISOString();
   const startOfDayIso = startOfStudyDayIso(now, global.dayStartHour, global.timezone);
 
-  const [{ data: cardCountRows }, newToday, due, newCount, summaries] = await Promise.all([
+  // One call has everything: the deck's size, what is due, its new cards and
+  // today's work as the queue serves it (spacing, the review cap). The four
+  // separate counts this used to run beside it each read the deck again.
+  const summaries = await fetchStudyDeckSummaries(supabase, userId, startOfDayIso, [deckId]).catch(
+    () => null,
+  );
+  if (!summaries) return countDeckSeparately(supabase, deckId, userId, settings, nowIso, startOfDayIso);
+
+  // A deck without cards has no summary row.
+  const summary = summaries.find((row) => row.project_id === deckId);
+  if (!summary || summary.card_count === 0) {
+    return {
+      total: 0,
+      due: 0,
+      new: 0,
+      learning: 0,
+      review_only: 0,
+      new_today_remaining: settings.newCardsPerDay,
+    };
+  }
+
+  const newSupply = Math.max(0, settings.newCardsPerDay - summary.new_studied_today);
+  // The split is missing only on a database from before the review-order migration.
+  const today = summary.learning_due_count != null ? deckDayCounts(summary, settings) : null;
+
+  return {
+    total: summary.card_count,
+    due: today?.due ?? summary.due_count,
+    new: summary.new_card_count,
+    learning: today?.learning ?? 0,
+    review_only: today?.reviews ?? 0,
+    new_today_remaining: today?.new ?? Math.min(summary.new_card_count, newSupply),
+  };
+}
+
+/** The counts one by one, for when the summary call is missing or fails. */
+async function countDeckSeparately(
+  supabase: SupabaseClient,
+  deckId: string,
+  userId: string,
+  settings: { newCardsPerDay: number },
+  nowIso: string,
+  startOfDayIso: string,
+): Promise<DeckCounts> {
+  const [{ data: cardCountRows }, newToday, due, newCount] = await Promise.all([
     supabase.rpc("count_cards_by_projects", { p_project_ids: [deckId] }),
     countNewReviewsTodayForDeck(supabase, deckId, userId, startOfDayIso),
     countDueStudyCards(supabase, deckId, userId, nowIso),
     countNewStudyCards(supabase, deckId, userId),
-    // Today's work as the queue serves it (spacing, review cap); null before
-    // the review-order migration, when the counts above stand alone.
-    fetchStudyDeckSummaries(supabase, userId, startOfDayIso, [deckId]).catch(() => null),
   ]);
 
   const total = Number(
     ((cardCountRows ?? []) as Array<{ card_count: number }>)[0]?.card_count ?? 0,
   );
-
   if (total === 0) {
     return {
       total: 0,
@@ -91,19 +129,13 @@ export async function getDeckCounts(
   }
 
   const newSupply = Math.max(0, settings.newCardsPerDay - newToday);
-  const summary = summaries?.find((row) => row.project_id === deckId);
-  const today =
-    summary && summary.learning_due_count != null
-      ? deckDayCounts({ ...summary, new_card_count: newCount }, settings)
-      : null;
-
   return {
     total,
-    due: today?.due ?? due,
+    due,
     new: newCount,
-    learning: today?.learning ?? 0,
-    review_only: today?.reviews ?? 0,
-    new_today_remaining: today?.new ?? Math.min(newCount, newSupply),
+    learning: 0,
+    review_only: 0,
+    new_today_remaining: Math.min(newCount, newSupply),
   };
 }
 
