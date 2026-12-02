@@ -2029,3 +2029,20 @@ Release source: `0fed5ed` on `main` (#145, merged on top of #146's release `c4e4
 **Not tested:** signed in on production; a reached limit end to end on hosted staging (covered by unit tests); the phone, which needs a TestFlight build (older builds show the percent under their old "Monthly AI credits" label).
 
 Rollback reference: web `dpl_4cEJpby9AmKm1fFuuZUtMJEhMEet` (source `c4e4eff`, the #146 release); Render extraction worker `460a0a5`. To restore the old limits, re-run `private.plan_credit_allowance` from `20260721215335_billing_and_ai_credits.sql` (8000 / 3000 / 250).
+
+## Web release — December 2, 2026: no focus ring around the Create page card list
+
+Release source: `2215d99` on `main` (#148, merged on top of #145's release `0fed5ed`). Web only: no migration, worker, PowerSync or environment change, and nothing for the phone.
+
+- **What changes:** the Create page card list no longer draws a 2px light-green inset ring when it has keyboard focus (it looked like a stray highlight along the top and left of the cards). The `.dh-create-cards-list:focus-visible` rule is removed from `apps/web/src/app/globals.css`; the cursor row (`.dhc-row.is-cursor`) still shows where keyboard focus is.
+
+**Validation:** CSS-only change (4 lines removed). The repository's stylesheets were rendered in Chrome with the list focused by Tab (no box-shadow, no outline), and the change was looked at on the local dev site. GitHub ran no PR Launch checks (one skipped check), as with recent PRs.
+
+**Staging:** `dpl_7qv6LvV542DPJ2JtTvv6wuGP1Myu`, release ID `2215d99` (found in the served chunks); the served CSS has the card list styles and no `dh-create-cards-list:focus-visible` rule. `/api/health` 503 only for the missing staging Anki worker, as before.
+
+**Web/API:** `dpl_GMacsrpce5FhUSsLkR7ApXva7RZ3`, release ID `2215d99`, offline media disabled, promoted to https://www.deephaus.ai on December 2 from the same snapshot after checking that the live release (`0fed5ed`) is an ancestor.
+- `/api/health` is 200. Release ID in the served chunks, focus-ring rule absent from the served CSS. The first 55 requests on the new deployment were all 200.
+
+**Not tested:** signed in on hosted staging or production.
+
+Rollback reference: web `dpl_GgMTPQRUTDRoBnXt9GfoBooAPyVq` (source `0fed5ed`, the #145 release). No database change to undo.
