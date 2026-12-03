@@ -93,6 +93,16 @@ export type PublicFetchResponse = {
 const MAX_REDIRECTS = 3;
 
 /**
+ * Node's http client sends no User-Agent, and some image hosts refuse such
+ * requests: Wikimedia (common in medical decks) answers 403, so hotlinked
+ * Wikipedia images were dropped from exports.
+ */
+const REQUEST_HEADERS = {
+  "user-agent": "Dekki-Export/1.0 (Anki deck export; https://dekki.ai)",
+  accept: "image/*,audio/*;q=0.9,*/*;q=0.5",
+};
+
+/**
  * GET a public http(s) URL. Literal IPs are checked directly; hostnames are
  * checked at connect time, so DNS cannot swap in a private address after the
  * check. Redirects are followed (up to three) under the same rules.
@@ -120,7 +130,7 @@ export function fetchPublic(
       return;
     }
     const client = target.protocol === "https:" ? https : http;
-    const request = client.get(target, { lookup: publicLookup, signal: options.signal }, (response) => {
+    const request = client.get(target, { lookup: publicLookup, signal: options.signal, headers: REQUEST_HEADERS }, (response) => {
       const status = response.statusCode ?? 0;
       const location = response.headers.location;
       if (status >= 300 && status < 400 && location) {

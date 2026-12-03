@@ -2115,3 +2115,129 @@ Release source: `21d5207` on `main` (#155, on top of #153's release `3844ed9`; #
 **Not tested:** signed in on production; the panel surviving a real batch boundary and "Study both" on a real finish page (both need grading).
 
 Rollback reference: web `dpl_AS6v5NhbpcpJkzTTyoFzH3KHwfoB` (source `3844ed9`, the #153 release).
+
+## Web release — December 2, 2026: web mic voice prompts
+
+Release source: `7ae09ed` on `main` (#157, on top of #155's release `21d5207`). No migration, worker, PowerSync or environment change; web only (the phone records through its own path). #154, merged after as `274e509`, is not part of this deploy.
+
+- **What changes:** voice prompts on Home and Create kept failing with "We couldn't hear anything". The mic dot now scales with the live input level (Web Audio meter, `lib/voice/level-meter.ts`); a recording whose loudest moment stays below about -66 dBFS is not uploaded, and the message names the input device; `transcribeDictation` retries once without the spelling prompt when the first pass is empty; the transcribe route logs `[voice transcribe] empty transcript` (type, bytes, extension) before its 422.
+
+**Validation:** at the PR head, the Launch checks steps run locally (GitHub skipped the PR run): package build, web/mobile/desktop/extraction-worker typecheck, web lint, 1,128 web tests (180 files, including 5 new level-meter tests; the motion-token test caught a hardcoded transition duration, fixed in `eebe605`), extraction-worker and local-db tests, `test:launch`, `typecheck:e2e`. Desktop tests skipped (no desktop change). Local dev against staging: Playwright with fake-audio speech clips transcribed on Home and Create; Luke's real mic in Chrome transcribed on the first try.
+
+**Staging:** `dpl_2haBB627ymKKPUiEszmFQGXNVMew`, release ID `7ae09ed` found in `main-app-*.js`; the `--dh-voice-level` CSS is served. Signed in (built-in browser), a spoken m4a clip sent to `/api/voice/transcribe` returned 200 `"Krebs cycle cards."` in 1.5 s.
+
+**Production:** `dpl_9L9RfPWZkfByfLpdos3KbZDcECoz`, release ID `7ae09ed` found in the served chunks, alias `www.deephaus.ai`; the mic CSS is served. `/api/health` 200; `/api/voice/transcribe` signed out returns 401. The live release `21d5207` was an ancestor of `7ae09ed` before deploying.
+
+**Not tested:** a signed-in voice prompt on production. If one still comes back empty, the new log line shows what the server received.
+
+Rollback reference: web `dpl_jmLe7vN3RxcHu8ic5ddaNdbkhZLs` (source `21d5207`, the #155 release).
+
+## Web release — December 2, 2026: offline Cards tag cap
+
+Release source: `274e509` on `main` (#154, on top of #157's release `7ae09ed`). No migration, worker, PowerSync or environment change. The phone side (the fix for the Cards screen wedging and crashing offline) needs a TestFlight or local build.
+
+- **What changes:** the on-device filter list (`getLocalBrowseFilters` in `packages/local-db`) returns at most 1,000 tags, the same as the server's `browse_card_tags`. Before, it returned all of them (45,478 in the AnKing test account), and the phone Tag menu built about 60,000 native views, then hung and crashed. On web this only affects the offline `/api/browse/filters` (desktop app and offline browsers). The phone filter pill and native menu are also memoized.
+
+**Validation:** at the merge commit in a clean worktree: web typecheck, 1,128 web tests (180 files), 92 local-db tests. On the branch: mobile typecheck, plus an offline simulator run on the staging test account (Cards loads in about 1 s, 1,000 tags in the menu, "Purkinje" search returns 41 cards, no crash reports in a 7-minute watch). GitHub `checks` passed on the PR.
+
+**Staging:** `dpl_Dxyn2kz6hgKxyyhkoEid2Y9NxNev`, release ID `274e509` found in `main-app-*.js` and `app/error-*.js`. Signed in (built-in browser): `/cards` loads on the new deployment with its deck, tag and state filters. `/api/health` 503 as usual on staging (no Anki worker).
+
+**Production:** `dpl_8damtUA5TDq1G8iMNEnv55msaCwo`, release ID `274e509` found in `main-app-*.js` and `app/error-*.js`, alias `www.deephaus.ai`. `/api/health` 200 (database and both workers ok); `/`, `/login`, `/pricing` 200; `/api/browse/filters` signed out returns 401. The live release `7ae09ed` was an ancestor of `274e509` before deploying.
+
+**Not tested:** signed in on production; the web offline Tag filter with more than 1,000 tags.
+
+Rollback reference: web `dpl_9L9RfPWZkfByfLpdos3KbZDcECoz` (source `7ae09ed`, the #157 release).
+
+## Web + Anki worker release — December 2, 2026: large Anki export and Quizlet import fixes
+
+Release source: `0b08346` on `main` (#156, on top of #154's release `274e509`). No migration, PowerSync or environment change. Web and the Render Anki worker (export). The phone's Quizlet size check needs a TestFlight or local build.
+
+- **What changes:** the web Quizlet import gzips its request body (`application/gzip`), so 4.5–5 MB exports fit under Vercel's 4.5 MB request limit (they got `413 FUNCTION_PAYLOAD_TOO_LARGE`); the route gunzips with an output cap (413 for oversize, 400 for bad gzip). The phone checks the body size first. Anki export downloads images 16 at a time instead of 4 (`ANKI_EXPORT_MEDIA_CONCURRENCY`), loads schedules and logs 4 chunks at a time, writes progress only when the percent or phase changes (plus a 30 s keepalive) instead of once per image, finishes upload progress writes before completing the job, and sends a User-Agent on media fetches (Wikimedia answered 403). Test results: `docs/anki-upload-acceptance.md`, "Large exports and Quizlet imports (December 2, 2026)".
+
+**Validation:** GitHub `checks` passed on the PR (4m 21s). On the branch: web tests (43 files, 306 tests), export stream/audio/IO launch tests, typechecks for anki-export, worker, web and mobile; AnKing export (28,653 cards, 40,828 images, 5.62 GB) with the worker code on a Mac against staging, counts re-read identical.
+
+**Staging:** `dpl_G6NaQeMCL4cq1cKpQC35zYbDC2nD`, release ID `0b08346` found in `main-app-*.js`. As the staging test account: a 4.87 MB Quizlet export sent gzipped returned 201 with 20,000 cards in 9.9 s (the same file got 413 before); a plain-JSON 2 MB export returned 201 with 10,000 cards in 4.5 s. Both test decks deleted.
+
+**Production:** `dpl_AHkKN1MxGjvWzkJY2AfBzGoKS85v`, release ID `0b08346` found in `main-app-*.js`, alias `www.deephaus.ai`. `/` and `/login` 200; 99 of 101 requests on the new deployment in the first minutes were 200 (one 401). The live release `274e509` was an ancestor of `0b08346` before deploying. Render Anki worker `2fae4c3` → `0b08346` (`dep-dc8ci38m7kps73dq2uug`, 58.5 s; no import or export job was pending or processing). `/api/health` 200 with both workers ok.
+
+**Not tested:** an export on production or on the Render worker (the 16-at-a-time speed was measured on a Mac); a Quizlet import signed in on production.
+
+Rollback reference: web `dpl_8damtUA5TDq1G8iMNEnv55msaCwo` (source `274e509`, the #154 release); Anki worker `2fae4c3`.
+
+## Web release — December 2, 2026: leaderboard categories and Insights deck menu
+
+Release source: `0adc7ee` on `main` (#158, on top of #156's release `0b08346`). Migration `20261221120000_leaderboard_categories.sql` applied to staging (`20261203014048`) and production (`20261203014821`) before the web deploys. No worker, PowerSync or environment change; the phone leaderboard is unchanged.
+
+- **What changes:** the Insights leaderboard gets four categories (Reviews, Streak, Retention, Cards learned), a "Your standing" panel (rank of total, top-half percentile, who to pass next, who is closing in, bar against first place), a top-three podium and the rows around you. New `get_leaderboard` RPC (security definer, service role only); `get_review_leaderboard` stays for phone builds, and requests without `category` still get 25 reviews rows. The Insights deck dropdown now uses the app's own menu instead of the browser's select.
+
+**Validation:** at the PR head after merging main: web typecheck, lint, 1,138 web tests (181 files), `test:launch` (450), `typecheck:e2e`, package build (GitHub skipped the PR Launch checks run). SQL tested in PGlite with sample data, then on each database: `md5(prosrc)` = `e784a170…` matches the file, anon/authenticated cannot execute, each category under 75 ms on staging's 43k review rows (production has 21k).
+
+**Staging:** `dpl_12DnBFkFjEjhQPvG2zUNQ7aHwwxr`, release ID `0adc7ee` found in the served chunks. Signed in (built-in browser): all four categories return 200 with totals and neighbours, Streak tab renders, no console errors.
+
+**Production:** `dpl_xxfYhGiTUHDsie5MYuFAtWRiiUMf`, release ID `0adc7ee` found in the served chunks, alias `www.deephaus.ai`. `/api/health` 200; `/api/stats/leaderboard` signed out returns 401; 98 requests in the first 15 minutes, no 5xx. The live release `0b08346` was an ancestor of `0adc7ee` before deploying.
+
+**Not tested:** signed in on production.
+
+Rollback reference: web `dpl_AHkKN1MxGjvWzkJY2AfBzGoKS85v` (source `0b08346`, the #156 release). The migration is additive and can stay on a rollback.
+
+## Web release — December 2, 2026: phone deck page parity
+
+Release source: `76628f8` on `main` (#160, on top of #158's release `0adc7ee`). No migration, worker, PowerSync or environment change. The change is in `apps/mobile` plus new `packages/api-client` methods. The web snapshot carries that package code but serves the same pages. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - The phone deck page matches the web Decks panel: progress, next 30 days, three sample cards with See all → Cards, sources, Community rating and settings. Study and Add cards sit in a smaller pinned bottom bar.
+  - Sources open in a new screen. PDF, Word, PowerPoint and video files load in a web view from the signed `/api/sources/:id/file` link. Text sources load from `/api/sources/:id/document` and render with the shared `sourceDocToHtml` in an Expo DOM view.
+  - The study settings sheet adds the FSRS parameters row, Clear deck preset and a link to the global study settings.
+  - api-client adds `getDeckSummary`, `getDeckForecast`, `getSourceFile` and `getSourceDocument`.
+
+**Validation:** at the PR head after merging main, all ran locally because GitHub skipped the PR Launch checks run:
+- package build;
+- typechecks for web, mobile, desktop and extraction worker;
+- web lint and web tests;
+- extraction-worker and local-db tests;
+- `test:launch` and `typecheck:e2e`.
+
+Before the PR, checked in the iOS simulator against staging:
+- three sample cards, aligned with the Cards title;
+- two PDFs, a .docx and a text source opened;
+- all study settings fields shown.
+
+**Staging:** `dpl_GUDP112i6xyRwyp6bBXLiktgygpg`, release ID `76628f8` found in the served chunks. As the staging test account (bearer token):
+- `/api/decks/:id/summary`, `/api/decks/:id/simulate?days=30` and `/api/projects/:id` returned 200;
+- `/api/sources/:id/file` returned 200 with a URL for a PDF and a .docx;
+- `/api/sources/:id/document` returned 200 for the PDF (744 blocks), the .docx and a text source.
+
+**Production:** `dpl_8gdWWdWP1gnE66i3AWgP9MKuWorU`, release ID `76628f8` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200, and `/api/sources/:id/document` signed out returned 401. Before deploying, the live release `0adc7ee` was confirmed to be an ancestor of `76628f8`.
+
+**Not tested:** signed in on production; the phone screens on a TestFlight build.
+
+Rollback reference: web `dpl_xxfYhGiTUHDsie5MYuFAtWRiiUMf` (source `0adc7ee`, the #158 release).
+
+## Web release — December 2, 2026: phone leaderboard
+
+Release source: `db14f73` on `main` (#159, on top of #160's release `76628f8`). No migration, worker, PowerSync or environment change. The change is in `apps/mobile`, plus optional leaderboard fields and a `category` argument in `packages/api-client`. The web snapshot carries that package code but serves the same pages. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - The phone Insights leaderboard gets the web board's categories: Reviews, Streak, Retention and Learned. Streak hides the period control.
+  - It adds the "your standing" card, a top-three podium and the next rows.
+  - A late response for an earlier category is ignored, and the old board dims while the new one loads.
+  - `getLeaderboard(period, category?)` sends `category` only when given. Older phone builds keep calling without it and still get 25 review rows.
+
+**Validation:** with #159 merged into main locally, the package build and the mobile and web typechecks passed. GitHub skipped the PR Launch checks run. Before the PR, checked in the iOS simulator against a local API:
+- all four categories;
+- the period switch;
+- dark mode;
+- podiums with two and three people.
+
+**Staging:** `dpl_6oe1Xaeme7metN91M4xZVhxh4ddN`, release ID `db14f73` found in the served chunks. As the staging test account (bearer token), `/api/stats/leaderboard` returned 200 with the caller's standing for each of these:
+- no category, answered as reviews;
+- reviews;
+- retention;
+- streak;
+- learned.
+
+**Production:** `dpl_Bbj1zC74PpY2WapsPQuUTcvdfiCr`, release ID `db14f73` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200, and `/api/stats/leaderboard` signed out returned 401. Before deploying, the live release `76628f8` was confirmed to be an ancestor of `db14f73`.
+
+**Not tested:** signed in on production; the phone screen on a TestFlight build; the "around you" gap with a board larger than six people.
+
+Rollback reference: web `dpl_8gdWWdWP1gnE66i3AWgP9MKuWorU` (source `76628f8`, the #160 release).

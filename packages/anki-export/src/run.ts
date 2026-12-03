@@ -76,6 +76,36 @@ export interface RunExportOutcome {
   fileSize: number;
 }
 
+/** A progress write goes out at least this often, even without a change. */
+const REPORT_KEEPALIVE_MS = 30_000;
+
+/**
+ * Wrap a job's progress callback so it fires only when the rounded percent or
+ * the phase changes, or `keepaliveMs` has passed. Each call is a database
+ * write, and the media phase awaits it before the next image goes into the
+ * zip: reporting every image made AnKing's 40,830 images wait on 40,830 round
+ * trips. The keepalive stops a slow phase looking stalled to the job's
+ * staleness check.
+ */
+export function throttledProgress(
+  onProgress: RunExportOptions["onProgress"],
+  keepaliveMs = REPORT_KEEPALIVE_MS,
+  now: () => number = Date.now,
+): (value: number, phase: AnkiExportPhase) => void | Promise<void> {
+  let lastProgress = -1;
+  let lastPhase: AnkiExportPhase | null = null;
+  let lastAt = 0;
+  return (value, phase) => {
+    const progress = Math.round(value);
+    const at = now();
+    if (progress === lastProgress && phase === lastPhase && at - lastAt < keepaliveMs) return;
+    lastProgress = progress;
+    lastPhase = phase;
+    lastAt = at;
+    return onProgress?.(progress, phase);
+  };
+}
+
 // Progress bands for each phase of the job (0–100).
 const LOADING_END = 12;
 const MEDIA_END = 72;
@@ -91,8 +121,7 @@ export async function runAnkiExportJob(
   job: Pick<AnkiExportJobRow, "id" | "user_id" | "project_id" | "generation_job_id" | "include_progress" | "filename">,
   options: RunExportOptions,
 ): Promise<RunExportOutcome> {
-  const report = (progress: number, phase: AnkiExportPhase) =>
-    options.onProgress?.(Math.round(progress), phase);
+  const report = throttledProgress(options.onProgress);
 
   await report(3, "loading");
   const target = await resolveExportTarget(supabase, job.user_id, job.project_id, job.generation_job_id);
@@ -123,7 +152,6 @@ export async function runAnkiExportJob(
 
     const fileSize = (await stat(outputPath)).size;
     const storagePath = exportStoragePath(job.user_id, job.id, job.filename);
-    let lastReported = 0;
     await uploadExportFile({
       supabaseUrl: options.supabaseUrl,
       serviceKey: options.serviceKey,
@@ -131,14 +159,8 @@ export async function runAnkiExportJob(
       objectName: storagePath,
       filePath: outputPath,
       size: fileSize,
-      onProgress: (sent, total) => {
-        // Cap job updates to roughly one per percent.
-        const value = PACKAGING_END + (total > 0 ? sent / total : 1) * (UPLOAD_END - PACKAGING_END);
-        if (value - lastReported >= 1 || sent === total) {
-          lastReported = value;
-          return report(value, "uploading");
-        }
-      },
+      onProgress: (sent, total) =>
+        report(PACKAGING_END + (total > 0 ? sent / total : 1) * (UPLOAD_END - PACKAGING_END), "uploading"),
     });
 
     return { result: { ...result, bytes: fileSize }, storagePath, fileSize };

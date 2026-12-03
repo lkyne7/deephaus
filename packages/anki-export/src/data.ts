@@ -5,20 +5,23 @@ import type { ExportCardProgress } from "@deephaus/apkg";
 const PAGE_SIZE = 1000;
 /** Card ids per `.in()` filter, keeping request URLs short. */
 const ID_CHUNK = 200;
-/** Requests in flight at once while loading a large deck. */
-const LOAD_CONCURRENCY = 6;
+/**
+ * Schedule/log requests in flight at once per table. One at a time, AnKing's
+ * 34k schedules and 20k logs (144 id chunks per table) took ~21 s; 4 at once ~5 s.
+ */
+const READ_CONCURRENCY = 4;
 
-/** Run `task` over `items` with at most `limit` running at once, keeping results in order. */
-async function mapLimited<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+/** Run `task` over `items` with at most `limit` running at once; results keep input order. */
+async function mapPool<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
   let next = 0;
-  const worker = async () => {
+  const run = async () => {
     while (next < items.length) {
       const index = next++;
-      results[index] = await task(items[index]);
+      results[index] = await task(items[index]!);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
   return results;
 }
 
@@ -111,51 +114,26 @@ export async function exportHasMedia(supabase: SupabaseClient, jobIds: string[])
   return (data ?? []).length > 0;
 }
 
-/**
- * Every exportable card for these jobs, in deck order, paging past the row cap.
- *
- * Two steps: the card ids in deck order first, one page at a time (narrow
- * rows, so each page's sort stays cheap), then the cards themselves by id, a
- * few batches at a time over the primary key. Paging the full rows by offset
- * sorted the whole deck's text on every page, and several such pages at once
- * ran past the database's statement timeout on a 28k-card deck.
- */
+/** Every exportable card for these jobs, in deck order, paging past the row cap. */
 export async function loadExportCards(supabase: SupabaseClient, jobIds: string[]): Promise<ExportCardRow[]> {
   if (jobIds.length === 0) return [];
-  const ids: string[] = [];
+  // Sequential on purpose: reading pages at once was no faster (the database
+  // spends the time serialising each page's text), only busier.
+  const cards: ExportCardRow[] = [];
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await supabase
       .from("cards")
-      .select("id")
+      .select("id, type, front, back, cloze_text, extra, occlusion_data, one_by_one, tags")
       .in("job_id", jobIds)
       .in("type", EXPORT_TYPES)
       .order("sort_order", { ascending: true })
       .order("id", { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
     if (error) throw new Error(error.message);
-    const page = (data ?? []) as Array<{ id: string }>;
-    for (const row of page) ids.push(row.id);
-    if (page.length < PAGE_SIZE) break;
+    const page = (data ?? []) as ExportCardRow[];
+    cards.push(...page);
+    if (page.length < PAGE_SIZE) return cards;
   }
-
-  const chunks: string[][] = [];
-  for (let i = 0; i < ids.length; i += ID_CHUNK) chunks.push(ids.slice(i, i + ID_CHUNK));
-  const loaded = await mapLimited(chunks, LOAD_CONCURRENCY, async (chunk) => {
-    const { data, error } = await supabase
-      .from("cards")
-      .select("id, type, front, back, cloze_text, extra, occlusion_data, one_by_one, tags")
-      .in("id", chunk)
-      .range(0, chunk.length - 1);
-    if (error) throw new Error(error.message);
-    return (data ?? []) as ExportCardRow[];
-  });
-  const byId = new Map<string, ExportCardRow>();
-  for (const rows of loaded) for (const row of rows) byId.set(row.id, row);
-  // A card deleted between the two steps is simply left out.
-  return ids.flatMap((id) => {
-    const card = byId.get(id);
-    return card ? [card] : [];
-  });
 }
 
 /** Every row of `table` for these cards, paging past the PostgREST row cap. */
@@ -168,7 +146,7 @@ async function loadByCard<T extends { card_id: string }>(
 ): Promise<T[]> {
   const chunks: string[][] = [];
   for (let i = 0; i < cardIds.length; i += ID_CHUNK) chunks.push(cardIds.slice(i, i + ID_CHUNK));
-  const perChunk = await mapLimited(chunks, LOAD_CONCURRENCY, async (ids) => {
+  const perChunk = await mapPool(chunks, READ_CONCURRENCY, async (ids) => {
     const rows: T[] = [];
     for (let from = 0; ; from += PAGE_SIZE) {
       let query = supabase.from(table).select(columns).eq("user_id", userId).in("card_id", ids);

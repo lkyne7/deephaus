@@ -1,7 +1,7 @@
 "use client";
 
 import posthog from "posthog-js";
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { ImportActions, ImportDropzone, ImportResult } from "@/components/deck-import-parts";
 import type { AnkiImportResult } from "@/lib/background-tasks/api";
 import { onlyFile } from "@/lib/import/import-files";
@@ -10,6 +10,7 @@ import {
   describeSkippedRows,
   parseQuizletImport,
 } from "@/lib/import/quizlet";
+import { quizletImportRequest } from "@/lib/import/quizlet-request";
 
 type QuizletImportResult = AnkiImportResult & {
   skippedRows?: Array<{ line: number }>;
@@ -31,7 +32,10 @@ export function QuizletImportPanel({ onBack, backLabel = "Cancel" }: Props) {
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<QuizletImportResult | null>(null);
-  const parsed = useMemo(() => parseQuizletImport(content), [content]);
+  // A 5 MB export takes ~0.1 s to parse; deferring keeps typing in a large
+  // paste responsive. Import itself always sends the live `content`.
+  const deferredContent = useDeferredValue(content);
+  const parsed = useMemo(() => parseQuizletImport(deferredContent), [deferredContent]);
   const cardCount = parsed.cards.length;
   const skippedCount = parsed.skipped.length;
 
@@ -68,21 +72,29 @@ export function QuizletImportPanel({ onBack, backLabel = "Cancel" }: Props) {
     setError(null);
     setResult(null);
     try {
+      const { body: requestBody, headers } = await quizletImportRequest({
+        content,
+        deck_name: deckName.trim() || undefined,
+        // The preview below lists the rows that will be left out; if it hasn't
+        // caught up with the text yet, let the server name them instead.
+        skip_incomplete_rows: (deferredContent === content && skippedCount > 0) || undefined,
+      });
       const response = await fetch("/api/import/quizlet", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content,
-          deck_name: deckName.trim() || undefined,
-          // The preview below lists the rows that will be left out.
-          skip_incomplete_rows: skippedCount > 0 || undefined,
-        }),
+        headers,
+        body: requestBody,
       });
       const body = (await response.json().catch(() => null)) as
         | (QuizletImportResult & { error?: string })
         | null;
       if (!response.ok || !body) {
-        throw new Error(body?.error ?? "Quizlet import failed.");
+        // Vercel's own size refusal is plain text, not our JSON error.
+        throw new Error(
+          body?.error ??
+            (response.status === 413
+              ? "This export is too large to send. Split it into files of 5 MB or less."
+              : "Quizlet import failed."),
+        );
       }
       posthog.capture("deck_imported", {
         source: "quizlet",

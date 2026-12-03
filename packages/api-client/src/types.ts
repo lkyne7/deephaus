@@ -616,6 +616,63 @@ export type UpdateFsrsSettingsBody = Partial<{
   reviewOrder: Partial<ReviewOrderSettings>;
 }>;
 
+/** A deck's page beyond the list's counts: a few cards, its sources, settings and Community state. */
+export type SourceFileLink = {
+  url: string;
+  variant: "original" | "preview";
+  filename: string;
+  sourceType: string;
+  expiresIn: number;
+};
+
+export type SourceDocument = {
+  /** A ProseMirror doc (`@deephaus/rich-text` source document schema). */
+  content: { type: "doc"; content?: unknown[] };
+  sourceType: string;
+  contentEditedAt: string | null;
+  seeded: boolean;
+};
+
+export type DeckSummary = {
+  id: string;
+  settings: {
+    desiredRetention: number;
+    newCardsPerDay: number;
+    hasCustomFsrsParams: boolean;
+  };
+  /** The deck's latest generation run, so an empty deck can show it running or failed. */
+  job: { id: string; status: string; error: string | null; progress: number } | null;
+  sampleCards: Array<{
+    id: string;
+    type: "basic" | "cloze" | "image-occlusion";
+    front: string | null;
+    back: string | null;
+    cloze_text: string | null;
+    extra: string | null;
+  }>;
+  sources: Array<{ id: string; type: string; title: string; cardCount: number }>;
+  /** Set when the user has published this deck to Community. */
+  publication: { id: string; subscriber_count: number } | null;
+  /** Set when this deck was added from Community. */
+  subscription: {
+    publication_id: string;
+    sync_mode: "follow" | "fork";
+    my_rating: number | null;
+  } | null;
+};
+
+/** The FSRS simulator's projection of a deck's reviews, day by day. */
+export type DeckForecast = {
+  inputs: { new_cards_remaining: number };
+  days: Array<{ date: string; review: number; new: number; total: number }>;
+  summary: {
+    totalReviews: number;
+    totalNew: number;
+    averagePerDay: number;
+    peak: { date: string; count: number };
+  };
+};
+
 export type DeckOverview = Record<string, unknown>;
 export type DeckStats = Record<string, unknown>;
 
@@ -693,18 +750,37 @@ export type BillingStatus = {
 
 export type LeaderboardPeriod = "week" | "month" | "all";
 
+export type LeaderboardCategory = "reviews" | "streak" | "retention" | "learned";
+
 export type LeaderboardEntry = {
   rank: number;
   username: string;
+  /** Same as value; the only number on servers older than categories. */
   reviews: number;
+  /** Reviews, days, a 0-1 share or cards, by category. */
+  value?: number;
   isMe: boolean;
 };
 
+export type LeaderboardRival = { rank: number; username: string; value: number };
+
 export type LeaderboardData = {
   period: LeaderboardPeriod;
+  category?: LeaderboardCategory;
+  /** People ranked; null when unknown. */
+  total?: number | null;
+  /** The top of the board. */
   entries: LeaderboardEntry[];
-  /** Caller's own standing; null when they have no reviews in the period. */
-  me: { rank: number; reviews: number } | null;
+  /** Rows around the caller when they sit below the top. */
+  around?: LeaderboardEntry[];
+  /** Caller's own standing; null when they are not ranked. */
+  me: { rank: number; reviews: number; value?: number; percentile?: number | null } | null;
+  /** Number one, unless that is the caller. */
+  leader?: LeaderboardRival | null;
+  /** The person just above the caller. */
+  ahead?: LeaderboardRival | null;
+  /** The person just below the caller. */
+  behind?: LeaderboardRival | null;
 };
 
 export type GlobalSearchKind = "deck" | "card" | "community";

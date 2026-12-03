@@ -15,6 +15,7 @@ export default function DecksLayout() {
       <Stack.Screen name="index" options={{ title: "Decks" }} />
       <Stack.Screen name="[deckId]" options={{ title: "Deck" }} />
       <Stack.Screen name="card/[cardId]" options={{ title: "Card" }} />
+      <Stack.Screen name="source/[sourceId]" options={{ title: "Source" }} />
     </Stack>
   );
 }
