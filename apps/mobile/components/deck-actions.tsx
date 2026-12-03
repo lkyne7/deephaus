@@ -9,6 +9,7 @@ import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -18,6 +19,7 @@ import {
 import { RetentionSlider } from "@/components/retention-slider";
 import { ReviewOrderControls } from "@/components/review-order-controls";
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
 import { Field } from "@/components/ui/input";
 import type { NativeMenuEntry, NativeMenuItem } from "@/components/ui/menu-sheet";
 import { NativeSheet } from "@/components/ui/native-sheet";
@@ -29,6 +31,9 @@ import { haptics } from "@/lib/haptics";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 import { openDeck, openSection } from "@/lib/sections";
+
+/** FSRS-7 weights have 34 entries; anything else stored on a deck is an older (FSRS-6) preset. */
+const FSRS7_WEIGHT_COUNT = 34;
 
 export type DeckActionsDeck = {
   id: string;
@@ -64,6 +69,8 @@ type Options = {
   onDeleted?: (deckId: string) => void;
   onPublishedChange?: (deck: DeckActionsDeck, published: boolean) => void;
   onPausedChange?: (deck: DeckActionsDeck, paused: boolean) => void;
+  /** After the settings sheet saves, so a screen showing them can reload. */
+  onSettingsSaved?: (deck: DeckActionsDeck) => void;
 };
 
 /**
@@ -78,6 +85,7 @@ export function useDeckActions({
   onDeleted,
   onPublishedChange,
   onPausedChange,
+  onSettingsSaved,
 }: Options = {}) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -94,6 +102,13 @@ export function useDeckActions({
   const [globalFsrs, setGlobalFsrs] = useState<{ retentionPct: number; newPerDay: number } | null>(
     null,
   );
+  /** Which FSRS weights schedule the deck, as the web Study settings panel shows it. */
+  const [fsrsWeights, setFsrsWeights] = useState<{
+    /** Weights stored on the deck at all (FSRS-7 or an older FSRS-6 preset). */
+    presetLength: number;
+    hasOptimized: boolean;
+  }>({ presetLength: 0, hasOptimized: false });
+  const [clearingPreset, setClearingPreset] = useState(false);
 
   async function runRename(deck: DeckActionsDeck, nextName: string) {
     const next = nextName.trim();
@@ -123,6 +138,7 @@ export function useDeckActions({
           desiredRetention?: number;
           newCardsPerDay?: number;
           useGlobalFsrsSettings?: boolean;
+          fsrsParams?: unknown;
         };
         // The deck's own review options over the study defaults.
         setDeckReviewOrder(
@@ -135,6 +151,10 @@ export function useDeckActions({
         setGlobalFsrs({
           retentionPct: Math.round(globals.desiredRetention * 100),
           newPerDay: globals.newCardsPerDay,
+        });
+        setFsrsWeights({
+          presetLength: Array.isArray(settings.fsrsParams) ? settings.fsrsParams.length : 0,
+          hasOptimized: Boolean(globals.hasOptimizedParams),
         });
         setUseGlobalFsrs(Boolean(settings.useGlobalFsrsSettings));
         setDeckRetentionPct(
@@ -166,12 +186,44 @@ export function useDeckActions({
             },
       });
       haptics.success();
+      onSettingsSaved?.(settingsDeck);
       setSettingsDeck(null);
     } catch (e) {
       Alert.alert("Save failed", e instanceof Error ? e.message : "Unknown error");
     } finally {
       setBusy(null);
     }
+  }
+
+  /** Drops weights an Anki import stored on the deck; saved straight away, as on the web. */
+  function confirmClearPreset() {
+    const deck = settingsDeck;
+    if (!deck) return;
+    Alert.alert(
+      "Clear deck preset?",
+      "This deck will be scheduled with your own FSRS weights instead of the ones it was imported with.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Clear",
+          style: "destructive",
+          onPress: () => {
+            setClearingPreset(true);
+            void api
+              .updateDeck(deck.id, { settings: { clearFsrsParams: true } })
+              .then(() => {
+                haptics.success();
+                setFsrsWeights((current) => ({ ...current, presetLength: 0 }));
+                onSettingsSaved?.(deck);
+              })
+              .catch((e: unknown) =>
+                Alert.alert("Couldn’t clear the preset", e instanceof Error ? e.message : "Unknown error"),
+              )
+              .finally(() => setClearingPreset(false));
+          },
+        },
+      ],
+    );
   }
 
   async function duplicate(deck: DeckActionsDeck) {
@@ -312,7 +364,7 @@ export function useDeckActions({
         },
         {
           key: "settings",
-          label: "Deck settings",
+          label: "Study settings",
           sfIcon: "slider.horizontal.3",
           disabled: locked,
           onPress: () => openSettings(deck),
@@ -388,7 +440,7 @@ export function useDeckActions({
       <NativeSheet
         visible={settingsDeck != null}
         onClose={() => setSettingsDeck(null)}
-        title="Deck settings"
+        title="Study settings"
         detents={[{ height: 420 }, "large"]}
         dismissDisabled={saving}
         trailing={
@@ -426,6 +478,7 @@ export function useDeckActions({
           ) : settingsError ? (
             <Text style={styles.error}>{settingsError}</Text>
           ) : (
+            <>
             <View style={styles.group}>
               <View style={styles.row}>
                 <View style={styles.rowCopy}>
@@ -466,14 +519,62 @@ export function useDeckActions({
                   <ReviewOrderControls value={deckReviewOrder} onChange={setDeckReviewOrder} />
                 </>
               )}
+              <Pressable
+                onPress={() => {
+                  setSettingsDeck(null);
+                  router.push("/profile");
+                }}
+                disabled={saving}
+                accessibilityRole="link"
+                accessibilityHint="Opens your Study settings for every deck."
+                style={({ pressed }) => [styles.row, styles.rowLine, pressed && styles.rowPressed]}
+              >
+                <Text style={[styles.rowTitle, styles.rowCopy]}>Global Study settings</Text>
+                <Icon name="arrowRightSmall" size={16} color={colors.fgQuaternary} />
+              </Pressable>
             </View>
+
+            <Text style={styles.groupTitle}>FSRS parameters</Text>
+            <View style={styles.group}>
+              <View style={styles.row}>
+                <Text style={[styles.rowTitle, styles.rowCopy]}>Scheduling with</Text>
+                <Text style={styles.rowValue}>
+                  {fsrsWeights.presetLength === FSRS7_WEIGHT_COUNT
+                    ? "Deck preset"
+                    : fsrsWeights.hasOptimized
+                      ? "Personalized"
+                      : "Default"}
+                </Text>
+              </View>
+              {fsrsWeights.presetLength > 0 ? (
+                <Pressable
+                  onPress={confirmClearPreset}
+                  disabled={clearingPreset || saving}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.row, styles.rowLine, pressed && styles.rowPressed]}
+                >
+                  <Text style={[styles.rowTitle, styles.rowDanger, styles.rowCopy]}>Clear deck preset</Text>
+                  {clearingPreset ? <ActivityIndicator color={colors.fgTertiary} /> : null}
+                </Pressable>
+              ) : null}
+            </View>
+            <Text style={styles.groupFoot}>
+              {fsrsWeights.presetLength === FSRS7_WEIGHT_COUNT
+                ? "This deck has its own FSRS-7 weights, usually from an Anki import, and they schedule its cards. Clear the preset to use your own weights."
+                : fsrsWeights.presetLength > 0
+                  ? "This deck has FSRS-6 weights from an Anki import. Every card is now scheduled with FSRS-7, so they no longer apply, and you can clear them."
+                  : fsrsWeights.hasOptimized
+                    ? "Scheduling uses your optimized FSRS weights from Study settings."
+                    : "Scheduling uses FSRS-7 defaults until you optimize in Study settings."}
+            </Text>
+            </>
           )}
         </ScrollView>
       </NativeSheet>
     </>
   );
 
-  return { entriesFor, sheets };
+  return { entriesFor, sheets, openSettings, togglePaused, busy };
 }
 
 function createStyles(colors: ThemeColors) {
@@ -505,6 +606,22 @@ function createStyles(colors: ThemeColors) {
     rowCopy: { flex: 1, minWidth: 0 },
     rowTitle: { fontSize: 16, lineHeight: 22, color: colors.fgPrimary },
     rowHint: { fontSize: 13, lineHeight: 18, color: colors.fgTertiary, marginTop: 1 },
+    rowValue: { fontSize: 16, lineHeight: 22, color: colors.fgTertiary },
+    rowDanger: { color: colors.danger },
+    rowPressed: { backgroundColor: colors.bgHover },
+    groupTitle: {
+      marginTop: 8,
+      paddingHorizontal: 16,
+      fontSize: 13,
+      lineHeight: 18,
+      color: colors.fgTertiary,
+    },
+    groupFoot: {
+      paddingHorizontal: 16,
+      fontSize: 13,
+      lineHeight: 18,
+      color: colors.fgTertiary,
+    },
     numberField: { width: 84 },
     error: { fontSize: 14, lineHeight: 20, color: colors.danger, textAlign: "center" },
   });

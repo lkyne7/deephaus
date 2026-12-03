@@ -597,6 +597,63 @@ export type UpdateFsrsSettingsBody = Partial<{
   reviewOrder: Partial<ReviewOrderSettings>;
 }>;
 
+/** A deck's page beyond the list's counts: a few cards, its sources, settings and Community state. */
+export type SourceFileLink = {
+  url: string;
+  variant: "original" | "preview";
+  filename: string;
+  sourceType: string;
+  expiresIn: number;
+};
+
+export type SourceDocument = {
+  /** A ProseMirror doc (`@deephaus/rich-text` source document schema). */
+  content: { type: "doc"; content?: unknown[] };
+  sourceType: string;
+  contentEditedAt: string | null;
+  seeded: boolean;
+};
+
+export type DeckSummary = {
+  id: string;
+  settings: {
+    desiredRetention: number;
+    newCardsPerDay: number;
+    hasCustomFsrsParams: boolean;
+  };
+  /** The deck's latest generation run, so an empty deck can show it running or failed. */
+  job: { id: string; status: string; error: string | null; progress: number } | null;
+  sampleCards: Array<{
+    id: string;
+    type: "basic" | "cloze" | "image-occlusion";
+    front: string | null;
+    back: string | null;
+    cloze_text: string | null;
+    extra: string | null;
+  }>;
+  sources: Array<{ id: string; type: string; title: string; cardCount: number }>;
+  /** Set when the user has published this deck to Community. */
+  publication: { id: string; subscriber_count: number } | null;
+  /** Set when this deck was added from Community. */
+  subscription: {
+    publication_id: string;
+    sync_mode: "follow" | "fork";
+    my_rating: number | null;
+  } | null;
+};
+
+/** The FSRS simulator's projection of a deck's reviews, day by day. */
+export type DeckForecast = {
+  inputs: { new_cards_remaining: number };
+  days: Array<{ date: string; review: number; new: number; total: number }>;
+  summary: {
+    totalReviews: number;
+    totalNew: number;
+    averagePerDay: number;
+    peak: { date: string; count: number };
+  };
+};
+
 export type DeckOverview = Record<string, unknown>;
 export type DeckStats = Record<string, unknown>;
 
