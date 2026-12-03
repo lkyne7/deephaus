@@ -1,5 +1,13 @@
 export const MAX_QUIZLET_IMPORT_BYTES = 5 * 1024 * 1024;
 export const MAX_QUIZLET_IMPORT_CARDS = 20_000;
+/**
+ * Vercel refuses request bodies over 4.5 MB before the route runs, so the web
+ * client gzips the JSON body (sent as this content type) and a 5 MB export
+ * arrives as well under 1 MB.
+ */
+export const QUIZLET_GZIP_CONTENT_TYPE = "application/gzip";
+/** Largest body a client should send uncompressed; Vercel's limit less some headroom. */
+export const MAX_QUIZLET_REQUEST_BYTES = 4_400_000;
 
 export type QuizletCard = {
   term: string;

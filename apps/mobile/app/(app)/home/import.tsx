@@ -27,6 +27,11 @@ type PickedFile = {
 };
 type ImportMode = "anki" | "quizlet";
 
+/** Vercel's 4.5 MB request limit, less headroom for headers. */
+const QUIZLET_PHONE_MAX_BODY_BYTES = 4_400_000;
+const QUIZLET_TOO_LARGE_MESSAGE =
+  "This export is over 4.4 MB, more than the phone can send in one go. Import it in the Dekki web or desktop app, or split it into smaller files.";
+
 const MAX_GB = Math.round(MAX_APKG_BYTES / (1024 * 1024 * 1024));
 
 export default function ImportDeckScreen() {
@@ -114,6 +119,15 @@ export default function ImportDeckScreen() {
   }
 
   async function importQuizlet(skipIncompleteRows: boolean) {
+    // The server's host refuses request bodies over 4.5 MB before the import
+    // runs; the web app compresses its upload, the phone sends plain JSON.
+    const bodyBytes = new TextEncoder().encode(
+      JSON.stringify({ content: quizletText, deck_name: quizletName }),
+    ).byteLength;
+    if (bodyBytes > QUIZLET_PHONE_MAX_BODY_BYTES) {
+      Alert.alert("Export too large", QUIZLET_TOO_LARGE_MESSAGE);
+      return;
+    }
     setQuizletImporting(true);
     setQuizletResult(null);
     try {
@@ -130,6 +144,10 @@ export default function ImportDeckScreen() {
             onPress: () => void importQuizlet(true),
           },
         ]);
+        return;
+      }
+      if (error instanceof ApiError && error.status === 413) {
+        Alert.alert("Export too large", QUIZLET_TOO_LARGE_MESSAGE);
         return;
       }
       Alert.alert(

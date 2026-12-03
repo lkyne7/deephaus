@@ -32,6 +32,8 @@ export interface StreamExportOptions {
   outputPath: string;
   description?: string;
   fetchMedia?: MediaBytesFetcher;
+  /** Images downloading ahead of the one being written; defaults to {@link DEFAULT_MEDIA_PREFETCH}. */
+  mediaConcurrency?: number;
   onProgress?: (update: { phase: "media" | "packaging"; done: number; total: number }) => void | Promise<void>;
 }
 
@@ -50,13 +52,20 @@ const MEDIA_FETCH_TIMEOUT_MS = 120_000;
 /**
  * Images are written to the zip one at a time, but up to this many following
  * images download in the meantime so per-object latency overlaps with writing.
+ * Storage answers each small image in ~45 ms, so 4 at a time took ~30 minutes
+ * for AnKing's 40,830 images; 16 takes ~8. Worker env ANKI_EXPORT_MEDIA_CONCURRENCY.
  */
-const MEDIA_PREFETCH = 4;
+export const DEFAULT_MEDIA_PREFETCH = 16;
+
+function mediaPrefetch(value: number | undefined): number {
+  const configured = value ?? Number(process.env.ANKI_EXPORT_MEDIA_CONCURRENCY);
+  return Number.isFinite(configured) && configured >= 1 ? Math.min(64, Math.floor(configured)) : DEFAULT_MEDIA_PREFETCH;
+}
 /** Attempts per image; a retry covers failures anywhere in the download, including mid-body. */
 const MEDIA_FETCH_ATTEMPTS = 4;
 /**
- * Larger images are skipped. Card images are capped at 5 MB in storage; this
- * bounds memory for images hosted elsewhere (at most PREFETCH + 1 are held).
+ * Larger images are skipped. Card images are capped at 10 MB in storage; this
+ * bounds memory for images hosted elsewhere (at most prefetch + 1 are held).
  */
 const MEDIA_MAX_BYTES = 50 * 1024 * 1024;
 
@@ -168,6 +177,7 @@ function rewriteMedia(card: ExportCard, urlToFilename: ReadonlyMap<string, strin
 export async function writeApkgStream(options: StreamExportOptions): Promise<StreamExportResult> {
   const generated = draftCardsToGenerated(options.cards);
   const fetchMedia = options.fetchMedia ?? fetchMediaBytes;
+  const prefetch = mediaPrefetch(options.mediaConcurrency);
 
   const urls: string[] = [];
   const seen = new Set<string>();
@@ -209,7 +219,7 @@ export async function writeApkgStream(options: StreamExportOptions): Promise<Str
   urls.forEach((url, index) => {
     zip.addReadStreamLazy(String(index), { compress: false }, (callback) => {
       void (async () => {
-        for (let ahead = index + 1; ahead <= index + MEDIA_PREFETCH && ahead < urls.length; ahead++) {
+        for (let ahead = index + 1; ahead <= index + prefetch && ahead < urls.length; ahead++) {
           startFetch(ahead);
         }
         const bytes = await startFetch(index);
@@ -243,7 +253,10 @@ export async function writeApkgStream(options: StreamExportOptions): Promise<Str
           progress: options.progress,
           description: options.description,
         });
-        callback(null, Readable.from([Buffer.from(collectionResult.collectionBytes)]));
+        // A view, not a copy: AnKing's collection is 100 MB, and packaging
+        // already peaks at ~1.3 GB on a 2 GB worker.
+        const bytes = collectionResult.collectionBytes;
+        callback(null, Readable.from([Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)]));
       } catch (error) {
         callback(error as Error, undefined as unknown as Readable);
       }

@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -35,6 +36,14 @@ function request(content: string, deckName = "Biology", extra: Record<string, un
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content, deck_name: deckName, ...extra }),
+  });
+}
+
+function gzipRequest(payload: unknown) {
+  return new Request("https://app.test/api/import/quizlet", {
+    method: "POST",
+    headers: { "Content-Type": "application/gzip" },
+    body: gzipSync(Buffer.from(JSON.stringify(payload))),
   });
 }
 
@@ -151,6 +160,50 @@ describe("POST /api/import/quizlet", () => {
       expect.objectContaining({ front: "1", back: "First", sort_order: 0 }),
       expect.objectContaining({ front: "3", back: "Third", sort_order: 1 }),
     ]);
+  });
+
+  it("accepts a gzipped body, so a 5 MB export fits under the host's 4.5 MB request limit", async () => {
+    // ~4.9 MB of rows: over Vercel's limit as plain JSON, far under it gzipped.
+    const rows = Array.from({ length: 20_000 }, (_, i) => `Term ${i}\t${"definition ".repeat(22)}${i}`);
+    const content = rows.join("\n");
+    expect(Buffer.byteLength(content)).toBeGreaterThan(4_500_000);
+    const compressed = gzipRequest({ content, deck_name: "Big set" });
+    const response = await POST(compressed);
+    const body = await response.json();
+
+    expect(response.status).toBe(201);
+    expect(body).toMatchObject({ cardsImported: 20_000 });
+    expect(cards.insert).toHaveBeenCalledTimes(40);
+    expect(project.insert).toHaveBeenCalledWith(expect.objectContaining({ deck_name: "Big set" }));
+  });
+
+  it("refuses a gzipped body that expands past the limit without inflating all of it", async () => {
+    const content = "a\t" + "b".repeat(11 * 1024 * 1024);
+    const response = await POST(gzipRequest({ content }));
+    const body = await response.json();
+
+    expect(response.status).toBe(413);
+    expect(body.error).toBe("Quizlet exports must be 5 MB or smaller.");
+    expect(project.insert).not.toHaveBeenCalled();
+  });
+
+  it("refuses an export over 5 MB once decompressed", async () => {
+    const content = "a\t" + "b".repeat(5 * 1024 * 1024);
+    const response = await POST(gzipRequest({ content }));
+
+    expect(response.status).toBe(413);
+    expect(project.insert).not.toHaveBeenCalled();
+  });
+
+  it("rejects a body that is not valid gzip", async () => {
+    const response = await POST(
+      new Request("https://app.test/api/import/quizlet", {
+        method: "POST",
+        headers: { "Content-Type": "application/gzip" },
+        body: "not gzip",
+      }),
+    );
+    expect(response.status).toBe(400);
   });
 
   it("hides database errors behind a generic message", async () => {

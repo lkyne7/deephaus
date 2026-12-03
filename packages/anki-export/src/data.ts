@@ -5,6 +5,25 @@ import type { ExportCardProgress } from "@deephaus/apkg";
 const PAGE_SIZE = 1000;
 /** Card ids per `.in()` filter, keeping request URLs short. */
 const ID_CHUNK = 200;
+/**
+ * Schedule/log requests in flight at once per table. One at a time, AnKing's
+ * 34k schedules and 20k logs (144 id chunks per table) took ~21 s; 4 at once ~5 s.
+ */
+const READ_CONCURRENCY = 4;
+
+/** Run `task` over `items` with at most `limit` running at once; results keep input order. */
+async function mapPool<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const run = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await task(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  return results;
+}
 
 export type ExportCardRow = {
   id: string;
@@ -96,6 +115,8 @@ export async function exportHasMedia(supabase: SupabaseClient, jobIds: string[])
 /** Every exportable card for these jobs, in deck order, paging past the row cap. */
 export async function loadExportCards(supabase: SupabaseClient, jobIds: string[]): Promise<ExportCardRow[]> {
   if (jobIds.length === 0) return [];
+  // Sequential on purpose: reading pages at once was no faster (the database
+  // spends the time serialising each page's text), only busier.
   const cards: ExportCardRow[] = [];
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await supabase
@@ -121,9 +142,10 @@ async function loadByCard<T extends { card_id: string }>(
   userId: string,
   cardIds: string[],
 ): Promise<T[]> {
-  const rows: T[] = [];
-  for (let i = 0; i < cardIds.length; i += ID_CHUNK) {
-    const ids = cardIds.slice(i, i + ID_CHUNK);
+  const chunks: string[][] = [];
+  for (let i = 0; i < cardIds.length; i += ID_CHUNK) chunks.push(cardIds.slice(i, i + ID_CHUNK));
+  const perChunk = await mapPool(chunks, READ_CONCURRENCY, async (ids) => {
+    const rows: T[] = [];
     for (let from = 0; ; from += PAGE_SIZE) {
       let query = supabase.from(table).select(columns).eq("user_id", userId).in("card_id", ids);
       if (table === "review_logs") query = query.eq("undone", false);
@@ -131,10 +153,10 @@ async function loadByCard<T extends { card_id: string }>(
       if (error) throw new Error(error.message);
       const page = (data ?? []) as unknown as T[];
       rows.push(...page);
-      if (page.length < PAGE_SIZE) break;
+      if (page.length < PAGE_SIZE) return rows;
     }
-  }
-  return rows;
+  });
+  return perChunk.flat();
 }
 
 /** The user's schedule and review history for each card, parallel to `cardIds`. */
