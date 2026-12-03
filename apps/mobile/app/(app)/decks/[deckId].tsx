@@ -425,7 +425,7 @@ export default function DeckScreen() {
 
   function addCards() {
     if (!id) return;
-    openSection("home", { deck: id, deckName: title });
+    openSection("create", { deck: id, deckName: title });
   }
 
   function seeAllCards() {
@@ -555,7 +555,7 @@ export default function DeckScreen() {
 
             {task ? (
               <Pressable
-                onPress={() => openSection("home", { task: task.id })}
+                onPress={() => openSection("create", { deck: task.projectId ?? id, deckName: title })}
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.message, pressed && styles.pressed]}
               >

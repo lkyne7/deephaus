@@ -20,6 +20,14 @@ type Navigation = {
 // The section on screen before the latest focus. A section that regains focus
 // because a sheet or session above it closed is the same one, and stays still.
 let currentSection: string | null = null;
+// Set for one switch that animates itself (Home handing a message to Create,
+// where the composer stays put and only the page above it changes).
+let skipNextFade = false;
+
+/** The next area switch appears at once, without the page fade. */
+export function skipNextSectionFade() {
+  skipNextFade = true;
+}
 
 // UIKit's deceleration curve, so the fade settles like a native transition.
 const EASE = Easing.bezier(0.2, 0.9, 0.3, 1);
@@ -66,6 +74,10 @@ export function SectionScene({
       currentSection = name;
       // The same area regaining focus (a sheet or session closed) stays still.
       if (previous == null || previous === name) return;
+      if (skipNextFade) {
+        skipNextFade = false;
+        return;
+      }
       fade.value = 0;
       fade.value = withTiming(1, { duration: DURATION, easing: EASE });
     });

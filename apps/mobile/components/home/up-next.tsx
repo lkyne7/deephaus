@@ -29,6 +29,7 @@ import {
 import { serifFont } from "@/lib/fonts";
 import { haptics } from "@/lib/haptics";
 import { loadJobCards } from "@/lib/job-cards";
+import { openSection } from "@/lib/sections";
 import { cardFontStyle, useCardFont } from "@/lib/study/card-font";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
@@ -349,7 +350,7 @@ export function UpNextCardView({
 }
 
 /** A small ring that fills with the run's progress, a spark breathing inside it. */
-function MakingRing({ progress }: { progress: number }) {
+export function MakingRing({ progress }: { progress: number }) {
   const { colors } = useTheme();
   const reduceMotion = useReducedMotion();
   const size = 30;
@@ -425,11 +426,21 @@ function MakingRow({ task }: { task: BackgroundTask }) {
   const deck = task.deckName ?? "your deck";
   const ready = task.status === "ready";
   return (
-    <View
+    // Opens the run on Create, where its message and new cards are.
+    <PressableScale
+      scaleTo={0.98}
       style={styles.row}
-      accessible
+      accessibilityRole="button"
       accessibilityLabel={`${ready ? "Cards ready" : "Making cards"} for ${deck}. ${taskPhaseLabel(task)}`}
+      accessibilityHint="Opens Create"
       accessibilityLiveRegion="polite"
+      onPress={() => {
+        haptics.light();
+        openSection(
+          "create",
+          task.projectId ? { deck: task.projectId, deckName: task.deckName ?? "Deck" } : undefined,
+        );
+      }}
     >
       <MakingRing progress={ready ? 100 : task.progress} />
       <View style={styles.rowText}>
@@ -449,7 +460,7 @@ function MakingRow({ task }: { task: BackgroundTask }) {
               ? formatTaskEta(eta)
               : "Almost done"}
       </Text>
-    </View>
+    </PressableScale>
   );
 }
 

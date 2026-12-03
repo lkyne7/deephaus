@@ -502,7 +502,7 @@ export function SessionFinish({
           detail="Your next chapter or notes"
           onPress={() => {
             leave();
-            openSection("home", { deck: deckId, deckName: name });
+            openSection("create", { deck: deckId, deckName: name });
           }}
         />,
       ];
