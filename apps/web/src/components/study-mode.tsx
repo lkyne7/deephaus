@@ -1414,7 +1414,6 @@ function StudyCardView({
           backHref={backHref}
           backLabel={backLabel}
           title={title}
-          position={`${Math.min(sessionCompleted + 1, Math.max(total, 1))} of ${Math.max(total, 1)}`}
           progress={progress}
           panelMode={panelMode}
           onPanelChange={setPanelMode}
