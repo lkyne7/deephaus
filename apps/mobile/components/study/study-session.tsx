@@ -49,12 +49,12 @@ import { ReviewDock, ReviewDockTools } from "@/components/study/review-dock";
 import { LookOver } from "@/components/study/look-over";
 import { SessionFinish } from "@/components/study/session-finish";
 import { StudyCardContent } from "@/components/study/study-card-content";
+import { StudyProgress, studyPositionLabel } from "@/components/study/study-progress";
 import { useOneByOneReveal } from "@/lib/study/one-by-one";
 import { StudyCardPanel, type StudyCardFields } from "@/components/study/study-card-panel";
 import { SwipeGradeCard } from "@/components/study/swipe-grade-card";
 import { isMenuGroup } from "@/components/ui/menu-sheet";
 import { CardFaceSkeleton } from "@/components/ui/skeleton-patterns";
-import { ProgressBar } from "@/components/ui/progress-bar";
 import {
   ScreenHeader,
   type ScreenHeaderAction,
@@ -1349,10 +1349,9 @@ export function StudySession({
           backFallback={backFallback}
           actions={[...(undoAtEnd ?? []), ...(kind === "deck" ? [deckMenuAction] : [])]}
         />
-        <ProgressBar
+        <StudyProgress
           value={stoppedAtGoal ? reviewed / Math.max(1, reviewed + remaining) : 1}
-          height={2}
-          style={styles.progressLine}
+          label={reviewed > 0 ? `${reviewed} of ${reviewed + (stoppedAtGoal ? remaining : 0)}` : undefined}
         />
         {noticeLine}
         <SessionFinish
@@ -1512,7 +1511,7 @@ export function StudySession({
         ]}
       />
 
-      <ProgressBar value={progress} height={2} style={styles.progressLine} />
+      <StudyProgress value={progress} label={studyPositionLabel(reviewed, remaining)} />
       {noticeLine}
 
       {examOnly ? (
@@ -1650,9 +1649,6 @@ function createStyles(colors: ThemeColors) {
       lineHeight: 18,
       color: colors.fgSecondary,
       padding: 12,
-    },
-    progressLine: {
-      borderRadius: 0,
     },
     notice: {
       fontSize: 13,

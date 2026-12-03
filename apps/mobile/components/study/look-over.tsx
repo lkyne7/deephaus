@@ -6,9 +6,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ExplainSheet } from "@/components/study/explain-sheet";
 import { StudyCardContent } from "@/components/study/study-card-content";
 import { StudyCardPanel, type StudyCardFields } from "@/components/study/study-card-panel";
+import { StudyProgress } from "@/components/study/study-progress";
 import { Button } from "@/components/ui/button";
 import { PressableScale } from "@/components/ui/pressable-scale";
-import { ProgressBar } from "@/components/ui/progress-bar";
 import { haptics } from "@/lib/haptics";
 import type { SessionCard } from "@/lib/study/session";
 import { radius, type ThemeColors } from "@/lib/theme";
@@ -42,7 +42,7 @@ export function LookOver({
 
   return (
     <View style={styles.root}>
-      <ProgressBar value={(index + 1) / misses.length} height={2} style={styles.progress} />
+      <StudyProgress value={(index + 1) / misses.length} label={`${index + 1} of ${misses.length}`} />
       <ScrollView
         key={miss.key}
         style={{ flex: 1 }}
@@ -109,7 +109,6 @@ export function LookOver({
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.bgCanvas },
-    progress: { borderRadius: 0 },
     card: { flexGrow: 1, paddingTop: 44, paddingBottom: 24, paddingHorizontal: 24 },
     note: {
       marginTop: 32,
