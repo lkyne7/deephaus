@@ -2264,7 +2264,7 @@ input[type="radio"] {
   animation: dh-voice-pulse 1.2s ease-in-out infinite;
   /* Grows with the input level, so a mic that hears nothing is plain to see. */
   scale: calc(1 + var(--dh-voice-level, 0) * 0.85);
-  transition: scale 90ms linear;
+  transition: scale var(--motion-fast) linear;
 }
 .dh-voice-btn__time {
   font-variant-numeric: tabular-nums;
