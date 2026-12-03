@@ -13,11 +13,36 @@ import {
   imageOcclusionNoteFields,
   type ImageOcclusionExportCard,
 } from "./image-occlusion.js";
+import { oneByOneClozeModel } from "./one-by-one-cloze.js";
 
 export type { MediaFetcher };
 
-/** A card bound for an .apkg: basic, cloze, or an Anki Image Occlusion note. */
-export type ExportCard = GeneratedCard | ImageOcclusionExportCard;
+/**
+ * A card bound for an .apkg: basic, cloze, or an Anki Image Occlusion note.
+ * `guid` is the Anki note's identity: the same for every export of the card,
+ * so importing a later export into Anki updates the note instead of adding a copy.
+ */
+export type ExportCard = (GeneratedCard | ImageOcclusionExportCard) & { guid?: string };
+
+/**
+ * Fixed note type ids, like the Image Occlusion one, so every export uses the
+ * same Basic and Cloze in Anki. A note's GUID only matches a later export's
+ * when its note type does too.
+ */
+export const BASIC_MODEL_ID = 1_732_000_000_001;
+export const CLOZE_MODEL_ID = 1_732_000_000_002;
+
+/** Shown on an exported basic card whose front is empty, since Anki makes no card without one. */
+export const EMPTY_FRONT_PLACEHOLDER = "(No front)";
+
+/** The Anki note GUID for a Dekki card: stable across exports, unique per card. */
+export function ankiGuidForCard(cardId: string): string {
+  return `dekki:${cardId}`;
+}
+
+function withId(model: Model, id: number): Model {
+  return new Model({ ...model, id });
+}
 
 export interface ExportDeckOptions {
   deckName: string;
@@ -39,7 +64,7 @@ export interface ExportResult {
   reviewLogsExported: number;
 }
 
-type Models = { basic: Model; cloze: Model; imageOcclusion: () => Model };
+type Models = { basic: Model; cloze: Model; oneByOneCloze: () => Model; imageOcclusion: () => Model };
 
 function addCardToDeck(deck: Deck, models: Models, card: ExportCard) {
   const basicModel = models.basic;
@@ -51,19 +76,22 @@ function addCardToDeck(deck: Deck, models: Models, card: ExportCard) {
     // Header and Back Extra; the masks and the image are already in Anki's form.
     fields[2] = markdownToAnkiHtml(fields[2]);
     fields[3] = markdownToAnkiHtml(fields[3]);
-    deck.addNote(new Note({ model: models.imageOcclusion(), fields, tags: card.tags ?? [] }));
+    deck.addNote(new Note({ model: models.imageOcclusion(), fields, tags: card.tags ?? [], guid: card.guid }));
     return true;
   }
   if (card.type === "basic") {
     const front = card.front?.trim();
     const back = card.back?.trim();
-    if (!front || !back) return false;
+    if (!front && !back) return false;
 
+    // Anki makes no card from a note without a front, which would drop the
+    // card and its history, so an empty front gets a placeholder.
     deck.addNote(
       new Note({
         model: basicModel,
-        fields: [markdownToAnkiHtml(front), markdownToAnkiHtml(back)],
+        fields: [front ? markdownToAnkiHtml(front) : EMPTY_FRONT_PLACEHOLDER, back ? markdownToAnkiHtml(back) : ""],
         tags: card.tags ?? [],
+        guid: card.guid,
       }),
     );
     return true;
@@ -74,12 +102,13 @@ function addCardToDeck(deck: Deck, models: Models, card: ExportCard) {
   const clozeText = card.clozeText?.trim();
   if (!clozeText || !/\{\{c\d+::/.test(clozeText)) return false;
 
+  // One-by-one cards get their own note type, whose "One by one" field turns on
+  // the front side's step-by-step reveal; every other cloze stays Anki's stock Cloze.
+  const fields = [markdownToAnkiHtml(clozeText), markdownToAnkiHtml(card.extra)];
   deck.addNote(
-    new Note({
-      model: clozeModel,
-      fields: [markdownToAnkiHtml(clozeText), markdownToAnkiHtml(card.extra)],
-      tags: card.tags ?? [],
-    }),
+    card.oneByOne === true
+      ? new Note({ model: models.oneByOneCloze(), fields: [...fields, "y"], tags: card.tags ?? [], guid: card.guid })
+      : new Note({ model: clozeModel, fields, tags: card.tags ?? [], guid: card.guid }),
   );
   return true;
 }
@@ -91,9 +120,11 @@ async function assemblePackage(options: ExportDeckOptions) {
   );
 
   let ioModel: Model | undefined;
+  let oneByOneModel: Model | undefined;
   const models: Models = {
-    basic: Model.basic(),
-    cloze: Model.cloze(),
+    basic: withId(Model.basic(), BASIC_MODEL_ID),
+    cloze: withId(Model.cloze(), CLOZE_MODEL_ID),
+    oneByOneCloze: () => (oneByOneModel ??= oneByOneClozeModel()),
     imageOcclusion: () => (ioModel ??= imageOcclusionModel()),
   };
   const deck = new Deck({
@@ -226,17 +257,27 @@ export async function writeApkgToFile(
 
 export function draftCardsToGenerated(
   cards: Array<{
+    /** The Dekki card id, which becomes the Anki note's GUID. */
+    id?: string;
     type: "basic" | "cloze" | "image-occlusion";
     front: string | null;
     back: string | null;
     cloze_text: string | null;
     extra: string | null;
     occlusion_data?: unknown;
+    /** Cloze cards: reveal the asked blanks one at a time. */
+    one_by_one?: boolean | null;
     tags: string[];
   }>,
 ): ExportCard[] {
-  return cards.map((card): ExportCard =>
-    card.type === "image-occlusion"
+  return cards.map((card): ExportCard => {
+    const exported = toExportCard(card);
+    return card.id ? { ...exported, guid: ankiGuidForCard(card.id) } : exported;
+  });
+}
+
+function toExportCard(card: Parameters<typeof draftCardsToGenerated>[0][number]): ExportCard {
+  return card.type === "image-occlusion"
       ? imageOcclusionExportCard({ ...card, occlusion_data: card.occlusion_data }) ?? {
           // Kept in place (and skipped by the builder) so progress stays parallel to cards.
           type: "image-occlusion",
@@ -256,7 +297,7 @@ export function draftCardsToGenerated(
           type: "cloze" as const,
           clozeText: card.cloze_text ?? undefined,
           extra: card.extra ?? undefined,
+          ...(card.one_by_one === true ? { oneByOne: true } : {}),
           tags: card.tags,
-        },
-  );
+        };
 }

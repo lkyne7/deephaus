@@ -14,6 +14,8 @@ export type GenerationChoice = {
   cardTypes: CardMix[];
   focusPreset: FocusPreset;
   clozeHints: boolean;
+  /** Write lists and sequences as one-by-one cloze cards. */
+  clozeOneByOne: boolean;
   autoTags: boolean;
 };
 
@@ -24,6 +26,7 @@ export const DEFAULT_GENERATION_CHOICE: GenerationChoice = {
   cardTypes: ["basic"],
   focusPreset: DEFAULT_FOCUS_PRESET,
   clozeHints: true,
+  clozeOneByOne: false,
   autoTags: true,
 };
 
@@ -38,6 +41,7 @@ export function choiceFromSettings(raw: unknown, fallbackFocus: FocusPreset): Ge
     cardTypes: parsed.cardTypes.length > 0 ? parsed.cardTypes : ["basic"],
     focusPreset: parsed.focusPreset ?? fallbackFocus,
     clozeHints: parsed.clozeHints,
+    clozeOneByOne: parsed.clozeOneByOne,
     autoTags: parsed.autoTags,
   };
 }

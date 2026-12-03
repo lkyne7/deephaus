@@ -5,7 +5,7 @@ import {
   getDesktopBridge,
 } from "@deephaus/shared";
 
-import { startSerialPolling, USAGE_LIMIT_REACHED_TEXT } from "@deephaus/shared";
+import { ankiExportReadyLabel, startSerialPolling, USAGE_LIMIT_REACHED_TEXT } from "@deephaus/shared";
 
 import type { GenerationJob, GenerationSettings } from "@deephaus/shared";
 import posthog from "posthog-js";
@@ -111,6 +111,8 @@ export type BackgroundTask = {
   exportDownloadUrl?: string;
   exportFilename?: string;
   exportSize?: number;
+  /** The finished export carries schedules or review history. */
+  exportCarriesProgress?: boolean;
   createdAt: number;
   /** Wall-clock when generation/import progress first became meaningful (>0). */
   progressStartedAt?: number;
@@ -303,7 +305,7 @@ export function ankiImportStage(status: string, phase: string | null): AnkiImpor
 export function taskPhaseLabel(task: BackgroundTask) {
   if (task.status === "ready") {
     if (task.kind === "anki-import") return "Import complete";
-    if (task.kind === "anki-export") return "Export ready";
+    if (task.kind === "anki-export") return ankiExportReadyLabel(task.exportCarriesProgress === true);
     if (task.kind === "source") return "Source added";
     const count = task.cardsAdded ?? 0;
     return count > 0
@@ -605,6 +607,20 @@ function AccountBackgroundTasks({
               startPolling(taskId, job.generation_job_id, {
                 start: 45,
                 end: 100,
+              });
+            } else if (
+              job.generation_error?.trim() ||
+              (job.generation_status && job.generation_status !== "not_requested")
+            ) {
+              // The file was read, but the card run that was asked for didn't
+              // start: the usage limit was reached, or too many runs were going.
+              updateTask(taskId, {
+                status: "failed",
+                error:
+                  job.generation_error?.trim() ||
+                  "The file was added, but cards couldn't be made.",
+                pagesCompleted: job.pages_completed,
+                pagesTotal: job.pages_total ?? undefined,
               });
             } else {
               updateTask(taskId, {
@@ -1526,6 +1542,7 @@ function AccountBackgroundTasks({
               exportDownloadUrl: download.url,
               exportFilename: download.filename,
               exportSize: download.size ?? undefined,
+              exportCarriesProgress: Boolean(job.result && (job.result.scheduledExported > 0 || job.result.reviewLogsExported > 0)),
               error: null,
             });
             return;

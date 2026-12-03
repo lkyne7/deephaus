@@ -10,10 +10,12 @@ import { ReviewHeatmap } from "@/components/review-heatmap";
 import { Card } from "@/components/ui/card";
 import { DeckSelect } from "@/components/ui/deck-select";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
 import { deckDisplayName } from "@/lib/deck-name";
 import { offlineData } from "@/lib/offline-data";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
+import { useOnline } from "@/lib/use-online";
 
 export default function InsightsScreen() {
   const { deckId } = useLocalSearchParams<{ deckId?: string }>();
@@ -41,6 +43,18 @@ export default function InsightsScreen() {
     setRefreshKey((key) => key + 1);
     setTimeout(() => setRefreshing(false), 600);
   }, []);
+  // Back from the background, at the day's rollover, or when reviews from
+  // another device sync in. The stats and leaderboard come from the server and
+  // blank on a failed load, so offline only what this device holds reloads.
+  const online = useOnline();
+  const [localKey, setLocalKey] = useState(0);
+  useRefreshOnResume(
+    useCallback(() => {
+      if (online) setRefreshKey((key) => key + 1);
+      else setLocalKey((key) => key + 1);
+    }, [online]),
+    { syncGapMs: 60_000 },
+  );
 
   useEffect(() => {
     let active = true;
@@ -56,32 +70,37 @@ export default function InsightsScreen() {
         );
       })
       .catch(() => {
-        if (active) setDeckOptions([]);
+        // Keep the decks from an earlier load if a refresh fails.
+        if (active) setDeckOptions((current) => current ?? []);
       });
     return () => {
       active = false;
     };
-  }, [refreshKey]);
+  }, [refreshKey, localKey]);
 
+  // The year the heatmap on screen was loaded for.
+  const heatmapYear = useRef<number | null>(null);
   useEffect(() => {
     let active = true;
     void offlineData
       .getReviewHeatmap(year)
       .then((data) => {
         if (!active) return;
+        heatmapYear.current = year;
         setHeatmap(data.counts);
         setHeatmapForecast(data.forecast ?? {});
         setHeatmapToday(data.today);
       })
       .catch(() => {
-        if (!active) return;
+        // A failed refresh of the same year keeps what is shown.
+        if (!active || heatmapYear.current === year) return;
         setHeatmap({});
         setHeatmapForecast({});
       });
     return () => {
       active = false;
     };
-  }, [year, refreshKey]);
+  }, [year, refreshKey, localKey]);
 
   const initialDeckId = useMemo(
     () => (typeof deckId === "string" && deckId ? deckId : null),
@@ -126,7 +145,7 @@ export default function InsightsScreen() {
             </Card>
           }
         >
-          <LeaderboardPanel />
+          <LeaderboardPanel refreshKey={refreshKey} />
         </AdvancedStatsContent>
       ) : (
         <View style={styles.center}>

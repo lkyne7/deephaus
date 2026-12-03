@@ -49,7 +49,7 @@ export default function HomeScreen() {
   const home = useHomeStats();
   const { unread } = useUnreadCount();
   const headerHeight = useHeaderHeight();
-  const { tasks, dismissTask } = useBackgroundTasks();
+  const { tasks, dismissTask, recheckTask } = useBackgroundTasks();
   const composer = useCreateComposer({ base: "/home" });
   const { liftStyle, pageShift, bottomRoom } = useComposerLift();
   const [focused, setFocused] = useState(true);
@@ -94,12 +94,18 @@ export default function HomeScreen() {
     }
   }, [focused, tasks, finishing, dismissTask, reload]);
 
+  // A failed load is not "no decks": leave it unknown (or as it was), or an
+  // account full of decks gets the first-run page.
+  const deckCount = Math.max(home.projects.length, home.stats?.per_deck?.length ?? 0);
   useEffect(() => {
-    if (!home.loading) setDecksKnown(home.projects.length > 0);
-  }, [home.loading, home.projects.length]);
+    if (!home.loading && !home.loadError) setDecksKnown(deckCount > 0);
+  }, [home.loading, home.loadError, deckCount]);
 
-  // A failed run goes back into Create's composer, where it was sent.
-  function retryTask(task: BackgroundTask) {
+  // A failed run goes back into Create's composer, where it was sent. The
+  // phone may have given up on a run the server is still working on, or has
+  // since finished: sending it again would make the cards twice.
+  async function retryTask(task: BackgroundTask) {
+    if (await recheckTask(task.id).catch(() => false)) return;
     openSection("create", { retry: task.id });
   }
 

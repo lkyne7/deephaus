@@ -1,8 +1,10 @@
-import { useQuery, useStatus } from "@powersync/react";
+import { useQuery } from "@powersync/react";
 import { useEffect, useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/components/ui/icon";
+import { useSyncHealth } from "@/hooks/use-sync-health";
 import { offlineEnabled } from "@/lib/powersync";
+import { syncPill } from "@/lib/sync-status";
 import { radius } from "@/lib/theme";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
@@ -19,7 +21,7 @@ export function SyncStatusPill() {
 function SyncStatusPillInner() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const status = useStatus();
+  const { status, online, connected, uploadFailed } = useSyncHealth();
   const { data: pendingRows } = useQuery<{ count: number }>(
     "SELECT COUNT(*) AS count FROM ps_crud",
   );
@@ -31,26 +33,15 @@ function SyncStatusPillInner() {
     }
   }, [status.uploadError]);
 
-  if (status.connected && pending === 0) return null;
-
-  const label = status.uploadError
-    ? pending > 0
-      ? `Sync failed · ${pending} pending`
-      : "Sync failed"
-    : !status.connected
-    ? pending > 0
-      ? `Offline · ${pending} pending`
-      : "Offline"
-    : `Syncing ${pending}…`;
+  // Offline comes before any upload error: a write made with no connection
+  // has not failed, it is waiting.
+  const pill = syncPill({ online, connected, uploadFailed, pending });
+  if (!pill) return null;
 
   return (
     <View style={styles.pill}>
-      <Icon
-        name={status.uploadError ? "warning" : status.connected ? "refresh" : "cloudOffline"}
-        size={13}
-        color={colors.fgTertiary}
-      />
-      <Text style={styles.label}>{label}</Text>
+      <Icon name={pill.icon} size={13} color={colors.fgTertiary} />
+      <Text style={styles.label}>{pill.label}</Text>
     </View>
   );
 }

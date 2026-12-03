@@ -1,4 +1,13 @@
-export { buildApkg, buildCollection, writeApkgToFile, draftCardsToGenerated } from "./builder.js";
+export {
+  ankiGuidForCard,
+  BASIC_MODEL_ID,
+  buildApkg,
+  buildCollection,
+  CLOZE_MODEL_ID,
+  draftCardsToGenerated,
+  EMPTY_FRONT_PLACEHOLDER,
+  writeApkgToFile,
+} from "./builder.js";
 export type {
   CollectionOptions,
   CollectionResult,
@@ -14,6 +23,7 @@ export {
   isImageOcclusionExportCard,
 } from "./image-occlusion.js";
 export type { ImageOcclusionExportCard } from "./image-occlusion.js";
+export { ONE_BY_ONE_CLOZE_MODEL_ID, ONE_BY_ONE_FIELD, oneByOneClozeModel } from "./one-by-one-cloze.js";
 export { detectAudioExt, detectImageExt, detectMediaExt, exportCardFields, extensionFromUrl, mediaFilename } from "./media.js";
 export {
   parseApkg,

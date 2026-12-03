@@ -144,6 +144,16 @@ export class OfflineMediaLibrary {
       const entries = await this.storage.load();
       if (this.controller.signal.aborted) return;
       this.entries = new Map(entries.map((entry) => [entry.url, entry]));
+      // A file that ran out of tries stayed failed across restarts until
+      // "Check downloads" was pressed, so one outage could leave its cards
+      // out of offline study for good. Each start gives it a fresh set.
+      for (const entry of this.entries.values()) {
+        if (entry.error && !entry.localUri) entry.attempts = 0;
+      }
+      // What was downloaded is usable at once. Checking every file first
+      // takes a while for a large library, and until it finished a page
+      // opened offline counted every image card as not downloaded.
+      this.publish();
       await this.verify();
       this.loaded = true;
       this.failure = null;

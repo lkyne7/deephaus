@@ -35,6 +35,7 @@ export type ReviewCardPayload = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   tags: string[];
   state: number;
   due: string;
@@ -112,6 +113,7 @@ export type BrowseCardRow = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   tags: string[];
   sort_order: number;
   user_edited: boolean;
@@ -168,6 +170,7 @@ export type CardUpdateBody = Partial<
     | "back"
     | "extra"
     | "cloze_text"
+    | "one_by_one"
     | "tags"
     | "source_chunk_id"
     | "source_ref"
@@ -180,6 +183,8 @@ export type CardUpdateBody = Partial<
 
 export type CreateCardBody = {
   project_id: string;
+  /** The source the card belongs under; the deck's first source when left out. */
+  source_id?: string;
   type?: "basic" | "cloze" | "image-occlusion";
   front?: string | null;
   back?: string | null;
@@ -190,6 +195,7 @@ export type CreateCardBody = {
   source_ref?: string | null;
   source_quote?: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   append?: boolean;
 };
 
@@ -458,7 +464,22 @@ export type SourceExtractionJobResponse = {
   pages_total: number | null;
   pages_completed: number;
   generation_job_id: string | null;
+  /**
+   * How starting the card run went once the file was read. With no
+   * `generation_job_id`, "quota_exhausted" or "failed" means cards were asked for
+   * and not made; `generation_error` says why. Absent from older servers.
+   */
+  generation_status?:
+    | "not_requested"
+    | "pending"
+    | "started"
+    | "quota_exhausted"
+    | "failed"
+    | null;
+  generation_error?: string | null;
   error: string | null;
+  /** Touched by the worker's heartbeat while it works on the file. */
+  updated_at?: string;
 };
 
 export type EnqueueAnkiExportResponse = {
@@ -489,6 +510,21 @@ export type AnkiExportJobResponse = {
   filename: string;
   file_size: number | null;
   expires_at: string | null;
+};
+
+/** GET /api/export/quizlet: a deck as Quizlet import text. */
+export type QuizletExportResponse = {
+  deckName: string;
+  /** e.g. "Renal (Quizlet).txt" */
+  filename: string;
+  /** `term\tdefinition` rows, one per line. */
+  text: string;
+  rows: number;
+  /** Dekki cards the rows came from (a cloze makes one row per number). */
+  cards: number;
+  skippedImageCards: number;
+  skippedEmpty: number;
+  rowsWithoutImages: number;
 };
 
 export type AnkiExportDownloadResponse = {

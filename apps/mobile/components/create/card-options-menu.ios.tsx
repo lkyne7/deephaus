@@ -129,6 +129,13 @@ export function CardOptionsMenu({
         onIsOnChange={(clozeHints) => onChange({ ...options, clozeHints })}
         modifiers={blanks ? undefined : [disabledModifier(true)]}
       />
+      <Toggle
+        label="One-by-one lists"
+        systemImage="list.number"
+        isOn={blanks && options.clozeOneByOne}
+        onIsOnChange={(clozeOneByOne) => onChange({ ...options, clozeOneByOne })}
+        modifiers={blanks ? undefined : [disabledModifier(true)]}
+      />
     </Menu>
   );
 }

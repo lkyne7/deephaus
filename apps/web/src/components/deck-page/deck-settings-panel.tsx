@@ -10,6 +10,7 @@ import { useSettings } from "@/components/settings/settings-context";
 import type { AutoSaveStatus } from "@/hooks/use-auto-save-card";
 import type { DeckSettings, DeckStudyValues } from "@/lib/decks/deck-summary";
 import "./deck-panels.css";
+import { markPowerSyncServerWrite } from "@/lib/offline/db";
 
 export type { DeckSettings, DeckStudyValues };
 
@@ -121,6 +122,8 @@ export function DeckSettingsPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ settings: payload }),
       });
+      // The replica is behind this change until its next checkpoint.
+      if (res.ok) markPowerSyncServerWrite();
       if (!res.ok) throw new Error(await res.text());
       setSettings(next);
       setSavedSettings(next);

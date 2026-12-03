@@ -15,7 +15,7 @@ export const GET = withApiTiming(async function GET(
   const { data, error } = await supabase
     .from("cards")
     .select(
-      "id, type, front, back, cloze_text, extra, occlusion_data, tags, sort_order, user_edited, generation_jobs!inner(sources!inner(projects!inner(id, user_id, name, deck_name)))",
+      "id, type, front, back, cloze_text, extra, occlusion_data, one_by_one, tags, sort_order, user_edited, generation_jobs!inner(sources!inner(projects!inner(id, user_id, name, deck_name)))",
     )
     .eq("id", id)
     .eq("generation_jobs.sources.projects.user_id", user!.id)
@@ -29,13 +29,16 @@ export const GET = withApiTiming(async function GET(
   const src = Array.isArray(gj?.sources) ? gj.sources[0] : gj?.sources;
   const project = Array.isArray(src?.projects) ? src.projects[0] : src?.projects;
 
-  const { data: review } = await supabase
+  // Any of the card's blanks or regions, as the Cards list and the on-device
+  // copy read it. A studied cloze has rows for its blanks and none at 0, so
+  // looking only there showed a suspended card as active.
+  const { data: reviews } = await supabase
     .from("card_reviews")
     .select("suspended")
     .eq("card_id", id)
     .eq("user_id", user!.id)
-    .eq("cloze_ord", 0)
-    .maybeSingle();
+    .eq("suspended", true)
+    .limit(1);
 
   return NextResponse.json({
     id: data.id,
@@ -47,10 +50,11 @@ export const GET = withApiTiming(async function GET(
     cloze_text: data.cloze_text,
     extra: data.extra,
     occlusion_data: data.occlusion_data ?? null,
+    one_by_one: data.one_by_one ?? false,
     tags: data.tags ?? [],
     sort_order: data.sort_order,
     user_edited: data.user_edited,
-    suspended: review?.suspended ?? false,
+    suspended: (reviews?.length ?? 0) > 0,
   });
 }, "GET /api/cards/[id]");
 
@@ -104,6 +108,8 @@ export const PUT = withApiTiming(async function PUT(
   if (nextType !== "image-occlusion" && "occlusion_data" in body) {
     allowed.occlusion_data = null;
   }
+  // Only cloze cards reveal their blanks one by one.
+  if ("one_by_one" in body) allowed.one_by_one = nextType === "cloze" && body.one_by_one === true;
   if ("tags" in body && Array.isArray(body.tags)) {
     allowed.tags = body.tags.filter((t: unknown) => typeof t === "string");
   }

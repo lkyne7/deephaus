@@ -1,7 +1,7 @@
-import { parseStudyQueueOptions, studyQueueQuery } from "@deephaus/shared";
+import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { DeckSubscriptionSync } from "@/components/deck-subscription-sync";
-import { StudyMode } from "@/components/study-mode";
+import { StudyModeForUrl } from "@/components/study-mode-for-url";
 import { getAuthUser } from "@/lib/data/server-auth";
 import { createClient } from "@/lib/supabase/server";
 import { deckHref } from "@/lib/decks/deck-link";
@@ -10,16 +10,10 @@ export const dynamic = "force-dynamic";
 
 type Props = {
   params: Promise<{ id: string }>;
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-export default async function StudyPage({ params, searchParams }: Props) {
+export default async function StudyPage({ params }: Props) {
   const { id } = await params;
-  const search = await searchParams;
-  const options = parseStudyQueueOptions((key) => {
-    const value = search[key];
-    return typeof value === "string" ? value : null;
-  });
   const supabase = await createClient();
 
   const [{ data: project }, { data: cardCountRows }, user] = await Promise.all([
@@ -41,13 +35,10 @@ export default async function StudyPage({ params, searchParams }: Props) {
   return (
     <>
       {user ? <DeckSubscriptionSync deckId={id} /> : null}
-      <StudyMode
-        // A different deck, or more of the same one, is a new session.
-        key={`${id}:${studyQueueQuery(options)}`}
-        deckId={id}
-        deckTitle={project.deck_name || project.name}
-        options={options}
-      />
+      {/* The query (?ahead=1, ?learning=1) is read in the browser: see StudyModeForUrl. */}
+      <Suspense fallback={null}>
+        <StudyModeForUrl deckId={id} deckTitle={project.deck_name || project.name} />
+      </Suspense>
     </>
   );
 }

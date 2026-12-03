@@ -29,6 +29,7 @@ type CardCopy = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data: unknown;
+  one_by_one?: boolean;
   tags: string[];
   sort_order: number;
   source_ref: string | null;
@@ -131,6 +132,7 @@ export async function duplicateProject(
       cloze_text: card.cloze_text,
       extra: card.extra,
       occlusion_data: card.occlusion_data,
+      one_by_one: card.one_by_one === true,
       tags: card.tags ?? [],
       sort_order: card.sort_order,
       source_ref: card.source_ref,
@@ -183,7 +185,7 @@ async function loadProjectCards(
       const { data, error } = await supabase
         .from("cards")
         .select(
-          "type, front, back, cloze_text, extra, occlusion_data, tags, sort_order, source_ref, source_quote",
+          "type, front, back, cloze_text, extra, occlusion_data, one_by_one, tags, sort_order, source_ref, source_quote",
         )
         .in("job_id", batch)
         .order("sort_order", { ascending: true })
@@ -200,6 +202,7 @@ async function loadProjectCards(
           cloze_text: (row.cloze_text as string | null) ?? null,
           extra: (row.extra as string | null) ?? null,
           occlusion_data: row.occlusion_data ?? null,
+          one_by_one: row.one_by_one === true,
           tags: (row.tags as string[] | null) ?? [],
           sort_order: (row.sort_order as number | null) ?? cards.length,
           source_ref: (row.source_ref as string | null) ?? null,

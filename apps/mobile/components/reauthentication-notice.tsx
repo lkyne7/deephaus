@@ -1,25 +1,16 @@
-import { useEffect, useState } from "react";
 import { Pressable, Text } from "react-native";
 import { router, usePathname } from "expo-router";
 import { Icon } from "@/components/ui/icon";
-import { useAuth } from "@/lib/auth-context";
+import { useNeedsSignIn } from "@/hooks/use-needs-sign-in";
 import { useTheme } from "@/lib/theme-context";
 
 export function ReauthenticationNotice() {
-  const { session } = useAuth();
   const { colors } = useTheme();
   const pathname = usePathname();
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  if (
-    !session ||
-    pathname.startsWith("/auth/") ||
-    (session.access_token && (session.expires_at ?? 0) * 1000 > now)
-  )
-    return null;
+  // Not while offline or while an expired token is still renewing: signing in
+  // can't work offline, and nothing needs it once the token renews.
+  const needsSignIn = useNeedsSignIn();
+  if (!needsSignIn || pathname.startsWith("/auth/")) return null;
   return (
     <Pressable
       accessibilityRole="button"

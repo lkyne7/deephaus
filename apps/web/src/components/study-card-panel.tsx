@@ -7,6 +7,7 @@ import { ImageOcclusionCardSection } from "@/components/image-occlusion/image-oc
 import { CardSaveStatus } from "@/components/card-save-status";
 import { CardTagsEditor, parseTagsInput } from "@/components/card-tags-editor";
 import { CardLinkedSource } from "@/components/card-editor/card-linked-source";
+import { CardOneByOneToggle } from "@/components/card-editor/card-one-by-one-toggle";
 import { CardPanelMenu } from "@/components/card-editor/card-panel-menu";
 import { useCardRewrite, type CardContentFields } from "@/components/card-editor/card-rewrite";
 import { ExplainPanel } from "@/components/study/explain-panel";
@@ -24,6 +25,8 @@ export type StudyCardData = {
   extra: string | null;
   occlusion_data?: ImageOcclusionData | unknown | null;
   cloze_ord?: number | null;
+  /** Cloze cards: reveal the asked blanks one at a time in study. */
+  one_by_one?: boolean;
   /** Present on queue cards; the editor leaves tags alone when it's missing. */
   tags?: string[];
 };
@@ -104,6 +107,7 @@ export function StudyCardPanel({
         cloze_text: draft.cloze_text,
         extra: draft.extra,
         occlusion_data: draft.occlusion_data as ImageOcclusionData | null | undefined,
+        one_by_one: draft.one_by_one === true,
         tags,
       }),
     [draft, tags],
@@ -117,6 +121,7 @@ export function StudyCardPanel({
       cloze_text: draft.cloze_text,
       extra: draft.extra,
       occlusion_data: draft.occlusion_data as ImageOcclusionData | null | undefined,
+      one_by_one: draft.one_by_one === true,
       tags,
     });
     const saved = await updateCardApi<StudyCardData>(card.id, body);
@@ -129,6 +134,7 @@ export function StudyCardPanel({
       cloze_text: saved.cloze_text,
       extra: saved.extra,
       occlusion_data: saved.occlusion_data ?? null,
+      one_by_one: saved.one_by_one === true,
       ...(tags ? { tags: saved.tags ?? tags } : {}),
     });
   }, [card.id, draft, onSaved, tags]);
@@ -285,6 +291,12 @@ export function StudyCardPanel({
                     draft.type === "cloze" ? "Answer shown on reveal" : "Answer"
                   }
                 />
+                {draft.type === "cloze" ? (
+                  <CardOneByOneToggle
+                    checked={draft.one_by_one === true}
+                    onChange={(checked) => setDraft((d) => ({ ...d, one_by_one: checked }))}
+                  />
+                ) : null}
               </>
             )}
 

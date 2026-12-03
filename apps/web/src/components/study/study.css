@@ -97,6 +97,13 @@
 .dh-study__show { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 56px; border: 0; border-radius: 13px; background: var(--action-primary-bg); color: var(--action-primary-fg); font: 500 15px/1 var(--font-sans); cursor: pointer; transition: background var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease); }
 .dh-study__show:hover { background: var(--action-primary-bg-hover); }
 .dh-study__show .dh-kbd { background: var(--on-primary-chip); color: inherit; }
+/* One-by-one cloze cards: Reveal next beside Show all. */
+.dh-study__reveal-row { display: flex; gap: 6px; }
+.dh-study__reveal-row .dh-study__show { flex: 1; min-width: 0; }
+.dh-study__show-count { color: inherit; opacity: 0.7; font: 400 13px/1 var(--font-sans); font-variant-numeric: tabular-nums lining-nums; }
+.dh-study__show-all { display: flex; flex: none; align-items: center; justify-content: center; gap: 10px; height: 56px; padding: 0 18px; border: 0; border-radius: 13px; background: var(--hover); color: var(--fg-primary); font: 500 15px/1 var(--font-sans); cursor: pointer; transition: background var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease); }
+.dh-study__show-all:hover { background: var(--active); }
+.dh-study__show-all:active { scale: 0.98; }
 .dh-study__grades { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; animation: dh-study-fade var(--motion-base) var(--motion-ease-out); }
 .dh-study__grade { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 56px; padding: 0 0 7px; border: 0; border-radius: 13px; background: none; color: var(--fg-primary); font: 500 14.5px/19px var(--font-sans); cursor: pointer; transition: background var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease); }
 .dh-study__grade:hover:not(:disabled) { background: var(--hover); }

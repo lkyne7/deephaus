@@ -17,6 +17,11 @@ export const generatedCardSchema = z.object({
    */
   sourceQuote: z.string().nullish(),
   tags: z.array(z.string()).default([]),
+  /**
+   * Cloze cards: a list or sequence whose items share one number, revealed one
+   * at a time in study (cards.one_by_one). Only kept when the run asks for it.
+   */
+  oneByOne: z.boolean().nullish(),
 });
 
 export type GeneratedCard = z.infer<typeof generatedCardSchema> & {
@@ -157,6 +162,11 @@ const generationSettingsBaseSchema = z.object({
    * (Anki `{{c1::answer::hint}}` syntax). Ignored for non-cloze cards.
    */
   clozeHints: z.boolean().optional(),
+  /**
+   * Let the model write a list or sequence as one cloze card whose items share
+   * one number, revealed one at a time in study (AnKing's "One by one").
+   */
+  clozeOneByOne: z.boolean().optional(),
   /** Auto-generate flat topic/source tags on new cards. Defaults to true. */
   autoTags: z.boolean().optional(),
   detailLevel: detailLevelSchema.default("medium"),
@@ -200,6 +210,7 @@ export type GenerationSettings = {
   cardTypes: CardMix[];
   autoImageOcclusion: boolean;
   clozeHints: boolean;
+  clozeOneByOne: boolean;
   autoTags: boolean;
   detailLevel: DetailLevel;
   qualityLevel: QualityLevel;
@@ -273,6 +284,7 @@ export function parseGenerationSettings(raw: unknown): GenerationSettings {
     cardTypes,
     autoImageOcclusion: data.autoImageOcclusion ?? false,
     clozeHints: data.clozeHints ?? false,
+    clozeOneByOne: data.clozeOneByOne ?? false,
     autoTags: data.autoTags ?? true,
     detailLevel,
     qualityLevel: data.qualityLevel ?? "medium",
@@ -384,6 +396,8 @@ export interface DraftCard {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  /** Cloze cards: in study, the asked blanks are revealed one at a time (AnKing "One by one"). */
+  one_by_one?: boolean;
   tags: string[];
   sort_order: number;
   user_edited: boolean;

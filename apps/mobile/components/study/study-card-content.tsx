@@ -22,10 +22,13 @@ export function StudyCardContent({
   card,
   revealed,
   fontScale,
+  clozeRevealed,
 }: {
   card: StudyCard;
   revealed: boolean;
   fontScale: number;
+  /** One-by-one cards still uncovering their blanks: how many are shown. */
+  clozeRevealed?: number;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -96,6 +99,7 @@ export function StudyCardContent({
         content={card.cloze_text}
         clozeMode={revealed ? "revealed" : "hidden"}
         activeClozeOrd={activeCloze}
+        clozeRevealed={revealed ? undefined : clozeRevealed}
         studyView
         fontScale={fontScale}
       />

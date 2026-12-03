@@ -1,3 +1,4 @@
+import { markPowerSyncServerWrite } from "@/lib/offline/db";
 /** Persist a deck display name. Both columns stay in sync with create. */
 export async function renameProject(
   projectId: string,
@@ -13,6 +14,8 @@ export async function renameProject(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name: trimmed, deck_name: trimmed }),
   });
+  // The replica is behind this change until its next checkpoint.
+  if (res.ok) markPowerSyncServerWrite();
 
   const body = (await res.json().catch(() => null)) as
     | { id?: string; name?: string; deck_name?: string | null; error?: string }

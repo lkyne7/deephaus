@@ -43,6 +43,7 @@ import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
 import { CardTagsEditor, parseTagsInput } from "@/components/card-tags-editor";
 import { TagFilterMenu } from "@/components/browse/tag-filter-menu";
 import { CardLinkedSource } from "@/components/card-editor/card-linked-source";
+import { CardOneByOneToggle } from "@/components/card-editor/card-one-by-one-toggle";
 import { CardPanelMenu } from "@/components/card-editor/card-panel-menu";
 import { useAutoSaveCard } from "@/hooks/use-auto-save-card";
 import { BATCH_REQUEST_SIZE, CardBatchRequestError, sendCardBatch, type CardBatchResult } from "@/lib/cards/batch-request";
@@ -606,6 +607,7 @@ export function CardBrowseView({ initialDecks }: Props) {
             focused.occlusion_data ??
             null)
           : undefined,
+      one_by_one: type === "cloze" && (draft.one_by_one ?? focused.one_by_one) === true,
       tags: parsedTags,
     };
   }, [focused, draft, parsedTags]);
@@ -623,6 +625,7 @@ export function CardBrowseView({ initialDecks }: Props) {
         (draft.occlusion_data as ImageOcclusionData | undefined) ??
         (focused.occlusion_data as ImageOcclusionData | undefined) ??
         null,
+      one_by_one: (draft.one_by_one ?? focused.one_by_one) === true,
       tags: parsedTags,
     });
   }, [focused, draft, parsedTags]);
@@ -640,6 +643,7 @@ export function CardBrowseView({ initialDecks }: Props) {
         (draft.occlusion_data as ImageOcclusionData | undefined) ??
         (focused.occlusion_data as ImageOcclusionData | undefined) ??
         null,
+      one_by_one: (draft.one_by_one ?? focused.one_by_one) === true,
       tags: parsedTags,
     });
     const saved = await updateCardApi<BrowseCardRow>(focused.id, body);
@@ -1074,6 +1078,13 @@ export function CardBrowseView({ initialDecks }: Props) {
                     placeholder={editorCardType === "cloze" ? "Answer shown on reveal" : "Answer"}
                     disabled={batchBusy}
                   />
+                  {editorCardType === "cloze" ? (
+                    <CardOneByOneToggle
+                      checked={(draft.one_by_one ?? focused.one_by_one) === true}
+                      disabled={batchBusy}
+                      onChange={(checked) => setDraft((d) => ({ ...d, one_by_one: checked }))}
+                    />
+                  ) : null}
                 </>
               )}
 

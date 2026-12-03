@@ -25,6 +25,7 @@ import {
   type CreateHandoff,
 } from "@/lib/create-runs";
 import { serifFont } from "@/lib/fonts";
+import { friendlyError } from "@/lib/friendly-error";
 import { haptics } from "@/lib/haptics";
 import { openDeck } from "@/lib/sections";
 import type { ThemeColors } from "@/lib/theme";
@@ -64,7 +65,7 @@ export default function CreateScreen() {
   const runs = useCreateRuns();
   const startRun = useStartCreateRun();
   const handoffPending = useCreateHandoffPending();
-  const { tasks, recentRuns, dismissTask } = useBackgroundTasks();
+  const { tasks, recentRuns, dismissTask, recheckTask } = useBackgroundTasks();
   const [pending, setPending] = useState<Pending | null>(null);
   const [sending, setSending] = useState(false);
   const focused = useRef(false);
@@ -92,7 +93,7 @@ export default function CreateScreen() {
         // Put it back, so nothing typed is lost.
         setDraft(message.text);
         setFile(message.file);
-        Alert.alert("Could not start", error instanceof Error ? error.message : "Unknown error");
+        Alert.alert("Could not start", friendlyError(error));
       } finally {
         setPending(null);
         setSending(false);
@@ -114,8 +115,11 @@ export default function CreateScreen() {
   }, [handoffPending, send, setDeck, clear]);
 
   // Puts a failed run's message back in the composer, aimed at the same deck.
+  // The phone may have given up on a run the server is still working on, or
+  // has since finished: sending it again would make the cards twice.
   const retry = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
+      if (await recheckTask(taskId).catch(() => false)) return;
       const run = findRunByTask(taskId);
       const task = tasks.find((item) => item.id === taskId);
       dismissTask(taskId);
@@ -129,7 +133,7 @@ export default function CreateScreen() {
       }
       setTimeout(() => composerRef.current?.focus(), 250);
     },
-    [composerRef, dismissTask, setDeck, setDraft, setFile, tasks],
+    [composerRef, dismissTask, recheckTask, setDeck, setDraft, setFile, tasks],
   );
 
   // The sidebar, Home and deck pages link here: start fresh, open a deck's

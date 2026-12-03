@@ -14,6 +14,7 @@ import {
   type CardMediaDisplaySize,
 } from "@deephaus/shared";
 import { ClozeText } from "@/components/cloze-text";
+import { countAskedClozes } from "@/lib/cloze-segments";
 import { BlockMath } from "@/components/math-formula";
 import { splitMathBlocks } from "@/lib/math-svg";
 import { cardFontStyle, useCardFont } from "@/lib/study/card-font";
@@ -24,6 +25,8 @@ type Props = {
   content: string | null | undefined;
   clozeMode?: "hidden" | "revealed" | "plain" | "list";
   activeClozeOrd?: number | null;
+  /** One-by-one cards: asked blanks shown so far (see ClozeText). */
+  clozeRevealed?: number;
   studyView?: boolean;
   /** Card faces share one size and colour; extras are secondary. */
   studyRole?: "face" | "extra";
@@ -42,6 +45,7 @@ export function RichCardContent({
   content,
   clozeMode = "plain",
   activeClozeOrd,
+  clozeRevealed,
   studyView,
   studyRole = "face",
   fontScale = 1,
@@ -87,6 +91,10 @@ export function RichCardContent({
     ...textStyleOverride,
   };
 
+  const stepping = clozeMode === "hidden" && clozeRevealed != null && activeClozeOrd != null;
+  // Asked blanks in the parts already drawn, so the count runs across the card.
+  let stepOffset = 0;
+
   return (
     <View style={[styles.wrap, style]}>
       {segments.map((segment, index) =>
@@ -108,12 +116,16 @@ export function RichCardContent({
                 // blocks; the wrapper's gap already spaces them.
                 const value = part.value.replace(/^\s*\n/, "").replace(/\n\s*$/, "");
                 if (!value.trim()) return null;
+                const offset = stepOffset;
+                if (stepping) stepOffset += countAskedClozes(value, activeClozeOrd);
                 return (
                   <ClozeText
                     key={`c-${partIndex}`}
                     text={value}
                     mode={clozeMode}
                     activeClozeOrd={activeClozeOrd}
+                    clozeRevealed={stepping ? clozeRevealed : undefined}
+                    clozeStepOffset={offset}
                     studyView={studyView}
                     textStyle={textStyle}
                     numberOfLines={numberOfLines}

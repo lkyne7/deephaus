@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { FsrsSettingsFields } from "@/components/fsrs-settings-fields";
 import { SettingsLoadingState, type SettingsStudyData } from "@/components/settings/settings-shell";
+import { markPowerSyncServerWrite } from "@/lib/offline/db";
 
 function formatRolloverHour(hour: number): string {
   const h12 = hour % 12 === 0 ? 12 : hour % 12;
@@ -90,13 +91,21 @@ export function StudySection({ study, onStudyUpdated }: Props) {
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? null,
         }),
       });
+      // The replica is behind this change until its next checkpoint.
+      if (res.ok) markPowerSyncServerWrite();
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error ?? "Failed to save settings");
       setSavedSettings(settings);
       onStudyUpdated(settings!);
       router.refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to save settings");
+      setError(
+        !navigator.onLine
+          ? "You're offline. Reconnect to save these settings."
+          : e instanceof Error
+            ? e.message
+            : "Failed to save settings",
+      );
     } finally {
       setSaving(false);
     }
@@ -107,12 +116,20 @@ export function StudySection({ study, onStudyUpdated }: Props) {
     setOptimizeError(null);
     try {
       const res = await fetch("/api/fsrs/optimize", { method: "POST", credentials: "include" });
+      // The replica is behind this change until its next checkpoint.
+      if (res.ok) markPowerSyncServerWrite();
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error ?? "Failed to optimize");
       onStudyUpdated({ lastOptimizedAt: new Date().toISOString() });
       router.refresh();
     } catch (e) {
-      setOptimizeError(e instanceof Error ? e.message : "Failed to optimize");
+      setOptimizeError(
+        !navigator.onLine
+          ? "You're offline. Reconnect to optimize."
+          : e instanceof Error
+            ? e.message
+            : "Failed to optimize",
+      );
     } finally {
       setOptimizing(false);
     }

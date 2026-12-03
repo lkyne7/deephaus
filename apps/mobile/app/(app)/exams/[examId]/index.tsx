@@ -5,6 +5,7 @@ import type {
   ExamPlanDto,
   UpdateExamBody,
 } from "@deephaus/api-client";
+import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -35,6 +36,7 @@ import {
 import { TextPromptModal } from "@/components/ui/text-prompt-modal";
 import { api } from "@/lib/api";
 import { deckDisplayName } from "@/lib/deck-name";
+import { seededExamDetail } from "@/lib/exam-seed";
 import {
   dailyCapLabel,
   examCountdown,
@@ -78,8 +80,12 @@ export default function ExamDetailScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const online = useOnline();
   const { examId } = useLocalSearchParams<{ examId: string }>();
-  const [detail, setDetail] = useState<ExamDetailDto | null>(null);
-  const [loading, setLoading] = useState(true);
+  // An exam made a moment ago comes with the answer that created it, so the
+  // page has something to show before this device's own copy has it.
+  const [detail, setDetail] = useState<ExamDetailDto | null>(() =>
+    examId ? seededExamDetail(examId) : null,
+  );
+  const [loading, setLoading] = useState(detail === null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // The daily-time row being saved: a number, or "none" for no limit.
@@ -96,6 +102,16 @@ export default function ExamDetailScreen() {
       setError(null);
       setDetail(await offlineData.getExam(examId));
     } catch (e) {
+      // The server's own answer stands. Short of that (the connection dropped
+      // before the new exam synced down), the exam just made stays on screen.
+      const seeded =
+        typeof (e as { status?: unknown } | null)?.status === "number"
+          ? null
+          : seededExamDetail(examId);
+      if (seeded) {
+        setDetail((shown) => shown ?? seeded);
+        return;
+      }
       setError(e instanceof Error ? e.message : "Could not load this exam.");
       setDetail(null);
     } finally {
@@ -108,6 +124,18 @@ export default function ExamDetailScreen() {
     useCallback(() => {
       void load();
     }, [load]),
+  );
+
+  // Studying on another device moves the plan; a failed quiet reload keeps what is shown.
+  useRefreshOnResume(
+    useCallback(async () => {
+      if (!examId) return;
+      try {
+        setDetail(await offlineData.getExam(examId));
+      } catch {
+        // The load on the next return reports it.
+      }
+    }, [examId]),
   );
 
   /** Exams are read-only offline, so say so before a change is attempted. */

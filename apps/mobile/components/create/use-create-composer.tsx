@@ -19,6 +19,10 @@ import {
 } from "@/lib/create-options";
 import type { CreateDeck, PickedFile } from "@/lib/create-runs";
 import { offlineData } from "@/lib/offline-data";
+import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
+import { useRequireConnection } from "@/hooks/use-require-connection";
+import { deckDisplayName } from "@/lib/deck-name";
+import { friendlyError } from "@/lib/friendly-error";
 import { recentDecks } from "@/lib/recent-decks";
 import { useOnline } from "@/lib/use-online";
 
@@ -52,20 +56,27 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
     void loadCreateOptions().then(setOptions);
   }, []);
 
-  // The deck menu follows decks made, renamed or studied elsewhere.
-  useFocusEffect(
-    useCallback(() => {
-      void Promise.all([
-        offlineData.listProjects(),
-        offlineData.getDashboardStats().catch(() => null),
-      ])
+  // The deck menu follows decks made, renamed or studied elsewhere, on this
+  // device or another while the page stays open. A failed load keeps the
+  // list it had.
+  const loadDecks = useCallback(
+    () =>
+      Promise.all([offlineData.listProjects(), offlineData.getDashboardStats().catch(() => null)])
         .then(([nextProjects, nextStats]) => {
           setProjects(nextProjects);
           setStats(nextStats);
         })
-        .catch(() => undefined);
-    }, []),
+        .catch(() => undefined),
+    [],
   );
+  useFocusEffect(
+    useCallback(() => {
+      void loadDecks();
+    }, [loadDecks]),
+  );
+  useRefreshOnResume(loadDecks);
+  // A new deck is made on the server, so writing a card into one needs it.
+  const requireConnection = useRequireConnection("Making a new deck needs a connection.");
 
   const updateOptions = useCallback((next: CreateOptions) => {
     setOptions(next);
@@ -93,6 +104,7 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
     try {
       let deckId = deck?.id;
       if (!deckId) {
+        if (!requireConnection()) return;
         const name = newDeckName ?? "New deck";
         const project = await api.createProject({ name, deck_name: name });
         deckId = project.id;
@@ -101,14 +113,17 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
       const card = await offlineData.createCard({ project_id: deckId, type: "basic", append: false });
       router.push(`${base}/card/${card.id}?blank=1` as Href);
     } catch (error) {
-      Alert.alert("Could not create card", error instanceof Error ? error.message : "Unknown error");
+      Alert.alert("Could not create card", friendlyError(error));
     }
   }
 
   /** Starts a card by hand: in the chosen deck, or after naming a new one. */
   function startHandwritten() {
     if (deck) void writeCard();
-    else afterMenuCloses(() => setNamingDeck(true));
+    else
+      afterMenuCloses(() => {
+        if (requireConnection()) setNamingDeck(true);
+      });
   }
 
   // Everything the composer's + can add. It means the same thing everywhere.
@@ -134,10 +149,16 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
     },
   ];
 
-  // Most recent decks first (the sidebar's order), and the chosen deck is
-  // always there, ticked.
+  // Most recent decks first (the sidebar's order), then the rest, so a deck
+  // with no cards yet can still be picked; the chosen deck is always there,
+  // ticked.
   const menuDecks = useMemo(() => {
-    const top = recentDecks(projects, stats, MAX_MENU_DECKS).map(({ id, title }) => ({ id, title }));
+    const recent = recentDecks(projects, stats).map(({ id, title }) => ({ id, title }));
+    const listed = new Set(recent.map((item) => item.id));
+    const rest = projects
+      .filter((item) => !listed.has(item.id))
+      .map((item) => ({ id: item.id, title: deckDisplayName(item.deck_name || item.name) }));
+    const top = [...recent, ...rest].slice(0, MAX_MENU_DECKS);
     if (deck && !top.some((item) => item.id === deck.id)) top.unshift(deck);
     return top;
   }, [deck, projects, stats]);
