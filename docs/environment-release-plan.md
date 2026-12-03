@@ -2401,3 +2401,19 @@ Release source: `ab1e31c8` on `main` (#169, merged on top of #168's release `025
 **Not tested:** a signed-in study session on staging or production (the change only removes one line of text).
 
 Rollback reference: web `dpl_9hdQdzcum2Q142n3aJM3gVzziNWh` (source `025e5efa`, the #168 release).
+
+## Release — December 3, 2026: phone study progress bar like the web review page
+
+Release source: `48060b34` on `main` (#170, merged on top of #169's release `ab1e31c8` and its record `21c5d14f`). Phone only: the web deploy carries no web change and keeps the hosted release in step with `main`. No migration, no PowerSync change, no worker change, no environment change. Released after the #169 session finished and handed over the lane.
+
+- **What changes (phone):** the study screen's 2px edge-to-edge line under the header becomes the web review page's bar: a rounded 6px bar on a soft track, inset 16px, whose accent fill animates (220 ms, web's `--motion-slow` curve; no animation with Reduce Motion) as cards are answered. No "N of M" beside it, matching #169. The finish page and look-over use the same component, `apps/mobile/components/study/study-progress.tsx`.
+
+**Validation:** mobile `tsc` clean and mobile tests (372) passed; PR CI passed. iPhone Air simulator against staging: Mitosis phases deck showed an empty bar, 20% fill after two grades and empty again after undo (the two grades were undone); the finish page showed the full bar.
+
+**Staging:** `dpl_BVT57hK8YhgsKRs7vSWZzKFQJjsu`, release ID `48060b34` found in the served chunks. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac) was down; the database and extraction worker were ok.
+
+**Production:** `dpl_HKHsbqLy5zMYgAhnoqX5tiBf7R4w`, release ID `48060b34` found in the served chunks, alias `www.deephaus.ai`. `/`, `/login` and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `ab1e31c8` was confirmed to be an ancestor of `48060b34`, and no deployment was building.
+
+**Phone delivery:** needs a TestFlight build or a local device build; none was made. **Not tested:** dark mode and look-over on the phone.
+
+Rollback reference: web `dpl_7hfnTftcemoEVM8Eqzzdzsxbx9Sg` (source `ab1e31c8`, the #169 release).
