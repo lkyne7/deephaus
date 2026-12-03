@@ -228,7 +228,7 @@ export default function StudyHubScreen() {
                   variant="primary"
                   size="md"
                   label="Make cards"
-                  onPress={() => openSection("home", { fresh: String(Date.now()) })}
+                  onPress={() => openSection("create", { fresh: String(Date.now()) })}
                   style={{ marginTop: 12 }}
                 />
               </Card>
@@ -337,7 +337,7 @@ function DeckListRow({
               variant="secondary"
               size="sm"
               label="Add cards"
-              onPress={() => openSection("home", { deck: row.id, deckName: row.title })}
+              onPress={() => openSection("create", { deck: row.id, deckName: row.title })}
             />
           ) : row.paused ? null : (
             <Pressable

@@ -335,7 +335,7 @@ export function useDeckActions({
           label: "Add cards",
           sfIcon: "plus.circle",
           onPress: () =>
-            openSection("home", { deck: deck.id, deckName: deck.title }),
+            openSection("create", { deck: deck.id, deckName: deck.title }),
         },
         {
           key: "browse",

@@ -44,6 +44,7 @@ const RECENT_DECKS = 5;
 /** Drawer screens, in sidebar order. `name` is the folder under app/(app). */
 export const SIDEBAR_SECTIONS: { name: string; label: string; icon: IconName; href: Href }[] = [
   { name: "home", label: "Home", icon: "home", href: "/home" },
+  { name: "create", label: "Create", icon: "plusCircle", href: "/create" },
   { name: "decks", label: "Decks", icon: "folder", href: "/decks" },
   { name: "cards", label: "Cards", icon: "layers", href: "/cards" },
   { name: "exams", label: "Exams", icon: "calendar", href: "/exams" },
@@ -136,9 +137,12 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
 
   function openTask(task: BackgroundTask) {
     go(() => {
-      // A card-making run reopens as its thread on Home.
+      // A card-making run reopens on Create, on its deck's page.
       if (task.kind === "generation") {
-        openSection("home", { task: task.id });
+        openSection(
+          "create",
+          task.projectId ? { deck: task.projectId, deckName: task.deckName ?? "Deck" } : undefined,
+        );
         return;
       }
       openBackgroundTask(task);
@@ -284,9 +288,9 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
             leadingIcon="add"
             variant="primary"
             size="lg"
-            accessibilityHint="Opens the composer, ready to type"
+            accessibilityHint="Opens Create, ready to type"
             onPress={() =>
-              go(() => openSection("home", { fresh: String(Date.now()) }))
+              go(() => openSection("create", { fresh: String(Date.now()) }))
             }
           />
         </View>
