@@ -22,6 +22,6 @@ export function advancedStatsKey(deck: string, range: number): string {
   return `/api/stats/advanced?deck=${deck}&range=${range}`;
 }
 
-export function leaderboardKey(period: string): string {
-  return `/api/stats/leaderboard?period=${period}`;
+export function leaderboardKey(period: string, category = "reviews"): string {
+  return `/api/stats/leaderboard?period=${period}&category=${category}`;
 }
