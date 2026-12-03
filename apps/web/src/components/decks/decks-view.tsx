@@ -59,6 +59,7 @@ import {
 import "@/components/workbench/workbench.css";
 import "./decks.css";
 import { BenchPanelClose, BenchPanelProvider, BenchResizer, useBenchPanel } from "@/components/workbench/bench-resizer";
+import { useCollapsingHead } from "@/components/workbench/use-collapsing-head";
 
 const VIRTUAL_THRESHOLD = 100;
 const ROW_HEIGHT = 65;
@@ -131,6 +132,7 @@ export function DeckLibrary({
   const [paneView, setPaneView] = useState<{ deckId: string; view: DeckPaneView } | null>(null);
 
   const listRef = useRef<HTMLDivElement>(null);
+  const headCollapsed = useCollapsingHead(listRef);
   const searchRef = useRef<HTMLInputElement>(null);
   const mergeNameRef = useRef<HTMLInputElement>(null);
   const appliedSelection = useRef<string | null>(null);
@@ -441,7 +443,7 @@ export function DeckLibrary({
     <div className="dh-bench dhk" {...benchPanel.benchProps}>
       <BenchResizer panel={benchPanel} />
       <div className="dh-bench-main">
-        <div className="dh-bench-top">
+        <div className="dh-bench-top" data-head={headCollapsed ? "collapsed" : "open"}>
           <div className="dh-bench-head">
             <h1 className="dh-title">Decks</h1>
             <Link href="/create?new=1" className="btn btn-secondary">

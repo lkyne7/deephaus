@@ -28,17 +28,21 @@ export function useChartTip() {
 /** Screen-reader and no-hover route to the values a chart shows on hover. */
 function ChartTable({ caption, rows }: { caption: string; rows: Array<[string, string]> }) {
   return (
-    <table className="dh-chart-table">
-      <caption>{caption}</caption>
-      <tbody>
-        {rows.map(([label, value]) => (
-          <tr key={label}>
-            <th scope="row">{label}</th>
-            <td>{value}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    // Hidden on a wrapper: a table ignores width, height and overflow, so hidden
+    // itself it kept its full height and stretched the page's scroll.
+    <div className="dh-chart-table">
+      <table>
+        <caption>{caption}</caption>
+        <tbody>
+          {rows.map(([label, value]) => (
+            <tr key={label}>
+              <th scope="row">{label}</th>
+              <td>{value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
