@@ -35,6 +35,7 @@ export type ReviewCardPayload = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   tags: string[];
   state: number;
   due: string;
@@ -112,6 +113,7 @@ export type BrowseCardRow = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   tags: string[];
   sort_order: number;
   user_edited: boolean;
@@ -168,6 +170,7 @@ export type CardUpdateBody = Partial<
     | "back"
     | "extra"
     | "cloze_text"
+    | "one_by_one"
     | "tags"
     | "source_chunk_id"
     | "source_ref"
@@ -192,6 +195,7 @@ export type CreateCardBody = {
   source_ref?: string | null;
   source_quote?: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   append?: boolean;
 };
 
@@ -508,6 +512,21 @@ export type AnkiExportJobResponse = {
   expires_at: string | null;
 };
 
+/** GET /api/export/quizlet: a deck as Quizlet import text. */
+export type QuizletExportResponse = {
+  deckName: string;
+  /** e.g. "Renal (Quizlet).txt" */
+  filename: string;
+  /** `term\tdefinition` rows, one per line. */
+  text: string;
+  rows: number;
+  /** Dekki cards the rows came from (a cloze makes one row per number). */
+  cards: number;
+  skippedImageCards: number;
+  skippedEmpty: number;
+  rowsWithoutImages: number;
+};
+
 export type AnkiExportDownloadResponse = {
   /** Signed storage URL; downloading it needs no DeepHaus credentials. */
   url: string;
@@ -748,18 +767,37 @@ export type BillingStatus = {
 
 export type LeaderboardPeriod = "week" | "month" | "all";
 
+export type LeaderboardCategory = "reviews" | "streak" | "retention" | "learned";
+
 export type LeaderboardEntry = {
   rank: number;
   username: string;
+  /** Same as value; the only number on servers older than categories. */
   reviews: number;
+  /** Reviews, days, a 0-1 share or cards, by category. */
+  value?: number;
   isMe: boolean;
 };
 
+export type LeaderboardRival = { rank: number; username: string; value: number };
+
 export type LeaderboardData = {
   period: LeaderboardPeriod;
+  category?: LeaderboardCategory;
+  /** People ranked; null when unknown. */
+  total?: number | null;
+  /** The top of the board. */
   entries: LeaderboardEntry[];
-  /** Caller's own standing; null when they have no reviews in the period. */
-  me: { rank: number; reviews: number } | null;
+  /** Rows around the caller when they sit below the top. */
+  around?: LeaderboardEntry[];
+  /** Caller's own standing; null when they are not ranked. */
+  me: { rank: number; reviews: number; value?: number; percentile?: number | null } | null;
+  /** Number one, unless that is the caller. */
+  leader?: LeaderboardRival | null;
+  /** The person just above the caller. */
+  ahead?: LeaderboardRival | null;
+  /** The person just below the caller. */
+  behind?: LeaderboardRival | null;
 };
 
 export type GlobalSearchKind = "deck" | "card" | "community";

@@ -46,7 +46,9 @@ export {
   emptyRichTextDoc,
   isEmptyRichTextDoc,
   applyClozeModeToJson,
+  countClozeSteps,
   richTextToHtmlWithClozeMode,
+  type ClozeSteps,
 } from "./serialize/html.js";
 
 export { richTextToMarkdown } from "./serialize/markdown.js";

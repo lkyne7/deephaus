@@ -4,7 +4,8 @@
  *
  * FSRS-6 memory state goes into each card's `data` JSON (`s`, `d`), which Anki's
  * FSRS reads directly. FSRS-7 memory is a different model's state and is left
- * out: Anki then derives its own from the exported review history. The ease
+ * out: Anki rebuilds the memory from the exported review history the first time
+ * the card is answered (checked against Anki 25.09), so the history must be complete. The ease
  * factor is approximated from difficulty for SM-2 users. Anki does not store sub-day intervals on learning cards, so a
  * learning card's interval exports as 0.
  */
@@ -37,6 +38,8 @@ export interface ExportReviewLog {
   /** Interval before the grade, in days. */
   scheduledDays: number;
   review: string;
+  /** How long the answer took, when the client recorded it. */
+  responseMs?: number | null;
 }
 
 export interface ExportCardProgress {
@@ -70,6 +73,12 @@ function revlogType(state: number): number {
   if (state === 2) return 1;
   if (state === 3) return 2;
   return 0;
+}
+
+/** Anki's revlog `time` (milliseconds on the card), capped like Dekki's own record at one hour. */
+function answerTime(ms: number | null | undefined): number {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return 0;
+  return Math.min(3_600_000, Math.round(ms));
 }
 
 function seconds(iso: string): number {
@@ -112,10 +121,12 @@ export function applyExportProgress(
     "update cards set type = ?, queue = ?, due = ?, ivl = ?, factor = ?, reps = ?, lapses = ?, left = ?, data = ?, mod = ? where id = ?",
   );
   const insertRevlog = db.prepare(
-    "insert into revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) values (?, ?, -1, ?, ?, ?, ?, 0, ?)",
+    "insert into revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) values (?, ?, -1, ?, ?, ?, ?, ?, ?)",
   );
   const usedRevlogIds = new Set<number>();
 
+  // One transaction: a large deck writes tens of thousands of rows here.
+  db.run("begin");
   try {
     progress.forEach((p, noteIndex) => {
       if (!p) return;
@@ -132,7 +143,13 @@ export function applyExportProgress(
           db.run("update cards set queue = -1, mod = ? where id = ?", [nowSeconds, cardId]);
         } else {
           const dueSeconds = seconds(r.due);
-          const intraday = (r.state === 1 || r.state === 3) && r.scheduledDays < 1;
+          // Learning cards due within a day carry an exact time. So do suspended
+          // learning cards: Anki's import shifts day-based dues into the new
+          // collection's calendar, but not a suspended learning card's, which
+          // would land months off. Unsuspended, Anki puts it back into learning
+          // at that time.
+          const learning = r.state === 1 || r.state === 3;
+          const intraday = learning && (r.scheduledDays < 1 || r.suspended);
           const queue = r.suspended ? -1 : r.state === 2 ? 2 : intraday ? 1 : 3;
           const due = intraday ? dueSeconds : Math.round((dueSeconds - crt) / DAY_SECONDS);
           const ivl = r.state === 1 ? 0 : Math.max(1, Math.round(r.scheduledDays));
@@ -169,12 +186,16 @@ export function applyExportProgress(
           const after = i + 1 < logs.length ? logs[i + 1].scheduledDays : scheduledDaysByOrd.get(clozeOrd) ?? 0;
           insertRevlog.run([
             id, cardId, log.rating, revlogInterval(after), revlogInterval(log.scheduledDays),
-            log.state >= 2 ? 2500 : 0, revlogType(log.state),
+            log.state >= 2 ? 2500 : 0, answerTime(log.responseMs), revlogType(log.state),
           ]);
           applied.reviewLogs += 1;
         });
       }
     });
+    db.run("commit");
+  } catch (error) {
+    db.run("rollback");
+    throw error;
   } finally {
     updateCard.free();
     insertRevlog.free();

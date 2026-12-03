@@ -2212,3 +2212,32 @@ Before the PR, checked in the iOS simulator against staging:
 **Not tested:** signed in on production; the phone screens on a TestFlight build.
 
 Rollback reference: web `dpl_xxfYhGiTUHDsie5MYuFAtWRiiUMf` (source `0adc7ee`, the #158 release).
+
+## Web release — December 2, 2026: phone leaderboard
+
+Release source: `db14f73` on `main` (#159, on top of #160's release `76628f8`). No migration, worker, PowerSync or environment change. The change is in `apps/mobile`, plus optional leaderboard fields and a `category` argument in `packages/api-client`. The web snapshot carries that package code but serves the same pages. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - The phone Insights leaderboard gets the web board's categories: Reviews, Streak, Retention and Learned. Streak hides the period control.
+  - It adds the "your standing" card, a top-three podium and the next rows.
+  - A late response for an earlier category is ignored, and the old board dims while the new one loads.
+  - `getLeaderboard(period, category?)` sends `category` only when given. Older phone builds keep calling without it and still get 25 review rows.
+
+**Validation:** with #159 merged into main locally, the package build and the mobile and web typechecks passed. GitHub skipped the PR Launch checks run. Before the PR, checked in the iOS simulator against a local API:
+- all four categories;
+- the period switch;
+- dark mode;
+- podiums with two and three people.
+
+**Staging:** `dpl_6oe1Xaeme7metN91M4xZVhxh4ddN`, release ID `db14f73` found in the served chunks. As the staging test account (bearer token), `/api/stats/leaderboard` returned 200 with the caller's standing for each of these:
+- no category, answered as reviews;
+- reviews;
+- retention;
+- streak;
+- learned.
+
+**Production:** `dpl_Bbj1zC74PpY2WapsPQuUTcvdfiCr`, release ID `db14f73` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200, and `/api/stats/leaderboard` signed out returned 401. Before deploying, the live release `76628f8` was confirmed to be an ancestor of `db14f73`.
+
+**Not tested:** signed in on production; the phone screen on a TestFlight build; the "around you" gap with a board larger than six people.
+
+Rollback reference: web `dpl_8gdWWdWP1gnE66i3AWgP9MKuWorU` (source `76628f8`, the #160 release).

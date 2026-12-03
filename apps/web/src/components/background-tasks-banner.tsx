@@ -60,11 +60,13 @@ export function BackgroundTasksBanner() {
 
   // Successes fade on their own; failures stay until the user dismisses them,
   // otherwise a missed 6-second toast makes an upload look like it vanished.
+  // A finished export that carries progress stays up: it says how to keep
+  // that progress when importing into Anki.
   useAutoDismiss(
     () => {
       if (task) dismissTask(task.id);
     },
-    Boolean(task && task.status === "ready"),
+    Boolean(task && task.status === "ready" && !(task.kind === "anki-export" && task.exportCarriesProgress)),
     task?.id,
   );
 

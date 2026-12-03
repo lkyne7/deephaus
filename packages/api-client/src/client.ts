@@ -8,6 +8,7 @@ import type {
   AnkiImportJobResponse,
   AnkiImportResponse,
   EnqueueAnkiExportResponse,
+  QuizletExportResponse,
   BillingStatus,
   BrowseBatchRequest,
   BrowseBatchResponse,
@@ -36,6 +37,7 @@ import type {
   PreviewExamBody,
   UpdateExamBody,
   GlobalSearchResponse,
+  LeaderboardCategory,
   LeaderboardData,
   LeaderboardPeriod,
   TopicSuggestionsResponse,
@@ -513,6 +515,11 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
       apiRequest<AnkiExportJobResponse>(c, `/api/export/jobs/${jobId}`),
     getAnkiExportDownload: (jobId: string) =>
       apiRequest<AnkiExportDownloadResponse>(c, `/api/export/jobs/${jobId}/download`),
+    getQuizletExport: (projectId: string) =>
+      apiRequest<QuizletExportResponse>(
+        c,
+        `/api/export/quizlet?project_id=${encodeURIComponent(projectId)}`,
+      ),
     browseCards: (params?: {
       deck_id?: string;
       tag?: string;
@@ -784,8 +791,11 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
         body: JSON.stringify({ acknowledge_subscription_cancellation: true }),
       }),
     getBillingStatus: () => apiRequest<BillingStatus>(c, "/api/billing/status"),
-    getLeaderboard: (period: LeaderboardPeriod = "week") =>
-      apiRequest<LeaderboardData>(c, `/api/stats/leaderboard?period=${period}`),
+    getLeaderboard: (period: LeaderboardPeriod = "week", category?: LeaderboardCategory) =>
+      apiRequest<LeaderboardData>(
+        c,
+        `/api/stats/leaderboard?period=${period}${category ? `&category=${category}` : ""}`,
+      ),
     globalSearch: (query: string, limit?: number) => {
       const search = new URLSearchParams({ q: query });
       if (limit != null) search.set("limit", String(limit));

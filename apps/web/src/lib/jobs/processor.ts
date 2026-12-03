@@ -45,6 +45,8 @@ export type CardRow = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data: null;
+  /** Cloze list cards whose blanks are revealed one at a time in study. */
+  one_by_one: boolean;
   tags: string[];
   sort_order: number;
   source_chunk_id: string | null;
@@ -206,6 +208,7 @@ export function generatedCardRow(
     cloze_text: card.type === "cloze" ? (card.clozeText ?? null) : null,
     extra: card.type === "cloze" ? (card.extra ?? null) : null,
     occlusion_data: null,
+    one_by_one: card.type === "cloze" && card.oneByOne === true,
     // Hard guarantee: when auto-tags are off, drop tags even if the
     // model ignored the prompt instruction (also covers the mock path).
     tags: context.autoTags ? card.tags : [],
@@ -499,6 +502,7 @@ export async function processGenerationJob(
             cloze_text: card.type === "cloze" ? (card.clozeText ?? null) : null,
             extra: card.type === "cloze" ? (card.extra ?? null) : null,
             occlusion_data: null,
+            one_by_one: card.type === "cloze" && card.oneByOne === true,
             tags: settings.autoTags ? card.tags : [],
             sort_order: index,
             source_chunk_id: matchingChunk?.id ?? null,

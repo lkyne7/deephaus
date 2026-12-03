@@ -45,6 +45,7 @@ const patchSchema = z.object({
       qualityLevel: qualityLevelSchema.optional(),
       focusPreset: focusPresetSchema.optional(),
       clozeHints: z.boolean().optional(),
+      clozeOneByOne: z.boolean().optional(),
       autoTags: z.boolean().optional(),
       paused: z.boolean().optional(),
       // Review order and limits; null clears the deck's review cap.

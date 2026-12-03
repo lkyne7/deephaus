@@ -17,6 +17,8 @@ const createCardSchema = z.object({
   source_ref: z.string().nullable().optional(),
   source_quote: z.string().nullable().optional(),
   occlusion_data: z.unknown().optional(),
+  /** Cloze cards only: reveal the asked blanks one at a time in study. */
+  one_by_one: z.boolean().optional(),
   /** When true, append after existing cards; otherwise inserts at the top. */
   append: z.boolean().optional(),
 });
@@ -93,6 +95,7 @@ export const POST = withApiTiming(async function POST(request: Request) {
       cloze_text: body.cloze_text ?? null,
       extra: body.extra ?? null,
       occlusion_data: body.occlusion_data ?? null,
+      ...(body.type === "cloze" && body.one_by_one ? { one_by_one: true } : {}),
       tags: body.tags ?? [],
       sort_order: sortOrder,
       user_edited: true,

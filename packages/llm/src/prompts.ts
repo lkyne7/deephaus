@@ -49,6 +49,24 @@ function clozeHintRule(enabled: boolean): string {
 }
 
 /** Cloze syntax example, optionally demonstrating the `::hint` segment. */
+/**
+ * One-by-one list cards (AnKing's "One by one"): a short list or sequence as
+ * one cloze card, every item under the same number, revealed one at a time in
+ * study. Off unless the run asks for it; the flag rides on the card.
+ */
+export function clozeOneByOneRule(enabled: boolean): string {
+  return enabled
+    ? `- One-by-one list cards: when the material gives a short list or sequence that is worth learning as a set (causes, features, layers, members, steps in order), write it as ONE cloze card with every item hidden under the same number, and set oneByOne to true. The learner reveals the items one at a time. Example clozeText: "Virchow's triad: {{c1::stasis}}, {{c1::endothelial injury}} and {{c1::hypercoagulability}}." Use 2 to 8 items, keep the source's order, and give the card enough context to tell what the list is. A one-by-one card may hide more than 3 items, but all of them share one number. Set oneByOne to false on every other card, and don't use it for a single fact.`
+    : "- Set oneByOne to false on every card.";
+}
+
+function clozeRulesBlock(settings: { clozeHints: boolean; clozeOneByOne: boolean }): string {
+  return `- For cloze cards: use {{c1::...}} through {{c3::...}} syntax. Never use c4 or higher.
+- Max 3 cloze deletions per card; prefer 1 or 2.${settings.clozeOneByOne ? " (One-by-one list cards below are the exception.)" : ""}
+${clozeHintRule(settings.clozeHints)}
+${clozeOneByOneRule(settings.clozeOneByOne)}`;
+}
+
 function clozeSyntaxExample(hintsEnabled: boolean): string {
   return hintsEnabled
     ? `Use {{c1::hidden term}} syntax with double colons and double closing braces. Every cloze deletion must include a hint as a third segment: {{c1::answer::hint}}.
@@ -174,11 +192,7 @@ ${clozeSyntax}`
     ? `Focus: ${focusInstruction}`
     : "Focus on high-yield facts suitable for spaced repetition.";
 
-  const clozeRules = wantsCloze
-    ? `- For cloze cards: use {{c1::...}} through {{c3::...}} syntax. Never use c4 or higher.
-- Max 3 cloze deletions per card; prefer 1 or 2.
-${clozeHintRule(normalized.clozeHints)}`
-    : "";
+  const clozeRules = wantsCloze ? clozeRulesBlock(normalized) : "";
 
   return `You are an expert Anki flashcard author. Generate flashcards from study material.
 
@@ -293,11 +307,7 @@ export function buildTopicSystemPrompt(
     ? `Focus: ${focusInstruction}`
     : "Focus on high-yield facts suitable for spaced repetition.";
 
-  const clozeRules = wantsCloze
-    ? `- For cloze cards: use {{c1::...}} through {{c3::...}} syntax. Never use c4 or higher.
-- Max 3 cloze deletions per card; prefer 1 or 2.
-${clozeHintRule(normalized.clozeHints)}`
-    : "";
+  const clozeRules = wantsCloze ? clozeRulesBlock(normalized) : "";
 
   return `You are an expert Anki flashcard author. Generate flashcards about a topic using accurate, widely accepted knowledge.
 

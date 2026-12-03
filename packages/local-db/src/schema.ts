@@ -69,6 +69,7 @@ const cards = new Table(
     created_at: column.text,
     updated_at: column.text,
     occlusion_data: column.text,
+    one_by_one: column.integer,
     source_chunk_id: column.text,
     source_ref: column.text,
     source_quote: column.text,

@@ -12,6 +12,7 @@ const CONTENT_FIELDS = [
   "cloze_text",
   "extra",
   "occlusion_data",
+  "one_by_one",
   "tags",
 ] as const;
 

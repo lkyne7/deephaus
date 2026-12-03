@@ -91,6 +91,9 @@ export const ICON_NAMES = {
   settings: "settings-outline",
   lightbulb: "bulb-outline",
   arrowUp: "arrow-up",
+  arrowDownward: "arrow-down",
+  leaf: "leaf-outline",
+  target: "locate-outline",
   cursor: "hand-left-outline",
   boxDraw: "scan-outline",
 } as const;
@@ -188,6 +191,9 @@ export const SF_SYMBOLS: Partial<Record<IconName, string>> = {
   pause: "pause.circle",
   lightbulb: "lightbulb",
   arrowUp: "arrow.up",
+  arrowDownward: "arrow.down",
+  leaf: "leaf",
+  target: "scope",
   cursor: "cursorarrow",
   boxDraw: "rectangle.dashed",
 };
