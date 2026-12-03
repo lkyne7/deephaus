@@ -29,6 +29,7 @@ import { FeaturedIcon } from "@/components/ui/featured-icon";
 import { Icon } from "@/components/ui/icon";
 import { Field } from "@/components/ui/input";
 import { ProgressBar } from "@/components/ui/progress-bar";
+import { ExamDetailSkeleton } from "@/components/ui/skeleton-patterns";
 import {
   ScreenHeader,
   type ScreenHeaderMenuAction,
@@ -251,9 +252,9 @@ export default function ExamDetailScreen() {
     return (
       <View style={styles.root}>
         <ScreenHeader title="Exam" backFallback="/exams" />
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
+        <ScrollView contentInsetAdjustmentBehavior="automatic" scrollEnabled={false}>
+          <ExamDetailSkeleton />
+        </ScrollView>
       </View>
     );
   }

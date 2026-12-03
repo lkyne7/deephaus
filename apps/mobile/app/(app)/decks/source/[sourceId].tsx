@@ -3,11 +3,12 @@ import type { JSONContent } from "@tiptap/core";
 import { useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { LoadError } from "@/components/load-error";
 import SourceDocumentView, { type SourceDocumentTheme } from "@/components/source-document-dom";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { ParagraphSkeleton } from "@/components/ui/skeleton-patterns";
 import { api } from "@/lib/api";
 import { serverError } from "@/lib/friendly-error";
 import type { ThemeColors } from "@/lib/theme";
@@ -112,7 +113,7 @@ export default function SourceScreen() {
           style={styles.error}
         />
       ) : !loaded ? (
-        <ActivityIndicator color={colors.accent} style={styles.spinner} />
+        <ParagraphSkeleton lines={12} label="Loading the source" style={styles.skeleton} />
       ) : loaded.kind === "file" ? (
         <View style={styles.web}>
           <WebView
@@ -130,7 +131,7 @@ export default function SourceScreen() {
           />
           {fileLoading ? (
             <View style={styles.loading} pointerEvents="none">
-              <ActivityIndicator color={colors.accent} accessibilityLabel="Loading the file" />
+              <ParagraphSkeleton lines={12} label="Loading the file" style={styles.skeleton} />
             </View>
           ) : null}
         </View>
@@ -155,7 +156,8 @@ function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.bgCanvas },
     web: { flex: 1, backgroundColor: colors.bgCanvas },
-    spinner: { marginTop: 120 },
+    // Under the header, in the page's reading width.
+    skeleton: { paddingHorizontal: 20, paddingTop: 16 },
     // Over the web view while the file downloads; a large PDF takes a few seconds.
     loading: {
       position: "absolute",
@@ -163,8 +165,6 @@ function createStyles(colors: ThemeColors) {
       left: 0,
       right: 0,
       bottom: 0,
-      alignItems: "center",
-      justifyContent: "center",
       backgroundColor: colors.bgCanvas,
     },
     error: { marginTop: 120 },

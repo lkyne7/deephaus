@@ -11,7 +11,6 @@ import {
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -22,12 +21,13 @@ import {
   Text,
   View,
 } from "react-native";
-import { ExamStatRow } from "@/components/exams/stat-row";
+import { ExamStatRow, ExamStatRowSkeleton } from "@/components/exams/stat-row";
 import { TagPickerSheet } from "@/components/exams/tag-picker-sheet";
 import { OfflineNotice } from "@/components/offline-notice";
 import { Button } from "@/components/ui/button";
 import { DeckSelect } from "@/components/ui/deck-select";
 import { FeaturedIcon } from "@/components/ui/featured-icon";
+import { PlainRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import { Field } from "@/components/ui/input";
 import { Icon } from "@/components/ui/icon";
 import { ScreenHeader } from "@/components/ui/screen-header";
@@ -419,7 +419,7 @@ export default function CreateExamScreen() {
             What does it cover?
           </Text>
           {!options && !optionsError && (
-            <ActivityIndicator color={colors.accent} style={{ paddingVertical: 12 }} />
+            <PlainRowsSkeleton rows={4} label="Loading your decks" />
           )}
           {optionsError && !options && (
             <View style={styles.inlineNote}>
@@ -602,7 +602,7 @@ export default function CreateExamScreen() {
             ) : previewError ? (
               <Text style={styles.helper}>{previewError}</Text>
             ) : (
-              <ActivityIndicator color={colors.accent} style={{ paddingVertical: 12 }} />
+              <ExamStatRowSkeleton />
             )}
           </View>
         ) : null}
