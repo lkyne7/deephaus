@@ -2163,3 +2163,19 @@ Release source: `0b08346` on `main` (#156, on top of #154's release `274e509`). 
 **Not tested:** an export on production or on the Render worker (the 16-at-a-time speed was measured on a Mac); a Quizlet import signed in on production.
 
 Rollback reference: web `dpl_8damtUA5TDq1G8iMNEnv55msaCwo` (source `274e509`, the #154 release); Anki worker `2fae4c3`.
+
+## Web release — December 2, 2026: leaderboard categories and Insights deck menu
+
+Release source: `0adc7ee` on `main` (#158, on top of #156's release `0b08346`). Migration `20261221120000_leaderboard_categories.sql` applied to staging (`20261203014048`) and production (`20261203014821`) before the web deploys. No worker, PowerSync or environment change; the phone leaderboard is unchanged.
+
+- **What changes:** the Insights leaderboard gets four categories (Reviews, Streak, Retention, Cards learned), a "Your standing" panel (rank of total, top-half percentile, who to pass next, who is closing in, bar against first place), a top-three podium and the rows around you. New `get_leaderboard` RPC (security definer, service role only); `get_review_leaderboard` stays for phone builds, and requests without `category` still get 25 reviews rows. The Insights deck dropdown now uses the app's own menu instead of the browser's select.
+
+**Validation:** at the PR head after merging main: web typecheck, lint, 1,138 web tests (181 files), `test:launch` (450), `typecheck:e2e`, package build (GitHub skipped the PR Launch checks run). SQL tested in PGlite with sample data, then on each database: `md5(prosrc)` = `e784a170…` matches the file, anon/authenticated cannot execute, each category under 75 ms on staging's 43k review rows (production has 21k).
+
+**Staging:** `dpl_12DnBFkFjEjhQPvG2zUNQ7aHwwxr`, release ID `0adc7ee` found in the served chunks. Signed in (built-in browser): all four categories return 200 with totals and neighbours, Streak tab renders, no console errors.
+
+**Production:** `dpl_xxfYhGiTUHDsie5MYuFAtWRiiUMf`, release ID `0adc7ee` found in the served chunks, alias `www.deephaus.ai`. `/api/health` 200; `/api/stats/leaderboard` signed out returns 401; 98 requests in the first 15 minutes, no 5xx. The live release `0b08346` was an ancestor of `0adc7ee` before deploying.
+
+**Not tested:** signed in on production.
+
+Rollback reference: web `dpl_AHkKN1MxGjvWzkJY2AfBzGoKS85v` (source `0b08346`, the #156 release). The migration is additive and can stay on a rollback.
