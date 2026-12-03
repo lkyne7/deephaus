@@ -2179,3 +2179,36 @@ Release source: `0adc7ee` on `main` (#158, on top of #156's release `0b08346`). 
 **Not tested:** signed in on production.
 
 Rollback reference: web `dpl_AHkKN1MxGjvWzkJY2AfBzGoKS85v` (source `0b08346`, the #156 release). The migration is additive and can stay on a rollback.
+
+## Web release — December 2, 2026: phone deck page parity
+
+Release source: `76628f8` on `main` (#160, on top of #158's release `0adc7ee`). No migration, worker, PowerSync or environment change. The change is in `apps/mobile` plus new `packages/api-client` methods. The web snapshot carries that package code but serves the same pages. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - The phone deck page matches the web Decks panel: progress, next 30 days, three sample cards with See all → Cards, sources, Community rating and settings. Study and Add cards sit in a smaller pinned bottom bar.
+  - Sources open in a new screen. PDF, Word, PowerPoint and video files load in a web view from the signed `/api/sources/:id/file` link. Text sources load from `/api/sources/:id/document` and render with the shared `sourceDocToHtml` in an Expo DOM view.
+  - The study settings sheet adds the FSRS parameters row, Clear deck preset and a link to the global study settings.
+  - api-client adds `getDeckSummary`, `getDeckForecast`, `getSourceFile` and `getSourceDocument`.
+
+**Validation:** at the PR head after merging main, all ran locally because GitHub skipped the PR Launch checks run:
+- package build;
+- typechecks for web, mobile, desktop and extraction worker;
+- web lint and web tests;
+- extraction-worker and local-db tests;
+- `test:launch` and `typecheck:e2e`.
+
+Before the PR, checked in the iOS simulator against staging:
+- three sample cards, aligned with the Cards title;
+- two PDFs, a .docx and a text source opened;
+- all study settings fields shown.
+
+**Staging:** `dpl_GUDP112i6xyRwyp6bBXLiktgygpg`, release ID `76628f8` found in the served chunks. As the staging test account (bearer token):
+- `/api/decks/:id/summary`, `/api/decks/:id/simulate?days=30` and `/api/projects/:id` returned 200;
+- `/api/sources/:id/file` returned 200 with a URL for a PDF and a .docx;
+- `/api/sources/:id/document` returned 200 for the PDF (744 blocks), the .docx and a text source.
+
+**Production:** `dpl_8gdWWdWP1gnE66i3AWgP9MKuWorU`, release ID `76628f8` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200, and `/api/sources/:id/document` signed out returned 401. Before deploying, the live release `0adc7ee` was confirmed to be an ancestor of `76628f8`.
+
+**Not tested:** signed in on production; the phone screens on a TestFlight build.
+
+Rollback reference: web `dpl_xxfYhGiTUHDsie5MYuFAtWRiiUMf` (source `0adc7ee`, the #158 release).
