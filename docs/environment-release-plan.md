@@ -2241,3 +2241,24 @@ Release source: `db14f73` on `main` (#159, on top of #160's release `76628f8`). 
 **Not tested:** signed in on production; the phone screen on a TestFlight build; the "around you" gap with a board larger than six people.
 
 Rollback reference: web `dpl_8gdWWdWP1gnE66i3AWgP9MKuWorU` (source `76628f8`, the #160 release).
+
+## Web release — December 3, 2026: one-by-one clozes, Anki export history, Quizlet export
+
+Release source: `29227ed` on `main` (#162, on top of #159's release `db14f73`). Migration `20261222120000_card_one_by_one.sql` (additive `cards.one_by_one boolean not null default false`) was applied to staging and production on 2026-12-02, before this release; the column was confirmed in production before deploying. PowerSync already syncs `cards.*`, so no sync change. The Render Anki worker was redeployed (import reads AnKing's "One by one" field; export writes it and the history fixes). No environment change. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - c1–c9 clozes, and a per-card "Reveal one by one" switch for clozes: study reveals the asked blanks one at a time (Space, click or Reveal next; "," shows all) on web and phone. Generation has a "One-by-one lists" setting (off by default); Anki import reads AnKing's "One by one" field.
+  - Anki export: one-by-one cards go to a "Cloze (one by one)" note type (fixed id 1732000000007) whose front reveals Anki's blanks one at a time. Note GUIDs are `dekki:<card id>` and Basic/Cloze note types have fixed ids, so a re-export updates notes instead of duplicating them. Review log answer times come from `review_logs.response_ms`. Empty-front basic cards export with "(No front)" instead of being dropped with their history. Suspended learning cards get an exact (epoch) due, which Anki's import leaves alone. The finished export says to tick "Import any learning progress" (off by default in Anki) and stays on screen.
+  - Export for Quizlet, words only: `GET /api/export/quizlet` (gzipped JSON), a web deck-menu dialog (Copy cards / Download .txt) and a phone deck-menu item that shares a .txt. One row per cloze number; image occlusion and picture-only cards are left out.
+
+**Validation:** with main merged into the branch, every Launch checks step ran locally (desktop Electron test skipped, no desktop change): web 1143 tests, launch 472, phone 246, all typechecks and lint. GitHub started no PR Launch checks run. The staging AnKing deck (28,653 cards) was exported and imported with Anki 25.09's own library; card by card, all dues, intervals, reps, lapses, suspensions and 20,620 review logs matched (3 suspended-new schedules for cloze numbers missing from the text have no card).
+
+**Staging:** `dpl_Fs7jCPeg3bPoFFXVHtMeSy1ugXom`, release ID `29227ed` found in the served chunks. Signed in (built-in browser, Luke's staging account): `/api/export/quizlet` returned 19 rows for the 8-card one-by-one test deck; an Anki export job ran inline to ready (8 cards, 1 schedule, 1 review log); the study page showed "Reveal next 1 of 3" with no new console errors. As the staging test account (bearer token), `/api/export/quizlet` on the AnKing deck returned 200 gzipped in 25 s: 35,065 rows, 14.65 MB of text, under Vercel's response limit only because of the gzip.
+
+**Production:** `dpl_BfSMVHtizAaLefzVy6UAFGvFWq4N`, release ID `29227ed` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200 and `/api/export/quizlet` signed out returned 401. Request logs for the new deployment over its first minutes: 83 × 200 and the one 401, no 5xx. Before deploying, the live release `db14f73` was confirmed to be an ancestor of `29227ed`.
+
+**Render Anki worker:** `0b08346` → `29227ed` (`dep-dc8gb03rjlhs73f905m0`, 2m 20s) from the built-in browser, after confirming no import or export job was pending or processing. Production `/api/health` afterwards: database, extraction worker and Anki worker all ok.
+
+**Not tested:** signed in on production; pasting into Quizlet itself (needs a Quizlet login); the phone screens on a TestFlight build. Production's "AnKing 2" deck predates the One by one import and needs a re-import to pick up the flag.
+
+Rollback reference: web `dpl_Bbj1zC74PpY2WapsPQuUTcvdfiCr` (source `db14f73`, the #159 release).
