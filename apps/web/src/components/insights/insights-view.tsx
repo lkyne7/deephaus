@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ActivityHeatmap } from "@/components/insights/activity-heatmap";
 import { ChartCard, ColumnChart, ShareChart } from "@/components/insights/insights-charts";
+import { InsightsDeckMenu } from "@/components/insights/insights-deck-menu";
 import { InsightsLeaderboard } from "@/components/insights/insights-leaderboard";
 import { OfflineNotice } from "@/components/offline-gate";
 import { useSettings } from "@/components/settings/settings-context";
@@ -164,25 +165,13 @@ export function InsightsView({ initialDeckId }: { initialDeckId: string | null }
       <div className="dh-page-head">
         <h1 className="dh-title">Insights</h1>
         <span className="dh-spacer" />
-        <label className="dh-insights__deck">
-          <span className="dh-insights__deck-label">
-            {overview?.per_deck.find((option) => option.deck_id === deck)?.name ?? "All decks"}
-          </span>
-          <i className="ri-arrow-down-s-line" aria-hidden />
-          <select
-            aria-label="Deck"
-            value={deck}
-            disabled={!online}
-            onChange={(event) => setDeck(event.target.value)}
-          >
-            <option value={ALL}>All decks</option>
-            {overview?.per_deck.map((option) => (
-              <option key={option.deck_id} value={option.deck_id}>
-                {option.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <InsightsDeckMenu
+          decks={overview?.per_deck ?? []}
+          value={deck}
+          allValue={ALL}
+          disabled={!online}
+          onChange={setDeck}
+        />
         {online && !locked ? (
           <div className="dh-seg" role="group" aria-label="Date range">
             {RANGES.map((option) => (
