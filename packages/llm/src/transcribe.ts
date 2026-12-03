@@ -74,12 +74,18 @@ export async function transcribeDictation(
   }
 
   const openai = new OpenAI({ apiKey: options.apiKey! });
-  const file = await toFile(buffer, filename);
-  const response = await openai.audio.transcriptions.create({
-    file,
-    model: TRANSCRIBE_MODEL,
-    response_format: "json",
-    prompt: DICTATION_PROMPT,
-  });
-  return { text: response.text?.trim() ?? "" };
+  const transcribe = async (prompt?: string) => {
+    const response = await openai.audio.transcriptions.create({
+      file: await toFile(buffer, filename),
+      model: TRANSCRIBE_MODEL,
+      response_format: "json",
+      ...(prompt ? { prompt } : {}),
+    });
+    return response.text?.trim() ?? "";
+  };
+  const text = await transcribe(DICTATION_PROMPT);
+  if (text) return { text };
+  // A spelling prompt can lead the model to return nothing for short or
+  // quiet speech; one plain pass costs little and saves asking again.
+  return { text: await transcribe() };
 }

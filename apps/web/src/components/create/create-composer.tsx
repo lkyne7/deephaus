@@ -624,6 +624,7 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
             <VoicePromptButton
               className="dhc-tool"
               status={voice.status}
+              levelRef={voice.levelRef}
               seconds={voice.seconds}
               onToggle={() => {
                 setError(null);

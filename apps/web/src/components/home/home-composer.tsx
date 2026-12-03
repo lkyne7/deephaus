@@ -212,6 +212,7 @@ export function HomeComposer({ placeholder, variant = "flat", decks = [] }: Prop
           <VoicePromptButton
             className="dh-home-tool"
             status={voice.status}
+            levelRef={voice.levelRef}
             seconds={voice.seconds}
             disabled={!online && voice.status === "idle"}
             onToggle={voice.toggle}

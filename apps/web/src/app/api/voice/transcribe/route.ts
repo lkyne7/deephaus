@@ -73,7 +73,11 @@ export const POST = withApiTiming(async function POST(request: Request) {
       apiKey: process.env.OPENAI_API_KEY,
       mock: process.env.DEEPHAUS_USE_MOCK_LLM === "true" || !process.env.OPENAI_API_KEY,
     });
-    if (!text) return jsonError("We couldn't hear anything. Try again a little closer to the mic.", 422);
+    if (!text) {
+      // The browser already holds back silent recordings, so an empty result here is worth seeing in the logs.
+      console.warn("[voice transcribe] empty transcript", { type: file.type, bytes: buffer.length, extension });
+      return jsonError("We couldn't hear anything. Try again a little closer to the mic.", 422);
+    }
     return NextResponse.json({ text });
   } catch (err) {
     console.error("[voice transcribe] failed", err);
