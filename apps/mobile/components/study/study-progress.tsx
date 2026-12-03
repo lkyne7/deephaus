@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -16,9 +16,10 @@ const EASE = Easing.bezier(0.4, 0, 0.2, 1);
 
 /**
  * Where a study session stands, like the web review page's header: a rounded
- * bar on a soft track that grows as cards are answered, with "12 of 40" beside it.
+ * bar on a soft track that grows as cards are answered. No "12 of 40" beside
+ * it: the counts in the dock already say how many are left, as on web.
  */
-export function StudyProgress({ value, label }: { value: number; label?: string }) {
+export function StudyProgress({ value }: { value: number }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const reduceMotion = useReducedMotion();
@@ -38,23 +39,12 @@ export function StudyProgress({ value, label }: { value: number; label?: string 
         accessible
         accessibilityRole="progressbar"
         accessibilityLabel="Session progress"
-        accessibilityValue={{ min: 0, max: 100, now: Math.round(clamped * 100), text: label }}
+        accessibilityValue={{ min: 0, max: 100, now: Math.round(clamped * 100) }}
       >
         <Animated.View style={[styles.fill, fillStyle]} />
       </View>
-      {label ? (
-        <Text style={styles.label} numberOfLines={1} importantForAccessibility="no" accessibilityElementsHidden>
-          {label}
-        </Text>
-      ) : null}
     </View>
   );
-}
-
-/** "3 of 40": the card on screen, counted across everything left today. */
-export function studyPositionLabel(done: number, remaining: number): string {
-  const total = Math.max(1, done + remaining);
-  return `${Math.min(done + 1, total)} of ${total}`;
 }
 
 const HEIGHT = 6;
@@ -62,15 +52,11 @@ const HEIGHT = 6;
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     row: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 10,
       paddingHorizontal: 16,
       paddingTop: 4,
       paddingBottom: 8,
     },
     track: {
-      flex: 1,
       height: HEIGHT,
       borderRadius: HEIGHT / 2,
       overflow: "hidden",
@@ -80,14 +66,6 @@ function createStyles(colors: ThemeColors) {
       height: HEIGHT,
       borderRadius: HEIGHT / 2,
       backgroundColor: colors.accent,
-    },
-    label: {
-      minWidth: 44,
-      fontSize: 12,
-      lineHeight: 16,
-      color: colors.fgQuaternary,
-      textAlign: "right",
-      fontVariant: ["tabular-nums", "lining-nums"],
     },
   });
 }

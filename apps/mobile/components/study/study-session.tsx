@@ -49,7 +49,7 @@ import { ReviewDock, ReviewDockTools } from "@/components/study/review-dock";
 import { LookOver } from "@/components/study/look-over";
 import { SessionFinish } from "@/components/study/session-finish";
 import { StudyCardContent } from "@/components/study/study-card-content";
-import { StudyProgress, studyPositionLabel } from "@/components/study/study-progress";
+import { StudyProgress } from "@/components/study/study-progress";
 import { useOneByOneReveal } from "@/lib/study/one-by-one";
 import { StudyCardPanel, type StudyCardFields } from "@/components/study/study-card-panel";
 import { SwipeGradeCard } from "@/components/study/swipe-grade-card";
@@ -1351,7 +1351,6 @@ export function StudySession({
         />
         <StudyProgress
           value={stoppedAtGoal ? reviewed / Math.max(1, reviewed + remaining) : 1}
-          label={reviewed > 0 ? `${reviewed} of ${reviewed + (stoppedAtGoal ? remaining : 0)}` : undefined}
         />
         {noticeLine}
         <SessionFinish
@@ -1511,7 +1510,7 @@ export function StudySession({
         ]}
       />
 
-      <StudyProgress value={progress} label={studyPositionLabel(reviewed, remaining)} />
+      <StudyProgress value={progress} />
       {noticeLine}
 
       {examOnly ? (

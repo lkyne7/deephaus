@@ -42,7 +42,7 @@ export function LookOver({
 
   return (
     <View style={styles.root}>
-      <StudyProgress value={(index + 1) / misses.length} label={`${index + 1} of ${misses.length}`} />
+      <StudyProgress value={(index + 1) / misses.length} />
       <ScrollView
         key={miss.key}
         style={{ flex: 1 }}
