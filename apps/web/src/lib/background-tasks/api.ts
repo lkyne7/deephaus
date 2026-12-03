@@ -71,6 +71,19 @@ export type SourceExtractionJob = {
   pages_completed: number;
   quality_score: number | null;
   generation_job_id: string | null;
+  /**
+   * How starting the card run went once the file was read. With no
+   * `generation_job_id`, "quota_exhausted" or "failed" means cards were asked for
+   * and not made; `generation_error` says why.
+   */
+  generation_status?:
+    | "not_requested"
+    | "pending"
+    | "started"
+    | "quota_exhausted"
+    | "failed"
+    | null;
+  generation_error?: string | null;
   error: string | null;
 };
 

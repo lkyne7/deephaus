@@ -180,6 +180,8 @@ export type CardUpdateBody = Partial<
 
 export type CreateCardBody = {
   project_id: string;
+  /** The source the card belongs under; the deck's first source when left out. */
+  source_id?: string;
   type?: "basic" | "cloze" | "image-occlusion";
   front?: string | null;
   back?: string | null;
@@ -458,7 +460,22 @@ export type SourceExtractionJobResponse = {
   pages_total: number | null;
   pages_completed: number;
   generation_job_id: string | null;
+  /**
+   * How starting the card run went once the file was read. With no
+   * `generation_job_id`, "quota_exhausted" or "failed" means cards were asked for
+   * and not made; `generation_error` says why. Absent from older servers.
+   */
+  generation_status?:
+    | "not_requested"
+    | "pending"
+    | "started"
+    | "quota_exhausted"
+    | "failed"
+    | null;
+  generation_error?: string | null;
   error: string | null;
+  /** Touched by the worker's heartbeat while it works on the file. */
+  updated_at?: string;
 };
 
 export type EnqueueAnkiExportResponse = {

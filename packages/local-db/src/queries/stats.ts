@@ -149,6 +149,41 @@ function computeStreak(
   );
 }
 
+/** How far back study days are read for the streak, as on the server (study-days.ts). */
+const STREAK_WINDOWS_DAYS = [200, 800, 3650] as const;
+
+/**
+ * The streak ending today. A streak that fills the 200 days first read is
+ * counted again from a longer window, as the server does, so a long streak is
+ * not shown cut to 201 days offline or while an answer is uploading.
+ */
+async function widenedLocalStreak(
+  db: AbstractPowerSyncDatabase,
+  now: Date,
+  firstWindow: string[],
+  dayStartHour: number,
+  timeZone?: string | null,
+): Promise<number> {
+  let streak = 0;
+  for (const [index, windowDays] of STREAK_WINDOWS_DAYS.entries()) {
+    let reviewTimes = firstWindow;
+    if (index > 0) {
+      const since = new Date(now);
+      since.setDate(since.getDate() - windowDays);
+      reviewTimes = (
+        await db.getAll<{ review: string }>(
+          `SELECT review FROM review_logs WHERE COALESCE(undone,0)=0 AND review >= ?`,
+          [since.toISOString()],
+        )
+      ).map((row) => row.review);
+    }
+    streak = computeStreak(reviewTimes, dayStartHour, timeZone);
+    // Short of the window's edge, nothing earlier could extend it.
+    if (streak < windowDays - 1) break;
+  }
+  return streak;
+}
+
 /** Local replica of GET /api/stats/dashboard (community flags excluded). */
 export async function getLocalDashboardStats(
   db: AbstractPowerSyncDatabase,
@@ -216,7 +251,9 @@ export async function getLocalDashboardStats(
     reviewed_today: Number(aggregates?.reviewed_today ?? 0),
     cards_learned_today: Number(aggregates?.learned_today ?? 0),
     retention_pct: retentionPct,
-    streak: computeStreak(
+    streak: await widenedLocalStreak(
+      db,
+      now,
       studyDays.map((row) => row.review),
       global.day_start_hour,
       global.timezone,
@@ -240,6 +277,8 @@ export interface LocalReviewHeatmap {
   year: number;
   counts: Record<string, number>;
   forecast: Record<string, number>;
+  /** The study day it is now (saved timezone and rollover hour), as the server sends. */
+  today: string;
 }
 
 /** Local replica of GET /api/stats/heatmap. */
@@ -280,6 +319,10 @@ export async function getLocalReviewHeatmap(
     );
     if (day.startsWith(`${year}-`)) counts[day] = (counts[day] ?? 0) + 1;
   }
+  // The forecast starts tomorrow, as on the server: cards due later today
+  // belong to today's queue, and counted here they set the colour scale for
+  // every day after.
+  const today = studyDayKey(new Date(), global.day_start_hour, global.timezone);
   const forecast: Record<string, number> = {};
   for (const row of forecastRows) {
     const day = studyDayKey(
@@ -287,8 +330,9 @@ export async function getLocalReviewHeatmap(
       global.day_start_hour,
       global.timezone,
     );
+    if (day <= today) continue;
     if (day.startsWith(`${year}-`)) forecast[day] = (forecast[day] ?? 0) + 1;
   }
 
-  return { year, counts, forecast };
+  return { year, counts, forecast, today };
 }

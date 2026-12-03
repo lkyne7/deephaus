@@ -478,9 +478,30 @@ export async function restoreLocalReviewState(
 
     if (input.reviewState == null) {
       if (existing) {
-        await tx.execute(`DELETE FROM card_reviews WHERE id = ?`, [
-          existing.id,
-        ]);
+        // The suspended flag lives on this row. A card suspended after the
+        // review being undone created the row stays suspended: keep the row
+        // as the placeholder a never-studied suspended card has (a new card
+        // at version 0), as restore_card_review does. Deleting it would hand
+        // the card back to study.
+        const flag = await tx.getOptional<{ suspended: number | null }>(
+          `SELECT suspended FROM card_reviews WHERE id = ?`,
+          [existing.id],
+        );
+        if (Number(flag?.suspended ?? 0) !== 0) {
+          await tx.execute(
+            `UPDATE card_reviews SET
+               due = ?, stability = 0, difficulty = 0, elapsed_days = 0,
+               scheduled_days = 0, learning_steps = 0, reps = 0, lapses = 0,
+               state = 0, last_review = NULL, stability_fast = NULL,
+               fsrs_version = 6, version = 0, updated_at = ?
+             WHERE id = ?`,
+            [nowIso, nowIso, existing.id],
+          );
+        } else {
+          await tx.execute(`DELETE FROM card_reviews WHERE id = ?`, [
+            existing.id,
+          ]);
+        }
       }
     } else {
       const state = input.reviewState;
@@ -594,6 +615,24 @@ export async function restoreLocalReviewState(
       now,
     }),
   };
+}
+
+/**
+ * Whether the card is on this device. A card deleted on another device leaves
+ * the replica at the next sync, but a study session or list opened before then
+ * still shows it. Answering or suspending it here would look saved, be refused
+ * by the server ("Card not found") and be dropped, so callers check first and
+ * answer as the server does: 404.
+ */
+export async function localCardExists(
+  db: AbstractPowerSyncDatabase,
+  cardId: string,
+): Promise<boolean> {
+  const row = await db.getOptional<{ id: string }>(
+    `SELECT id FROM cards WHERE id = ?`,
+    [cardId],
+  );
+  return row != null;
 }
 
 /** Suspend/unsuspend every ordinal of a card locally. */

@@ -3,7 +3,7 @@ import { getOfflineUserId } from "@/lib/offline/identity";
 import posthog from "posthog-js";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { useQuery, useStatus } from "@powersync/react";
+import { useQuery } from "@powersync/react";
 import { createLibraryMediaSource, type LibraryMediaSource } from "@deephaus/local-db";
 import {
   isDesktopApp,
@@ -23,7 +23,7 @@ import {
   offlineEnabled,
 } from "@/lib/offline/db";
 import { createClient } from "@/lib/supabase/client";
-import { useOnline } from "@/lib/offline/use-online";
+import { useSyncHealth } from "@/lib/offline/use-sync-health";
 import { useDesktopBridge } from "@/components/desktop/use-desktop-bridge";
 type LibraryControls = {
   state: MediaReadiness | null;
@@ -82,8 +82,9 @@ function AccountLibrary({
   userId: string;
   onControls: (controls: LibraryControls | null) => void;
 }) {
-  const status = useStatus(),
-    online = useOnline();
+  const syncHealth = useSyncHealth();
+  const wasOffline = useRef(false);
+  const { status, online } = syncHealth;
   const { data: pending } = useQuery<{ count: number }>(
     "SELECT COUNT(*) count FROM ps_crud",
   );
@@ -173,7 +174,10 @@ function AccountLibrary({
   }, [userId]);
   useEffect(() => {
     manager.current?.setPaused(paused || !online);
-    if (online && !paused) void manager.current?.run();
+    // Back from offline: files that failed while the connection was bad get
+    // their tries back, or an outage left them failed until "Check downloads".
+    if (online && !paused) void manager.current?.run(wasOffline.current);
+    wasOffline.current = !online;
   }, [online, paused]);
   useEffect(() => {
     // A disconnected transport may keep "downloading" set while reconnecting.
@@ -192,7 +196,8 @@ function AccountLibrary({
     reportedFailure.current = failed;
   }, [state]);
   const pendingCount = Number(pending?.[0]?.count ?? 0);
-  const uploadError = !!status.uploadError;
+  // Changes made offline wait; only an upload refused with a connection is a failure.
+  const uploadError = syncHealth.uploadFailed;
   useEffect(() => {
     onControls({
       state, pending: pendingCount, uploadError,
@@ -239,7 +244,7 @@ export function OfflineLibrarySettings() {
         <div className="dh-meter dhs-meter-gap"><span style={{ width: `${Math.min(100, ((state?.downloaded ?? 0) / (state?.total ?? 1)) * 100)}%` }} /></div>
       ) : null}
       {state?.error && <p role="alert" className="dhs-error">{state.error}</p>}
-      {uploadError && <p role="alert" className="dhs-help">Your changes are saved on {place}. <a href="/login">Sign in again to sync</a>.</p>}
+      {uploadError && <p role="alert" className="dhs-help">Your changes are saved on {place}. Syncing them failed and will be tried again; if this goes on, <a href="/login">sign in again</a>.</p>}
     </section>
   );
 }

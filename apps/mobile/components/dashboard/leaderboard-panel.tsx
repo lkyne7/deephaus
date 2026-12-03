@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import type { LeaderboardData, LeaderboardPeriod } from "@deephaus/api-client";
 import { Card } from "@/components/ui/card";
@@ -16,7 +16,8 @@ const PERIODS: Array<{ value: LeaderboardPeriod; label: string }> = [
 
 const TOP_ROWS = 5;
 
-export function LeaderboardPanel() {
+/** `refreshKey` changes when Insights is shown again or pulled down: load again. */
+export function LeaderboardPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [period, setPeriod] = useState<LeaderboardPeriod>("week");
@@ -24,23 +25,35 @@ export function LeaderboardPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const online = useOnline();
+  // The period the rows on screen belong to; null when there are none.
+  const shownPeriod = useRef<LeaderboardPeriod | null>(null);
+  const request = useRef(0);
 
   const load = useCallback(
     async (target: LeaderboardPeriod) => {
+      const asked = ++request.current;
+      // A refresh of the period on screen keeps its rows up meanwhile, and
+      // keeps them if it fails.
+      const refreshing = shownPeriod.current === target;
       if (!online) {
         setLoading(false);
-        setError("The leaderboard needs an internet connection.");
+        if (!refreshing) setError("The leaderboard needs an internet connection.");
         return;
       }
-      setLoading(true);
+      if (!refreshing) setLoading(true);
       setError(null);
       try {
-        setData(await api.getLeaderboard(target));
+        const next = await api.getLeaderboard(target);
+        if (asked !== request.current) return;
+        shownPeriod.current = target;
+        setData(next);
       } catch {
+        if (asked !== request.current || refreshing) return;
+        shownPeriod.current = null;
         setError("Could not load the leaderboard.");
         setData(null);
       } finally {
-        setLoading(false);
+        if (asked === request.current) setLoading(false);
       }
     },
     [online],
@@ -48,7 +61,7 @@ export function LeaderboardPanel() {
 
   useEffect(() => {
     void load(period);
-  }, [load, period]);
+  }, [load, period, refreshKey]);
 
   const top = data?.entries.slice(0, TOP_ROWS) ?? [];
   const meInTop = top.some((entry) => entry.isMe);

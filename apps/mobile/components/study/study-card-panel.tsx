@@ -17,6 +17,7 @@ import { KeyboardScreen } from "@/components/ui/keyboard-screen";
 import { SheetHeader } from "@/components/ui/sheet-header";
 import { useAutoSaveCard } from "@/hooks/use-auto-save-card";
 import { offlineData } from "@/lib/offline-data";
+import { restoredTagsInput } from "@/lib/card-draft";
 import { buildCardUpdateBody, cardUpdateSnapshot } from "@/lib/card-text-editing";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
@@ -150,12 +151,12 @@ export function StudyCardPanel({ card, onClose, onSaved }: Props) {
     });
   }, [card.id, draft, cardType, occlusionData, occlusionFront, occlusionBack, onSaved]);
 
-  const { status: saveStatus, error: saveError, flush } = useAutoSaveCard({
+  const { status: saveStatus, error: saveError, flush, discard } = useAutoSaveCard({
     cardId: card.id,
     snapshot: saveSnapshot,
     onRestore: (value) => {
       const restored = JSON.parse(value);
-      setDraft((previous) => ({ ...previous!, type: restored.type, front: restored.front ?? "", back: restored.back ?? "", clozeText: restored.cloze_text ?? "", extra: restored.extra ?? "", tagsInput: (restored.tags ?? []).join(", ") }));
+      setDraft((previous) => ({ ...previous!, type: restored.type, front: restored.front ?? "", back: restored.back ?? "", clozeText: restored.cloze_text ?? "", extra: restored.extra ?? "", tagsInput: restoredTagsInput(restored.tags, previous!.tagsInput) }));
       setOcclusionData(restored.occlusion_data ?? null); setOcclusionFront(restored.front); setOcclusionBack(restored.back);
     },
     save: persistEdits,
@@ -171,13 +172,19 @@ export function StudyCardPanel({ card, onClose, onSaved }: Props) {
         error instanceof Error ? error.message : "Check your connection and try again.",
         [
           { text: "Try again", onPress: () => void closePanel() },
-          { text: "Close anyway", style: "destructive", onPress: onClose },
+          {
+            text: "Close anyway",
+            style: "destructive",
+            // Drop the edit for good. Left on the device, it would come back
+            // the next time this card is opened, over whatever it holds then.
+            onPress: () => void discard().then(onClose),
+          },
         ],
       );
       return;
     }
     onClose();
-  }, [flush, onClose]);
+  }, [flush, discard, onClose]);
 
   return (
     <Modal

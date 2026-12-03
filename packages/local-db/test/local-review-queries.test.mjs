@@ -24,6 +24,7 @@ registerHooks({
 });
 const { restoreLocalReviewState } = await import("../dist/queries/session.js");
 const { countLocalNewReviewsToday } = await import("../dist/queries/study.js");
+const { gradeCardLocally } = await import("../dist/mutations/reviews.js");
 
 const USER = "user-1";
 const DECK = "deck-1";
@@ -137,4 +138,159 @@ test("an undone new-card review gives its daily new-card allowance back", async 
   });
 
   assert.equal(await countLocalNewReviewsToday(db, DECK, today), 2);
+});
+
+function insertReview(db, row) {
+  db.insert("card_reviews", {
+    card_id: CARD,
+    user_id: USER,
+    cloze_ord: 0,
+    ...schedule,
+    suspended: 0,
+    version: 1,
+    ...row,
+  });
+}
+
+test("undoing the first review of a card suspended since keeps it suspended", async () => {
+  const db = deckWithCard();
+  // The review created the row; the card was suspended afterwards.
+  insertReview(db, { id: "review-1", suspended: 1 });
+  insertLog(db, {
+    id: "log-1",
+    review: schedule.last_review,
+    undone: 0,
+    next_state: JSON.stringify(schedule),
+    previous_state: null,
+  });
+
+  const restored = await restoreLocalReviewState(db, {
+    userId: USER,
+    cardId: CARD,
+    clozeOrd: 0,
+    reviewState: null,
+    logAction: "delete_latest",
+    logId: "log-1",
+  });
+
+  const row = await db.getOptional(
+    `SELECT id, suspended, state, reps, lapses, last_review, due, version FROM card_reviews WHERE card_id = ?`,
+    [CARD],
+  );
+  // The placeholder a never-studied suspended card has, on the same row.
+  assert.equal(row.id, "review-1");
+  assert.equal(Number(row.suspended), 1);
+  assert.equal(Number(row.state), 0);
+  assert.equal(Number(row.reps), 0);
+  assert.equal(Number(row.lapses), 0);
+  assert.equal(row.last_review, null);
+  assert.ok(row.due, "a placeholder keeps a due date, so the upload is not an unscheduled write");
+  assert.equal(Number(row.version), 0);
+  assert.equal(restored.is_new, true);
+  assert.equal(restored.state, 0);
+});
+
+test("undoing the first review of a card that is not suspended removes its row", async () => {
+  const db = deckWithCard();
+  insertReview(db, { id: "review-1" });
+  insertLog(db, {
+    id: "log-1",
+    review: schedule.last_review,
+    undone: 0,
+    next_state: JSON.stringify(schedule),
+    previous_state: null,
+  });
+
+  await restoreLocalReviewState(db, {
+    userId: USER,
+    cardId: CARD,
+    clozeOrd: 0,
+    reviewState: null,
+    logAction: "delete_latest",
+    logId: "log-1",
+  });
+
+  assert.equal(
+    await db.getOptional(`SELECT id FROM card_reviews WHERE card_id = ?`, [CARD]),
+    null,
+  );
+});
+
+test("redo after that undo restores the schedule and leaves the card suspended", async () => {
+  const db = deckWithCard();
+  insertReview(db, { id: "review-1", suspended: 1 });
+  insertLog(db, {
+    id: "log-1",
+    review: schedule.last_review,
+    undone: 0,
+    next_state: JSON.stringify(schedule),
+    previous_state: null,
+  });
+  const step = (logAction) =>
+    restoreLocalReviewState(db, {
+      userId: USER,
+      cardId: CARD,
+      clozeOrd: 0,
+      reviewState: null,
+      logAction,
+      logId: "log-1",
+    });
+
+  await step("delete_latest");
+  await step("insert");
+
+  const row = await db.getOptional(
+    `SELECT suspended, state, reps, version FROM card_reviews WHERE card_id = ?`,
+    [CARD],
+  );
+  assert.equal(Number(row.suspended), 1);
+  assert.equal(Number(row.state), schedule.state);
+  assert.equal(Number(row.reps), schedule.reps);
+  // Version 1 again: what the server holds after the same undo and redo.
+  assert.equal(Number(row.version), 1);
+});
+
+async function gradeOrdinal(db, clozeOrd) {
+  await gradeCardLocally(db, {
+    userId: USER,
+    cardId: CARD,
+    clozeOrd,
+    rating: 3,
+    review: null,
+    now: new Date("2026-11-20T10:00:00.000Z"),
+  });
+  return db.getOptional(
+    `SELECT suspended, state, version FROM card_reviews WHERE card_id = ? AND cloze_ord = ?`,
+    [CARD, clozeOrd],
+  );
+}
+
+test("a first answer to an ordinal of a suspended card leaves the card suspended", async () => {
+  const db = deckWithCard();
+  // Suspended before any study: one placeholder row at ordinal 0.
+  insertReview(db, {
+    id: "placeholder",
+    state: 0,
+    reps: 0,
+    last_review: null,
+    suspended: 1,
+    version: 0,
+  });
+
+  const row = await gradeOrdinal(db, 1);
+
+  assert.equal(Number(row.suspended), 1);
+  // The answer itself is recorded as usual.
+  assert.notEqual(Number(row.state), 0);
+  assert.equal(Number(row.version), 1);
+});
+
+test("a first answer is not suspended when the card has no rows or an active one", async () => {
+  const fresh = deckWithCard();
+  assert.equal(Number((await gradeOrdinal(fresh, 1)).suspended), 0);
+
+  const mixed = deckWithCard();
+  insertReview(mixed, { id: "active", cloze_ord: 1 });
+  insertReview(mixed, { id: "paused", cloze_ord: 2, suspended: 1 });
+  assert.equal(Number((await gradeOrdinal(mixed, 3)).suspended), 0);
 });

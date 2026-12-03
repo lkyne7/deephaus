@@ -606,6 +606,20 @@ function AccountBackgroundTasks({
                 start: 45,
                 end: 100,
               });
+            } else if (
+              job.generation_error?.trim() ||
+              (job.generation_status && job.generation_status !== "not_requested")
+            ) {
+              // The file was read, but the card run that was asked for didn't
+              // start: the usage limit was reached, or too many runs were going.
+              updateTask(taskId, {
+                status: "failed",
+                error:
+                  job.generation_error?.trim() ||
+                  "The file was added, but cards couldn't be made.",
+                pagesCompleted: job.pages_completed,
+                pagesTotal: job.pages_total ?? undefined,
+              });
             } else {
               updateTask(taskId, {
                 status: "ready",

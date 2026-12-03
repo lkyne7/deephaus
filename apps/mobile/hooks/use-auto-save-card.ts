@@ -3,6 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuth } from "@/lib/auth-context";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { serializeSave } from "@deephaus/shared";
+import { decodeDraft, draftDecision, encodeDraft } from "@/lib/card-draft";
 
 export type AutoSaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
 type Options = {
@@ -38,6 +39,10 @@ export function useAutoSaveCard({
   const [status, setStatus] = useState<AutoSaveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const baseline = useRef<{ key: string; snapshot: string } | null>(null);
+  // What the card itself holds as far as this editor knows: its content when
+  // opened, then each save that went through. A draft is stored with it, so a
+  // later restore can tell whether the card has changed since.
+  const saved = useRef<{ key: string; snapshot: string } | null>(null);
   // A return to the baseline still needs saving when an older edit is queued.
   const dirty = useRef(false);
   const revision = useRef(0);
@@ -69,6 +74,8 @@ export function useAutoSaveCard({
             latest.current?.key === edit.key &&
             latest.current.revision === edit.revision,
         );
+        if (saved.current?.key === edit.key)
+          saved.current = { key: edit.key, snapshot: edit.snapshot };
         // Mark it saved before awaiting storage, so a re-render meanwhile
         // doesn't see the old baseline and send the same save again.
         if (
@@ -80,8 +87,14 @@ export function useAutoSaveCard({
         }
         // Never remove a newer draft when an older request completes.
         await serializeSave(`storage:${edit.key}`, async () => {
-          if (latestRevisionByKey.current.get(edit.key) === edit.revision && (await readDraft(edit.key)) === edit.snapshot)
+          const stored = decodeDraft(await readDraft(edit.key));
+          if (!stored) return;
+          if (stored.snapshot !== edit.snapshot) {
+            // A newer edit is waiting: it now sits on top of what was just saved.
+            await writeDraft(edit.key, encodeDraft(stored.snapshot, edit.snapshot));
+          } else if (latestRevisionByKey.current.get(edit.key) === edit.revision) {
             await removeDraft(edit.key);
+          }
         });
       });
       if (
@@ -138,21 +151,26 @@ export function useAutoSaveCard({
     latest.current = edit;
     if (baseline.current?.key !== key) {
       baseline.current = { key, snapshot };
+      saved.current = { key, snapshot };
       dirty.current = false;
       setStatus("idle");
       setError(null);
 
       void serializeSave(`storage:${key}`, () => readDraft(key))
         .then((stored) => {
-          if (
-            latest.current?.key !== key ||
-            !stored ||
-            stored === snapshot ||
-            latest.current?.snapshot !== snapshot
-          )
+          if (latest.current?.key !== key || latest.current?.snapshot !== snapshot) return;
+          const decision = draftDecision(stored, snapshot);
+          if (decision.action === "discard") {
+            // Older than the card now is (or nothing new): restoring it would
+            // put old text back over newer, so it goes.
+            void serializeSave(`storage:${key}`, async () => {
+              if ((await readDraft(key)) === stored) await removeDraft(key);
+            }).catch(() => undefined);
             return;
+          }
+          if (decision.action !== "restore") return;
           if (restoreRef.current) {
-            restoreRef.current(stored);
+            restoreRef.current(decision.snapshot);
             setStatus("pending");
           } else {
             setError("An unsaved draft is available on this device.");
@@ -171,7 +189,12 @@ export function useAutoSaveCard({
     dirty.current = true;
     setStatus("pending");
     // Persist before the debounce/network request so closing the process doesn't lose edits.
-    void serializeSave(`storage:${key}`, () => writeDraft(key, snapshot)).catch(
+    void serializeSave(`storage:${key}`, () =>
+      writeDraft(
+        key,
+        encodeDraft(snapshot, saved.current?.key === key ? saved.current.snapshot : snapshot),
+      ),
+    ).catch(
       () => {
         setError("Device storage is full. Keep this editor open until saved.");
         setStatus("error");

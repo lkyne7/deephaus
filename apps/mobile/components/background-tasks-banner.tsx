@@ -1,8 +1,11 @@
 import * as Sharing from "expo-sharing";
+// Matches the download in background-tasks-context, which uses the legacy API.
+import * as LegacyFileSystem from "expo-file-system/legacy";
 import { router } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   StyleSheet,
   Text,
@@ -35,6 +38,46 @@ function pickBannerTask(tasks: BackgroundTask[]) {
   return finished[0] ?? null;
 }
 
+/**
+ * Where a finished export's file is now, or null if it is gone. The saved path is
+ * absolute, and an app update moves the app's folders, so the file is also looked for
+ * by name in today's cache folder. The system may clear that folder at any time.
+ */
+async function findExportFile(task: BackgroundTask): Promise<string | null> {
+  const candidates = [
+    task.exportLocalUri,
+    task.exportFilename && LegacyFileSystem.cacheDirectory
+      ? `${LegacyFileSystem.cacheDirectory}${task.exportFilename}`
+      : null,
+  ];
+  for (const uri of candidates) {
+    if (!uri) continue;
+    const info = await LegacyFileSystem.getInfoAsync(uri).catch(() => null);
+    if (info?.exists) return uri;
+  }
+  return null;
+}
+
+async function shareExport(task: BackgroundTask) {
+  try {
+    const uri = await findExportFile(task);
+    if (!uri) {
+      Alert.alert(
+        "Export no longer on this phone",
+        "The file is no longer saved here. Export the deck again to share it.",
+      );
+      return;
+    }
+    if (!(await Sharing.isAvailableAsync())) return;
+    await Sharing.shareAsync(uri, {
+      mimeType: "application/octet-stream",
+      dialogTitle: "Export Anki deck",
+    });
+  } catch {
+    Alert.alert("Couldn't share the export", "Export the deck again to share it.");
+  }
+}
+
 /** Default destination for a task: its deck, the import screen, or the share sheet. */
 export function openBackgroundTask(task: BackgroundTask) {
   if (task.kind === "generation" && task.projectId) {
@@ -47,14 +90,7 @@ export function openBackgroundTask(task: BackgroundTask) {
     return;
   }
   if (task.kind === "anki-export" && task.status === "ready" && task.exportLocalUri) {
-    void Sharing.isAvailableAsync().then((available) => {
-      if (available && task.exportLocalUri) {
-        return Sharing.shareAsync(task.exportLocalUri, {
-          mimeType: "application/octet-stream",
-          dialogTitle: "Export Anki deck",
-        });
-      }
-    });
+    void shareExport(task);
   }
 }
 

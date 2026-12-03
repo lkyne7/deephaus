@@ -9,8 +9,10 @@ import { LoadError } from "@/components/load-error";
 import SourceDocumentView, { type SourceDocumentTheme } from "@/components/source-document-dom";
 import { ScreenHeader } from "@/components/ui/screen-header";
 import { api } from "@/lib/api";
+import { serverError } from "@/lib/friendly-error";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
+import { useOnline } from "@/lib/use-online";
 
 /** Sources whose uploaded file is kept, so the original can be shown. */
 const FILE_TYPES = new Set(["pdf", "docx", "pptx", "video"]);
@@ -23,7 +25,8 @@ function errorText(error: unknown): string {
   if (error instanceof ApiError && error.status === 425) {
     return "This source is still being read. Try again in a minute.";
   }
-  return error instanceof Error ? error.message : "Check your connection and try again.";
+  // Sources are read from the server; with no answer, say so plainly.
+  return serverError(error);
 }
 
 /**
@@ -84,6 +87,15 @@ export default function SourceScreen() {
       cancelled = true;
     };
   }, [sourceId, params.type, attempt]);
+
+  // A source that failed to open offline opens by itself on reconnecting.
+  const online = useOnline();
+  const failed = error != null;
+  useEffect(() => {
+    if (online && failed) setAttempt((n) => n + 1);
+    // Only a change in connection retries; a failure while online waits for Try again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online]);
 
   const openLink = useCallback(async (href: string) => {
     await WebBrowser.openBrowserAsync(href);

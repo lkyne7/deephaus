@@ -144,6 +144,24 @@ function dueRowToQueueItem(row: LocalDueRow): StudyQueueItem {
   };
 }
 
+/**
+ * By card and gap, the order get_deck_due_reviews returns. The queue's sort by
+ * due date is stable, so reviews sharing a due time (every Anki-imported card
+ * due on one day does) keep this order, and a daily cap then serves the same
+ * cards here as the server would. SQLite's own order is whatever it stored.
+ */
+function inServerOrder(rows: LocalDueRow[]): LocalDueRow[] {
+  const key = (row: LocalDueRow) => {
+    const fields = row as unknown as { card_id?: unknown; cloze_ord?: unknown };
+    return [String(fields.card_id ?? ""), Number(fields.cloze_ord ?? 0)] as const;
+  };
+  return [...rows].sort((a, b) => {
+    const [aCard, aOrd] = key(a);
+    const [bCard, bOrd] = key(b);
+    return aCard < bCard ? -1 : aCard > bCard ? 1 : aOrd - bOrd;
+  });
+}
+
 /** Due reviews for a deck with card content — one row per (card, cloze_ord). */
 export async function fetchLocalDueRows(
   db: AbstractPowerSyncDatabase,
@@ -161,7 +179,7 @@ export async function fetchLocalDueRows(
        AND cr.state != 0`,
     [deckId, nowIso],
   );
-  return rows.map(dueRowToQueueItem);
+  return inServerOrder(rows).map(dueRowToQueueItem);
 }
 
 /** Learning/relearning cards inside the learn-ahead window (strictly after now). */
@@ -186,7 +204,7 @@ export async function fetchLocalLearnAheadRows(
        AND cr.state IN (1, 3)`,
     [deckId, nowIso, horizonIso],
   );
-  return rows.map(dueRowToQueueItem);
+  return inServerOrder(rows).map(dueRowToQueueItem);
 }
 
 /** Mirrors fetchUpcomingStudyRows on the web: reviews due by `untilIso` but not yet. */
@@ -208,7 +226,7 @@ export async function fetchLocalUpcomingRows(
        AND cr.state = 2`,
     [deckId, nowIso, untilIso],
   );
-  return rows.map(dueRowToQueueItem);
+  return inServerOrder(rows).map(dueRowToQueueItem);
 }
 
 /** Mirrors the count_new_study_cards RPC against the local replica. */
