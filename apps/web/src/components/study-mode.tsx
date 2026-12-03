@@ -67,6 +67,7 @@ import {
 import { studySitting, type SittingCard } from "@/lib/study/sitting";
 import { useAutoplayCardAudio } from "@/lib/study/use-autoplay-card-audio";
 import { useStudyMediaPreload } from "@/lib/study/use-study-media-preload";
+import { useOneByOneReveal } from "@/lib/study/one-by-one";
 import { deckHref } from "@/lib/decks/deck-link";
 
 type Grade = "again" | "hard" | "good" | "easy";
@@ -83,6 +84,8 @@ interface ReviewCard {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  /** Cloze cards: the asked blanks are revealed one at a time. */
+  one_by_one?: boolean;
   tags: string[];
   state: number;
   due: string;
@@ -1228,11 +1231,13 @@ function StudyCardView({
   });
 
   const busy = submitting || gradesSaving;
+  const oneByOne = useOneByOneReveal(card, revealed, setRevealed);
   useStudyShortcuts({
     panelMode,
     setPanelMode,
     revealed,
-    onReveal: () => setRevealed(true),
+    onReveal: oneByOne.revealNext,
+    onRevealAll: oneByOne.stepping ? oneByOne.revealAll : undefined,
     onGrade: grade,
     // The dock is disabled while an undo, redo or suspend is in flight; so are the keys.
     gradingBlocked: submitting,
@@ -1311,15 +1316,25 @@ function StudyCardView({
           cardKey={card.queue_key}
           revealed={revealed}
           textScaleIndex={textScaleIndex}
+          steps={
+            oneByOne.stepping
+              ? { shown: oneByOne.shown, onRevealNext: oneByOne.revealNext }
+              : undefined
+          }
         />
       }
       dock={
         <StudyDock
           revealed={revealed}
-          onReveal={() => setRevealed(true)}
+          onReveal={oneByOne.revealNext}
           onGrade={grade}
           intervals={card.intervals}
           disabled={submitting}
+          steps={
+            oneByOne.stepping
+              ? { shown: oneByOne.shown, total: oneByOne.total, onRevealAll: oneByOne.revealAll }
+              : undefined
+          }
         />
       }
       meta={

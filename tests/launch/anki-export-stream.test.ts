@@ -23,7 +23,8 @@ const cards: ExportCardRow[] = [
   { id: "1", type: "basic", front: 'One <img src="https://cdn.test/card-media/a.png">', back: "Back one", cloze_text: null, extra: null, tags: ["t"] },
   { id: "2", type: "cloze", front: null, back: null, cloze_text: "Two {{c1::x}} ![pic](https://cdn.test/card-media/noext)", extra: '<img src="https://cdn.test/card-media/a.png">', tags: [] },
   { id: "3", type: "basic", front: 'Three <img src="https://cdn.test/card-media/missing.png">', back: "Back three", cloze_text: null, extra: null, tags: [] },
-  { id: "4", type: "basic", front: "", back: "Skipped", cloze_text: null, extra: null, tags: [] },
+  // Nothing on either side, so there is no card to export.
+  { id: "4", type: "basic", front: "", back: "", cloze_text: null, extra: null, tags: [] },
 ];
 
 const fetchMedia = async (url: string) => MEDIA[url] ?? null;

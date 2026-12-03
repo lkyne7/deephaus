@@ -29,7 +29,7 @@ const JSON_COLUMNS: Record<string, string[]> = {
 
 const BOOLEAN_COLUMNS: Record<string, string[]> = {
   sources: ["extract_images", "is_favorite"],
-  cards: ["user_edited"],
+  cards: ["user_edited", "one_by_one"],
   card_reviews: ["suspended"],
   review_logs: ["undone"],
 };

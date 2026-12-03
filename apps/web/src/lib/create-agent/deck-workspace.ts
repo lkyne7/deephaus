@@ -576,6 +576,7 @@ export function retag(tags: string[], add: string[] = [], remove: string[] = [])
 const generateInput = z.object({
   instructions: z.string().trim().min(1).max(2000),
   source_ids: z.array(z.string()).max(20).optional(),
+  one_by_one: z.boolean().optional(),
 });
 
 const readSourceInput = z.object({
@@ -917,7 +918,7 @@ export class DeckWorkspace {
 
   /** Insert new cards at the top of the list, in the order given, and tell the page. */
   private async insert(
-    valid: Array<{ type: "basic" | "cloze"; front?: string | null; back?: string | null; cloze_text?: string | null; extra?: string | null; tags?: string[]; source_id?: string | null }>,
+    valid: Array<{ type: "basic" | "cloze"; front?: string | null; back?: string | null; cloze_text?: string | null; extra?: string | null; tags?: string[]; source_id?: string | null; one_by_one?: boolean }>,
     options: { aiWritten?: boolean } = {},
   ): Promise<WorkspaceCard[] | { error: string }> {
 
@@ -951,6 +952,7 @@ export class DeckWorkspace {
         back: card.type === "basic" ? card.back!.trim() : null,
         cloze_text: card.type === "cloze" ? card.cloze_text!.trim() : null,
         extra: card.type === "cloze" ? card.extra?.trim() || null : null,
+        ...(card.type === "cloze" && card.one_by_one === true ? { one_by_one: true } : {}),
         tags: card.tags ?? [],
         sort_order: top - valid.length + index,
         // Cards the writer model wrote start untouched, like a generation run's,
@@ -978,6 +980,7 @@ export class DeckWorkspace {
       updated_at: String(row.updated_at ?? row.created_at ?? new Date().toISOString()),
       job_id: String(row.job_id),
       source_id: jobSource.get(String(row.job_id)) ?? null,
+      one_by_one: row.one_by_one === true,
     }));
     const ordered = [...added].sort((a, b) => a.sort_order - b.sort_order);
 
@@ -1169,7 +1172,12 @@ export class DeckWorkspace {
     const reading = this.view.readingSourceId && this.titles.has(this.view.readingSourceId) ? [this.view.readingSourceId] : [];
     const sourceIds = requested.length ? requested : reading;
     this.generateRequested = true;
-    this.emit({ type: "generate", instructions: parsed.data.instructions, sourceIds });
+    this.emit({
+      type: "generate",
+      instructions: parsed.data.instructions,
+      sourceIds,
+      ...(parsed.data.one_by_one ? { oneByOne: true } : {}),
+    });
     const from = this.deck.sources.length === 0
       ? "on that topic"
       : sourceIds.length

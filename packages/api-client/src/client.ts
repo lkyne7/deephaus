@@ -8,6 +8,7 @@ import type {
   AnkiImportJobResponse,
   AnkiImportResponse,
   EnqueueAnkiExportResponse,
+  QuizletExportResponse,
   BillingStatus,
   BrowseBatchRequest,
   BrowseBatchResponse,
@@ -514,6 +515,11 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
       apiRequest<AnkiExportJobResponse>(c, `/api/export/jobs/${jobId}`),
     getAnkiExportDownload: (jobId: string) =>
       apiRequest<AnkiExportDownloadResponse>(c, `/api/export/jobs/${jobId}/download`),
+    getQuizletExport: (projectId: string) =>
+      apiRequest<QuizletExportResponse>(
+        c,
+        `/api/export/quizlet?project_id=${encodeURIComponent(projectId)}`,
+      ),
     browseCards: (params?: {
       deck_id?: string;
       tag?: string;

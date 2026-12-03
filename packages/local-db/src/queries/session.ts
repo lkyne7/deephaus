@@ -122,6 +122,7 @@ export interface LocalReviewCardPayload {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data: unknown;
+  one_by_one: boolean;
   tags: string[];
   state: number;
   due: string;
@@ -172,6 +173,7 @@ function queueItemToPayload(
     cloze_text: item.card.cloze_text,
     extra: item.card.extra,
     occlusion_data: item.card.occlusion_data ?? null,
+    one_by_one: item.card.one_by_one === true,
     tags: item.card.tags ?? [],
     state: item.review ? row.state : 0,
     due: item.review ? row.due : now.toISOString(),

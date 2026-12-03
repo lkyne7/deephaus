@@ -10,6 +10,7 @@ export interface LocalCardUpdateFields {
   extra?: string | null;
   tags?: string[];
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   source_chunk_id?: string | null;
   source_ref?: string | null;
   source_quote?: string | null;
@@ -23,6 +24,7 @@ const UPDATABLE_COLUMNS: Array<keyof LocalCardUpdateFields> = [
   "extra",
   "tags",
   "occlusion_data",
+  "one_by_one",
   "source_chunk_id",
   "source_ref",
   "source_quote",
@@ -42,6 +44,9 @@ export async function updateLocalCard(
     const value = fields[key];
     if (key === "tags" || key === "occlusion_data") {
       args.push(value == null ? null : JSON.stringify(value));
+    } else if (key === "one_by_one") {
+      // Booleans are 0/1 in the replica; the connector turns them back for upload.
+      args.push(value ? 1 : 0);
     } else {
       args.push(value ?? null);
     }

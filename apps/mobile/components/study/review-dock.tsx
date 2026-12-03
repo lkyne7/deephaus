@@ -36,6 +36,8 @@ type Props = {
   panel?: ReactNode;
   /** Row inside the dock, right above Show answer and the grades. */
   tools?: ReactNode;
+  /** One-by-one cards: Reveal next shows one blank at a time; Show all jumps to the answer. */
+  steps?: { shown: number; total: number; onRevealAll: () => void };
 };
 
 /** The dock's inner padding and the row's height, which together set the even gap. */
@@ -63,6 +65,7 @@ export function ReviewDock({
   bottomInset,
   panel,
   tools,
+  steps,
 }: Props) {
   const { colors, shadows } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -95,6 +98,32 @@ export function ReviewDock({
                 onPress={whenEnabled(() => onGrade(g.id))}
               />
             ))}
+          </View>
+        ) : steps ? (
+          <View style={[styles.showAnswerRow, styles.stepRow]}>
+            <PressableScale
+              scaleTo={0.98}
+              accessibilityRole="button"
+              accessibilityLabel={`Reveal next, ${steps.shown + 1} of ${steps.total}`}
+              onPress={whenEnabled(onReveal)}
+              style={styles.showAnswer}
+            >
+              <Text style={styles.showAnswerLabel}>
+                Reveal next{"  "}
+                <Text style={styles.stepCount}>
+                  {steps.shown + 1} of {steps.total}
+                </Text>
+              </Text>
+            </PressableScale>
+            <PressableScale
+              scaleTo={0.98}
+              accessibilityRole="button"
+              accessibilityHint="Shows every blank and the answer."
+              onPress={whenEnabled(steps.onRevealAll)}
+              style={styles.showAll}
+            >
+              <Text style={styles.showAllLabel}>Show all</Text>
+            </PressableScale>
           </View>
         ) : (
           <View style={styles.showAnswerRow}>
@@ -296,6 +325,31 @@ function createStyles(colors: ThemeColors) {
       lineHeight: 22,
       fontWeight: "600",
       color: colors.actionPrimaryFg,
+    },
+    stepRow: {
+      flexDirection: "row",
+      alignItems: "stretch",
+      gap: 6,
+      padding: SHOW_ANSWER_INSET,
+    },
+    stepCount: {
+      fontSize: 15,
+      fontWeight: "400",
+      opacity: 0.75,
+      fontVariant: ["tabular-nums"],
+    },
+    showAll: {
+      paddingHorizontal: 18,
+      borderRadius: SHOW_ANSWER_RADIUS,
+      backgroundColor: colors.gray100,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    showAllLabel: {
+      fontSize: 17,
+      lineHeight: 22,
+      fontWeight: "600",
+      color: colors.fgPrimary,
     },
   });
 }

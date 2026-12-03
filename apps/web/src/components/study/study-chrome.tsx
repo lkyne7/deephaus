@@ -349,7 +349,18 @@ export type StudyFaceCard = {
   cloze_ord: number | null;
 };
 
-function StudyQuestion({ card, revealed }: { card: StudyFaceCard; revealed: boolean }) {
+/** A one-by-one card part way through: blanks shown so far, and how to show the next. */
+export type StudyFaceSteps = { shown: number; onRevealNext: () => void };
+
+function StudyQuestion({
+  card,
+  revealed,
+  steps,
+}: {
+  card: StudyFaceCard;
+  revealed: boolean;
+  steps?: StudyFaceSteps;
+}) {
   if (card.type === "image-occlusion") {
     const caption = parseCardContent(card.front ?? "")
       .filter((segment) => segment.type === "text")
@@ -369,13 +380,27 @@ function StudyQuestion({ card, revealed }: { card: StudyFaceCard; revealed: bool
     );
   }
   if (card.type === "cloze" && card.cloze_text) {
-    return (
+    const content = (
       <CardContentRenderer
         content={card.cloze_text}
         clozeMode={revealed ? "revealed" : "hidden"}
         activeClozeOrd={card.cloze_ord}
+        clozeRevealed={revealed ? undefined : steps?.shown}
         studyView
       />
+    );
+    if (revealed || !steps) return content;
+    return (
+      // Clicking any blank still hidden shows the next one, as Space does.
+      // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+      <div
+        onClick={(event) => {
+          const blank = (event.target as HTMLElement).closest(".dh-cloze");
+          if (blank && !blank.hasAttribute("data-cloze-revealed")) steps.onRevealNext();
+        }}
+      >
+        {content}
+      </div>
     );
   }
   return <CardContentRenderer content={card.front} studyView />;
@@ -387,11 +412,14 @@ export function StudyCardFace({
   cardKey,
   revealed,
   textScaleIndex,
+  steps,
 }: {
   card: StudyFaceCard;
   cardKey: string;
   revealed: boolean;
   textScaleIndex: number;
+  /** One-by-one cards still uncovering their blanks. */
+  steps?: StudyFaceSteps;
 }) {
   const reducedMotion = useReducedMotion();
   const transition = motionTransition(undefined, undefined, reducedMotion ?? false);
@@ -406,7 +434,7 @@ export function StudyCardFace({
       style={studySessionTextVars(STUDY_TEXT_SCALE_STEPS[textScaleIndex])}
     >
       <div className="dh-study__question">
-        <StudyQuestion card={card} revealed={revealed} />
+        <StudyQuestion card={card} revealed={revealed} steps={steps} />
       </div>
       <AnimatePresence>
         {revealed && answer ? (
@@ -435,13 +463,38 @@ export function StudyDock({
   onGrade,
   intervals,
   disabled = false,
+  steps,
 }: {
   revealed: boolean;
   onReveal: () => void;
   onGrade: (grade: StudyGradeId) => void;
   intervals?: Partial<Record<StudyGradeId, string>> | null;
   disabled?: boolean;
+  /** One-by-one cards: Space shows the next blank; "Show all" jumps to the answer. */
+  steps?: { shown: number; total: number; onRevealAll: () => void };
 }) {
+  if (!revealed && steps) {
+    return (
+      <div className="dh-study__reveal-row">
+        <button type="button" className="dh-study__show" onClick={onReveal}>
+          Reveal next
+          <span className="dh-study__show-count">
+            {steps.shown + 1} of {steps.total}
+          </span>
+          <kbd className="dh-kbd">Space</kbd>
+        </button>
+        <button
+          type="button"
+          className="dh-study__show-all"
+          onClick={steps.onRevealAll}
+          title="Show every blank and the answer"
+        >
+          Show all
+          <kbd className="dh-kbd">,</kbd>
+        </button>
+      </div>
+    );
+  }
   if (!revealed) {
     return (
       <button type="button" className="dh-study__show" onClick={onReveal}>

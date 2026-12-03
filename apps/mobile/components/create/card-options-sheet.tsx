@@ -135,6 +135,23 @@ export function CardOptionsSheet({ visible, onClose, options, onChange }: Props)
               accessibilityLabel="Hints on blanks"
             />
           </View>
+          <View style={[styles.row, styles.rowLine]}>
+            <View style={styles.rowText}>
+              <Text style={[styles.rowLabel, !blanks && styles.rowLabelOff]}>One-by-one lists</Text>
+              <Text style={styles.rowDescription}>
+                {blanks
+                  ? "Lists and steps become one card whose blanks are revealed one at a time."
+                  : "Turn on Fill-in cards to use one-by-one lists."}
+              </Text>
+            </View>
+            <Switch
+              value={blanks && options.clozeOneByOne}
+              disabled={!blanks}
+              onValueChange={(clozeOneByOne) => onChange({ ...options, clozeOneByOne })}
+              trackColor={{ true: colors.accent }}
+              accessibilityLabel="One-by-one lists"
+            />
+          </View>
         </View>
 
         <Text style={styles.footnote}>Your choices stay for next time.</Text>

@@ -52,7 +52,7 @@ export { ExamServiceError } from "@/lib/exams/errors";
 const EXAM_SELECT =
   "id, user_id, name, exam_at, timezone, has_time, target_recall, daily_minutes_cap, selection_spec, study_windows, result_score, archived_at, created_at, updated_at";
 const CARD_SELECT =
-  "id, type, front, back, cloze_text, extra, occlusion_data, tags, sort_order";
+  "id, type, front, back, cloze_text, extra, occlusion_data, one_by_one, tags, sort_order";
 /** How many recent answers set the student's pace. */
 const PACE_SAMPLE = 101;
 const ID_CHUNK = 200;
@@ -434,6 +434,7 @@ type CardBody = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data: unknown;
+  one_by_one?: boolean | null;
   tags: string[] | null;
 };
 
@@ -524,6 +525,7 @@ export async function getExamQueue(
       cloze_text: body.cloze_text,
       extra: body.extra,
       occlusion_data: body.occlusion_data ?? null,
+      one_by_one: body.one_by_one === true,
       tags: body.tags ?? [],
       state: review?.state ?? 0,
       due: review?.due ?? student.now.toISOString(),

@@ -1,5 +1,5 @@
 import { posthog } from "@/lib/posthog";
-import { startSerialPolling } from "@deephaus/shared";
+import { ankiExportReadyLabel, startSerialPolling } from "@deephaus/shared";
 import type { AnkiImportResponse } from "@deephaus/api-client";
 import * as Sharing from "expo-sharing";
 import * as Linking from "expo-linking";
@@ -65,6 +65,8 @@ export type BackgroundTask = {
   exportPhase?: string;
   exportFilename?: string;
   exportSize?: number;
+  /** The finished export carries schedules or review history. */
+  exportCarriesProgress?: boolean;
   /** Local file of a finished export, ready to share again. */
   exportLocalUri?: string;
   /** Deck a generation task adds to, named in the finished banner. */
@@ -898,6 +900,7 @@ function AccountBackgroundTasks({
               progress: 100,
               exportLocalUri: result.uri,
               exportFilename: download.filename,
+              exportCarriesProgress: Boolean(job.result && (job.result.scheduledExported > 0 || job.result.reviewLogsExported > 0)),
               error: null,
             });
             if (await Sharing.isAvailableAsync()) {
@@ -1221,7 +1224,7 @@ export function useBackgroundTasks() {
 export function taskPhaseLabel(task: BackgroundTask) {
   if (task.status === "ready") {
     if (task.kind === "anki-import") return "Import complete";
-    if (task.kind === "anki-export") return "Export ready";
+    if (task.kind === "anki-export") return ankiExportReadyLabel(task.exportCarriesProgress === true);
     const count = task.cardsAdded ?? 0;
     return count > 0
       ? `${count} card${count === 1 ? "" : "s"} added`

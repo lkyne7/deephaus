@@ -198,7 +198,12 @@ const CardRowBody = memo(function CardRowBody({
           </span>
         ) : null}
         <span className="dh-cards-row__source" title={card.source_ref ?? undefined}>
-          {[cardTypeLabel(card.type, "short"), sourceLabel, (card.tags ?? []).join(", ")]
+          {[
+            cardTypeLabel(card.type, "short"),
+            card.type === "cloze" && card.one_by_one ? "One by one" : null,
+            sourceLabel,
+            (card.tags ?? []).join(", "),
+          ]
             .filter(Boolean)
             .join(" · ")}
         </span>

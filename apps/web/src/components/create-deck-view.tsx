@@ -190,6 +190,7 @@ function draftToOverlayCard(card: DraftCard): OverlayCard {
     cloze_text: card.cloze_text,
     extra: card.extra,
     occlusion_data: card.occlusion_data,
+    one_by_one: card.one_by_one === true,
     tags: card.tags ?? [],
     source_ref: card.source_ref ?? null,
     source_quote: card.source_quote ?? null,
@@ -210,6 +211,7 @@ function browseRowToDraft(row: BrowseCardRow): CreateListCard {
     cloze_text: row.cloze_text,
     extra: row.extra,
     occlusion_data: row.occlusion_data,
+    one_by_one: row.one_by_one === true,
     tags: row.tags ?? [],
     sort_order: row.sort_order,
     user_edited: row.user_edited,
@@ -230,6 +232,7 @@ function apiCardToDraft(card: {
   cloze_text?: string | null;
   extra?: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean | null;
   tags?: string[] | null;
   sort_order?: number | null;
   user_edited?: boolean | null;
@@ -247,6 +250,7 @@ function apiCardToDraft(card: {
     cloze_text: card.cloze_text ?? null,
     extra: card.extra ?? null,
     occlusion_data: card.occlusion_data,
+    one_by_one: card.one_by_one === true,
     tags: card.tags ?? [],
     sort_order: card.sort_order ?? 0,
     user_edited: card.user_edited ?? true,
@@ -335,6 +339,7 @@ export function CreateDeckView({
     initialComposer?.focus ?? DEFAULT_FOCUS_PRESET,
   );
   const [clozeHints, setClozeHints] = useState(true);
+  const [clozeOneByOne, setClozeOneByOne] = useState(false);
   const [autoTags, setAutoTags] = useState(true);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [existingDecks, setExistingDecks] = useState<DeckOption[]>([]);
@@ -898,6 +903,7 @@ export function CreateDeckView({
     setSelectedTypes(new Set<GenerationCardType>(choice.cardTypes.length ? choice.cardTypes : ["basic"]));
     setFocusPreset(choice.focusPreset);
     setClozeHints(choice.clozeHints);
+    setClozeOneByOne(choice.clozeOneByOne);
     setAutoTags(choice.autoTags);
   }, []);
 
@@ -1093,6 +1099,7 @@ export function CreateDeckView({
     cardTypes: textCardTypes,
     focusPreset,
     clozeHints,
+    clozeOneByOne,
     autoTags,
   };
   const currentChoiceRef = useRef(currentChoice);
@@ -1149,12 +1156,13 @@ export function CreateDeckView({
       cardMix: textCardTypes[0] ?? "basic",
       cardTypes: textCardTypes,
       clozeHints: clozeSelected ? clozeHints : false,
+      clozeOneByOne: clozeSelected ? clozeOneByOne : false,
       autoTags,
       detailLevel,
       qualityLevel,
       focusPreset,
     }),
-    [textCardTypes, clozeSelected, clozeHints, autoTags, detailLevel, qualityLevel, focusPreset],
+    [textCardTypes, clozeSelected, clozeHints, clozeOneByOne, autoTags, detailLevel, qualityLevel, focusPreset],
   );
 
   const topbarDeckLabel = useMemo(() => {
@@ -1395,9 +1403,16 @@ export function CreateDeckView({
 
   /** One run's settings: the deck's settings plus this message's instructions. */
   const runSettings = useCallback(
-    (instructions: string): Partial<GenerationSettings> => ({
+    (instructions: string, options: { oneByOne?: boolean } = {}): Partial<GenerationSettings> => ({
       ...settings,
       customInstructions: instructions.trim().slice(0, MAX_CUSTOM_INSTRUCTIONS_CHARS),
+      // The assistant asked for one-by-one cards: they are cloze cards, so cloze joins the mix.
+      ...(options.oneByOne
+        ? {
+            clozeOneByOne: true,
+            cardTypes: [...new Set([...(settings.cardTypes ?? []), "cloze" as const])],
+          }
+        : {}),
     }),
     [settings],
   );
@@ -1549,7 +1564,7 @@ export function CreateDeckView({
    * haven't been used yet; an instruction can apply to any of them, so it covers all.
    */
   const generateFromDeckSources = useCallback(
-    (instructions: string, chosen?: DeckSource[], options: { quiet?: boolean } = {}) => {
+    (instructions: string, chosen?: DeckSource[], options: { quiet?: boolean; oneByOne?: boolean } = {}) => {
       if (!projectId || sources.length === 0) return;
       setError(null);
       const unused = sources.filter((source) => source.cardCount === 0);
@@ -1558,7 +1573,7 @@ export function CreateDeckView({
       const taskId = startMultiSourceGeneration({
         projectId,
         deckName: topbarDeckLabel,
-        settings: runSettings(instructions),
+        settings: runSettings(instructions, { oneByOne: options.oneByOne }),
         sources: targets.map((source) => ({ id: source.id, title: source.title })),
       });
       setActiveTaskId(taskId);
@@ -1588,7 +1603,7 @@ export function CreateDeckView({
 
   /** No source at all: the message itself is the topic. Returns false if nothing started. */
   const generateFromTopic = useCallback(
-    async (topic: string, options: { quiet?: boolean } = {}): Promise<boolean> => {
+    async (topic: string, options: { quiet?: boolean; oneByOne?: boolean } = {}): Promise<boolean> => {
       if (topic.length < 3) {
         setError("Describe the topic in at least 3 characters.");
         return false;
@@ -1605,7 +1620,7 @@ export function CreateDeckView({
       const taskId = startDeckGeneration({
         projectId: pid,
         deckName: (deckName ?? "").trim() || fallbackName,
-        settings: runSettings(""),
+        settings: runSettings("", { oneByOne: options.oneByOne }),
         sourceMode: "topic",
         topicQuery: topic,
         file: null,
@@ -1891,7 +1906,7 @@ export function CreateDeckView({
       const created: string[] = [];
       const editedIds = new Set<string>();
       const changes: AgentChanges = { edited: 0, added: 0, deleted: 0 };
-      let generate: { instructions: string; sourceIds: string[] } | null = null;
+      let generate: { instructions: string; sourceIds: string[]; oneByOne?: boolean } | null = null;
       let failure: string | null = null;
 
       try {
@@ -1971,7 +1986,7 @@ export function CreateDeckView({
               break;
             }
             case "generate":
-              generate = { instructions: event.instructions, sourceIds: event.sourceIds };
+              generate = { instructions: event.instructions, sourceIds: event.sourceIds, oneByOne: event.oneByOne };
               changes.generated = true;
               break;
             case "error":
@@ -2009,13 +2024,13 @@ export function CreateDeckView({
         failed: Boolean(failure),
       });
 
-      const run = generate as { instructions: string; sourceIds: string[] } | null;
+      const run = generate as { instructions: string; sourceIds: string[]; oneByOne?: boolean } | null;
       if (run) {
         const chosen = sources.filter((source) => run.sourceIds.includes(source.id));
         if (sources.length > 0) {
-          generateFromDeckSources(run.instructions, chosen.length ? chosen : undefined, { quiet: true });
+          generateFromDeckSources(run.instructions, chosen.length ? chosen : undefined, { quiet: true, oneByOne: run.oneByOne });
         } else {
-          void generateFromTopic(run.instructions, { quiet: true });
+          void generateFromTopic(run.instructions, { quiet: true, oneByOne: run.oneByOne });
         }
       }
     },
@@ -2829,6 +2844,11 @@ export function CreateDeckView({
     onClozeHintsChange: (value) => {
       setClozeHints(value);
       rememberChoice({ clozeHints: value });
+    },
+    clozeOneByOne,
+    onClozeOneByOneChange: (value) => {
+      setClozeOneByOne(value);
+      rememberChoice({ clozeOneByOne: value });
     },
     autoTags,
     onAutoTagsChange: (value) => {

@@ -10,6 +10,8 @@ export type CardUpdateFields = {
   cloze_text?: string | null;
   extra?: string | null;
   occlusion_data?: ImageOcclusionData | null;
+  /** Cloze cards: reveal the asked blanks one at a time in study. */
+  one_by_one?: boolean;
   tags?: string[];
 };
 
@@ -26,6 +28,9 @@ export function buildCardUpdateBody(fields: CardUpdateFields): Record<string, un
     occlusion_data:
       fields.type === "image-occlusion" ? (fields.occlusion_data ?? null) : null,
   };
+  if (fields.type === "cloze" && fields.one_by_one !== undefined) {
+    body.one_by_one = fields.one_by_one;
+  }
   if (fields.tags !== undefined) {
     body.tags = fields.tags;
   }

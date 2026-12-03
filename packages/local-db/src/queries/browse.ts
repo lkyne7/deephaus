@@ -12,6 +12,7 @@ export interface LocalBrowseCardRow {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   tags: string[];
   sort_order: number;
   user_edited: boolean;
@@ -74,6 +75,7 @@ const BROWSE_SELECT = `
   c.cloze_text,
   c.extra,
   c.occlusion_data,
+  c.one_by_one,
   c.tags,
   c.sort_order,
   c.user_edited,
@@ -160,6 +162,7 @@ function rowToBrowseCard(row: Record<string, unknown>): LocalBrowseCardRow {
     cloze_text: (row.cloze_text as string | null) ?? null,
     extra: (row.extra as string | null) ?? null,
     occlusion_data: parseJson(row.occlusion_data),
+    one_by_one: Number(row.one_by_one ?? 0) !== 0,
     tags: parseTags(row.tags),
     sort_order: Number(row.sort_order ?? 0),
     user_edited: Number(row.user_edited ?? 0) !== 0,

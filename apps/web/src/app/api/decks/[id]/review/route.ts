@@ -167,6 +167,7 @@ function queueItemToPayload(
     cloze_text: item.card.cloze_text,
     extra: item.card.extra,
     occlusion_data: item.card.occlusion_data ?? null,
+    one_by_one: item.card.one_by_one === true,
     tags: item.card.tags ?? [],
     state: row?.state ?? 0,
     due: row?.due ?? now.toISOString(),
