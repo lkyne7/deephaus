@@ -33,7 +33,6 @@ import * as Linking from "expo-linking";
 import { router, type Href } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -54,6 +53,7 @@ import { useOneByOneReveal } from "@/lib/study/one-by-one";
 import { StudyCardPanel, type StudyCardFields } from "@/components/study/study-card-panel";
 import { SwipeGradeCard } from "@/components/study/swipe-grade-card";
 import { isMenuGroup } from "@/components/ui/menu-sheet";
+import { CardFaceSkeleton } from "@/components/ui/skeleton-patterns";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import {
   ScreenHeader,
@@ -1260,7 +1260,7 @@ export function StudySession({
         ) : null}
         <ScreenHeader title={title} backFallback={backFallback} actions={waitingActions} />
         <SafeAreaView style={styles.center} edges={["bottom"]}>
-          <ActivityIndicator color={colors.accent} />
+          <CardFaceSkeleton />
         </SafeAreaView>
       </View>
     );

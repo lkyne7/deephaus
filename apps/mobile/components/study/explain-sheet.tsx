@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -14,6 +13,8 @@ import type { CardExplainState, CardFieldFix } from "@deephaus/api-client";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { NativeSheet } from "@/components/ui/native-sheet";
+import { SkeletonGroup, SkeletonLine } from "@/components/ui/skeleton";
+import { ShimmerText } from "@/components/ui/shimmer-text";
 import { api } from "@/lib/api";
 import { serifFont } from "@/lib/fonts";
 import { haptics } from "@/lib/haptics";
@@ -200,11 +201,17 @@ export function ExplainSheet({
           keyboardShouldPersistTaps="handled"
         >
           {busy ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator color={colors.accent} />
-              <Text style={styles.muted}>
+            <View style={styles.loading}>
+              <ShimmerText style={styles.muted}>
                 {phase === "writing" ? "Writing an explanation…" : "Loading…"}
-              </Text>
+              </ShimmerText>
+              <SkeletonGroup label={null} style={styles.loadingLines}>
+                <SkeletonLine width="100%" fontSize={18} lineHeight={26} />
+                <SkeletonLine width="62%" fontSize={18} lineHeight={26} />
+                <SkeletonLine width="92%" fontSize={15} lineHeight={22} style={styles.loadingGap} />
+                <SkeletonLine width="84%" fontSize={15} lineHeight={22} />
+                <SkeletonLine width="48%" fontSize={15} lineHeight={22} />
+              </SkeletonGroup>
             </View>
           ) : null}
 
@@ -321,9 +328,12 @@ export function ExplainSheet({
                 ),
               )}
               {phase === "asking" ? (
-                <View style={styles.loadingRow}>
-                  <ActivityIndicator color={colors.accent} />
-                  <Text style={styles.muted}>Thinking…</Text>
+                <View style={styles.reply}>
+                  <ShimmerText style={styles.muted}>Thinking…</ShimmerText>
+                  <SkeletonGroup label={null} style={styles.loadingLines}>
+                    <SkeletonLine width="88%" fontSize={15} lineHeight={22} />
+                    <SkeletonLine width="64%" fontSize={15} lineHeight={22} />
+                  </SkeletonGroup>
                 </View>
               ) : null}
             </>
@@ -442,7 +452,9 @@ function createStyles(colors: ThemeColors) {
       justifyContent: "center",
       backgroundColor: colors.bgSunken,
     },
-    loadingRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 20 },
+    loading: { gap: 12, paddingVertical: 16 },
+    loadingLines: { gap: 2 },
+    loadingGap: { marginTop: 10 },
     muted: { fontSize: 14, lineHeight: 20, color: colors.fgTertiary },
     error: { fontSize: 13, lineHeight: 18, color: colors.fgError },
     stale: { gap: 10, padding: 12, borderRadius: 14, backgroundColor: colors.bgSunken },

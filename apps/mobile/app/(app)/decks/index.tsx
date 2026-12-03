@@ -1,7 +1,6 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   FlatList,
   Platform,
   Pressable,
@@ -19,6 +18,7 @@ import { FilterMenuPill, FilterPills } from "@/components/ui/filter-pills";
 import { Icon } from "@/components/ui/icon";
 import { NativeContextMenu } from "@/components/ui/native-menu";
 import { ProgressBar } from "@/components/ui/progress-bar";
+import { SurfaceRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import {
   ScreenHeader,
   searchListKeyboardDismiss,
@@ -137,9 +137,12 @@ export default function StudyHubScreen() {
         }}
       />
       {loading ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
+        <SurfaceRowsSkeleton
+          rows={7}
+          trailing="study"
+          label="Loading your decks"
+          style={styles.skeleton}
+        />
       ) : (
         // Virtualised: an imported Anki library can hold hundreds of decks,
         // each row with its own native menu.
@@ -389,7 +392,8 @@ function CountTag({ color, label }: { color: string; label: string }) {
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
-    loading: { flex: 1, justifyContent: "center", alignItems: "center" },
+    // Under the large title, where the first row will be.
+    skeleton: { paddingTop: 8, paddingHorizontal: 20 },
     content: { paddingTop: 8, paddingBottom: 32, paddingHorizontal: 20 },
     listHeader: { gap: 12, paddingBottom: 12 },
     // Full width, so the pills scroll to the screen edges like Cards'.

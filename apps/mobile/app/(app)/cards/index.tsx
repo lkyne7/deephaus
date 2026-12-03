@@ -34,6 +34,7 @@ import { Field } from "@/components/ui/input";
 import { Icon } from "@/components/ui/icon";
 import type { NativeMenuEntry, NativeMenuTreeEntry } from "@/components/ui/menu-sheet";
 import { NativeLinkMenu } from "@/components/ui/native-menu";
+import { CardRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import {
   ScreenHeader,
   searchListKeyboardDismiss,
@@ -512,7 +513,7 @@ export default function BrowseScreen() {
         renderItem={renderCard}
         ListEmptyComponent={
           loading ? (
-            <ActivityIndicator color={colors.accent} style={{ marginTop: 24 }} />
+            <CardRowsSkeleton rows={8} label="Loading your cards" />
           ) : loadFailed ? (
             <LoadError title="Couldn't load your cards" onRetry={() => void load(0, false)} />
           ) : (
