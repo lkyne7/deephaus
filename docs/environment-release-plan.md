@@ -2417,3 +2417,20 @@ Release source: `48060b34` on `main` (#170, merged on top of #169's release `ab1
 **Phone delivery:** needs a TestFlight build or a local device build; none was made. **Not tested:** dark mode and look-over on the phone.
 
 Rollback reference: web `dpl_7hfnTftcemoEVM8Eqzzdzsxbx9Sg` (source `ab1e31c8`, the #169 release).
+
+## Web release — December 3, 2026: hyperlinks in cards
+
+Release source: `3cf90576` on `main` (#147, merged on top of #170's release `48060b34`, so it carries #167–#170 unchanged). Web, desktop and phone code; the phone part needs a native build (TestFlight). No migration, no PowerSync change, no worker change, no environment change.
+
+- **What changes:** links can be added to card fields (editor toolbar on web/desktop and phone keyboard toolbar) and open safely: `packages/shared/src/safe-link.ts` allows only http(s)/mailto, the sanitizer and Markdown/Anki HTML round-trips keep links, web clicks on a link don't flip or grade the card, Enter on a focused link opens it instead of grading, and desktop opens links in the system browser (`apps/desktop/src/main/external-links.ts`). Phone cards render links and open them via `open-card-link.ts`.
+- **Merge with main:** two web conflicts resolved keeping both sides: `card-content-renderer.tsx` keeps #147's link click guards plus main's `is-stepping` class (one-by-one clozes), and `use-study-shortcuts.test.tsx` keeps both the link Enter test and the one-by-one comma test.
+
+**Validation:** on the merged branch: web vitest 1,215 tests, phone 386 tests, `test:launch` 656 tests passed; web, phone and desktop `tsc` and web `eslint` clean; PR CI passed.
+
+**Staging:** `dpl_HyRK2yxNjCpaUcSG8WvuZfx31Bt9`, release ID `3cf90576` found in the served chunks, `/login` 200. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac) was down; the database and extraction worker were ok.
+
+**Production:** `dpl_5CL3cJW1WswnVs2Z6TdiD6vUpomY`, release ID `3cf90576` found in the served chunks, alias `www.deephaus.ai`. `/`, `/login` and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `48060b34` was confirmed to be an ancestor of `3cf90576`, and no deployment was building.
+
+**Not tested:** adding and clicking a link signed in on the hosted builds; the desktop app (needs a desktop release); the phone outside Luke's local build.
+
+Rollback reference: web `dpl_HKHsbqLy5zMYgAhnoqX5tiBf7R4w` (source `48060b34`, the #170 release).
