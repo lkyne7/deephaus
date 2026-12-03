@@ -6,7 +6,6 @@ import type {
 import { router } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Keyboard,
   Platform,
   Pressable,
@@ -16,6 +15,7 @@ import {
   View,
 } from "react-native";
 import { FeaturedIcon } from "@/components/ui/featured-icon";
+import { PlainRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { api } from "@/lib/api";
 import type { ThemeColors } from "@/lib/theme";
@@ -132,9 +132,7 @@ export function GlobalSearchResults({ query }: Props) {
           </Text>
         </View>
       ) : loading && !results ? (
-        <View style={styles.stateBox}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
+        <PlainRowsSkeleton rows={6} label="Searching" style={styles.skeleton} />
       ) : error ? (
         <View style={styles.stateBox}>
           <FeaturedIcon icon="warning" variant="gray" size="lg" />
@@ -198,6 +196,7 @@ function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     content: { padding: 16, gap: 20, paddingBottom: 40 },
     stateBox: { alignItems: "center", paddingTop: 56, gap: 4 },
+    skeleton: { paddingHorizontal: 20, paddingTop: 8 },
     stateTitle: {
       fontSize: 17,
       lineHeight: 22,

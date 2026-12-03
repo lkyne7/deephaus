@@ -2,7 +2,6 @@ import type { InboxEntry } from "@deephaus/api-client";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Pressable,
   RefreshControl,
@@ -13,6 +12,7 @@ import {
 } from "react-native";
 import { OfflineNotice } from "@/components/offline-notice";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { InboxRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import { api } from "@/lib/api";
 import { haptics } from "@/lib/haptics";
 import {
@@ -154,7 +154,9 @@ export default function InboxScreen() {
           <OfflineNotice feature="Your inbox" />
         </View>
       ) : loading ? (
-        <ActivityIndicator color={colors.accent} style={{ marginTop: 32 }} />
+        <View style={styles.skeleton}>
+          <InboxRowsSkeleton />
+        </View>
       ) : (
         <SectionList
           sections={sections}
@@ -251,6 +253,8 @@ function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.bgCanvas },
     pad: { padding: 16 },
+    // Matches the list's side padding, under the header.
+    skeleton: { paddingHorizontal: 16 },
     content: { paddingHorizontal: 16, paddingBottom: 40 },
     sectionTitle: { paddingHorizontal: 16, paddingTop: 18, paddingBottom: 6, fontSize: 13, lineHeight: 18, color: colors.fgTertiary },
     row: {

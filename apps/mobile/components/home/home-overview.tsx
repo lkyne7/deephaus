@@ -2,7 +2,7 @@ import type { DashboardStats, ExamSummaryDto } from "@deephaus/api-client";
 import type { Project } from "@deephaus/shared";
 import { router, useNavigation } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, {
   FadeIn,
   interpolate,
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FeaturedIcon } from "@/components/ui/featured-icon";
 import { Icon } from "@/components/ui/icon";
+import { HomeOverviewSkeleton } from "@/components/ui/skeleton-patterns";
 import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
 import { useAuth } from "@/lib/auth-context";
 import { useBackgroundTasks, type BackgroundTask } from "@/lib/background-tasks-context";
@@ -263,11 +264,7 @@ export function HomeOverview({
   }));
 
   if (loading && !stats) {
-    return (
-      <View style={styles.loading}>
-        <ActivityIndicator color={colors.accent} />
-      </View>
-    );
+    return <HomeOverviewSkeleton />;
   }
 
   if (loadError && !stats) {

@@ -25,6 +25,7 @@ import {
 import { RetentionSlider } from "@/components/retention-slider";
 import { ReviewOrderControls } from "@/components/review-order-controls";
 import { Button } from "@/components/ui/button";
+import { SkeletonBar, SkeletonGroup, SkeletonLine } from "@/components/ui/skeleton";
 import { Icon } from "@/components/ui/icon";
 import { Field } from "@/components/ui/input";
 import type { NativeMenuEntry, NativeMenuItem } from "@/components/ui/menu-sheet";
@@ -555,7 +556,23 @@ export function useDeckActions({
             {settingsDeck?.title}
           </Text>
           {settingsLoading ? (
-            <ActivityIndicator color={colors.accent} style={{ marginVertical: 16 }} />
+            <SkeletonGroup label="Loading deck settings" style={{ gap: 10 }}>
+              {[3, 2].map((rows, group) => (
+                <View key={group} style={styles.group}>
+                  {Array.from({ length: rows }, (_, row) => (
+                    <View key={row} style={[styles.row, row > 0 && styles.rowLine]}>
+                      <SkeletonLine
+                        width={(["46%", "38%", "52%"] as const)[row]}
+                        fontSize={15}
+                        lineHeight={20}
+                        style={{ flex: 1 }}
+                      />
+                      <SkeletonBar width={row === 0 ? 51 : 64} height={row === 0 ? 31 : 12} radius={row === 0 ? 16 : 6} />
+                    </View>
+                  ))}
+                </View>
+              ))}
+            </SkeletonGroup>
           ) : settingsError ? (
             <Text style={styles.error}>{settingsError}</Text>
           ) : (

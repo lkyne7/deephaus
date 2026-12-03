@@ -2300,3 +2300,42 @@ Release source: `99f81c2` on `main` (#165, on top of #161 `9f8d58e` and #163's r
 **Not tested:** signed in on production; the phone on a TestFlight build.
 
 Rollback reference: web `dpl_CfkgCHLkPKg9kytnTqGeFwHN9xAs` (source `48d1a74`, the #163 release).
+
+## Web release — December 3, 2026: phone Create page
+
+Release source: `1f70d23` on `main` (#164, on top of #165's release `99f81c2`). #164 changes only `apps/mobile`, so this web build is the same code as `99f81c2` under a new release ID. It went out so production matches `main`. No migration, no PowerSync change, no worker change, no environment change. The phone side needs a TestFlight or local build.
+
+- **What changes (phone only):**
+  - **Create page:** the phone has its own Create section, like `/create` on the web. Sending from Home's composer hands the message to Create, where it shows as a chat-style turn: cards being made, then "Made N cards in Deck" with three sample cards, See all, Study now and Check cards. Failed runs offer Try again and Dismiss.
+  - **Links:** the sidebar's New cards button, Add cards on the deck page and in the deck menu, Make cards on Decks, and "Add more cards" after a study session all open Create, aimed at the right deck.
+  - **Shared composer:** `useCreateComposer` and the keyboard lift are shared by Home and Create. #163's protections moved into it: a failed run is re-checked with the server before retrying, making a new deck needs a connection, errors use friendly messages, the deck menu refreshes on resume, and a failed load no longer shows the first-run page. The deck menu lists every deck again, recent ones first.
+
+**Validation:** with main (#163) merged in, the phone typecheck passed and 356 phone tests passed. PR checks passed. On the iPhone 17 simulator (signed out): the sidebar entry, Create's empty page, the importer in Create's stack, deck deep links, the keyboard layout, the Home → Create hand-off and the send-error path that restores the text all worked. A local Release Staging build with this code is on Luke's iPhone.
+
+**Staging:** `dpl_FADjdA2Tzu4dpdAjqmmi7dz2haGg`, release ID `1f70d233` found in the served chunks. `/` returned 200, and `/create` and `/decks` redirected to sign-in as expected. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac, not hosted) was down; the database and extraction worker were ok. Signed-in checks were not repeated, because the web code is the same as `99f81c2`, which the #165 session had just checked signed in on staging.
+
+**Production:** `dpl_vjzWcwnyZtTaYkbzEu1x7TgRstit`, release ID `1f70d233` found in the served chunks, alias `www.deephaus.ai`. `/` and `/login` returned 200, and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `99f81c2` was confirmed to be an ancestor of `1f70d23`.
+
+**Not tested:** a real generation run on the phone through to the finished-cards block; dark mode; Android; the phone on a TestFlight build.
+
+Rollback reference: web `dpl_HRaexGee3FxKXrWDmTKW5shwmzyM` (source `99f81c2`, the #165 release).
+
+## Web release — December 3, 2026: phone loading skeletons
+
+Release source: `74c1fca` on `main` (#166, on top of #164's release `1f70d23`). #166 changes only `apps/mobile`, so this web build is the same code as `1f70d23` under a new release ID. It went out so production matches `main`. No migration, no PowerSync change, no worker change, no environment change. The phone side needs a TestFlight or local build.
+
+- **What changes (phone only):**
+  - **Skeletons:** first loads on the phone show placeholder bars shaped like the page, with a highlight sweeping across every 1.4 s like the web's `.skeleton-bar`, instead of a spinner. This covers Decks, the deck page and its forecast, sources, Cards, Exams and exam pages, Community and its deck and review pages, the inbox, Home's overview, Insights' advanced stats and leaderboard, search results, profile, the card editor, the study card, the session finish and Review new cards. With Reduce Motion on, the bars hold still.
+  - **AI status lines:** Explain, Hint and Create's "Starting…" show a shimmering status line like the web's `.dh-shimmer-text`, with skeleton lines beneath where the answer will appear.
+  - **Insights:** the teal spinner under the deck tabs while saved numbers refresh is gone. Pull to refresh keeps its own spinner.
+  - Spinners stay on buttons, inline saves and uploads, pull to refresh, per-row actions and the Cards load-more footer, as on the web.
+
+**Validation:** phone typecheck passed and 356 phone tests passed. On the iPhone Air simulator, every skeleton was checked in light and dark mode through a temporary signed-out preview route (since removed): the sweep animates and the shimmer highlight stays lined up with its text. The Insights change was checked on the same simulator.
+
+**Staging:** `dpl_6uHLjj3KZZWb5m2gpZa5erLCtJ2M`, release ID `74c1fca3` found in the served chunks. `/` and `/login` returned 200, and `/create` and `/decks` redirected to sign-in as expected. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac, not hosted) was down; the database and extraction worker were ok.
+
+**Production:** `dpl_B4AJDct1jUks4KMkcR1vk3wJ9vfM`, release ID `74c1fca3` found in the served chunks, alias `www.deephaus.ai`. `/`, `/login` and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `1f70d23` was confirmed to be an ancestor of `74c1fca`.
+
+**Not tested:** skeletons against real slow loads while signed in; Android; the phone on a TestFlight build.
+
+Rollback reference: web `dpl_vjzWcwnyZtTaYkbzEu1x7TgRstit` (source `1f70d23`, the #164 release).
