@@ -2099,3 +2099,19 @@ Release source: `3844ed9` on `main` (#153, on top of #151's release `d381d91`). 
 **Not tested:** signed in on production.
 
 Rollback reference: web `dpl_EJgKN3DaM35SsNk8dyq9MPxCJxFJ` (source `d381d91`, the #151 release).
+
+## Web release — December 2, 2026: study and card polish
+
+Release source: `21d5207` on `main` (#155, on top of #153's release `3844ed9`; #152 phone-only came with it). No migration, worker, PowerSync or environment change. The phone side of #155 (inline cloze blanks, upright hints, new cards after reviews) needs a TestFlight or local build.
+
+- **What changes:** reviews come before new cards in combined and exam sessions; undo returns to the question without a stutter; study view centred with edge blur on the bars; the Edit/Explain/Hint panel can be resized (width kept per browser) and stays open across a batch refill; "Study both" on the finish page studies exactly those decks (`/review?decks=a,b`); revealed cloze answers bold and underlined like the phone, hints on blanks upright; card menu changes; the top Select all buttons removed; the sidebar opens in the study view; a 401 with an ended session sends the person to `/login?next=…` instead of "couldn't load".
+
+**Validation:** at the merge commit in a clean worktree: web typecheck, 1,123 web tests (179 files). Earlier on the branch: 245 phone tests, 90 local-db tests, phone typecheck. GitHub Launch checks passed on the PR head.
+
+**Staging:** `dpl_9xkzs3jFSfAw5UTtRyTh7WcXPoxL`, release ID `21d5207` found in `app/error-*.js`. Signed in (built-in browser): `/review` loads a card, the new cloze and resizer CSS is served, opening Edit shows the panel (408 px) with the "Resize panel" handle at 1440 px.
+
+**Production:** `dpl_jmLe7vN3RxcHu8ic5ddaNdbkhZLs`, release ID `21d5207` found in `app/error-*.js`, alias `www.deephaus.ai`. `/api/health` and `/login` 200; 76 requests on the new deployment in the first minutes, all 200. The live release `3844ed9` was an ancestor of `21d5207` before deploying.
+
+**Not tested:** signed in on production; the panel surviving a real batch boundary and "Study both" on a real finish page (both need grading).
+
+Rollback reference: web `dpl_AS6v5NhbpcpJkzTTyoFzH3KHwfoB` (source `3844ed9`, the #153 release).
