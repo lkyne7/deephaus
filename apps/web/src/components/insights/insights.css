@@ -88,6 +88,8 @@
 .dh-board-pick { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border: 1px solid var(--border-secondary); border-radius: 9px; background: transparent; color: var(--fg-secondary); font: 500 12.5px/18px var(--font-sans); cursor: pointer; }
 .dh-board-pick:hover { background: var(--hover); color: var(--fg-primary); }
 .dh-board { transition: opacity var(--motion-base) var(--motion-ease); }
+/* A quick load never flashes grey: the fade waits, and lifts at once. */
+.dh-insights .dh-board.is-loading { transition-delay: 250ms; }
 .dh-board__row { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 8px; border-radius: 9px; color: var(--fg-primary); font: 400 13.5px/20px var(--font-sans); }
 .dh-board__row.is-me { background: var(--accent-soft); font-weight: 500; }
 .dh-board__rank { width: 22px; flex: none; color: var(--fg-quaternary); font-weight: 400; font-variant-numeric: tabular-nums lining-nums; }

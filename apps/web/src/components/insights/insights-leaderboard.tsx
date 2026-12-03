@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSWRConfig } from "swr";
 import { ChartCard } from "@/components/insights/insights-charts";
 import { OfflineNotice } from "@/components/offline-gate";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { OptionMenu } from "@/components/ui/option-menu";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
+import { swrFetcher } from "@/lib/client-cache/fetcher";
 import { useLeaderboard } from "@/lib/client-cache/hooks/use-leaderboard";
+import { leaderboardKey } from "@/lib/client-cache/keys";
 import { useOnline } from "@/lib/offline/use-online";
 import {
   RETENTION_MIN_REVIEWS,
@@ -65,6 +68,13 @@ function infoFor(category: LeaderboardCategory): CategoryInfo {
   return CATEGORIES.find((option) => option.value === category) ?? CATEGORIES[0];
 }
 
+/** Every board the card can show: each category by period, and streaks once. */
+const BOARDS: Array<[LeaderboardPeriod, LeaderboardCategory]> = CATEGORIES.flatMap((option) =>
+  option.value === "streak"
+    ? [["all", "streak"] as [LeaderboardPeriod, LeaderboardCategory]]
+    : PERIODS.map((p) => [p.id, option.value] as [LeaderboardPeriod, LeaderboardCategory]),
+);
+
 function LeaderboardRow({ entry, info }: { entry: LeaderboardEntry; info: CategoryInfo }) {
   return (
     <div className={`dh-board__row${entry.isMe ? " is-me" : ""}`}>
@@ -81,14 +91,30 @@ export function InsightsLeaderboard() {
   const online = useOnline();
   // Streaks are current runs, so the period does not apply to them.
   const effectivePeriod = category === "streak" ? "all" : period;
-  const { data, error, isLoading, mutate } = useLeaderboard(effectivePeriod, category, online);
+  const { data, error, mutate } = useLeaderboard(effectivePeriod, category, online);
+
+  // Once the first board is in, fetch the rest quietly (ten small requests)
+  // so switching period or category shows its rows at once.
+  const { cache, mutate: mutateKey } = useSWRConfig();
+  const firstLoaded = data !== undefined;
+  useEffect(() => {
+    if (!firstLoaded || !online) return;
+    for (const [p, c] of BOARDS) {
+      const key = leaderboardKey(p, c);
+      if (cache.get(key)?.data !== undefined) continue;
+      void mutateKey(key, () => swrFetcher(key).catch(() => undefined), { revalidate: false }).catch(
+        () => undefined,
+      );
+    }
+  }, [firstLoaded, online, cache, mutateKey]);
 
   const info = infoFor(category);
   const phrase = PERIODS.find((option) => option.id === effectivePeriod)?.phrase ?? "yet";
   // Another category's numbers never show under this one. Another period's
-  // stay up, dimmed, until this one comes.
+  // stay up, dimmed, until this one comes. A board being refreshed in the
+  // background is not dimmed: its rows are the right ones.
   const board = data && data.category === category ? data : undefined;
-  const stale = isLoading || (board !== undefined && board.period !== effectivePeriod);
+  const stale = board !== undefined && board.period !== effectivePeriod;
   const entries = board?.entries ?? [];
   const meVisible = entries.some((entry) => entry.isMe);
   // Below the top: the people around you, or just your own row.

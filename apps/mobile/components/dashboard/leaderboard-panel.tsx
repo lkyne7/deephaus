@@ -65,6 +65,13 @@ function infoFor(category: LeaderboardCategory): CategoryInfo {
 
 const TOP_ROWS = 5;
 
+/** Every board the card can show: each category by period, and streaks once. */
+const BOARDS: Array<[LeaderboardPeriod, LeaderboardCategory]> = CATEGORIES.flatMap((option) =>
+  option.id === "streak"
+    ? [["all", "streak"] as [LeaderboardPeriod, LeaderboardCategory]]
+    : PERIODS.map((p) => [p.value, option.id] as [LeaderboardPeriod, LeaderboardCategory]),
+);
+
 function leaderboardKey(period: LeaderboardPeriod, category: LeaderboardCategory): string {
   return `leaderboard:${period}:${category}`;
 }
@@ -103,6 +110,8 @@ export function LeaderboardPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   // The board (period and category) the rows on screen belong to; null when there are none.
   const shownBoard = useRef<string | null>(null);
   const request = useRef(0);
+  // Whether the other boards have been fetched in the background yet.
+  const warmed = useRef(false);
   // The period switch's height, kept for the streak note so the card doesn't jump.
   const [periodHeight, setPeriodHeight] = useState<number | undefined>(undefined);
   // Streaks are current runs, so the period does not apply to them.
@@ -135,6 +144,18 @@ export function LeaderboardPanel({ refreshKey = 0 }: { refreshKey?: number }) {
       try {
         const next = await api.getLeaderboard(targetPeriod, targetCategory);
         void saveInsights(key, next);
+        if (!warmed.current) {
+          // Fetch the other boards quietly (ten small requests) and keep them,
+          // so switching period or category shows its rows at once.
+          warmed.current = true;
+          for (const [p, c] of BOARDS) {
+            if (p === targetPeriod && c === targetCategory) continue;
+            void api
+              .getLeaderboard(p, c)
+              .then((other) => saveInsights(leaderboardKey(p, c), other))
+              .catch(() => undefined);
+          }
+        }
         if (asked !== request.current) return;
         shownBoard.current = board;
         setData(next);
@@ -156,9 +177,15 @@ export function LeaderboardPanel({ refreshKey = 0 }: { refreshKey?: number }) {
 
   const info = infoFor(category);
   const phrase = PERIODS.find((option) => option.value === effectivePeriod)?.phrase ?? "yet";
+  // A board already in memory shows on the tap itself, before load() runs.
+  const matches = (d: LeaderboardData | null | undefined) =>
+    !!d && d.period === effectivePeriod && (d.category ?? "reviews") === category;
+  const shown = matches(data)
+    ? data
+    : (peekInsights<LeaderboardData>(leaderboardKey(effectivePeriod, category)) ?? data);
   // Another category's numbers never show under this one. Another period's
   // stay up, dimmed, until this one comes.
-  const board = data && (data.category ?? "reviews") === category ? data : null;
+  const board = shown && (shown.category ?? "reviews") === category ? shown : null;
   const stale = loading || (board !== null && board.period !== effectivePeriod);
   const top = board?.entries.slice(0, TOP_ROWS) ?? [];
   const below = board ? rowsBelow(board, top) : [];
