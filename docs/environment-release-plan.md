@@ -2282,3 +2282,21 @@ Release source: `48d1a74` on `main` (#163, on top of #162's release `29227ed`). 
 **Not tested:** signed in on production; the new review functions under production traffic (no reviews had happened there yet when this was written); the phone on a TestFlight build; real airplane mode on a device.
 
 Rollback reference: web `dpl_BfSMVHtizAaLefzVy6UAFGvFWq4N` (source `29227ed`, the #162 release). The migration is backward compatible with that build: same signatures, and older clients send the same payloads.
+
+## Web release — December 3, 2026: Insights speed, phone See all deck filter
+
+Release source: `99f81c2` on `main` (#165, on top of #161 `9f8d58e` and #163's release `48d1a74`). #161's migration `20261223120000_advanced_stats_card_summary.sql` (`get_advanced_card_stats`) was applied to staging and production by the #161 session before this release, and the route falls back to the old path if the function is missing. No PowerSync change, no worker change, no environment change. #164 (`1f70d23`, phone only) merged on top afterwards; its session deploys it next.
+
+- **What changes:**
+  - **Insights (#161):** `/api/stats/advanced` takes one database call instead of listing every card in pages (17–20 s → about 1–2.5 s on a 32k-card account). The phone draws Insights without waiting for its deck list.
+  - **Phone See all (#165):** See all on the deck page and Browse cards in the deck menu open Cards showing only that deck, like `/cards?deck=` on the web. Search, tag, state and selection are cleared, and the iOS search bar closes. Phone only: it needs a TestFlight or local build.
+
+**Validation:** phone typecheck passed with main merged in. On the iPhone 18 Pro simulator against staging, after a search in the psych deck (9 cards), tapping See all brought Cards back with the bar closed, only the deck filter set and all 2,683 cards. GitHub skipped the PR Launch checks run.
+
+**Staging:** `dpl_4gmcVgyGim5CBKakPQcMK9bNBJJP`, release ID `99f81c2` found in the served chunks. As the staging test account, all of these returned 200: deck summary, 30-day forecast, project, PDF and DOCX source file URLs, and the PDF, DOCX and text source documents. The #161 session checked Insights on this build: `/api/stats/advanced` returned 200 in 2.5 s cold and 1.0 s warm, and the leaderboard returned 200 in 125–320 ms for every period and category tried.
+
+**Production:** `dpl_HRaexGee3FxKXrWDmTKW5shwmzyM`, release ID `99f81c2` found in the served chunks, alias `www.deephaus.ai`. `/` and `/login` returned 200, and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `48d1a74` was confirmed to be an ancestor of `99f81c2`.
+
+**Not tested:** signed in on production; the phone on a TestFlight build.
+
+Rollback reference: web `dpl_CfkgCHLkPKg9kytnTqGeFwHN9xAs` (source `48d1a74`, the #163 release).
