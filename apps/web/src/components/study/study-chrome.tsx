@@ -72,7 +72,6 @@ export function StudyHeader({
   backHref,
   backLabel,
   title,
-  position,
   progress,
   panelMode,
   onPanelChange,
@@ -82,7 +81,6 @@ export function StudyHeader({
   backHref: string;
   backLabel: string;
   title: string;
-  position: string;
   /** 0-100; the bar in the middle of the header. */
   progress: number;
   panelMode: StudyPanelMode | null;
@@ -103,7 +101,6 @@ export function StudyHeader({
             <span className="dh-study__title" title={title}>
               {title}
             </span>
-            <span className="dh-study__position">{position}</span>
           </div>
         </div>
         <div
