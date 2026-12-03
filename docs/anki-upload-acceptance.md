@@ -205,3 +205,50 @@ Chrome checks all 41,017 AnKing media entries (5.7 GB) in about 12 seconds.
 Release order: the migration, then the Anki worker, then the web app. A
 worker without this change would treat the files a slim package leaves out
 as missing. `ANKI_SLIM_UPLOADS=0` on the web app turns slim uploads off.
+
+## Large exports and Quizlet imports (December 2, 2026)
+
+Tested on launch-staging with the AnKing deck already in the staging test
+account (28,653 cards, 40,830 distinct images, 33,968 schedules, 20,620
+review logs) and generated Quizlet exports of 2-4.95 MB (10,000-20,000 cards).
+
+| Check | Result |
+|---|---|
+| AnKing export, worker code on a Mac, package written to disk (no upload) | Pass: 660 s in all; images 641 s; 5.62 GB package; 28,649 cards, 33,962 schedules, 30,301 suspended, 20,620 logs; 40,828 images bundled; every image a card names is in the package |
+| Re-reading the AnKing export with the worker's reader | Pass: the counts above, identical |
+| Image download throughput, AnKing sample | 4 at a time: 44.7 ms per image (about 30 min for AnKing); 16 at a time: 11.3 ms (about 8 min). Default raised to 16 (`ANKI_EXPORT_MEDIA_CONCURRENCY`) |
+| Loading schedules and logs for 28,653 cards | 21 s one request at a time; 5 s with 4 at a time. Card pages stay sequential: reading them at once was no faster |
+| 20,000-card Quizlet deck exported on hosted staging (inline path) | Pass: 28 s from enqueue to download; all 20,000 cards re-read |
+| Quizlet import on hosted staging, plain JSON | 2.0 MB (10,000 cards) 6 s, 3.1 MB 7.5 s, 4.4 MB (20,000 cards) 8 s; **4.95 MB refused by Vercel with `413 FUNCTION_PAYLOAD_TOO_LARGE`** although the app allows 5 MB |
+| Quizlet import of the 4.95 MB file in the web app (local server), gzipped body | Pass: 20,000 cards in 10 s; the request body was 158 KB |
+| Deleting a 20,000-card Quizlet deck as the user (the import's failure cleanup) | Pass: 1.3 s, well under the 8 s statement limit |
+
+Fixed:
+
+- **Progress written for every image.** The export awaited a database write
+  per image before writing the next one into the zip, which on the worker
+  meant 40,830 round trips in a row for AnKing. Progress is now written when
+  the whole percent or the phase changes, and at least every 30 s.
+- **Late "98%" after "ready".** Upload progress writes were fire-and-forget,
+  so the last one could land after the job was marked done (seen on hosted
+  staging: `status: ready`, `phase: uploading`, `progress: 98`). They are now
+  written in order and finished before the job completes.
+- **Hotlinked Wikipedia images dropped.** Node's `http` client sends no
+  User-Agent, and Wikimedia answers such requests with 403 (2 AnKing images).
+  Export downloads now send one.
+- **Quizlet exports between 4.5 and 5 MB could not be imported.** The web app
+  now gzips the request (`Content-Type: application/gzip`); the route
+  gunzips with an output cap. The phone still sends plain JSON, so it checks
+  the size first and explains that the web or desktop app can import larger
+  exports. A 413 from the host now shows a clear message instead of "Quizlet
+  import failed."
+
+Still open:
+
+- Packaging peaks at about 1.3 GB (roughly ten times AnKing's 100 MB
+  collection: ankipack's database, its zip, a second sql.js database to add
+  schedules, and the export). The worker has 2 GB, so a deck about twice
+  AnKing's size may run out of memory.
+- Four AnKing cards with an empty front (old Image Occlusion notes whose only
+  front content was an image the importer could not store) are left out of
+  exports, as Anki would make no card from them; the user is not told which.
