@@ -28,6 +28,8 @@ export type GenerationControls = {
   onFocusPresetChange: (preset: FocusPreset) => void;
   clozeHints: boolean;
   onClozeHintsChange: (next: boolean) => void;
+  clozeOneByOne: boolean;
+  onClozeOneByOneChange: (next: boolean) => void;
   autoTags: boolean;
   onAutoTagsChange: (next: boolean) => void;
 };
@@ -277,6 +279,19 @@ export function CardSettingsMenu({
               disabled={!clozeSelected}
               onHover={() => setFlyout(null)}
               onChange={controls.onClozeHintsChange}
+            />
+            <ToggleItem
+              icon="ri-list-ordered"
+              label="One-by-one lists"
+              title={
+                clozeSelected
+                  ? "Write lists and steps as one fill-in-the-blank card whose blanks are revealed one at a time."
+                  : "Turn on Fill-in-the-Blank cards to use one-by-one lists."
+              }
+              checked={clozeSelected && controls.clozeOneByOne}
+              disabled={!clozeSelected}
+              onHover={() => setFlyout(null)}
+              onChange={controls.onClozeOneByOneChange}
             />
           </>
         )}

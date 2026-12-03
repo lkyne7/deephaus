@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { DeleteDeckDialog } from "@/components/delete-deck-dialog";
+import { QuizletExportDialog } from "@/components/quizlet-export-dialog";
 import { RenameDeckDialog } from "@/components/rename-deck-dialog";
 import {
   applyDuplicatedDeckToCaches,
@@ -86,6 +87,7 @@ export function DeckActionsMenu({
   const [coords, setCoords] = useState<MenuCoords | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [quizletOpen, setQuizletOpen] = useState(false);
   const [busy, setBusy] = useState<"duplicate" | "export" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -339,6 +341,21 @@ export function DeckActionsMenu({
                 <span>Export .apkg</span>
               </button>
             ) : null}
+            {!hidden.has("export") ? (
+              <button
+                type="button"
+                role="menuitem"
+                className="dh-menu-row"
+                disabled={empty}
+                onClick={() => {
+                  close();
+                  setQuizletOpen(true);
+                }}
+              >
+                <i className="ri-file-text-line" aria-hidden />
+                <span>Export for Quizlet</span>
+              </button>
+            ) : null}
 
             {!hidden.has("delete") ? (
               <>
@@ -448,6 +465,13 @@ export function DeckActionsMenu({
           onRenamed?.(name);
           router.refresh();
         }}
+      />
+
+      <QuizletExportDialog
+        open={quizletOpen}
+        projectId={deck.id}
+        deckName={deck.title}
+        onClose={() => setQuizletOpen(false)}
       />
 
       <DeleteDeckDialog

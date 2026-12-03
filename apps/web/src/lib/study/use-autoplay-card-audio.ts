@@ -1,6 +1,7 @@
 "use client";
 
-import { extractCardAudioUrls, localMediaUri } from "@deephaus/shared";
+import { extractCardAudioUrls } from "@deephaus/shared";
+import { playableMediaUrl } from "@/lib/offline/media";
 import { useEffect, useMemo, useRef } from "react";
 
 type Options = {
@@ -22,8 +23,12 @@ class ClipQueue {
   async play(urls: string[]): Promise<void> {
     for (const url of urls) {
       if (this.stopped) return;
+      // The downloaded copy when there is one: offline the clip's own address
+      // only played if the browser happened to still hold it.
+      const source = await playableMediaUrl(url).catch(() => url);
+      if (this.stopped) return;
       await new Promise<void>((resolve) => {
-        const audio = new Audio(localMediaUri(url) ?? url);
+        const audio = new Audio(source);
         this.current = audio;
         audio.preload = "auto";
         audio.onended = () => resolve();

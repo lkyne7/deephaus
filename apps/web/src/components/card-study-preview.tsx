@@ -16,6 +16,7 @@ import { createPortal } from "react-dom";
 import { OcclusionRenderer } from "@/components/image-occlusion/occlusion-renderer";
 import { CardContentRenderer } from "@/components/rich-text/card-content-renderer";
 import { StudyCardTags } from "@/components/study-card-tags";
+import { clozeStepCount } from "@/lib/study/one-by-one";
 import { motionTokens, motionTransition, scaleIn } from "@/lib/motion";
 import "./card-study-preview.css";
 
@@ -27,6 +28,8 @@ export type CardStudyPreviewCard = {
   extra: string | null;
   occlusion_data?: unknown;
   tags?: string[];
+  /** Cloze cards: the preview reveals the asked blanks one at a time, as study does. */
+  one_by_one?: boolean;
 };
 
 type LauncherProps = {
@@ -245,6 +248,8 @@ function CardStudyPreviewContent({
   const [revealed, setRevealed] = useState(false);
   const [clozeOrd, setClozeOrd] = useState(1);
   const [occlusionOrd, setOcclusionOrd] = useState(1);
+  /** One-by-one cards: blanks of the previewed number shown so far. */
+  const [shown, setShown] = useState(0);
 
   const clozeOrds = useMemo(
     () => (card.type === "cloze" ? extractClozeOrdinals(card.cloze_text) : []),
@@ -261,7 +266,21 @@ function CardStudyPreviewContent({
     setRevealed(false);
     setClozeOrd(1);
     setOcclusionOrd(1);
-  }, [card.type, card.front, card.back, card.cloze_text, card.extra, card.occlusion_data]);
+    setShown(0);
+  }, [card.type, card.front, card.back, card.cloze_text, card.extra, card.occlusion_data, card.one_by_one]);
+
+  // Another number starts its blanks over.
+  useEffect(() => {
+    setShown(0);
+  }, [clozeOrd]);
+
+  const stepTotal = useMemo(
+    () => (card.type === "cloze" && card.one_by_one ? clozeStepCount(card.cloze_text, clozeOrd) : 0),
+    [card.type, card.one_by_one, card.cloze_text, clozeOrd],
+  );
+  /** Uncovering blanks one at a time, as in study: fewer than two reveal as usual. */
+  const stepping = stepTotal > 1 && !revealed;
+  const shownBlanks = Math.min(shown, Math.max(0, stepTotal - 1));
 
   useEffect(() => {
     if (clozeOrds.length > 0 && !clozeOrds.includes(clozeOrd)) {
@@ -277,7 +296,18 @@ function CardStudyPreviewContent({
 
   const toggleReveal = useCallback(() => {
     setRevealed((value) => !value);
+    setShown(0);
   }, []);
+
+  /** Space and "Reveal next": the next blank, then the answer after the last one. */
+  const revealNext = useCallback(() => {
+    if (!stepping) {
+      toggleReveal();
+      return;
+    }
+    if (shownBlanks + 1 >= stepTotal) setRevealed(true);
+    else setShown(shownBlanks + 1);
+  }, [shownBlanks, stepTotal, stepping, toggleReveal]);
 
   /** Whether "Show answer" can reveal study content (matches reviewer, not just the back field). */
   const canReveal = useMemo(() => {
@@ -297,11 +327,11 @@ function CardStudyPreviewContent({
       event.preventDefault();
       event.stopPropagation();
       if (!canReveal) return;
-      toggleReveal();
+      revealNext();
     }
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [canReveal, toggleReveal]);
+  }, [canReveal, revealNext]);
 
   const showOrdPicker =
     (card.type === "cloze" && clozeOrds.length > 1) ||
@@ -342,12 +372,24 @@ function CardStudyPreviewContent({
         return <p className="card-study-preview-empty">Add cloze text to preview study.</p>;
       }
       return (
-        <CardContentRenderer
-          content={card.cloze_text}
-          clozeMode={revealed ? "revealed" : "hidden"}
-          activeClozeOrd={clozeOrds.length > 0 ? clozeOrd : null}
-          studyView
-        />
+        <div
+          onClick={
+            stepping
+              ? (event) => {
+                  const blank = (event.target as HTMLElement).closest(".dh-cloze");
+                  if (blank && !blank.hasAttribute("data-cloze-revealed")) revealNext();
+                }
+              : undefined
+          }
+        >
+          <CardContentRenderer
+            content={card.cloze_text}
+            clozeMode={revealed ? "revealed" : "hidden"}
+            activeClozeOrd={clozeOrds.length > 0 ? clozeOrd : null}
+            clozeRevealed={stepping ? shownBlanks : undefined}
+            studyView
+          />
+        </div>
       );
     }
 
@@ -416,7 +458,20 @@ function CardStudyPreviewContent({
         {/* Tags sit below the scrollable face (same as Study), not between Q/A. */}
         {card.tags && card.tags.length > 0 ? <StudyCardTags tags={card.tags} /> : null}
         <div className="card-study-preview-dock">
-          {canReveal ? (
+          {canReveal && stepping ? (
+            <>
+              <button type="button" className="card-study-preview-show-btn" onClick={revealNext}>
+                Reveal next
+                <span className="card-study-preview-step-count">
+                  {shownBlanks + 1} of {stepTotal}
+                </span>
+                <kbd className="dh-kbd">Space</kbd>
+              </button>
+              <button type="button" className="card-study-preview-show-all" onClick={() => setRevealed(true)}>
+                Show all
+              </button>
+            </>
+          ) : canReveal ? (
             <button
               type="button"
               className={`card-study-preview-show-btn${revealed ? " is-revealed" : ""}`}

@@ -32,6 +32,7 @@ import { deckDisplayName } from "@/lib/deck-name";
 import { useHeaderInset } from "@/lib/header-inset";
 import { goBackOrReplace } from "@/lib/navigation";
 import { offlineData } from "@/lib/offline-data";
+import { restoredTagsInput } from "@/lib/card-draft";
 import {
   buildCardUpdateBody,
   cardUpdateSnapshot,
@@ -51,6 +52,7 @@ function toDraft(card: BrowseCardRow): CardEditorDraft {
     // With no back, the extra stands in as the answer rather than showing twice.
     extra: card.type === "basic" && card.back == null ? "" : (card.extra ?? ""),
     tagsInput: card.tags.join(", "),
+    oneByOne: card.one_by_one === true,
   };
 }
 
@@ -176,6 +178,7 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
       cloze_text: cardType === "cloze" ? draft.clozeText : null,
       extra: draft.extra || null,
       occlusion_data: cardType === "image-occlusion" ? occlusionData : null,
+      one_by_one: draft.oneByOne,
       tags: parseTagsInput(draft.tagsInput),
     });
   }, [card, draft, cardType, occlusionData, occlusionFront, occlusionBack]);
@@ -199,6 +202,7 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
       cloze_text: cardType === "cloze" ? draft.clozeText : null,
       extra: draft.extra || null,
       occlusion_data: cardType === "image-occlusion" ? occlusionData : null,
+      one_by_one: draft.oneByOne,
       tags: parseTagsInput(draft.tagsInput),
     });
     const saved = await offlineData.updateCard(card.id, body);
@@ -214,6 +218,7 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
             extra: saved.extra,
             occlusion_data:
               cardType === "image-occlusion" ? occlusionData : current.occlusion_data,
+            one_by_one: saved.one_by_one ?? draft.oneByOne,
             tags: saved.tags ?? parseTagsInput(draft.tagsInput),
           }
         : current,
@@ -226,7 +231,9 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
     enabled: Boolean(card && draft),
     onRestore: (value) => {
       const restored = JSON.parse(value);
-      setDraft((previous) => ({ ...previous!, type: restored.type, front: restored.front ?? "", back: restored.back ?? "", clozeText: restored.cloze_text ?? "", extra: restored.extra ?? "", tagsInput: (restored.tags ?? []).join(", ") }));
+      // A draft left by the study panel has no tags: keep the card's, or the
+      // next autosave would save it with none.
+      setDraft((previous) => ({ ...previous!, type: restored.type, front: restored.front ?? "", back: restored.back ?? "", clozeText: restored.cloze_text ?? "", extra: restored.extra ?? "", tagsInput: restoredTagsInput(restored.tags, previous!.tagsInput), oneByOne: typeof restored.one_by_one === "boolean" ? restored.one_by_one : previous!.oneByOne }));
       setOcclusionData(restored.occlusion_data ?? null); setOcclusionFront(restored.front); setOcclusionBack(restored.back);
     },
     save: persist,
@@ -513,6 +520,7 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
           cloze_text: draft.clozeText,
           extra: draft.extra || null,
           occlusion_data: occlusionData,
+          one_by_one: cardType === "cloze" && draft.oneByOne,
         }}
       />
     </View>

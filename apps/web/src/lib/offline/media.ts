@@ -162,6 +162,15 @@ function resolveLocalMedia(original: string): Promise<string | null> {
 }
 
 /**
+ * The address to play or show `original` from: the downloaded copy when there
+ * is one, else `original` itself. For players made in code (autoplay audio),
+ * which have no component to resolve the copy for them.
+ */
+export async function playableMediaUrl(original: string): Promise<string> {
+  return (await resolveLocalMedia(original)) ?? original;
+}
+
+/**
  * Fetch and decode a card image before it is shown, from the media cache when
  * it has been downloaded and from `fallback` (the network URL) otherwise.
  */

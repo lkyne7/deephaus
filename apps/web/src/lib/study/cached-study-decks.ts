@@ -1,7 +1,7 @@
 import "server-only";
 
 import { cache } from "react";
-import { unstable_cache } from "next/cache";
+import { cachedNoOlderThan } from "@/lib/cache/fresh-cache";
 import { canUseServiceClient } from "@/lib/cache/stats-client";
 import { getUserStudyCacheEpoch } from "@/lib/cache/study-cache-epoch";
 import { studyDecksTag } from "@/lib/cache/tags";
@@ -24,16 +24,16 @@ export async function getCachedStudyDecks(userId: string): Promise<StudyDeckOpti
   }
 
   const epoch = getUserStudyCacheEpoch(userId);
-  return unstable_cache(
+  return cachedNoOlderThan(
     async () => {
       const supabase = createServiceClient();
       const projects = await fetchUserProjects(supabase, userId);
       return getStudyDeckOptions(supabase, userId, projects);
     },
-    ["study-decks", userId, String(epoch)],
+    ["study-decks-v2", userId, String(epoch)],
     {
       revalidate: STUDY_DECKS_TTL_SECONDS,
       tags: [studyDecksTag(userId)],
     },
-  )();
+  );
 }

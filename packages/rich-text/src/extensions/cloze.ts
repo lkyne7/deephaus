@@ -95,6 +95,19 @@ export const ClozeMark = Mark.create({
         renderHTML: (attributes) =>
           attributes.hint ? { "data-cloze-hint": attributes.hint } : {},
       },
+      // Set only while rendering a one-by-one card in study (applyClozeModeToJson):
+      // an asked deletion already shown, and the blank to recall next. Never read
+      // back from HTML, so they can't end up stored on a card.
+      revealed: {
+        default: null,
+        parseHTML: () => null,
+        renderHTML: (attributes) => (attributes.revealed ? { "data-cloze-revealed": "true" } : {}),
+      },
+      next: {
+        default: null,
+        parseHTML: () => null,
+        renderHTML: (attributes) => (attributes.next ? { "data-cloze-next": "true" } : {}),
+      },
     };
   },
 
@@ -105,12 +118,16 @@ export const ClozeMark = Mark.create({
   renderHTML({ HTMLAttributes, mark }) {
     const id = String(mark.attrs.id ?? "c1");
     const hint = mark.attrs.hint ? { "data-cloze-hint": mark.attrs.hint } : {};
+    const revealed = mark.attrs.revealed ? { "data-cloze-revealed": "true" } : {};
+    const next = mark.attrs.next ? { "data-cloze-next": "true" } : {};
     return [
       "span",
       mergeAttributes(HTMLAttributes, {
         class: clozeClassName(id),
         "data-cloze-id": id,
         ...hint,
+        ...revealed,
+        ...next,
       }),
       0,
     ];

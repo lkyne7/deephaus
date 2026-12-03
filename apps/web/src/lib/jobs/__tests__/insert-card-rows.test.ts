@@ -14,6 +14,7 @@ function row(patch: Partial<CardRow> = {}): CardRow {
     cloze_text: null,
     extra: null,
     occlusion_data: null,
+    one_by_one: false,
     tags: [],
     sort_order: 0,
     source_chunk_id: "chunk-1",

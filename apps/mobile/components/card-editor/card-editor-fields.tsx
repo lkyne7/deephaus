@@ -19,6 +19,8 @@ export type CardEditorDraft = {
   clozeText: string;
   extra: string;
   tagsInput: string;
+  /** Cloze cards: in study, blanks that share a number come back one at a time. */
+  oneByOne: boolean;
 };
 
 /** The card page's tags and Details group. Study's editor leaves them out. */
@@ -89,6 +91,17 @@ export function CardEditorFields({ cardId, draft, onChange, disabled, details }:
             }
           >
             {field("Text", draft.clozeText, "clozeText", "A sentence to blank words from", { allowCloze: true })}
+          </FormSection>
+          <FormSection footer="Blanks that share a number are shown in turn, top to bottom.">
+            <FormGroup>
+              <FormSwitchRow
+                first
+                label="Reveal one by one"
+                value={draft.oneByOne}
+                onChange={(oneByOne) => onChange({ oneByOne })}
+                disabled={disabled}
+              />
+            </FormGroup>
           </FormSection>
           <FormSection title="Extra">
             {field("Extra", draft.extra, "extra", "Shown with the answer", { role: "note" })}

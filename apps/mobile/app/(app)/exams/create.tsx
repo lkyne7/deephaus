@@ -34,6 +34,7 @@ import { ScreenHeader } from "@/components/ui/screen-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { deckDisplayName } from "@/lib/deck-name";
 import { buildExamTagIndex, examCoverageNote, toggleExamTag } from "@/lib/exam-tags";
+import { seedExamDetail } from "@/lib/exam-seed";
 import { api } from "@/lib/api";
 import {
   dailyCapLabel,
@@ -290,6 +291,8 @@ export default function CreateExamScreen() {
         deck_ids: deckIds,
         ...(tagList.length > 0 ? { tags: tagList } : {}),
       });
+      // The exam's page shows this answer while its own load catches up.
+      seedExamDetail(detail);
       router.replace(`/exams/${detail.exam.id}`);
     } catch (e) {
       Alert.alert("Could not add exam", e instanceof Error ? e.message : "Unknown error");

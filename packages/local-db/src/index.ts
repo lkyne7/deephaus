@@ -5,6 +5,8 @@ export { createSyncLogger } from "./sync-logger";
 export { generateUuid } from "./uuid";
 export * from "./queries/study";
 export * from "./queries/session";
+export * from "./queries/session-watch";
+export * from "./queries/deck-panel";
 export * from "./queries/stats";
 export * from "./queries/dashboard";
 export * from "./queries/exams";

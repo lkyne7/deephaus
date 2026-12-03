@@ -1,9 +1,12 @@
+import { markPowerSyncServerWrite } from "@/lib/offline/db";
 /** Permanently delete a deck owned by the current user. */
 export async function deleteProjectClient(projectId: string): Promise<void> {
   const res = await fetch(`/api/projects/${projectId}`, {
     method: "DELETE",
     credentials: "include",
   });
+  // The replica is behind this change until its next checkpoint.
+  if (res.ok) markPowerSyncServerWrite();
   if (res.status === 204) return;
   const body = (await res.json().catch(() => null)) as { error?: string } | null;
   throw new Error(body?.error ?? "Could not delete deck.");
@@ -21,6 +24,8 @@ export async function duplicateProjectClient(projectId: string): Promise<{
     credentials: "include",
     cache: "no-store",
   });
+  // The replica is behind this change until its next checkpoint.
+  if (res.ok) markPowerSyncServerWrite();
   const body = (await res.json().catch(() => null)) as
     | {
         id?: string;
@@ -49,6 +54,8 @@ export async function setProjectPausedClient(projectId: string, paused: boolean)
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ settings: { paused } }),
   });
+  // The replica is behind this change until its next checkpoint.
+  if (res.ok) markPowerSyncServerWrite();
   if (res.ok) return;
   const body = (await res.json().catch(() => null)) as { error?: string } | null;
   throw new Error(body?.error ?? (paused ? "Could not pause deck." : "Could not resume deck."));
@@ -66,6 +73,8 @@ export async function mergeProjectsClient(input: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ keep_id: input.keepId, other_ids: input.otherIds, name: input.name }),
   });
+  // The replica is behind this change until its next checkpoint.
+  if (res.ok) markPowerSyncServerWrite();
   const body = (await res.json().catch(() => null)) as
     | { id?: string; merged?: number; error?: string }
     | null;

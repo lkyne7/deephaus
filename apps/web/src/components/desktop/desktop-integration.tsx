@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReminderDto } from "@deephaus/shared";
 import { apiFetch } from "@/lib/api/fetch";
 import { useDashboardStats } from "@/lib/client-cache/hooks/use-dashboard-stats";
@@ -102,6 +102,23 @@ export function DesktopIntegration() {
     bridge.setBadgeCount(dueNow);
   }, [bridge, dueNow]);
 
+  // Asked again when the connection comes back or the service worker takes
+  // over the page: without either, the warm-up below was skipped for the whole
+  // session on the first run after install and whenever the app opened offline.
+  const [warmupRetry, setWarmupRetry] = useState(0);
+  useEffect(() => {
+    if (!bridge) return;
+    const retry = () => {
+      if (!warmedThisSession) setWarmupRetry((n) => n + 1);
+    };
+    window.addEventListener("online", retry);
+    navigator.serviceWorker?.addEventListener("controllerchange", retry);
+    return () => {
+      window.removeEventListener("online", retry);
+      navigator.serviceWorker?.removeEventListener("controllerchange", retry);
+    };
+  }, [bridge]);
+
   useEffect(() => {
     if (!bridge || !deckIdsKey || warmedThisSession || warmupStarted.current) return;
     if (!navigator.serviceWorker?.controller) return;
@@ -122,7 +139,7 @@ export function DesktopIntegration() {
       controller.abort();
       if (!warmedThisSession) warmupStarted.current = false;
     };
-  }, [bridge, deckIdsKey]);
+  }, [bridge, deckIdsKey, warmupRetry]);
 
   return null;
 }
