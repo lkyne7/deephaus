@@ -24,6 +24,8 @@ export type CreateOptions = {
   autoTags: boolean;
   /** Hints on fill-in-the-blank cards; only applies when blanks are chosen. */
   clozeHints: boolean;
+  /** Lists and steps as one-by-one fill-in-the-blank cards; only with blanks. */
+  clozeOneByOne: boolean;
 };
 
 export const DEFAULT_CREATE_OPTIONS: CreateOptions = {
@@ -34,6 +36,7 @@ export const DEFAULT_CREATE_OPTIONS: CreateOptions = {
   autoTags: true,
   // On by default, as on the web.
   clozeHints: true,
+  clozeOneByOne: false,
 };
 
 /** Fall back field by field, so a stale or partial value can't break Create. */
@@ -54,6 +57,8 @@ export function parseCreateOptions(raw: string | null): CreateOptions {
         : fallback.focusPreset,
       autoTags: typeof value.autoTags === "boolean" ? value.autoTags : fallback.autoTags,
       clozeHints: typeof value.clozeHints === "boolean" ? value.clozeHints : fallback.clozeHints,
+      clozeOneByOne:
+        typeof value.clozeOneByOne === "boolean" ? value.clozeOneByOne : fallback.clozeOneByOne,
     };
   } catch {
     return DEFAULT_CREATE_OPTIONS;
@@ -84,6 +89,7 @@ export function generationSettings(
     autoTags: options.autoTags,
     // As on the web: hints only mean something when blanks are being made.
     clozeHints: options.cardType !== "basic" && options.clozeHints,
+    clozeOneByOne: options.cardType !== "basic" && options.clozeOneByOne,
     ...(instructions ? { customInstructions: instructions } : {}),
   };
 }

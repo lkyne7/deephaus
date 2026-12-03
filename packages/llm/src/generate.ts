@@ -80,10 +80,26 @@ function sanitizeSourceQuote(raw: string | null | undefined): string | undefined
   return quote.length > 600 ? quote.slice(0, 600) : quote;
 }
 
+/**
+ * A card the model marked one by one keeps the flag only when the run asked for
+ * them and some number hides two or more items; anything else reveals as usual.
+ */
+export function keepsOneByOne(clozeText: string, allowed: boolean, marked: boolean | null | undefined): boolean {
+  if (!allowed || marked !== true) return false;
+  const counts = new Map<string, number>();
+  for (const match of clozeText.matchAll(/\{\{c(\d+)::/g)) {
+    const n = (counts.get(match[1]) ?? 0) + 1;
+    if (n >= 2) return true;
+    counts.set(match[1], n);
+  }
+  return false;
+}
+
 function sanitizeCard(
   card: GeneratedCard,
   requestedTypes: CardMix[],
   clozeHints: boolean,
+  clozeOneByOne = false,
 ): GeneratedCard | null {
   if (card.type !== "basic" && card.type !== "cloze") return null;
   if (!requestedTypes.includes(card.type)) return null;
@@ -115,6 +131,7 @@ function sanitizeCard(
     extra: card.extra?.trim() || undefined,
     sourceQuote,
     tags: normalizeGeneratedTags(card.tags),
+    ...(keepsOneByOne(clozeText, clozeOneByOne, card.oneByOne) ? { oneByOne: true } : {}),
   };
 }
 
@@ -148,8 +165,9 @@ export const GENERATED_CARDS_JSON_SCHEMA = {
             type: "array",
             items: { type: "string" },
           },
+          oneByOne: { type: "boolean" },
         },
-        required: ["type", "front", "back", "clozeText", "extra", "sourceQuote", "tags"],
+        required: ["type", "front", "back", "clozeText", "extra", "sourceQuote", "tags", "oneByOne"],
         additionalProperties: false,
       },
     },
@@ -278,7 +296,7 @@ export function parseCardsResponse(
   }
 
   const cards = parsed.data.cards
-    .map((card) => sanitizeCard(card, requestedTypes, normalized.clozeHints))
+    .map((card) => sanitizeCard(card, requestedTypes, normalized.clozeHints, normalized.clozeOneByOne))
     .filter((c): c is GeneratedCard => c !== null);
   return { cards, rejected: parsed.data.cards.length - cards.length };
 }

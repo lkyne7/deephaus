@@ -54,6 +54,7 @@ export type AgentAddedCard = AgentCardFields & {
   updated_at: string;
   job_id: string;
   source_id: string | null;
+  one_by_one?: boolean;
 };
 
 /** One line of the response stream (newline-delimited JSON). */
@@ -67,6 +68,6 @@ export type AgentEvent =
   /** Cards to delete; the page deletes them with its usual undo window. */
   | { type: "deleted"; ids: string[] }
   /** Start a generation run (the page runs it like a typed request). */
-  | { type: "generate"; instructions: string; sourceIds: string[] }
+  | { type: "generate"; instructions: string; sourceIds: string[]; oneByOne?: boolean }
   | { type: "done" }
   | { type: "error"; message: string };

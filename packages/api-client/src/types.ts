@@ -35,6 +35,7 @@ export type ReviewCardPayload = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   tags: string[];
   state: number;
   due: string;
@@ -112,6 +113,7 @@ export type BrowseCardRow = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   tags: string[];
   sort_order: number;
   user_edited: boolean;
@@ -168,6 +170,7 @@ export type CardUpdateBody = Partial<
     | "back"
     | "extra"
     | "cloze_text"
+    | "one_by_one"
     | "tags"
     | "source_chunk_id"
     | "source_ref"
@@ -190,6 +193,7 @@ export type CreateCardBody = {
   source_ref?: string | null;
   source_quote?: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   append?: boolean;
 };
 
@@ -489,6 +493,21 @@ export type AnkiExportJobResponse = {
   filename: string;
   file_size: number | null;
   expires_at: string | null;
+};
+
+/** GET /api/export/quizlet: a deck as Quizlet import text. */
+export type QuizletExportResponse = {
+  deckName: string;
+  /** e.g. "Renal (Quizlet).txt" */
+  filename: string;
+  /** `term\tdefinition` rows, one per line. */
+  text: string;
+  rows: number;
+  /** Dekki cards the rows came from (a cloze makes one row per number). */
+  cards: number;
+  skippedImageCards: number;
+  skippedEmpty: number;
+  rowsWithoutImages: number;
 };
 
 export type AnkiExportDownloadResponse = {

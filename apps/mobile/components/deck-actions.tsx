@@ -1,10 +1,16 @@
 import {
   DEFAULT_REVIEW_ORDER,
   parsePartialReviewOrder,
+  QUIZLET_EXPORT_NOTE,
+  quizletLeftOutSummary,
+  quizletReadyLabel,
   resolveReviewOrder,
   type ReviewOrderSettings,
 } from "@deephaus/shared";
+import type { QuizletExportResponse } from "@deephaus/api-client";
+import * as LegacyFileSystem from "expo-file-system/legacy";
 import { router } from "expo-router";
+import * as Sharing from "expo-sharing";
 import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -53,6 +59,7 @@ export type DeckActionKey =
   | "duplicate"
   | "publish"
   | "export"
+  | "quizlet"
   | "delete";
 
 type DeckAction = NativeMenuItem & { key: DeckActionKey };
@@ -104,6 +111,60 @@ export function useDeckActions({
       onRenamed?.(deck, updated.deck_name || updated.name);
     } catch (e) {
       Alert.alert("Rename failed", e instanceof Error ? e.message : "Unknown error");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function shareQuizletExport(result: QuizletExportResponse) {
+    try {
+      // A plain local name: the file URL must not need escaping.
+      const slug = result.deckName.replace(/[^a-z0-9-_]+/gi, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "deck";
+      const uri = `${LegacyFileSystem.cacheDirectory}${slug}-quizlet.txt`;
+      await LegacyFileSystem.writeAsStringAsync(uri, result.text);
+      if (!(await Sharing.isAvailableAsync())) {
+        Alert.alert("Can't share", "Sharing isn't available on this device.");
+        return;
+      }
+      await Sharing.shareAsync(uri, {
+        mimeType: "text/plain",
+        UTI: "public.plain-text",
+        dialogTitle: "Export for Quizlet",
+      });
+    } catch (e) {
+      Alert.alert("Export failed", e instanceof Error ? e.message : "Unknown error");
+    }
+  }
+
+  /**
+   * Quizlet imports pasted text on its website, so the phone hands the cards
+   * over as a .txt file (Copy, AirDrop, Files…) to paste there.
+   */
+  async function exportQuizlet(deck: DeckActionsDeck) {
+    setBusy("quizlet");
+    try {
+      const result = await api.getQuizletExport(deck.id);
+      if (result.rows === 0) {
+        Alert.alert("Nothing to export", `${quizletReadyLabel(result)} ${QUIZLET_EXPORT_NOTE}`);
+        return;
+      }
+      const leftOut = quizletLeftOutSummary(result);
+      Alert.alert(
+        "Export for Quizlet",
+        [
+          `${quizletReadyLabel(result)} On quizlet.com, create a set, choose Import and paste them in, keeping Tab and New line.`,
+          leftOut,
+          QUIZLET_EXPORT_NOTE,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        [
+          { text: "Cancel", style: "cancel" },
+          { text: "Share", onPress: () => void shareQuizletExport(result) },
+        ],
+      );
+    } catch (e) {
+      Alert.alert("Export failed", e instanceof Error ? e.message : "Unknown error");
     } finally {
       setBusy(null);
     }
@@ -257,6 +318,8 @@ export function useDeckActions({
 
   function entriesFor(deck: DeckActionsDeck): NativeMenuEntry[] {
     const hidden = new Set(omit);
+    // Leaving out "export" leaves out both exports.
+    if (hidden.has("export")) hidden.add("quizlet");
     const empty = (deck.cardCount ?? 0) <= 0;
     const locked = busy != null;
     const group = (items: DeckAction[]) => ({
@@ -356,6 +419,13 @@ export function useDeckActions({
           // Packaged in the background (streamed for large decks); the share
           // sheet opens once the file has downloaded.
           onPress: () => startAnkiExport(deck.id, deck.title),
+        },
+        {
+          key: "quizlet",
+          label: "Export for Quizlet",
+          sfIcon: "doc.plaintext",
+          disabled: empty || locked,
+          onPress: () => void exportQuizlet(deck),
         },
       ]),
       group([

@@ -50,6 +50,7 @@ Changing cards:
 Adding cards:
 - write_cards has the writer write up to 30 new cards from your instructions, from one of the deck's sources (give source_id, and a query to point it at the right part) or from well-established knowledge. Prefer the deck's source when it covers the topic.
 - add_cards saves cards exactly as given, and only accepts cards the person wrote out word for word.
+- One-by-one cards are cloze cards whose list items all share one number, revealed one at a time in study (like AnKing's "One by one"). When the person asks for them, or for lists revealed item by item, say "one-by-one cards" in write_cards instructions, or set one_by_one on generate_cards.
 - generate_cards starts the deck's generation pipeline, which works through whole sources in the background over a minute or two. Use it for "make more cards", "cover chapter 3", or anything over 30 cards. Pass the person's wishes as instructions. Without sources, it writes cards on a named topic.
 
 Tags: tag_cards adds or removes tags and keeps the rest.
@@ -209,6 +210,10 @@ export const DECK_AGENT_TOOLS: Anthropic.Beta.BetaTool[] = [
         type: "array",
         items: { type: "string" },
         description: "Sources to draw from. Leave out to use the source the person is reading, or all of them.",
+      },
+      one_by_one: {
+        type: "boolean",
+        description: "Write lists and sequences as one-by-one cloze cards. Only when the person asks for one-by-one cards.",
       },
     },
     ["instructions"],

@@ -16,6 +16,8 @@ export type StudyCardRow = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  /** Cloze cards: the asked blanks are revealed one at a time. */
+  one_by_one?: boolean;
   tags: string[];
   sort_order: number;
 };

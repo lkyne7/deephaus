@@ -43,6 +43,7 @@ import { ReviewDock, ReviewDockTools } from "@/components/study/review-dock";
 import { LookOver } from "@/components/study/look-over";
 import { SessionFinish } from "@/components/study/session-finish";
 import { StudyCardContent } from "@/components/study/study-card-content";
+import { useOneByOneReveal } from "@/lib/study/one-by-one";
 import { StudyCardPanel, type StudyCardFields } from "@/components/study/study-card-panel";
 import { SwipeGradeCard } from "@/components/study/swipe-grade-card";
 import { isMenuGroup } from "@/components/ui/menu-sheet";
@@ -884,6 +885,7 @@ export function StudySession({
               back: updated.back !== undefined ? updated.back : c.back,
               cloze_text: updated.cloze_text !== undefined ? updated.cloze_text : c.cloze_text,
               extra: updated.extra !== undefined ? updated.extra : c.extra,
+              one_by_one: updated.one_by_one !== undefined ? updated.one_by_one : c.one_by_one,
             }
           : c,
       ),
@@ -928,6 +930,8 @@ export function StudySession({
 
   // A game controller drives the card as the dock does. While a sheet covers
   // the card only its own toggle and Close answer; on the finish page, Undo.
+  const oneByOne = useOneByOneReveal(current, revealed, revealAnswer, haptics.selection);
+
   useControllerActions(!loading && !refilling && !loadError, (action) => {
     if (!current) {
       if (action === "undo" && !lookOver) undo();
@@ -951,7 +955,7 @@ export function StudySession({
     switch (action) {
       case "revealOrGood":
         if (revealed) grade("good");
-        else revealAnswer();
+        else oneByOne.revealNext();
         return;
       case "again":
       case "hard":
@@ -1130,7 +1134,14 @@ export function StudySession({
   const cardSourceLine = cardSource.filter(Boolean).join(" · ");
 
   const cardBody = (
-    <Pressable style={styles.cardBody} onPress={revealAnswer} disabled={revealed || busy}>
+    <Pressable
+      style={styles.cardBody}
+      // On a one-by-one card a tap shows the next blank, as Reveal next does.
+      onPress={() => {
+        if (!busy) oneByOne.revealNext();
+      }}
+      disabled={revealed || busy}
+    >
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={cardSourceLine ? styles.questionWrapLabelled : styles.questionWrap}
@@ -1141,7 +1152,12 @@ export function StudySession({
             {cardSourceLine}
           </Text>
         ) : null}
-        <StudyCardContent card={current} revealed={revealed} fontScale={fontScale} />
+        <StudyCardContent
+          card={current}
+          revealed={revealed}
+          fontScale={fontScale}
+          clozeRevealed={oneByOne.stepping ? oneByOne.shown : undefined}
+        />
       </ScrollView>
     </Pressable>
   );
@@ -1256,9 +1272,14 @@ export function StudySession({
         revealed={revealed}
         disabled={busy || suspending}
         intervals={current.intervals}
-        onReveal={revealAnswer}
+        onReveal={oneByOne.revealNext}
         onGrade={(gradeId) => grade(gradeId)}
         bottomInset={insets.bottom}
+        steps={
+          oneByOne.stepping
+            ? { shown: oneByOne.shown, total: oneByOne.total, onRevealAll: revealAnswer }
+            : undefined
+        }
         panel={hintOpen && !revealed ? <HintCard card={current} embedded /> : null}
         tools={
           <ReviewDockTools

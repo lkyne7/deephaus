@@ -15,7 +15,7 @@ export const GET = withApiTiming(async function GET(
   const { data, error } = await supabase
     .from("cards")
     .select(
-      "id, type, front, back, cloze_text, extra, occlusion_data, tags, sort_order, user_edited, generation_jobs!inner(sources!inner(projects!inner(id, user_id, name, deck_name)))",
+      "id, type, front, back, cloze_text, extra, occlusion_data, one_by_one, tags, sort_order, user_edited, generation_jobs!inner(sources!inner(projects!inner(id, user_id, name, deck_name)))",
     )
     .eq("id", id)
     .eq("generation_jobs.sources.projects.user_id", user!.id)
@@ -47,6 +47,7 @@ export const GET = withApiTiming(async function GET(
     cloze_text: data.cloze_text,
     extra: data.extra,
     occlusion_data: data.occlusion_data ?? null,
+    one_by_one: data.one_by_one ?? false,
     tags: data.tags ?? [],
     sort_order: data.sort_order,
     user_edited: data.user_edited,
@@ -104,6 +105,8 @@ export const PUT = withApiTiming(async function PUT(
   if (nextType !== "image-occlusion" && "occlusion_data" in body) {
     allowed.occlusion_data = null;
   }
+  // Only cloze cards reveal their blanks one by one.
+  if ("one_by_one" in body) allowed.one_by_one = nextType === "cloze" && body.one_by_one === true;
   if ("tags" in body && Array.isArray(body.tags)) {
     allowed.tags = body.tags.filter((t: unknown) => typeof t === "string");
   }

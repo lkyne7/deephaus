@@ -119,6 +119,36 @@ describe("importing an Anki package", () => {
     expect(tables.projects!.map((row) => row.name)).toEqual(["AnKing::Step 1::Instructions"]);
   });
 
+  it("reads AnKing's One by one field as a switch, not as extra text", async () => {
+    const zip = await JSZip.loadAsync(await ankiPackage());
+    const SQL = await getSql();
+    const db = new SQL.Database(await zip.file("collection.anki2")!.async("uint8array"));
+    try {
+      // Give the cloze note type AnKing's field, filled in with the cloze numbers.
+      const mid = db.exec("select mid from notes where flds like '{{c1::%'")[0]!.values[0]![0] as number;
+      const count = db.exec("select count(*) from fields where ntid = ?", [mid])[0]!.values[0]![0] as number;
+      db.run(
+        "insert into fields (ntid, ord, name, config) select ntid, ?, 'One by one', config from fields where ntid = ? and ord = 0",
+        [count, mid],
+      );
+      // Text, then Back Extra, then the new field.
+      const fields = ["{{c1::a}} {{c1::b}} {{c2::c}}", "Note", ...Array(count - 2).fill(""), "1"];
+      db.run("update notes set flds = ? where mid = ?", [fields.join(FIELD_SEPARATOR), mid]);
+      zip.file("collection.anki2", db.export());
+    } finally {
+      db.close();
+    }
+    const parsed = await parseApkg(await zip.generateAsync({ type: "uint8array" }));
+    const cloze = parsed.decks[0]!.cards.find((card) => card.type === "cloze")!;
+    expect(cloze.oneByOne).toBe(true);
+    expect(cloze.extra).toBe("Note");
+
+    const { client, tables } = fakeSupabase();
+    await importAnkiPackage(client, "user-1", parsed);
+    expect(tables.cards!.find((row) => row.type === "cloze")).toMatchObject({ one_by_one: true, extra: "Note" });
+    expect(tables.cards!.find((row) => row.type === "basic")).toMatchObject({ one_by_one: false });
+  });
+
   it("leaves out cloze numbers above c9 and reports how many", async () => {
     const parsed = await parseApkg(await ankiPackage());
     const cloze = parsed.decks[0]!.cards.find((card) => card.type === "cloze")!;

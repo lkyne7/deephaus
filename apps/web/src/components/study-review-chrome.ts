@@ -48,4 +48,6 @@ export const STUDY_ACTION_SHORTCUTS = {
   zoomIn: "]",
   undo: "ArrowLeft",
   redo: "ArrowRight",
+  /** One-by-one cloze cards: show every blank at once (AnKing's toggle-all key). */
+  revealAll: ",",
 } as const;

@@ -20,6 +20,8 @@ export type BrowseCardRow = {
   user_edited: boolean;
   suspended: boolean;
   occlusion_data?: unknown;
+  /** Cloze cards: reveal the asked blanks one at a time in study. */
+  one_by_one?: boolean;
   source_ref?: string | null;
   source_quote?: string | null;
   /** Where the card came from; filled in when asked for with `origin`. */
@@ -174,7 +176,7 @@ type BrowseQuery = {
 };
 
 const SCOPED_CARD_COLUMNS =
-  "id, job_id, type, front, back, cloze_text, extra, tags, sort_order, user_edited, source_ref, source_quote, occlusion_data, created_at, updated_at";
+  "id, job_id, type, front, back, cloze_text, extra, tags, sort_order, user_edited, source_ref, source_quote, occlusion_data, one_by_one, created_at, updated_at";
 
 /** Characters that would break a PostgREST `or=(…)` filter or an ilike pattern. */
 export function filterSafeSearch(search: string | null | undefined): string | null {
@@ -398,6 +400,26 @@ export async function loadBrowseCards(
     const byId = new Map((occRows ?? []).map((r) => [r.id, r.occlusion_data]));
     for (const card of cards) {
       if (byId.has(card.id)) card.occlusion_data = byId.get(card.id) ?? null;
+    }
+  }
+
+  // browse_cards doesn't return one_by_one either: read it for the cloze cards.
+  const clozeIds = cards
+    .filter((c) => c.type === "cloze" && c.one_by_one === undefined)
+    .map((c) => c.id);
+  if (clozeIds.length > 0) {
+    const { data: flagRows, error: flagError } = await supabase
+      .from("cards")
+      .select("id, one_by_one")
+      .in("id", clozeIds);
+    // Before the column exists every card reads as off.
+    const byId = new Map(
+      flagError ? [] : (flagRows ?? []).map((r) => [r.id as string, r.one_by_one === true]),
+    );
+    for (const card of cards) {
+      if (card.type === "cloze" && card.one_by_one === undefined) {
+        card.one_by_one = byId.get(card.id) ?? false;
+      }
     }
   }
 

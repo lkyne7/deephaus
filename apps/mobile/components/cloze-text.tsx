@@ -27,6 +27,13 @@ type Props = {
    */
   mode?: Mode;
   activeClozeOrd?: number | null;
+  /**
+   * One-by-one cards, in hidden mode: asked blanks shown so far, counted from the
+   * first on the card. The next one is outlined.
+   */
+  clozeRevealed?: number;
+  /** Asked blanks in earlier parts of the card. */
+  clozeStepOffset?: number;
   studyView?: boolean;
   textStyle?: StyleProp<TextStyle>;
   numberOfLines?: number;
@@ -80,11 +87,14 @@ function clozeLook(
 function ClozeBlank({
   hint,
   number,
+  next,
   fontSize,
   colors,
 }: {
   hint?: string;
   number?: number;
+  /** One-by-one: the blank to recall next. */
+  next?: boolean;
   fontSize: number;
   colors: ThemeColors;
 }) {
@@ -93,7 +103,7 @@ function ClozeBlank({
   return (
     <View
       accessible
-      accessibilityLabel={hint ? `Blank, hint: ${hint}` : "Blank"}
+      accessibilityLabel={`${next ? "Next blank" : "Blank"}${hint ? `, hint: ${hint}` : ""}`}
       style={{
         // Inline views don't grow to a minWidth inside Text, so an empty blank needs a width.
         // 2.8em matches the web blank (3.5 × its 0.8em text), so every blank is one size.
@@ -104,6 +114,7 @@ function ClozeBlank({
         borderRadius: 5,
         overflow: "hidden",
         backgroundColor: colors.accentSoft,
+        ...(next ? { borderWidth: 2, borderColor: colors.accent } : null),
         alignItems: "center",
         justifyContent: "center",
         // Sits on the baseline like a word, dipping only a little into the descenders.
@@ -154,6 +165,8 @@ export function ClozeText({
   text,
   mode = "plain",
   activeClozeOrd,
+  clozeRevealed,
+  clozeStepOffset = 0,
   studyView = false,
   textStyle,
   numberOfLines,
@@ -216,6 +229,9 @@ export function ClozeText({
     });
   };
 
+  const stepping = mode === "hidden" && clozeRevealed != null && activeClozeOrd != null;
+  let step = clozeStepOffset;
+
   const nodes: ReactNode[] = segments.map((segment, index) => {
     if (segment.kind === "text") {
       if (!hasMarks(segment.marks)) return segment.value;
@@ -237,7 +253,14 @@ export function ClozeText({
       );
     }
 
-    const look = clozeLook(segment.ord, mode, activeClozeOrd, studyView);
+    let look = clozeLook(segment.ord, mode, activeClozeOrd, studyView);
+    let next = false;
+    if (stepping && look === "blank" && segment.ord === activeClozeOrd) {
+      const index = step++;
+      // Shown already: the answer, as on the answer side.
+      if (index < clozeRevealed) look = "answer";
+      else next = index === clozeRevealed;
+    }
     if (look === "text") return answerNodes(segment.answer, segment.marks, false, `c-${index}`);
     if (look === "answer") {
       return (
@@ -254,6 +277,7 @@ export function ClozeText({
         <ClozeBlank
           hint={segment.hint ? inlineMarkupToPlainText(segment.hint) : undefined}
           number={numbered ? segment.ord : undefined}
+          next={next}
           fontSize={metrics.fontSize}
           colors={colors}
         />

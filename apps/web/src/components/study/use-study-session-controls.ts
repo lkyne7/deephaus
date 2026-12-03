@@ -70,7 +70,8 @@ export function ignoresStudyShortcuts(target: EventTarget | null): boolean {
 }
 
 /**
- * Session keyboard: Space/Enter reveal then Good, 1-4, E, X, @, [ and ].
+ * Session keyboard: Space/Enter reveal then Good, 1-4, E, X, @, [ and ], and
+ * "," to show a one-by-one card's blanks all at once.
  * Undo and redo are bound only when the session supports them. The keys keep
  * working while either panel is open; typing in a field, or anything inside
  * the edit panel's fields, is left alone.
@@ -80,6 +81,7 @@ export function useStudyShortcuts({
   setPanelMode,
   revealed,
   onReveal,
+  onRevealAll,
   onGrade,
   gradingBlocked = false,
   onUndo,
@@ -92,6 +94,8 @@ export function useStudyShortcuts({
   setPanelMode: (mode: StudyPanelMode | null) => void;
   revealed: boolean;
   onReveal: () => void;
+  /** One-by-one cloze cards: show the whole answer at once. */
+  onRevealAll?: () => void;
   onGrade: (grade: StudyGradeId) => void;
   gradingBlocked?: boolean;
   onUndo?: () => void;
@@ -127,6 +131,11 @@ export function useStudyShortcuts({
         event.preventDefault();
         if (!revealed) onReveal();
         else if (!gradingBlocked) onGrade("good");
+        return;
+      }
+      if (!revealed && onRevealAll && key === STUDY_ACTION_SHORTCUTS.revealAll) {
+        event.preventDefault();
+        onRevealAll();
         return;
       }
       if (revealed && !gradingBlocked && ["1", "2", "3", "4"].includes(key)) {
@@ -165,6 +174,7 @@ export function useStudyShortcuts({
     onGrade,
     onRedo,
     onReveal,
+    onRevealAll,
     onSuspend,
     onTextScaleChange,
     onUndo,

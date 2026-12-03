@@ -19,7 +19,7 @@ const REVIEW_COLUMNS =
   "cr.card_id, cr.cloze_ord, cr.due, cr.stability, cr.difficulty, cr.elapsed_days, cr.scheduled_days, cr.reps, cr.lapses, cr.state, cr.last_review, cr.learning_steps, cr.suspended, cr.stability_fast, cr.fsrs_version";
 
 const CARD_COLUMNS =
-  "c.id AS c_id, c.type AS c_type, c.front AS c_front, c.back AS c_back, c.cloze_text AS c_cloze_text, c.extra AS c_extra, c.occlusion_data AS c_occlusion_data, c.tags AS c_tags, c.sort_order AS c_sort_order";
+  "c.id AS c_id, c.type AS c_type, c.front AS c_front, c.back AS c_back, c.cloze_text AS c_cloze_text, c.extra AS c_extra, c.occlusion_data AS c_occlusion_data, c.one_by_one AS c_one_by_one, c.tags AS c_tags, c.sort_order AS c_sort_order";
 
 /** Deck-scoped join: cards belong to decks via generation_jobs -> sources. */
 export const DECK_JOIN =
@@ -107,6 +107,7 @@ function rowToStudyCard(row: LocalDueRow): StudyCardRow {
     cloze_text: (row.c_cloze_text as string | null) ?? null,
     extra: (row.c_extra as string | null) ?? null,
     occlusion_data: parseJson(row.c_occlusion_data),
+    one_by_one: Number(row.c_one_by_one ?? 0) !== 0,
     tags: parseTags(row.c_tags),
     sort_order: Number(row.c_sort_order ?? 0),
   };

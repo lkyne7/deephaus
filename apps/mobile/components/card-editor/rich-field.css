@@ -203,6 +203,8 @@ body {
 .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c5::before { content: "5"; }
 .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c6::before { content: "6"; }
 .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c7::before { content: "7"; }
+.ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c8::before { content: "8"; }
+.ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c9::before { content: "9"; }
 
 .dh-cloze[data-cloze-hint]::after {
   content: attr(data-cloze-hint);

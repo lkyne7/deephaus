@@ -23,7 +23,7 @@ import { useTheme } from "@/lib/theme-context";
 
 export type StudyCardFields = Pick<
   ReviewCardPayload,
-  "id" | "type" | "front" | "back" | "cloze_text" | "extra" | "occlusion_data"
+  "id" | "type" | "front" | "back" | "cloze_text" | "extra" | "occlusion_data" | "one_by_one"
 >;
 
 type Props = {
@@ -41,6 +41,7 @@ function toDraft(card: StudyCardFields): CardEditorDraft {
     // With no back, the extra stands in as the answer rather than showing twice.
     extra: card.type === "basic" && card.back == null ? "" : (card.extra ?? ""),
     tagsInput: "",
+    oneByOne: card.one_by_one === true,
   };
 }
 
@@ -113,6 +114,7 @@ export function StudyCardPanel({ card, onClose, onSaved }: Props) {
         cloze_text: cardType === "cloze" ? draft.clozeText : null,
         extra: draft.extra || null,
         occlusion_data: cardType === "image-occlusion" ? occlusionData : null,
+        one_by_one: draft.oneByOne,
       }),
     [draft, cardType, occlusionData, occlusionFront, occlusionBack],
   );
@@ -135,6 +137,7 @@ export function StudyCardPanel({ card, onClose, onSaved }: Props) {
       cloze_text: cardType === "cloze" ? draft.clozeText : null,
       extra: draft.extra || null,
       occlusion_data: cardType === "image-occlusion" ? occlusionData : null,
+      one_by_one: draft.oneByOne,
     });
     const saved = await offlineData.updateCard(card.id, body as never);
     if(!isCurrent()) return;
@@ -147,6 +150,7 @@ export function StudyCardPanel({ card, onClose, onSaved }: Props) {
       extra: saved.extra,
       occlusion_data:
         cardType === "image-occlusion" ? occlusionData : saved.occlusion_data ?? null,
+      one_by_one: saved.one_by_one ?? draft.oneByOne,
     });
   }, [card.id, draft, cardType, occlusionData, occlusionFront, occlusionBack, onSaved]);
 
@@ -155,7 +159,7 @@ export function StudyCardPanel({ card, onClose, onSaved }: Props) {
     snapshot: saveSnapshot,
     onRestore: (value) => {
       const restored = JSON.parse(value);
-      setDraft((previous) => ({ ...previous!, type: restored.type, front: restored.front ?? "", back: restored.back ?? "", clozeText: restored.cloze_text ?? "", extra: restored.extra ?? "", tagsInput: (restored.tags ?? []).join(", ") }));
+      setDraft((previous) => ({ ...previous!, type: restored.type, front: restored.front ?? "", back: restored.back ?? "", clozeText: restored.cloze_text ?? "", extra: restored.extra ?? "", tagsInput: (restored.tags ?? []).join(", "), oneByOne: typeof restored.one_by_one === "boolean" ? restored.one_by_one : previous!.oneByOne }));
       setOcclusionData(restored.occlusion_data ?? null); setOcclusionFront(restored.front); setOcclusionBack(restored.back);
     },
     save: persistEdits,
