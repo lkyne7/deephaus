@@ -2147,3 +2147,19 @@ Release source: `274e509` on `main` (#154, on top of #157's release `7ae09ed`). 
 **Not tested:** signed in on production; the web offline Tag filter with more than 1,000 tags.
 
 Rollback reference: web `dpl_9L9RfPWZkfByfLpdos3KbZDcECoz` (source `7ae09ed`, the #157 release).
+
+## Web + Anki worker release — December 2, 2026: large Anki export and Quizlet import fixes
+
+Release source: `0b08346` on `main` (#156, on top of #154's release `274e509`). No migration, PowerSync or environment change. Web and the Render Anki worker (export). The phone's Quizlet size check needs a TestFlight or local build.
+
+- **What changes:** the web Quizlet import gzips its request body (`application/gzip`), so 4.5–5 MB exports fit under Vercel's 4.5 MB request limit (they got `413 FUNCTION_PAYLOAD_TOO_LARGE`); the route gunzips with an output cap (413 for oversize, 400 for bad gzip). The phone checks the body size first. Anki export downloads images 16 at a time instead of 4 (`ANKI_EXPORT_MEDIA_CONCURRENCY`), loads schedules and logs 4 chunks at a time, writes progress only when the percent or phase changes (plus a 30 s keepalive) instead of once per image, finishes upload progress writes before completing the job, and sends a User-Agent on media fetches (Wikimedia answered 403). Test results: `docs/anki-upload-acceptance.md`, "Large exports and Quizlet imports (December 2, 2026)".
+
+**Validation:** GitHub `checks` passed on the PR (4m 21s). On the branch: web tests (43 files, 306 tests), export stream/audio/IO launch tests, typechecks for anki-export, worker, web and mobile; AnKing export (28,653 cards, 40,828 images, 5.62 GB) with the worker code on a Mac against staging, counts re-read identical.
+
+**Staging:** `dpl_G6NaQeMCL4cq1cKpQC35zYbDC2nD`, release ID `0b08346` found in `main-app-*.js`. As the staging test account: a 4.87 MB Quizlet export sent gzipped returned 201 with 20,000 cards in 9.9 s (the same file got 413 before); a plain-JSON 2 MB export returned 201 with 10,000 cards in 4.5 s. Both test decks deleted.
+
+**Production:** `dpl_AHkKN1MxGjvWzkJY2AfBzGoKS85v`, release ID `0b08346` found in `main-app-*.js`, alias `www.deephaus.ai`. `/` and `/login` 200; 99 of 101 requests on the new deployment in the first minutes were 200 (one 401). The live release `274e509` was an ancestor of `0b08346` before deploying. Render Anki worker `2fae4c3` → `0b08346` (`dep-dc8ci38m7kps73dq2uug`, 58.5 s; no import or export job was pending or processing). `/api/health` 200 with both workers ok.
+
+**Not tested:** an export on production or on the Render worker (the 16-at-a-time speed was measured on a Mac); a Quizlet import signed in on production.
+
+Rollback reference: web `dpl_8damtUA5TDq1G8iMNEnv55msaCwo` (source `274e509`, the #154 release); Anki worker `2fae4c3`.
