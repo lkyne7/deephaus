@@ -2434,3 +2434,20 @@ Release source: `3cf90576` on `main` (#147, merged on top of #170's release `480
 **Not tested:** adding and clicking a link signed in on the hosted builds; the desktop app (needs a desktop release); the phone outside Luke's local build.
 
 Rollback reference: web `dpl_HKHsbqLy5zMYgAhnoqX5tiBf7R4w` (source `48060b34`, the #170 release).
+
+## Web release — December 3, 2026: Create page source viewer, agent toolset, card list sort and filters
+
+Release source: `25f39357` on `main` (#171, merged on top of #147's release `3cf90576`). Web only; no phone code beyond what main already had. No migration, no PowerSync change, no worker change, no environment change.
+
+- **What changes:** an in-app source viewer for PDFs, slides and documents (PDF.js pages, find, Make cards and Ask on a selection, card marks with counts; worker and fonts copied to `public/pdfjs/<version>` by `next.config.ts`); the Create agent's full toolset (review cards with Accept/Skip, tick lists, question cards, task checklist, restructure, duplicates, find and replace, scan source, coverage, tags, move, suspend, study overview, missed cards, exams, reorder, audio, occlusion cards, add web/YouTube sources, edit and resend); image sources; the Create cards pane with always-visible sort and Source/Tag/State filters, the Cards page selection bar, Select all over every matching card, arrow keys between open cards, and no source heading rows; text boxes grow with their text app-wide.
+- **Merge with main:** this branch started from a copy of #167's work, so 18 files conflicted with #167's shipped version; each conflict was resolved keeping this branch's newer code (main's side was a subset), phone `explain-sheet.tsx` and `pnpm-lock.yaml` took main's version, and `create-deck-view.tsx` took the branch's version after the automatic merge duplicated two blocks.
+
+**Validation:** on the merged branch: web vitest 1,423 tests, `test:launch`, extraction-worker and local-db tests passed; web, phone, desktop, extraction-worker and e2e typechecks clean; web `eslint` no errors (copied PDF.js files are now ignored). GitHub started no PR Launch checks run.
+
+**Staging:** `dpl_BWCKfciFqaSaPBJCEPeiMGb5saDd`, release ID `25f39357` found in the served chunks. Bearer checks with the kept test account: an agent web-search question answered with a source and changed no cards, thumbs up then taken back; `/api/browse/cards` newest, A–Z and suspended filters, Select all of 2,683 cards, and the scoped source path (679 cards, A–Z and Select all) all 200; `/api/sources/:id/sections` 200; PDF.js worker and fonts served. `/api/health` 503 only because the Mac-hosted staging Anki worker was off.
+
+**Production:** `dpl_CdKPytdW5Xj6eKcJ8LSSm3SBMKqG`, release ID `25f39357` found in the served chunks, alias `www.deephaus.ai`. `/login`, `/api/health` and the PDF.js worker returned 200. Before deploying, the live release `3cf90576` was confirmed to be an ancestor of `25f39357`, no deployment was building, and no other session was running.
+
+**Not tested:** the source viewer and the new agent tools signed in on the hosted builds; the desktop app.
+
+Rollback reference: web `dpl_5CL3cJW1WswnVs2Z6TdiD6vUpomY` (source `3cf90576`, the #147 release).
