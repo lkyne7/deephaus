@@ -36,6 +36,7 @@ import type {
   PreviewExamBody,
   UpdateExamBody,
   GlobalSearchResponse,
+  LeaderboardCategory,
   LeaderboardData,
   LeaderboardPeriod,
   TopicSuggestionsResponse,
@@ -784,8 +785,11 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
         body: JSON.stringify({ acknowledge_subscription_cancellation: true }),
       }),
     getBillingStatus: () => apiRequest<BillingStatus>(c, "/api/billing/status"),
-    getLeaderboard: (period: LeaderboardPeriod = "week") =>
-      apiRequest<LeaderboardData>(c, `/api/stats/leaderboard?period=${period}`),
+    getLeaderboard: (period: LeaderboardPeriod = "week", category?: LeaderboardCategory) =>
+      apiRequest<LeaderboardData>(
+        c,
+        `/api/stats/leaderboard?period=${period}${category ? `&category=${category}` : ""}`,
+      ),
     globalSearch: (query: string, limit?: number) => {
       const search = new URLSearchParams({ q: query });
       if (limit != null) search.set("limit", String(limit));
