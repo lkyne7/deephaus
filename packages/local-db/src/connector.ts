@@ -25,13 +25,15 @@ const JSON_COLUMNS: Record<string, string[]> = {
   cards: ["tags", "occlusion_data"],
   review_logs: ["response_payload", "next_state", "previous_state"],
   user_fsrs_params: ["params", "fsrs7_params"],
+  user_study_settings: ["easy_days"],
 };
 
 const BOOLEAN_COLUMNS: Record<string, string[]> = {
   sources: ["extract_images", "is_favorite"],
-  cards: ["user_edited"],
+  cards: ["user_edited", "one_by_one"],
   card_reviews: ["suspended"],
   review_logs: ["undone"],
+  user_study_settings: ["space_out_siblings"],
 };
 
 /** Required by apply_card_review's p_review payload for an existing row. */
@@ -65,6 +67,18 @@ const WRITABLE_TABLES = new Set([
 ]);
 
 /**
+ * Tables whose rows are made once and then only changed by updates. Uploading
+ * such a row a second time must not overwrite what the server holds.
+ */
+const INSERT_ONCE_TABLES = new Set([
+  "sources",
+  "generation_jobs",
+  "cards",
+  "card_reviews",
+  "review_logs",
+]);
+
+/**
  * Cram Plans kept their own tables until Exams replaced them. A cram answer
  * queued by a build from before that has nowhere to go: the tables and the
  * function that recorded it are gone, and cram history was not carried over.
@@ -93,7 +107,47 @@ function transformPayload(table: string, data: Record<string, unknown>) {
     const value = payload[col];
     if (typeof value === "number") payload[col] = value !== 0;
   }
+  for (const [col, value] of Object.entries(payload)) {
+    payload[col] = storableValue(value);
+  }
   return payload;
+}
+
+/**
+ * Text Postgres can store. A NUL character (pasted from a PDF) or half of a
+ * surrogate pair is refused by the server on every attempt (22P05), and one
+ * refused write holds up every change queued behind it.
+ */
+export function storableText(text: string): string {
+  if (!/[\u0000\uD800-\uDFFF]/.test(text)) return text;
+  let out = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 0) continue;
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += text[i] + text[i + 1];
+        i += 1;
+      } else {
+        out += "\uFFFD";
+      }
+      continue;
+    }
+    out += code >= 0xdc00 && code <= 0xdfff ? "\uFFFD" : text[i];
+  }
+  return out;
+}
+
+function storableValue(value: unknown): unknown {
+  if (typeof value === "string") return storableText(value);
+  if (Array.isArray(value)) return value.map(storableValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, inner]) => [key, storableValue(inner)]),
+    );
+  }
+  return value;
 }
 
 /**
@@ -110,10 +164,46 @@ class ReviewLogGoneError extends Error {
 }
 
 /**
+ * A new row whose parent is no longer on the server: a card made offline in a
+ * deck that was deleted on another device, a suspend of a card deleted
+ * elsewhere. The server refuses it under row-level security or a trigger
+ * before it ever checks the foreign key, so it does not arrive as 23503.
+ */
+class ParentGoneError extends Error {
+  readonly code: string;
+  constructor(cause: { code?: unknown; message?: unknown }) {
+    super(typeof cause.message === "string" ? cause.message : "The row's parent was deleted");
+    this.code = typeof cause.code === "string" ? cause.code : "";
+  }
+}
+
+/** Where a new row hangs: the column naming its parent, and the parent's table. */
+const PARENTS: Record<string, { column: string; table: string }> = {
+  sources: { column: "project_id", table: "projects" },
+  generation_jobs: { column: "source_id", table: "sources" },
+  cards: { column: "job_id", table: "generation_jobs" },
+  card_reviews: { column: "card_id", table: "cards" },
+  review_logs: { column: "card_id", table: "cards" },
+};
+
+/**
+ * Whether an insert was refused in a way a missing parent would explain: the
+ * table's row-level security check, or the trigger that looks up a generation
+ * job's owner. Either can also mean something else, so the parent is looked up
+ * before the write is given up on.
+ */
+function mayBeMissingParent(error: { code?: unknown; message?: unknown }): boolean {
+  const message = typeof error.message === "string" ? error.message : "";
+  if (error.code === "42501") return /row-level security/i.test(message);
+  return error.code === "P0001" && message.includes("GENERATION_JOB_OWNER_MISSING");
+}
+
+/**
  * Rejections the server repeats on every retry because what the write is about
  * no longer exists: apply_card_review / restore_card_review on a card deleted
- * elsewhere ("Card not found"), a row whose parent was deleted (foreign key),
- * or an undo whose review log went with its card. Uploads are FIFO and
+ * elsewhere ("Card not found"), a row whose parent was deleted (foreign key,
+ * or the security check that runs before it), a value the database cannot
+ * store, or an undo whose review log went with its card. Uploads are FIFO and
  * PowerSync applies no downloaded checkpoint while writes are pending, so one
  * of these held in the queue freezes every later change and all server data.
  *
@@ -127,10 +217,15 @@ class ReviewLogGoneError extends Error {
  * database it can only be a real serialization failure, which a retry clears.
  */
 export function isPermanentUploadRejection(error: unknown): boolean {
-  if (error instanceof ReviewLogGoneError) return true;
+  if (error instanceof ReviewLogGoneError || error instanceof ParentGoneError) return true;
   if (!error || typeof error !== "object") return false;
   const { code, message } = error as { code?: unknown; message?: unknown };
   if (code === "23503" || code === "PT409") return true;
+  // A value Postgres cannot store (class 22: bad text, a number out of range)
+  // or a row that breaks a not-null or check rule is refused the same way
+  // every time. 23505 is left out: a duplicate has its own handling.
+  if (typeof code === "string" && (/^22[0-9A-Z]{3}$/.test(code) || code === "23502" || code === "23514"))
+    return true;
   return (
     code === "42501" &&
     typeof message === "string" &&
@@ -513,12 +608,24 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
     const { card_id: cardId, user_id: userId } = payload;
     const clozeOrd = Number(payload.cloze_ord ?? 0);
     if (
-      !isPlaceholderReview(payload) ||
       typeof cardId !== "string" ||
       typeof userId !== "string" ||
       !Number.isInteger(clozeOrd)
     )
       throw conflict;
+    if (!isPlaceholderReview(payload)) {
+      // A schedule copied onto a new occlusion region here, while the server
+      // already holds one for that card and ordinal (the same edit made on
+      // another device, or the region studied there). The conflict repeats on
+      // every retry, and the server's row is the one with history behind it:
+      // keep it. The local row never reached the server, so the next
+      // checkpoint replaces it with the server's.
+      this.warnDiscarded(
+        [{ op: UpdateType.PUT, table: "card_reviews", id: localId } as CrudEntry],
+        conflict,
+      );
+      return;
+    }
     const key = { cardId, userId, clozeOrd };
     await this.updateSuspendByKey(key, payload);
     // A later toggle queued against the placeholder id (unsuspend before the
@@ -575,6 +682,26 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
     );
   }
 
+  /**
+   * True only when the server answers that the parent row is not there. A
+   * failed lookup proves nothing, so the write stays queued.
+   */
+  private async parentIsGone(table: string, payload: Record<string, unknown>): Promise<boolean> {
+    const parent = PARENTS[table];
+    const parentId = parent ? payload[parent.column] : null;
+    if (!parent || typeof parentId !== "string" || parentId.length === 0) return false;
+    try {
+      const { data, error } = await this.uploadClient
+        .from(parent.table)
+        .select("id")
+        .eq("id", parentId)
+        .limit(1);
+      return !error && Array.isArray(data) && data.length === 0;
+    } catch {
+      return false;
+    }
+  }
+
   private async applyEntry(
     entry: CrudEntry,
     database: AbstractPowerSyncDatabase,
@@ -607,11 +734,20 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
       const payload = transformPayload(entry.table, entry.opData ?? {});
       payload[idColumn] = entry.id;
       if (idColumn !== "id") delete payload.id;
-      const { error } = await table.upsert(payload, { onConflict: idColumn });
+      // A row made on this device is new to the server. If the server already
+      // has it, this is a replay of an upload whose answer was lost, and the
+      // server's row may have moved on since (edited or studied on another
+      // device): it is left alone rather than set back to how it was made.
+      const { error } = await table.upsert(payload, {
+        onConflict: idColumn,
+        ignoreDuplicates: INSERT_ONCE_TABLES.has(entry.table),
+      });
       if (error?.code === "23505" && entry.table === "card_reviews") {
         await this.applySuspendToExistingReview(entry.id, payload, error);
         return;
       }
+      if (error && mayBeMissingParent(error) && (await this.parentIsGone(entry.table, payload)))
+        throw new ParentGoneError(error);
       if (error) throw error;
       return;
     }
@@ -638,6 +774,24 @@ export class SupabaseConnector implements PowerSyncBackendConnector {
         if (error) throw error;
         if (Array.isArray(data) && data.length === 0)
           await this.applySuspendByLocalKey(database, entry.id, payload);
+        return;
+      }
+      if (entry.table === "sources" && typeof payload.content_edited_at === "string") {
+        // A document saved offline. Another device may have saved a later
+        // version since, and this upload would put the older text back over
+        // it without either side being told. The later edit stands: the
+        // update applies only where the server's version is not newer.
+        const { data, error } = await table
+          .update(payload)
+          .eq(idColumn, entry.id)
+          .or(`content_edited_at.is.null,content_edited_at.lte."${payload.content_edited_at}"`)
+          .select("id");
+        if (error) throw error;
+        if (Array.isArray(data) && data.length === 0) {
+          console.warn(
+            `[local-db] Kept the server's newer document for source ${entry.id}; an older offline save was not applied`,
+          );
+        }
         return;
       }
       const { error } = await table.update(payload).eq(idColumn, entry.id);

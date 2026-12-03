@@ -1,12 +1,40 @@
 "use client";
 import {
   deferUnavailableMedia,
-  ensureCardMedia,
   parseStudyQueueOptions,
   type LibraryCardMedia,
   type ReviewContext,
 } from "@deephaus/shared";
 import { mediaDownloadsEnabled } from "./media";
+
+/** Offline with a media library: only cards whose images and audio are on the device can be studied. */
+const mediaOffline = () => mediaDownloadsEnabled && !navigator.onLine;
+const QUEUE_PAGE = 50;
+/** The most a queue query returns; see the queries' own limits. */
+const QUEUE_PAGE_MAX = 200;
+
+/** A requested page size as a number, or undefined for the default. */
+function pageSize(raw: string | null): number | undefined {
+  const size = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  return Number.isFinite(size) ? size : undefined;
+}
+
+/**
+ * How many cards to read for a page of `limit`. Offline the cards without
+ * their media are taken out afterwards, so more are read: with a page's worth
+ * of image cards at the head of the queue, the page came back empty and the
+ * session failed (or ended as done) with text cards due behind them.
+ */
+function queueReadSize(limit: number | undefined): number | undefined {
+  return mediaOffline() ? QUEUE_PAGE_MAX : limit;
+}
+
+/** `payload` as a page of `limit` cards that can be shown now. */
+function playablePage<T extends { cards: LibraryCardMedia[] }>(payload: T, limit: number | undefined) {
+  if (!mediaOffline()) return payload;
+  const playable = deferUnavailableMedia(payload);
+  return { ...playable, cards: playable.cards.slice(0, Math.max(1, limit ?? QUEUE_PAGE)) };
+}
 
 import { sourceDocToPlainText } from "@deephaus/rich-text";
 import type { JSONContent } from "@tiptap/core";
@@ -16,6 +44,7 @@ import {
   browseLocalCards,
   getLocalTagOptions,
   createLocalCard,
+  LocalCardParentMissingError,
   deleteLocalCard,
   getLocalBrowseCard,
   getLocalBrowseFilters,
@@ -27,8 +56,10 @@ import {
   getLocalSourceDocument,
   getLocalStudyDeckOptions,
   getLocalStudyFinish,
+  getLocalDeckPanelSummary,
   getLocalStudyQueuePayload,
   listLocalProjects,
+  localCardExists,
   restoreLocalReviewState,
   saveLocalSourceDocument,
   SourceDocumentConflictError,
@@ -53,6 +84,7 @@ import {
   hasSyncedPowerSyncData,
   offlineEnabled,
 } from "@/lib/offline/db";
+import { withDeckFlags } from "@/lib/offline/deck-flags";
 import { getPowerSyncUserId } from "./db";
 
 async function requireUserId(): Promise<string> {
@@ -80,6 +112,22 @@ async function readBody(init?: RequestInit): Promise<Record<string, unknown>> {
   }
 }
 
+/**
+ * What to answer for a card that is not on this device, or undefined when it
+ * is. Deleted on another device, it stays in an open study session until
+ * answered; saved locally, the answer was refused by the server afterwards and
+ * dropped without a word. Offline that is a 404, as the server gives. Online
+ * the server decides (null hands the request to it): the replica can also
+ * trail a card made a moment ago.
+ */
+async function cardGoneResponse(
+  cardId: string,
+  ctx: LocalContext,
+): Promise<Response | null | undefined> {
+  if (await localCardExists(getPowerSync(), cardId)) return undefined;
+  return ctx.askServer ? null : json({ error: "Card not found" }, 404);
+}
+
 const UPLOAD_WAIT_MS = 8_000;
 const UPLOAD_POLL_MS = 150;
 
@@ -96,11 +144,22 @@ async function serverAfterUploads(): Promise<null> {
   return null;
 }
 
+/** What a handler knows about the request beyond its URL and body. */
+interface LocalContext {
+  /**
+   * Whether returning null will reach the server: the browser is online and
+   * this is not the retry after a failed request. On that retry null would
+   * only surface the network error, so a handler answers from what it has.
+   */
+  askServer: boolean;
+}
+
 /** Handlers may return null to fall through to the network. */
 type Handler = (
   match: RegExpMatchArray,
   search: URLSearchParams,
-  init?: RequestInit,
+  init: RequestInit | undefined,
+  ctx: LocalContext,
 ) => Promise<Response | null>;
 
 const routes: Array<{
@@ -117,7 +176,10 @@ const routes: Array<{
   {
     method: "GET",
     pattern: /^\/api\/stats\/dashboard$/,
-    handler: async () => json(await getLocalDashboardStats(getPowerSync())),
+    handler: async () => {
+      const stats = await getLocalDashboardStats(getPowerSync());
+      return json({ ...stats, per_deck: withDeckFlags(stats.per_deck, (deck) => deck.deck_id) });
+    },
   },
   {
     method: "GET",
@@ -139,7 +201,9 @@ const routes: Array<{
     method: "GET",
     pattern: /^\/api\/study\/decks$/,
     handler: async () =>
-      json({ decks: await getLocalStudyDeckOptions(getPowerSync()) }),
+      json({
+        decks: withDeckFlags(await getLocalStudyDeckOptions(getPowerSync()), (deck) => deck.id),
+      }),
   },
   {
     method: "GET",
@@ -167,31 +231,46 @@ const routes: Array<{
   {
     method: "GET",
     pattern: /^\/api\/projects\/([^/]+)$/,
-    handler: async (match) => {
+    handler: async (match, _search, _init, ctx) => {
       const projects = await listLocalProjects(getPowerSync());
       const project = projects.find((candidate) => candidate.id === match[1]);
-      return project ? json(project) : json({ error: "Deck not found" }, 404);
+      if (project) return json(project);
+      // Decks are made on the server (a new deck, a Community deck just
+      // added) and reach the replica afterwards, and not at all while writes
+      // are still queued. Online, the server is asked instead.
+      return ctx.askServer ? serverAfterUploads() : json({ error: "Deck not found" }, 404);
+    },
+  },
+  {
+    // The Decks page's side panel. Whether a deck is shared or followed is
+    // known to the server only, so online the server always answers (after
+    // any queued changes have uploaded); the replica answers offline, where
+    // the panel used to show an error and a forecast that never loaded.
+    method: "GET",
+    pattern: /^\/api\/decks\/([^/]+)\/summary$/,
+    handler: async (match, _search, _init, ctx) => {
+      if (ctx.askServer) return serverAfterUploads();
+      const summary = await getLocalDeckPanelSummary(getPowerSync(), match[1]);
+      return summary ? json(summary) : json({ error: "Deck not found" }, 404);
     },
   },
   {
     method: "GET",
     pattern: /^\/api\/decks\/([^/]+)\/review$/,
-    handler: async (match, search) => {
-      const limit = search.get("limit");
+    handler: async (match, search, _init, ctx) => {
+      const limit = pageSize(search.get("limit"));
       const payload = await getLocalStudyQueuePayload(
         getPowerSync(),
         match[1],
         {
-          limit: limit ? Number.parseInt(limit, 10) : undefined,
+          limit: queueReadSize(limit),
           ...parseStudyQueueOptions((key) => search.get(key)),
         },
       );
-      if (!payload) return json({ error: "Deck not found" }, 404);
-      return json(
-        mediaDownloadsEnabled && !navigator.onLine
-          ? deferUnavailableMedia(payload)
-          : payload,
-      );
+      if (!payload) {
+        return ctx.askServer ? serverAfterUploads() : json({ error: "Deck not found" }, 404);
+      }
+      return json(playablePage(payload, limit));
     },
   },
   {
@@ -211,7 +290,7 @@ const routes: Array<{
   {
     method: "POST",
     pattern: /^\/api\/cards\/([^/]+)\/review$/,
-    handler: async (match, _search, init) => {
+    handler: async (match, _search, init, ctx) => {
       const body = await readBody(init);
       const userId = await requireUserId();
       const grade = (body.grade ?? body.rating) as
@@ -219,13 +298,12 @@ const routes: Array<{
         | FsrsGrade
         | undefined;
       if (grade == null) return json({ error: "Missing grade" }, 400);
-      if (mediaDownloadsEnabled && !navigator.onLine) {
-        const card = await getPowerSync().getOptional<LibraryCardMedia>(
-          "SELECT front,back,cloze_text,extra,occlusion_data FROM cards WHERE id=?",
-          [match[1]],
-        );
-        if (card) await ensureCardMedia(card);
-      }
+      const gone = await cardGoneResponse(match[1], ctx);
+      if (gone !== undefined) return gone;
+      // No check here that the card's images are on this device. A card on
+      // screen when the connection dropped could not be answered at all, and
+      // put back at the same place it blocked every card after it. A session
+      // started offline already leaves such cards out of its queue.
       const result = await submitLocalReview(getPowerSync(), {
         userId,
         cardId: match[1],
@@ -272,10 +350,12 @@ const routes: Array<{
   {
     method: "PATCH",
     pattern: /^\/api\/cards\/([^/]+)\/suspend$/,
-    handler: async (match, _search, init) => {
+    handler: async (match, _search, init, ctx) => {
       const body = await readBody(init);
       const userId = await requireUserId();
       const suspended = body.suspended === true;
+      const gone = await cardGoneResponse(match[1], ctx);
+      if (gone !== undefined) return gone;
       await suspendLocalCard(getPowerSync(), {
         userId,
         cardId: match[1],
@@ -294,37 +374,33 @@ const routes: Array<{
   {
     method: "GET",
     pattern: /^\/api\/exams$/,
-    handler: async () => {
+    handler: async (_match, _search, _init, ctx) => {
       const payload = await getLocalExamList(getPowerSync());
-      if (payload.exams.length === 0 && navigator.onLine) return serverAfterUploads();
+      if (payload.exams.length === 0 && ctx.askServer) return serverAfterUploads();
       return json(payload);
     },
   },
   {
     method: "GET",
     pattern: /^\/api\/exams\/([^/]+)\/queue$/,
-    handler: async (match, search) => {
-      const limit = search.get("limit");
+    handler: async (match, search, _init, ctx) => {
+      const limit = pageSize(search.get("limit"));
       const payload = await getLocalExamQueue(getPowerSync(), match[1], {
-        limit: limit ? Number.parseInt(limit, 10) : undefined,
+        limit: queueReadSize(limit),
       });
       if (!payload) {
-        return navigator.onLine ? serverAfterUploads() : json({ error: "Exam not found" }, 404);
+        return ctx.askServer ? serverAfterUploads() : json({ error: "Exam not found" }, 404);
       }
-      return json(
-        mediaDownloadsEnabled && !navigator.onLine
-          ? deferUnavailableMedia(payload)
-          : payload,
-      );
+      return json(playablePage(payload, limit));
     },
   },
   {
     method: "GET",
     pattern: /^\/api\/exams\/([0-9a-f-]{36})$/,
-    handler: async (match) => {
+    handler: async (match, _search, _init, ctx) => {
       const payload = await getLocalExamDetail(getPowerSync(), match[1]);
       if (!payload) {
-        return navigator.onLine ? serverAfterUploads() : json({ error: "Exam not found" }, 404);
+        return ctx.askServer ? serverAfterUploads() : json({ error: "Exam not found" }, 404);
       }
       return json(payload);
     },
@@ -346,9 +422,20 @@ const routes: Array<{
       if (search.get("select_all") === "1") {
         return json(await browseLocalCardTargets(getPowerSync(), scope));
       }
+      // The Cards page's sort and the Create page's source and run filters,
+      // as the server reads them. Left out, a sorted list came back in deck
+      // order and a source's cards came back as the whole deck.
+      const jobIds = (search.get("job_ids") ?? "")
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean)
+        .slice(0, 50);
       return json(
         await browseLocalCards(getPowerSync(), {
           ...scope,
+          sort: search.get("sort") ?? undefined,
+          source_id: search.get("source_id") ?? undefined,
+          job_ids: jobIds.length > 0 ? jobIds : undefined,
           limit: limit ? Number.parseInt(limit, 10) : undefined,
           offset: offset ? Number.parseInt(offset, 10) : undefined,
           filters: search.get("filters") === "1",
@@ -387,7 +474,7 @@ const routes: Array<{
   {
     method: "POST",
     pattern: /^\/api\/browse\/batch$/,
-    handler: async (_match, _search, init) => {
+    handler: async (_match, _search, init, ctx) => {
       const body = await readBody(init);
       // Online, every bulk action goes to the server, which does a few hundred
       // cards per request. Done here, each card was its own local write and its
@@ -397,7 +484,7 @@ const routes: Array<{
       // decks follow a Community deck and on where a card's images are kept.
       // Suspend and delete wait their turn behind local writes still queued.
       const serverOnly = body.action === "move" || body.action === "tag" || body.action === "untag";
-      if (navigator.onLine && (serverOnly || !(await hasPendingPowerSyncWrites()))) return null;
+      if (ctx.askServer && (serverOnly || !(await hasPendingPowerSyncWrites()))) return null;
       if (serverOnly) {
         return json({ error: "Moving and tagging cards needs a connection." }, 503);
       }
@@ -420,25 +507,35 @@ const routes: Array<{
     method: "POST",
     pattern: /^\/api\/cards$/,
     replayUnsafe: true,
-    handler: async (_match, _search, init) => {
+    handler: async (_match, _search, init, ctx) => {
       const body = await readBody(init);
       if (typeof body.project_id !== "string") {
         return json({ error: "Invalid body" }, 400);
       }
-      const created = await createLocalCard(getPowerSync(), {
-        userId: await requireUserId(),
-        projectId: body.project_id,
-        type: body.type as "basic" | "cloze" | "image-occlusion" | undefined,
-        front: (body.front as string | null | undefined) ?? null,
-        back: (body.back as string | null | undefined) ?? null,
-        cloze_text: (body.cloze_text as string | null | undefined) ?? null,
-        extra: (body.extra as string | null | undefined) ?? null,
-        tags: Array.isArray(body.tags) ? (body.tags as string[]) : undefined,
-        occlusion_data: body.occlusion_data,
-        source_ref: (body.source_ref as string | null | undefined) ?? null,
-        source_quote: (body.source_quote as string | null | undefined) ?? null,
-        append: body.append !== false,
-      });
+      let created: { id: string; job_id: string };
+      try {
+        created = await createLocalCard(getPowerSync(), {
+          userId: await requireUserId(),
+          projectId: body.project_id,
+          sourceId: typeof body.source_id === "string" ? body.source_id : null,
+          type: body.type as "basic" | "cloze" | "image-occlusion" | undefined,
+          front: (body.front as string | null | undefined) ?? null,
+          back: (body.back as string | null | undefined) ?? null,
+          cloze_text: (body.cloze_text as string | null | undefined) ?? null,
+          extra: (body.extra as string | null | undefined) ?? null,
+          tags: Array.isArray(body.tags) ? (body.tags as string[]) : undefined,
+          occlusion_data: body.occlusion_data,
+          source_ref: (body.source_ref as string | null | undefined) ?? null,
+          source_quote: (body.source_quote as string | null | undefined) ?? null,
+          append: body.append !== false,
+        });
+      } catch (error) {
+        if (!(error instanceof LocalCardParentMissingError)) throw error;
+        // The replica can trail a deck or source made a moment ago on the
+        // server; online, the server knows whether it exists.
+        if (ctx.askServer) return null;
+        return json({ error: error.message }, 404);
+      }
       const card = await getLocalBrowseCard(getPowerSync(), created.id);
       return json(card ?? { id: created.id });
     },
@@ -446,17 +543,21 @@ const routes: Array<{
   {
     method: "GET",
     pattern: /^\/api\/cards\/([^/]+)$/,
-    handler: async (match) => {
+    handler: async (match, _search, _init, ctx) => {
       const card = await getLocalBrowseCard(getPowerSync(), match[1]);
-      if (!card) return json({ error: "Card not found" }, 404);
+      if (!card) return ctx.askServer ? null : json({ error: "Card not found" }, 404);
       return json(card);
     },
   },
   {
     method: "PUT",
     pattern: /^\/api\/cards\/([^/]+)$/,
-    handler: async (match, _search, init) => {
+    handler: async (match, _search, init, ctx) => {
       const body = await readBody(init);
+      // A card the list showed from the server (a finished import or run)
+      // may not have reached the replica yet; the server can still edit it.
+      const gone = await cardGoneResponse(match[1], ctx);
+      if (gone !== undefined) return gone;
       await updateLocalCard(
         getPowerSync(),
         match[1],
@@ -470,7 +571,10 @@ const routes: Array<{
   {
     method: "DELETE",
     pattern: /^\/api\/cards\/([^/]+)$/,
-    handler: async (match) => {
+    handler: async (match, _search, _init, ctx) => {
+      // Deleting a card that is not here yet did nothing and said it worked:
+      // the row left the list and was back after a reload.
+      if (ctx.askServer && !(await localCardExists(getPowerSync(), match[1]))) return null;
       await deleteLocalCard(getPowerSync(), match[1]);
       return new Response(null, { status: 204 });
     },
@@ -493,7 +597,11 @@ const routes: Array<{
   {
     method: "PUT",
     pattern: /^\/api\/sources\/([^/]+)\/document$/,
-    handler: async (match, _search, init) => {
+    handler: async (match, _search, init, ctx) => {
+      // Online, the server saves it: it refuses a save made over a version
+      // another device has since replaced, and says so. A save queued here
+      // uploads as a plain update and would overwrite that newer text.
+      if (ctx.askServer) return null;
       const body = await readBody(init);
       const content = body.content as JSONContent | undefined;
       if (!content || typeof content !== "object" || content.type !== "doc") {
@@ -562,9 +670,18 @@ export async function tryLocalApi(
   // take many seconds while sync applies a large collection, or while another
   // tab holds the database, and every page read used to wait for it.
   const onlineRead = method === "GET" && !forceLocal && navigator.onLine;
-  const ready = onlineRead
-    ? await settleWithin(ensurePowerSyncAccountReady(), ONLINE_READ_REPLICA_WAIT_MS, false)
-    : await ensurePowerSyncAccountReady();
+  let ready: boolean;
+  try {
+    ready = onlineRead
+      ? await settleWithin(ensurePowerSyncAccountReady(), ONLINE_READ_REPLICA_WAIT_MS, false)
+      : await ensurePowerSyncAccountReady();
+  } catch (error) {
+    // The database on this browser still holds another account's unsent
+    // changes, so it cannot be used for this one. That is no reason to refuse
+    // a request the server can take: online, everything goes there.
+    if (navigator.onLine && !forceLocal) return null;
+    throw error;
+  }
   if (!ready) return null;
   let url: URL;
   try {
@@ -582,6 +699,12 @@ export async function tryLocalApi(
   // "ready" caused empty local results to replace real decks, cards, and notes.
   // Pending writes are the exception: local reads preserve read-your-writes
   // until the upload queue drains instead of flashing stale server data.
+  // A read that failed on the network falls back to the replica. On a device
+  // still downloading its first copy that replica is partial: a few decks and
+  // low counts, shown as if complete. Online, the error is the honest answer.
+  if (method === "GET" && forceLocal && navigator.onLine && !hasPowerSyncSyncedOnce()) {
+    return null;
+  }
   if (
     method === "GET" &&
     !shouldUseLocalRead({
@@ -615,7 +738,9 @@ export async function tryLocalApi(
     const match = url.pathname.match(route.pattern);
     if (!match) continue;
     try {
-      const response = await route.handler(match, url.searchParams, init);
+      const response = await route.handler(match, url.searchParams, init, {
+        askServer: navigator.onLine && !forceLocal,
+      });
       if (response) return response;
     } catch (error) {
       const message =

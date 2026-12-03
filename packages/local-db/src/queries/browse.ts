@@ -12,12 +12,18 @@ export interface LocalBrowseCardRow {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean;
   tags: string[];
   sort_order: number;
   user_edited: boolean;
   suspended: boolean;
   source_ref?: string | null;
   source_quote?: string | null;
+  /** Where the card came from and when it was made and last saved. */
+  source_id?: string | null;
+  job_id?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface LocalBrowseFilters {
@@ -43,6 +49,10 @@ export interface LocalBrowseParams {
   filters?: boolean;
   /** A CardSort from @deephaus/shared card-sort.ts; anything else is deck order. */
   sort?: string;
+  /** Only cards made from this source. */
+  source_id?: string;
+  /** Only cards written by these generation runs. */
+  job_ids?: string[];
 }
 
 function parseTags(raw: unknown): string[] {
@@ -74,11 +84,16 @@ const BROWSE_SELECT = `
   c.cloze_text,
   c.extra,
   c.occlusion_data,
+  c.one_by_one,
   c.tags,
   c.sort_order,
   c.user_edited,
   c.source_ref,
   c.source_quote,
+  c.job_id,
+  gj.source_id AS source_id,
+  c.created_at,
+  c.updated_at,
   COALESCE((
     SELECT MAX(cr.suspended) FROM card_reviews cr WHERE cr.card_id = c.id
   ), 0) AS suspended`;
@@ -95,6 +110,14 @@ function buildBrowseWhere(params: LocalBrowseParams): { where: string; args: unk
   if (params.deck_id) {
     clauses.push("p.id = ?");
     args.push(params.deck_id);
+  }
+  if (params.source_id) {
+    clauses.push("gj.source_id = ?");
+    args.push(params.source_id);
+  }
+  if (params.job_ids && params.job_ids.length > 0) {
+    clauses.push(`c.job_id IN (${params.job_ids.map(() => "?").join(", ")})`);
+    args.push(...params.job_ids);
   }
   if (params.tag) {
     // The tag or one of its subtags ("Cardiology" takes "Cardiology::Arrhythmia"),
@@ -160,12 +183,17 @@ function rowToBrowseCard(row: Record<string, unknown>): LocalBrowseCardRow {
     cloze_text: (row.cloze_text as string | null) ?? null,
     extra: (row.extra as string | null) ?? null,
     occlusion_data: parseJson(row.occlusion_data),
+    one_by_one: Number(row.one_by_one ?? 0) !== 0,
     tags: parseTags(row.tags),
     sort_order: Number(row.sort_order ?? 0),
     user_edited: Number(row.user_edited ?? 0) !== 0,
     suspended: Number(row.suspended ?? 0) !== 0,
     source_ref: (row.source_ref as string | null) ?? null,
     source_quote: (row.source_quote as string | null) ?? null,
+    source_id: (row.source_id as string | null) ?? null,
+    job_id: (row.job_id as string | null) ?? null,
+    created_at: (row.created_at as string | null) ?? null,
+    updated_at: (row.updated_at as string | null) ?? null,
   };
 }
 

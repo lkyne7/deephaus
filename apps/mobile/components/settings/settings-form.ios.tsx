@@ -134,6 +134,8 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
     easyDays,
     savingFsrs,
     globalFsrsDirty,
+    studyDefaultsLocked,
+    studyDefaultsNotice,
     fsrsSaveError,
     totalCards,
     fsrsLogCount,
@@ -291,12 +293,18 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
               </Text>
             }
           >
-            <RetentionSliderRow value={retentionPct} onChange={setRetentionPct} />
+            {studyDefaultsNotice ? <Text modifiers={muted}>{studyDefaultsNotice}</Text> : null}
+            <RetentionSliderRow
+              value={retentionPct}
+              onChange={setRetentionPct}
+              locked={studyDefaultsLocked}
+            />
             <NumberFieldRow
               label="New cards per day"
               value={newCardsPerDay}
               max={NEW_CARDS_PER_DAY_MAX}
               placeholder="10"
+              locked={studyDefaultsLocked}
               onChange={(next) => {
                 if (next != null) setNewCardsPerDay(next);
               }}
@@ -305,7 +313,11 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
               label="Day starts at"
               selection={dayStartHour}
               onSelectionChange={(hour: number) => setDayStartHour(hour)}
-              modifiers={[pickerStyle("menu"), tint(colors.fgTertiary)]}
+              modifiers={[
+                pickerStyle("menu"),
+                tint(colors.fgTertiary),
+                disabled(studyDefaultsLocked),
+              ]}
             >
               {HOURS.map((hour) => (
                 <Text key={hour} modifiers={[tag(hour)]}>
@@ -321,7 +333,11 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
             modifiers={row}
             footer={<Text modifiers={footnote}>{REVIEW_ORDER_FOOTNOTE}</Text>}
           >
-            <ReviewOrderRows value={reviewOrder} onChange={setReviewOrder} />
+            <ReviewOrderRows
+              value={reviewOrder}
+              onChange={setReviewOrder}
+              locked={studyDefaultsLocked}
+            />
             {globalFsrsDirty ? (
               <Button
                 label={savingFsrs ? "Saving…" : "Save global defaults"}
@@ -550,7 +566,11 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
         detents={["large"]}
       >
         <SheetBody>
-          <EasyDaysSettings value={easyDays} onChange={model.setEasyDays} disabled={savingFsrs} />
+          <EasyDaysSettings
+            value={easyDays}
+            onChange={model.setEasyDays}
+            disabled={savingFsrs || studyDefaultsLocked}
+          />
         </SheetBody>
       </NativeSheet>
       <NativeSheet
@@ -639,7 +659,7 @@ function OfflineSection({
   const library = useOfflineLibrary();
   const { colors } = useTheme();
   if (!library) return null;
-  const { state, pending, uploadError, paused, cellular, togglePaused, setCellular, retry } =
+  const { state, pending, uploadNote, paused, cellular, togglePaused, setCellular, retry } =
     library;
   const label = paused
     ? "Downloads paused"
@@ -674,9 +694,7 @@ function OfflineSection({
       {state?.error ? (
         <Text modifiers={[foregroundStyle(colors.fgError)]}>{state.error}</Text>
       ) : null}
-      {uploadError ? (
-        <Text modifiers={muted}>Your changes are saved on this device. Sign in again to sync.</Text>
-      ) : null}
+      {uploadNote ? <Text modifiers={muted}>{uploadNote}</Text> : null}
       <Toggle
         label="Use cellular data"
         isOn={cellular}

@@ -204,7 +204,7 @@ export async function fetchCardContentByIds(
     chunks.map(async (ids) => {
       const { data, error } = await supabase
         .from("cards")
-        .select("id, type, front, back, cloze_text, extra, occlusion_data, tags, sort_order")
+        .select("id, type, front, back, cloze_text, extra, occlusion_data, one_by_one, tags, sort_order")
         .in("id", ids);
       if (error) throw new Error(error.message);
       return (data ?? []) as StudyCardRow[];

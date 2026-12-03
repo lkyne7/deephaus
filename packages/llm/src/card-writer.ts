@@ -26,6 +26,8 @@ export interface WrittenCard {
   cloze_text: string | null;
   extra: string | null;
   tags: string[];
+  /** Cloze list cards whose blanks share one number, revealed one at a time in study. */
+  one_by_one: boolean;
 }
 
 export interface CardToRewrite {
@@ -99,8 +101,9 @@ export const WRITTEN_CARDS_SCHEMA = {
           cloze_text: nullableText,
           extra: nullableText,
           tags: { type: "array", items: { type: "string" } },
+          one_by_one: { type: "boolean" },
         },
-        required: ["type", "front", "back", "cloze_text", "extra", "tags"],
+        required: ["type", "front", "back", "cloze_text", "extra", "tags", "one_by_one"],
         additionalProperties: false,
       },
     },
@@ -143,6 +146,7 @@ export const WRITE_CARDS_SYSTEM = `You write flashcards for a spaced-repetition 
 - When source text is given, use only facts it states. Without source text, use well-established knowledge and nothing speculative.
 - Don't repeat a card the deck already has (its existing questions are listed).
 - Use basic cards unless the request asks for cloze cards or a mix.
+- One-by-one cards: only when the request asks for one-by-one cards (or lists revealed one item at a time), write each list or sequence as one cloze card with every item hidden under the same number, e.g. "Virchow's triad: {{c1::stasis}}, {{c1::endothelial injury}} and {{c1::hypercoagulability}}.", and set one_by_one to true. Use 2 to 8 items in the source's order. Otherwise set one_by_one to false.
 - Give each card one to three tags. Reuse the deck's existing tags where they fit.
 
 ${CARD_FORMAT}
@@ -162,6 +166,17 @@ ${CARD_QUALITY_RULES}`;
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/** Whether some cloze number hides two or more items: only then is one by one worth anything. */
+function hasSharedNumber(clozeText: string | null): boolean {
+  if (!clozeText) return false;
+  const seen = new Set<string>();
+  for (const match of clozeText.matchAll(/\{\{c(\d+)::/g)) {
+    if (seen.has(match[1])) return true;
+    seen.add(match[1]);
+  }
+  return false;
 }
 
 function parseCards(content: string | undefined): unknown[] | null {
@@ -220,8 +235,16 @@ export async function writeCards(input: WriteCardsInput): Promise<CardWriterResu
       : [];
     return [
       type === "cloze"
-        ? { type, front: null, back: null, cloze_text: text(card.cloze_text), extra: text(card.extra), tags }
-        : { type, front: text(card.front), back: text(card.back), cloze_text: null, extra: null, tags },
+        ? {
+            type,
+            front: null,
+            back: null,
+            cloze_text: text(card.cloze_text),
+            extra: text(card.extra),
+            tags,
+            one_by_one: hasSharedNumber(text(card.cloze_text)) && card.one_by_one === true,
+          }
+        : { type, front: text(card.front), back: text(card.back), cloze_text: null, extra: null, tags, one_by_one: false },
     ];
   });
   return { cards, model, tokenUsage: response.tokenUsage };

@@ -375,3 +375,36 @@
   opacity: 0.4;
   cursor: default;
 }
+
+/* One-by-one cloze cards: "Reveal next" with the count, and Show all beside it. */
+.card-study-preview-dock:has(.card-study-preview-show-all) {
+  gap: 6px;
+}
+
+.card-study-preview-step-count {
+  opacity: 0.7;
+  font: 400 13px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.card-study-preview-show-all {
+  flex: none;
+  height: 52px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--hover);
+  color: var(--fg-primary);
+  font: 500 15px/1 var(--font-sans);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease);
+}
+
+.card-study-preview-show-all:hover {
+  background: var(--active);
+}
+
+.card-study-preview-show-all:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

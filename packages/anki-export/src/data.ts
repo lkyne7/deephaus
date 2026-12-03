@@ -33,6 +33,8 @@ export type ExportCardRow = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  /** Cloze cards: reveal the asked blanks one at a time (exported to Anki's "One by one" field). */
+  one_by_one?: boolean | null;
   tags: string[];
 };
 
@@ -121,7 +123,7 @@ export async function loadExportCards(supabase: SupabaseClient, jobIds: string[]
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await supabase
       .from("cards")
-      .select("id, type, front, back, cloze_text, extra, occlusion_data, tags")
+      .select("id, type, front, back, cloze_text, extra, occlusion_data, one_by_one, tags")
       .in("job_id", jobIds)
       .in("type", EXPORT_TYPES)
       .order("sort_order", { ascending: true })
@@ -169,13 +171,16 @@ export async function loadExportProgress(
     card_id: string; cloze_ord: number; due: string; stability: number; difficulty: number;
     fsrs_version: number | null; scheduled_days: number; reps: number; lapses: number; state: number; suspended: boolean;
   };
-  type LogRow = { card_id: string; cloze_ord: number | null; rating: number; state: number; scheduled_days: number; review: string };
+  type LogRow = {
+    card_id: string; cloze_ord: number | null; rating: number; state: number; scheduled_days: number; review: string;
+    response_ms: number | null;
+  };
 
   const [reviews, logs] = await Promise.all([
     loadByCard<ReviewRow>(supabase, "card_reviews",
       "card_id, cloze_ord, due, stability, difficulty, fsrs_version, scheduled_days, reps, lapses, state, suspended", userId, cardIds),
     loadByCard<LogRow>(supabase, "review_logs",
-      "id, card_id, cloze_ord, rating, state, scheduled_days, review", userId, cardIds),
+      "id, card_id, cloze_ord, rating, state, scheduled_days, review, response_ms", userId, cardIds),
   ]);
 
   const byCard = new Map<string, ExportCardProgress>();
@@ -193,6 +198,7 @@ export async function loadExportProgress(
   for (const l of logs) {
     entry(l.card_id).logs.push({
       clozeOrd: l.cloze_ord ?? 0, rating: l.rating, state: l.state, scheduledDays: l.scheduled_days, review: l.review,
+      responseMs: l.response_ms,
     });
   }
   return cardIds.map((id) => byCard.get(id));

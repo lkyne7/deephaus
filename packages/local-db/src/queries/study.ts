@@ -19,7 +19,7 @@ const REVIEW_COLUMNS =
   "cr.card_id, cr.cloze_ord, cr.due, cr.stability, cr.difficulty, cr.elapsed_days, cr.scheduled_days, cr.reps, cr.lapses, cr.state, cr.last_review, cr.learning_steps, cr.suspended, cr.stability_fast, cr.fsrs_version";
 
 const CARD_COLUMNS =
-  "c.id AS c_id, c.type AS c_type, c.front AS c_front, c.back AS c_back, c.cloze_text AS c_cloze_text, c.extra AS c_extra, c.occlusion_data AS c_occlusion_data, c.tags AS c_tags, c.sort_order AS c_sort_order";
+  "c.id AS c_id, c.type AS c_type, c.front AS c_front, c.back AS c_back, c.cloze_text AS c_cloze_text, c.extra AS c_extra, c.occlusion_data AS c_occlusion_data, c.one_by_one AS c_one_by_one, c.tags AS c_tags, c.sort_order AS c_sort_order";
 
 /** Deck-scoped join: cards belong to decks via generation_jobs -> sources. */
 export const DECK_JOIN =
@@ -107,6 +107,7 @@ function rowToStudyCard(row: LocalDueRow): StudyCardRow {
     cloze_text: (row.c_cloze_text as string | null) ?? null,
     extra: (row.c_extra as string | null) ?? null,
     occlusion_data: parseJson(row.c_occlusion_data),
+    one_by_one: Number(row.c_one_by_one ?? 0) !== 0,
     tags: parseTags(row.c_tags),
     sort_order: Number(row.c_sort_order ?? 0),
   };
@@ -144,6 +145,24 @@ function dueRowToQueueItem(row: LocalDueRow): StudyQueueItem {
   };
 }
 
+/**
+ * By card and gap, the order get_deck_due_reviews returns. The queue's sort by
+ * due date is stable, so reviews sharing a due time (every Anki-imported card
+ * due on one day does) keep this order, and a daily cap then serves the same
+ * cards here as the server would. SQLite's own order is whatever it stored.
+ */
+function inServerOrder(rows: LocalDueRow[]): LocalDueRow[] {
+  const key = (row: LocalDueRow) => {
+    const fields = row as unknown as { card_id?: unknown; cloze_ord?: unknown };
+    return [String(fields.card_id ?? ""), Number(fields.cloze_ord ?? 0)] as const;
+  };
+  return [...rows].sort((a, b) => {
+    const [aCard, aOrd] = key(a);
+    const [bCard, bOrd] = key(b);
+    return aCard < bCard ? -1 : aCard > bCard ? 1 : aOrd - bOrd;
+  });
+}
+
 /** Due reviews for a deck with card content — one row per (card, cloze_ord). */
 export async function fetchLocalDueRows(
   db: AbstractPowerSyncDatabase,
@@ -161,7 +180,7 @@ export async function fetchLocalDueRows(
        AND cr.state != 0`,
     [deckId, nowIso],
   );
-  return rows.map(dueRowToQueueItem);
+  return inServerOrder(rows).map(dueRowToQueueItem);
 }
 
 /** Learning/relearning cards inside the learn-ahead window (strictly after now). */
@@ -186,7 +205,7 @@ export async function fetchLocalLearnAheadRows(
        AND cr.state IN (1, 3)`,
     [deckId, nowIso, horizonIso],
   );
-  return rows.map(dueRowToQueueItem);
+  return inServerOrder(rows).map(dueRowToQueueItem);
 }
 
 /** Mirrors fetchUpcomingStudyRows on the web: reviews due by `untilIso` but not yet. */
@@ -208,7 +227,7 @@ export async function fetchLocalUpcomingRows(
        AND cr.state = 2`,
     [deckId, nowIso, untilIso],
   );
-  return rows.map(dueRowToQueueItem);
+  return inServerOrder(rows).map(dueRowToQueueItem);
 }
 
 /** Mirrors the count_new_study_cards RPC against the local replica. */

@@ -2212,3 +2212,73 @@ Before the PR, checked in the iOS simulator against staging:
 **Not tested:** signed in on production; the phone screens on a TestFlight build.
 
 Rollback reference: web `dpl_xxfYhGiTUHDsie5MYuFAtWRiiUMf` (source `0adc7ee`, the #158 release).
+
+## Web release — December 2, 2026: phone leaderboard
+
+Release source: `db14f73` on `main` (#159, on top of #160's release `76628f8`). No migration, worker, PowerSync or environment change. The change is in `apps/mobile`, plus optional leaderboard fields and a `category` argument in `packages/api-client`. The web snapshot carries that package code but serves the same pages. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - The phone Insights leaderboard gets the web board's categories: Reviews, Streak, Retention and Learned. Streak hides the period control.
+  - It adds the "your standing" card, a top-three podium and the next rows.
+  - A late response for an earlier category is ignored, and the old board dims while the new one loads.
+  - `getLeaderboard(period, category?)` sends `category` only when given. Older phone builds keep calling without it and still get 25 review rows.
+
+**Validation:** with #159 merged into main locally, the package build and the mobile and web typechecks passed. GitHub skipped the PR Launch checks run. Before the PR, checked in the iOS simulator against a local API:
+- all four categories;
+- the period switch;
+- dark mode;
+- podiums with two and three people.
+
+**Staging:** `dpl_6oe1Xaeme7metN91M4xZVhxh4ddN`, release ID `db14f73` found in the served chunks. As the staging test account (bearer token), `/api/stats/leaderboard` returned 200 with the caller's standing for each of these:
+- no category, answered as reviews;
+- reviews;
+- retention;
+- streak;
+- learned.
+
+**Production:** `dpl_Bbj1zC74PpY2WapsPQuUTcvdfiCr`, release ID `db14f73` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200, and `/api/stats/leaderboard` signed out returned 401. Before deploying, the live release `76628f8` was confirmed to be an ancestor of `db14f73`.
+
+**Not tested:** signed in on production; the phone screen on a TestFlight build; the "around you" gap with a board larger than six people.
+
+Rollback reference: web `dpl_8gdWWdWP1gnE66i3AWgP9MKuWorU` (source `76628f8`, the #160 release).
+
+## Web release — December 3, 2026: one-by-one clozes, Anki export history, Quizlet export
+
+Release source: `29227ed` on `main` (#162, on top of #159's release `db14f73`). Migration `20261222120000_card_one_by_one.sql` (additive `cards.one_by_one boolean not null default false`) was applied to staging and production on 2026-12-02, before this release; the column was confirmed in production before deploying. PowerSync already syncs `cards.*`, so no sync change. The Render Anki worker was redeployed (import reads AnKing's "One by one" field; export writes it and the history fixes). No environment change. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - c1–c9 clozes, and a per-card "Reveal one by one" switch for clozes: study reveals the asked blanks one at a time (Space, click or Reveal next; "," shows all) on web and phone. Generation has a "One-by-one lists" setting (off by default); Anki import reads AnKing's "One by one" field.
+  - Anki export: one-by-one cards go to a "Cloze (one by one)" note type (fixed id 1732000000007) whose front reveals Anki's blanks one at a time. Note GUIDs are `dekki:<card id>` and Basic/Cloze note types have fixed ids, so a re-export updates notes instead of duplicating them. Review log answer times come from `review_logs.response_ms`. Empty-front basic cards export with "(No front)" instead of being dropped with their history. Suspended learning cards get an exact (epoch) due, which Anki's import leaves alone. The finished export says to tick "Import any learning progress" (off by default in Anki) and stays on screen.
+  - Export for Quizlet, words only: `GET /api/export/quizlet` (gzipped JSON), a web deck-menu dialog (Copy cards / Download .txt) and a phone deck-menu item that shares a .txt. One row per cloze number; image occlusion and picture-only cards are left out.
+
+**Validation:** with main merged into the branch, every Launch checks step ran locally (desktop Electron test skipped, no desktop change): web 1143 tests, launch 472, phone 246, all typechecks and lint. GitHub started no PR Launch checks run. The staging AnKing deck (28,653 cards) was exported and imported with Anki 25.09's own library; card by card, all dues, intervals, reps, lapses, suspensions and 20,620 review logs matched (3 suspended-new schedules for cloze numbers missing from the text have no card).
+
+**Staging:** `dpl_Fs7jCPeg3bPoFFXVHtMeSy1ugXom`, release ID `29227ed` found in the served chunks. Signed in (built-in browser, Luke's staging account): `/api/export/quizlet` returned 19 rows for the 8-card one-by-one test deck; an Anki export job ran inline to ready (8 cards, 1 schedule, 1 review log); the study page showed "Reveal next 1 of 3" with no new console errors. As the staging test account (bearer token), `/api/export/quizlet` on the AnKing deck returned 200 gzipped in 25 s: 35,065 rows, 14.65 MB of text, under Vercel's response limit only because of the gzip.
+
+**Production:** `dpl_BfSMVHtizAaLefzVy6UAFGvFWq4N`, release ID `29227ed` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200 and `/api/export/quizlet` signed out returned 401. Request logs for the new deployment over its first minutes: 83 × 200 and the one 401, no 5xx. Before deploying, the live release `db14f73` was confirmed to be an ancestor of `29227ed`.
+
+**Render Anki worker:** `0b08346` → `29227ed` (`dep-dc8gb03rjlhs73f905m0`, 2m 20s) from the built-in browser, after confirming no import or export job was pending or processing. Production `/api/health` afterwards: database, extraction worker and Anki worker all ok.
+
+**Not tested:** signed in on production; pasting into Quizlet itself (needs a Quizlet login); the phone screens on a TestFlight build. Production's "AnKing 2" deck predates the One by one import and needs a re-import to pick up the flag.
+
+Rollback reference: web `dpl_Bbj1zC74PpY2WapsPQuUTcvdfiCr` (source `db14f73`, the #159 release).
+
+## Web release — December 3, 2026: cross-device sync and offline fixes
+
+Release source: `48d1a74` on `main` (#163, on top of #162's release `29227ed`). Migration `20261224120000_review_suspend_and_clock_fixes.sql` (create or replace of `apply_card_review`, `apply_card_review_legacy` and `restore_card_review`, same signatures, grants unchanged) was applied to staging (`20261203060737`) and production (`20261203061332`) before this release. Before each apply, the three functions' `md5(prosrc)` on that database was checked against the repo migrations replayed in PGlite without this file: both databases matched, so the migration changes only what was tested. Afterwards both matched the replay with it. No PowerSync change, no worker change, no environment change. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - **Syncing:** writes the server will never accept no longer freeze the upload queue. An undone answer no longer makes the open session skip the card. Server deck stats and study decks are recomputed once older than their TTL instead of being served stale. Raw `fetch` writes mark a server write.
+  - **Review functions:** undoing a first review keeps a suspended card suspended; new cloze rows inherit an all-suspended card; a first review dated in the future is clamped to server time, with its due moved back by the same amount.
+  - **Offline (web and desktop):** `/review?decks=`, study ahead and learning-only links start the right session from cached HTML. The service worker keeps one copy per page and refreshes saved pages after an update. The deck pane works offline. "Sync failed" no longer shows just for being offline. Sign-out clears saved pages and the media manifest. The desktop warm-up retries when the connection returns.
+  - **Phone:** an open study session follows other devices (answered, deleted, suspended, edited, deck deleted). Deck and exam pages refresh on synced data, on resume and at rollover. Job retries check for a finished job first.
+
+**Validation:** with main merged into the branch, every Launch checks step ran locally: web 1148 tests, launch 582, phone 356, local-db 125, extraction worker, desktop (Electron), all typechecks, lint and e2e types. GitHub skipped the PR Launch checks run. Live suites before the merge, on a production-mode staging build: review sync 67/68 (the open case is a same-field offline edit conflict), study screen 9/9, local versus server routing 25/25, desktop shell 26/26, offline pages 15/15 rendered. Phone simulator checks against a second device also passed. After the staging migration: stuck-queue suite 22/22 (the 3 suspend cases that failed before now pass), and a first review dated tomorrow sent through `apply_card_review` was stored at server time.
+
+**Staging:** `dpl_CEFZ7xNJkWFjdPUYE5XwRNgBoPT9`, release ID `48d1a74` found in the served chunks. As the staging test account, all of these returned 200: tokens, search, browse, study decks, dashboard stats, advanced stats, notifications, FSRS settings, and the heatmap (with `today`). Session cookie in headless Chrome: 13 signed-in pages loaded with no page errors or hydration warnings, including `/review`, `/review?ahead=1` and `/settings/downloads`. The new service worker was registered and in control. With the browser then offline, `/decks`, `/cards`, `/review`, `/review?ahead=1` and `/insights` opened from saved pages. The login redirect guard stayed on the host.
+
+**Production:** `dpl_CfkgCHLkPKg9kytnTqGeFwHN9xAs`, release ID `48d1a74` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200 (database, extraction and Anki workers ok). Request logs for the new deployment over its first minutes: 72 × 200 and one expected 401, no 5xx. No Postgres errors since the migration. Before deploying, the live release `29227ed` was confirmed to be an ancestor of `48d1a74`.
+
+**Not tested:** signed in on production; the new review functions under production traffic (no reviews had happened there yet when this was written); the phone on a TestFlight build; real airplane mode on a device.
+
+Rollback reference: web `dpl_BfSMVHtizAaLefzVy6UAFGvFWq4N` (source `29227ed`, the #162 release). The migration is backward compatible with that build: same signatures, and older clients send the same payloads.

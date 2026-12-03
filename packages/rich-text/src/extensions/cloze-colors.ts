@@ -1,4 +1,7 @@
-export const MAX_CLOZE_ID = 7;
+import { MAX_CLOZE_DELETIONS } from "@deephaus/shared";
+
+/** Deletions a card can hold (c1–c9), each its own study card. */
+export const MAX_CLOZE_ID = MAX_CLOZE_DELETIONS;
 
 export const CLOZE_IDS = Array.from(
   { length: MAX_CLOZE_ID },

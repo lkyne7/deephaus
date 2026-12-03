@@ -4,6 +4,7 @@ import type {
   DeckForecast,
   DeckSummary,
 } from "@deephaus/api-client";
+import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -33,7 +34,7 @@ import { formatDeckName } from "@/lib/deck-name";
 import { reviewedLabel } from "@/lib/deck-rows";
 import { useBackgroundTasks, taskPhaseLabel } from "@/lib/background-tasks-context";
 import { haptics } from "@/lib/haptics";
-import { offlineData } from "@/lib/offline-data";
+import { offlineData, type DeckLookup } from "@/lib/offline-data";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 import { openDeckCards, openSection } from "@/lib/sections";
@@ -93,20 +94,30 @@ export default function DeckScreen() {
   const task = id ? getTaskForProject(id) : undefined;
   const run = id ? recentRuns[id] : undefined;
   const [published, setPublished] = useState(false);
-  // Added from Community: someone else's deck, which can't be published.
-  const [isCommunity, setIsCommunity] = useState(false);
-  // A followed copy the server missed is caught up when its deck is opened; the
-  // server answers synced: false for a deck that follows nothing.
-  useFollowSync(id, isCommunity);
+  // Added from Community, as the server's stats say it.
+  const [communityStat, setCommunityStat] = useState(false);
   // Responses for a deck this screen has since moved off are dropped.
   const currentIdRef = useRef(id);
   currentIdRef.current = id;
   const [deckName, setDeckName] = useState<string | null>(null);
+  // Where the deck is, "unknown" until first asked. "ahead": the server has it
+  // and this device's copy doesn't yet (made or duplicated a moment ago), so
+  // the page reads from the server. "gone": deleted on another device.
+  const [presence, setPresence] = useState<DeckLookup["state"] | "unknown">("unknown");
+  const aheadRef = useRef(false);
+  // Set once this page has sent the user back to Decks.
+  const leftRef = useRef(false);
   // undefined until the first stats load, so the header can wait for it.
   const [stat, setStat] = useState<DeckStat | null | undefined>(undefined);
   const [paused, setPaused] = useState(false);
   // Online extras: sources, settings, Community state and the forecast.
   const [summary, setSummary] = useState<DeckSummary | null>(null);
+  // Added from Community: someone else's deck, which can't be published. The
+  // replica's stats leave the flag out, so the deck's subscription counts too.
+  const isCommunity = communityStat || summary?.subscription != null;
+  // A followed copy the server missed is caught up when its deck is opened; the
+  // server answers synced: false for a deck that follows nothing.
+  useFollowSync(id, isCommunity);
   // undefined while loading, so the section holds its place; null when unavailable (offline).
   const [forecast, setForecast] = useState<DeckForecast | null | undefined>(undefined);
   const [ratingBusy, setRatingBusy] = useState(false);
@@ -120,6 +131,7 @@ export default function DeckScreen() {
   const [creatingCard, setCreatingCard] = useState(false);
   const [focused, setFocused] = useState(true);
   const cardsRequestRef = useRef(0);
+  const statsRequestRef = useRef(0);
   const loadedOnceRef = useRef(false);
 
   const loadExtras = useCallback(() => {
@@ -147,13 +159,21 @@ export default function DeckScreen() {
     onRenamed: (_deck, name) => setDeckName(name),
     onDuplicated: (copy) => router.replace(`/decks/${copy.id}`),
     // Back to the top of Decks, wherever this page was opened from.
-    onDeleted: () => openSection("decks"),
+    onDeleted: () => {
+      leftRef.current = true;
+      openSection("decks");
+    },
     onPublishedChange: (_deck, next) => {
       setPublished(next);
       loadExtras();
     },
     onPausedChange: (_deck, next) => setPaused(next),
-    onSettingsSaved: () => loadExtras(),
+    // New cards a day and retention change what is due: the counts and the
+    // Study button follow, not only the settings row.
+    onSettingsSaved: () => {
+      loadExtras();
+      void loadStatsRef.current();
+    },
   });
 
   // Live Activities from older builds still ask for the old Cards tab; the
@@ -174,44 +194,36 @@ export default function DeckScreen() {
     setForecast(undefined);
     setDeckName(null);
     setPublished(false);
-    setIsCommunity(false);
+    setCommunityStat(false);
     setCardsLoading(true);
-  }, [id]);
-
-  const loadDeckInfo = useCallback(() => {
-    if (!id) return;
-    void api
-      .getPublication(id)
-      .then((pub) => {
-        if (currentIdRef.current === id) setPublished(Boolean(pub));
-      })
-      .catch(() => undefined);
-    void offlineData
-      .listProjects()
-      .then((projects) => {
-        if (currentIdRef.current !== id) return;
-        const project = projects.find((item) => item.id === id);
-        setDeckName(project ? formatDeckName(project.deck_name || project.name).title : null);
-      })
-      .catch(() => undefined);
+    setPresence("unknown");
+    aheadRef.current = false;
+    leftRef.current = false;
   }, [id]);
 
   const loadStats = useCallback(() => {
     if (!id) return Promise.resolve();
-    return offlineData
+    // A later load answers for an earlier one still on its way.
+    const requestId = ++statsRequestRef.current;
+    // A deck the replica doesn't have yet is read from the server.
+    return (aheadRef.current ? api : offlineData)
       .getDashboardStats()
       .then((stats) => {
-        if (currentIdRef.current !== id) return;
+        if (currentIdRef.current !== id || requestId !== statsRequestRef.current) return;
         const deck = stats.per_deck.find((item) => item.deck_id === id) ?? null;
         setStat(deck);
         if (deck?.paused !== undefined) setPaused(deck.paused);
         // The replica's numbers leave this flag out; keep what the server said.
-        if (deck?.is_community !== undefined) setIsCommunity(deck.is_community);
+        if (deck?.is_community !== undefined) setCommunityStat(deck.is_community);
       })
       .catch(() => {
-        if (currentIdRef.current === id) setStat((prev) => prev ?? null);
+        if (currentIdRef.current === id && requestId === statsRequestRef.current) {
+          setStat((prev) => prev ?? null);
+        }
       });
   }, [id]);
+  const loadStatsRef = useRef(loadStats);
+  loadStatsRef.current = loadStats;
 
   // The first few cards in deck order, which puts the newest batch first.
   const loadCards = useCallback(
@@ -220,7 +232,11 @@ export default function DeckScreen() {
       const requestId = ++cardsRequestRef.current;
       if (!silent) setCardsLoading(true);
       try {
-        const result = await offlineData.browseCards({ deck_id: id, limit: SAMPLE_SIZE, offset: 0 });
+        const result = await (aheadRef.current ? api : offlineData).browseCards({
+          deck_id: id,
+          limit: SAMPLE_SIZE,
+          offset: 0,
+        });
         if (requestId !== cardsRequestRef.current) return;
         setCards(result.cards);
         setCardTotal(result.total);
@@ -237,6 +253,51 @@ export default function DeckScreen() {
     [id],
   );
 
+  const loadDeckInfo = useCallback(() => {
+    if (!id) return;
+    void api
+      .getPublication(id)
+      .then((pub) => {
+        if (currentIdRef.current === id) setPublished(Boolean(pub));
+      })
+      .catch(() => undefined);
+    void offlineData
+      .findDeck(id)
+      .then((found) => {
+        if (currentIdRef.current !== id) return;
+        const project = found.project;
+        setDeckName(project ? formatDeckName(project.deck_name || project.name).title : null);
+        const ahead = found.state === "ahead";
+        if (ahead !== aheadRef.current) {
+          // What loaded so far came from the other copy. An empty deck read
+          // from the replica is not shown while the server's is fetched.
+          aheadRef.current = ahead;
+          if (ahead) setStat(undefined);
+          void loadCards(!ahead);
+          void loadStats();
+        }
+        setPresence(found.state);
+      })
+      .catch(() => {
+        // Neither copy could say: show what loaded.
+        if (currentIdRef.current === id) {
+          setPresence((prev) => (prev === "unknown" ? "here" : prev));
+        }
+      });
+  }, [id, loadCards, loadStats]);
+
+  // A deck deleted on another device: say so and go back to the list, rather
+  // than show an empty deck that cards could be added to.
+  useEffect(() => {
+    if (presence !== "gone" || !focused || leftRef.current) return;
+    leftRef.current = true;
+    Alert.alert(
+      "This deck is no longer available",
+      "It may have been deleted on another device.",
+    );
+    openSection("decks");
+  }, [presence, focused]);
+
   // Reload on every return so edits, deletes and studying show.
   useFocusEffect(
     useCallback(() => {
@@ -249,6 +310,15 @@ export default function DeckScreen() {
       loadExtras();
       return () => setFocused(false);
     }, [loadCards, loadDeckInfo, loadStats, loadExtras]),
+  );
+
+  // Cards made, edited or studied on another device show without leaving the page.
+  useRefreshOnResume(
+    useCallback(async () => {
+      if (!loadedOnceRef.current) return;
+      loadDeckInfo();
+      await Promise.all([loadCards(true), loadStats()]);
+    }, [loadCards, loadDeckInfo, loadStats]),
   );
 
   // "New" badges for the latest run's cards, until this screen is left.
@@ -346,7 +416,9 @@ export default function DeckScreen() {
   };
   // Wait for the first load, so the name, counts and Study button arrive
   // together instead of popping in and pushing the rest down.
-  const waiting = (cardsLoading && cards.length === 0) || stat === undefined;
+  const waiting =
+    (cardsLoading && cards.length === 0) || stat === undefined || presence === "unknown";
+  const gone = presence === "gone";
   const failed = cardsFailed && cards.length === 0;
   const progress = stat && stat.total > 0 ? progressOf(stat) : null;
   const sourceCount = summary?.sources.length ?? 0;
@@ -400,7 +472,7 @@ export default function DeckScreen() {
         title={Platform.OS === "ios" ? "" : title}
         backFallback="/decks"
         actions={
-          id
+          id && !gone
             ? [
                 {
                   type: "menu",
@@ -449,7 +521,13 @@ export default function DeckScreen() {
           />
         }
       >
-        {waiting ? (
+        {gone ? (
+          <View style={styles.empty}>
+            <FeaturedIcon icon="layers" variant="gray" size="lg" />
+            <Text style={styles.emptyTitle}>This deck is no longer available</Text>
+            <Text style={styles.emptyBody}>It may have been deleted on another device.</Text>
+          </View>
+        ) : waiting ? (
           <ActivityIndicator color={colors.accent} style={{ marginTop: 24 }} />
         ) : failed ? (
           <LoadError title="Couldn't load this deck" onRetry={() => void loadCards()} />
@@ -694,7 +772,7 @@ export default function DeckScreen() {
         )}
       </ScrollView>
       {/* Study and Add cards sit in the thumb's reach, whatever is scrolled. */}
-      {!waiting && !failed ? (
+      {!waiting && !failed && !gone ? (
         <View style={[styles.dock, { paddingBottom: Math.max(insets.bottom, 12) }]}>
           {cardTotal > 0 ? (
             <Button

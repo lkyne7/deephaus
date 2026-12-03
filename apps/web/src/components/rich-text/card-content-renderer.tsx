@@ -3,6 +3,7 @@ import { CardAudioPlayer } from "@/components/card-audio-player";
 import { ManagedCardImage } from "@/components/managed-card-image";
 
 import {
+  countClozeSteps,
   markdownToRichText,
   normalizeEditorValue,
   richTextToHtmlWithClozeMode,
@@ -35,6 +36,11 @@ export type CardContentRendererProps = {
   clozeMode?: ClozeRenderMode;
   /** When set in hidden mode, only this cloze ordinal (c1 → 1) is blanked. */
   activeClozeOrd?: number | null;
+  /**
+   * One-by-one cards, in hidden mode with an asked ordinal: how many of the asked
+   * blanks are shown so far, in reading order. The next one is marked.
+   */
+  clozeRevealed?: number;
   /** Study/review view: hide c1/c2 badges, show colored blanks only. */
   studyView?: boolean;
   /** Resize card-media images via Supabase transforms (Pro). */
@@ -52,6 +58,7 @@ export const CardContentRenderer = memo(function CardContentRenderer({
   content,
   clozeMode = "none",
   activeClozeOrd,
+  clozeRevealed,
   studyView = false,
   mediaSize = studyView ? "study" : "preview",
   className,
@@ -60,10 +67,18 @@ export const CardContentRenderer = memo(function CardContentRenderer({
   const parts = useMemo<RenderPart[]>(() => {
     if (!content) return [];
     const ord = activeClozeOrd != null && activeClozeOrd > 0 ? activeClozeOrd : undefined;
+    const stepping = clozeMode === "hidden" && ord != null && clozeRevealed != null;
+    // Asked deletions in the text parts already rendered.
+    let offset = 0;
 
     // Object content comes from the editor (no image nodes yet) — render as one block.
     if (typeof content !== "string") {
-      const html = richTextToHtmlWithClozeMode(normalizeEditorValue(content).json, clozeMode, ord);
+      const html = richTextToHtmlWithClozeMode(
+        normalizeEditorValue(content).json,
+        clozeMode,
+        ord,
+        stepping ? { revealed: clozeRevealed } : undefined,
+      );
       return html ? [{ type: "html", html }] : [];
     }
 
@@ -85,20 +100,23 @@ export const CardContentRenderer = memo(function CardContentRenderer({
           },
         ];
       }
+      const json = markdownToRichText(segment.value).json;
       const html = richTextToHtmlWithClozeMode(
-        markdownToRichText(segment.value).json,
+        json,
         clozeMode,
         ord,
+        stepping ? { revealed: clozeRevealed, offset } : undefined,
       );
+      if (stepping) offset += countClozeSteps(json, ord);
       return html ? [{ type: "html", html }] : [];
     });
-  }, [content, clozeMode, activeClozeOrd, mediaSize]);
+  }, [content, clozeMode, activeClozeOrd, clozeRevealed, mediaSize]);
 
   if (parts.length === 0) return null;
 
   return (
     <div
-      className={`dh-card-content-renderer${clozeMode === "hidden" ? " is-hidden" : ""}${clozeMode === "revealed" ? " is-revealed" : ""}${studyView ? " is-study" : ""}${className ? ` ${className}` : ""}`}
+      className={`dh-card-content-renderer${clozeMode === "hidden" ? " is-hidden" : ""}${clozeMode === "hidden" && clozeRevealed != null ? " is-stepping" : ""}${clozeMode === "revealed" ? " is-revealed" : ""}${studyView ? " is-study" : ""}${className ? ` ${className}` : ""}`}
       style={style}
     >
       {parts.map((part, index) =>

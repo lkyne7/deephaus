@@ -18,7 +18,9 @@ import {
   type EasyDays,
   type ReviewOrderSettings,
 } from "@deephaus/shared";
+import { getLocalStudySettings } from "@deephaus/local-db";
 import { useOfflineLibrary } from "@/components/offline-library";
+import { ensurePowerSyncAccountReady, getPowerSync, offlineEnabled } from "@/lib/offline/db";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
 import { SETTINGS_TABS, SETTINGS_TAB_LABELS, settingsPath } from "@/lib/settings/tabs";
 
@@ -70,6 +72,8 @@ export function SettingsShell({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<SettingsProfile | null>(null);
   const [study, setStudy] = useState<SettingsStudyData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** The load failed for want of a connection; it runs again on reconnect. */
+  const [waitingForConnection, setWaitingForConnection] = useState(false);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => setHydrated(true), []);
@@ -78,6 +82,7 @@ export function SettingsShell({ children }: { children: ReactNode }) {
 
   const loadData = useCallback(async () => {
     setLoadError(null);
+    setWaitingForConnection(false);
     try {
       const [profileRes, studyRes] = await Promise.all([
         fetch("/api/profile", { credentials: "include" }),
@@ -100,13 +105,48 @@ export function SettingsShell({ children }: { children: ReactNode }) {
         optimizerMinLogs: studyBody.optimizerMinLogs ?? 100,
       });
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : "Could not load settings");
+      if (navigator.onLine) {
+        setLoadError(error instanceof Error ? error.message : "Could not load settings");
+        return;
+      }
+      // Offline is not a failure: say so, and show the study defaults this
+      // device already holds rather than a raw "Failed to fetch" over fields
+      // that never finish loading.
+      setWaitingForConnection(true);
+      if (!offlineEnabled) return;
+      try {
+        if (!(await ensurePowerSyncAccountReady())) return;
+        const saved = await getLocalStudySettings(getPowerSync());
+        setStudy(
+          (current) =>
+            current ?? {
+              easyDays: saved.easy_days,
+              desiredRetention: saved.desired_retention,
+              newCardsPerDay: saved.new_cards_per_day,
+              dayStartHour: saved.day_start_hour,
+              reviewOrder: saved.review_order,
+              lastOptimizedAt: null,
+              fsrsLogCount: 0,
+              usableItems: 0,
+              optimizerMinLogs: 100,
+            },
+        );
+      } catch {
+        // The replica is not ready either; the notice stands on its own.
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!waitingForConnection) return;
+    const reload = () => void loadData();
+    window.addEventListener("online", reload);
+    return () => window.removeEventListener("online", reload);
+  }, [waitingForConnection, loadData]);
 
   const data = useMemo(
     () => ({
@@ -145,6 +185,11 @@ export function SettingsShell({ children }: { children: ReactNode }) {
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadData()}>
                 Retry
               </button>
+            </div>
+          ) : null}
+          {waitingForConnection ? (
+            <div className="dhs-banner" role="status">
+              <span>You&apos;re offline. Settings can be changed once you reconnect.</span>
             </div>
           ) : null}
           {children}

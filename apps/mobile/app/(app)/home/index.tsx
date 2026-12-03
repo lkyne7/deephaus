@@ -39,6 +39,8 @@ import { KeyboardScreen } from "@/components/ui/keyboard-screen";
 import type { NativeMenuEntry } from "@/components/ui/menu-sheet";
 import { TextPromptModal } from "@/components/ui/text-prompt-modal";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
+import { useRequireConnection } from "@/hooks/use-require-connection";
 import { api } from "@/lib/api";
 import { useBackgroundTasks, type BackgroundTask } from "@/lib/background-tasks-context";
 import {
@@ -58,6 +60,7 @@ import {
 } from "@/lib/create-options";
 import { deckDisplayName } from "@/lib/deck-name";
 import { serifFont } from "@/lib/fonts";
+import { friendlyError } from "@/lib/friendly-error";
 import { haptics } from "@/lib/haptics";
 import { offlineData } from "@/lib/offline-data";
 import { recentDecks } from "@/lib/recent-decks";
@@ -137,6 +140,7 @@ export default function HomeScreen() {
   const {
     tasks,
     dismissTask,
+    recheckTask,
     getTaskForProject,
     startGenerationFromText,
     startGenerationFromFile,
@@ -170,11 +174,9 @@ export default function HomeScreen() {
     void loadCreateOptions().then(setOptions);
   }, []);
 
-  // Deck menu and first-run state follow changes made on other tabs.
-  useFocusEffect(
-    useCallback(() => {
-      setFocused(true);
-      void offlineData
+  const loadDecks = useCallback(
+    () =>
+      offlineData
         .listProjects()
         .then((items: Project[]) =>
           setDecks(
@@ -184,10 +186,23 @@ export default function HomeScreen() {
             })),
           ),
         )
-        .catch(() => setDecks((current) => current ?? []));
-      return () => setFocused(false);
-    }, []),
+        // A failed load is not "no decks": leave the list as it was (unknown
+        // at first), or an account full of decks gets the first-run screen.
+        .catch(() => undefined),
+    [],
   );
+
+  // Deck menu and first-run state follow changes made on other tabs.
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      void loadDecks();
+      return () => setFocused(false);
+    }, [loadDecks]),
+  );
+  useRefreshOnResume(loadDecks);
+  // A new deck is made on the server, so writing a card into one needs it.
+  const requireConnection = useRequireConnection("Making a new deck needs a connection.");
 
   // A run sent from here that finishes while Home is on screen (or before it's
   // back) taps once, reloads the numbers that make it the Up next card, then
@@ -232,7 +247,10 @@ export default function HomeScreen() {
 
   // Puts a failed run's text (and file) back in the composer, aimed at the
   // same deck, ready to send again. A run sent elsewhere is only cleared.
-  function retryTask(task: BackgroundTask) {
+  async function retryTask(task: BackgroundTask) {
+    // The phone may have given up on a run the server is still working on, or
+    // has since finished: sending it again would make the cards twice.
+    if (await recheckTask(task.id).catch(() => false)) return;
     const sent = sentRuns.current.get(task.id);
     sentRuns.current.delete(task.id);
     dismissTask(task.id);
@@ -297,6 +315,7 @@ export default function HomeScreen() {
     try {
       let deckId = deck?.id;
       if (!deckId) {
+        if (!requireConnection()) return;
         const name = newDeckName ?? "New deck";
         const project = await api.createProject({ name, deck_name: name });
         deckId = project.id;
@@ -309,10 +328,7 @@ export default function HomeScreen() {
       });
       router.push(`/home/card/${card.id}?blank=1`);
     } catch (error) {
-      Alert.alert(
-        "Could not create card",
-        error instanceof Error ? error.message : "Unknown error",
-      );
+      Alert.alert("Could not create card", friendlyError(error));
     }
   }
 
@@ -372,10 +388,7 @@ export default function HomeScreen() {
       setDraft("");
       setFile(null);
     } catch (error) {
-      Alert.alert(
-        "Could not start",
-        error instanceof Error ? error.message : "Unknown error",
-      );
+      Alert.alert("Could not start", friendlyError(error));
     } finally {
       setSending(false);
     }
@@ -398,7 +411,11 @@ export default function HomeScreen() {
           label: "Write a card by hand",
           sfIcon: "pencil",
           onPress: () =>
-            deck ? void writeCard() : afterMenuCloses(() => setNamingDeck(true)),
+            deck
+              ? void writeCard()
+              : afterMenuCloses(() => {
+                  if (requireConnection()) setNamingDeck(true);
+                }),
         },
         {
           label: "Import from Anki or Quizlet",
@@ -543,7 +560,10 @@ export default function HomeScreen() {
               !firstRun ? (
                 <RefreshControl
                   refreshing={home.refreshing}
-                  onRefresh={home.refresh}
+                  onRefresh={() => {
+                    home.refresh();
+                    void loadDecks();
+                  }}
                   tintColor={colors.accent}
                 />
               ) : undefined
@@ -552,7 +572,15 @@ export default function HomeScreen() {
             {!firstRun ? (
               <Animated.View style={[styles.homeFill, homeFillStyle]}>
                 <HomeOverview
-                  home={home}
+                  // Try again also retries the deck list, which decides
+                  // between this page and the first-run one.
+                  home={{
+                    ...home,
+                    retry: () => {
+                      home.retry();
+                      void loadDecks();
+                    },
+                  }}
                   shift={pageShift}
                   writing={composerFocused || draft.trim().length > 0 || file != null}
                   finishing={finishing}

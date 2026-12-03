@@ -15,3 +15,7 @@ it("resumes only when active and permitted by the saved network policy", () => {
   expect(shouldPauseMediaDownloads("active", { ...policy, cellular: true }, cellular)).toBe(false);
   expect(shouldPauseMediaDownloads("active", policy, { ...wifi, isInternetReachable: false })).toBe(true);
 });
+it.each(["UNKNOWN", "VPN", "ETHERNET", "OTHER"])("downloads on a %s connection with Wi-Fi only on", (type) => {
+  // A VPN hides the Wi-Fi under it; only mobile data is held back.
+  expect(shouldPauseMediaDownloads("active", policy, { ...wifi, type } as NetworkState)).toBe(false);
+});

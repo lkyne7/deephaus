@@ -648,6 +648,7 @@ interface CardInsert {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: ImageOcclusionData;
+  one_by_one: boolean;
   tags: string[];
   sort_order: number;
 }
@@ -669,6 +670,8 @@ export function cardInsertRow(
     back: rewriteCardField(card.back, mediaMap),
     cloze_text: rewriteCardField(card.clozeText, mediaMap),
     extra: rewriteCardField(card.extra, mediaMap),
+    // On every row: a batch insert sends the union of its rows' keys.
+    one_by_one: card.type === "cloze" && card.oneByOne === true,
     tags: card.tags,
     sort_order: card.sortOrder,
   };
