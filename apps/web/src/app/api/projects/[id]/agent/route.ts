@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { rewriteCards, runDeckAgentTurn, writeCards } from "@deephaus/llm";
+import { auditCards, rewriteCards, runDeckAgentTurn, writeCards } from "@deephaus/llm";
+import { parseGenerationSettings } from "@deephaus/shared";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
 import {
@@ -52,6 +53,14 @@ const bodySchema = z.object({
       showingNew: z.boolean().optional(),
       search: z.string().max(200).nullish(),
       hiddenIds: z.array(z.string().uuid()).max(5000).optional(),
+      newDeck: z.boolean().optional(),
+      selection: z
+        .object({
+          sourceId: z.string().uuid().nullable(),
+          sourceTitle: z.string().max(300).nullish(),
+          text: z.string().trim().min(1).max(20000),
+        })
+        .nullish(),
     })
     .default({}),
 });
@@ -83,7 +92,7 @@ export const POST = withApiTiming(async function POST(
   const supabase = await createClient();
   const { data: deck } = await supabase
     .from("projects")
-    .select("id, name, deck_name")
+    .select("id, name, deck_name, settings")
     .eq("id", deckId)
     .eq("user_id", userId)
     .single();
@@ -91,9 +100,15 @@ export const POST = withApiTiming(async function POST(
 
   let snapshot;
   try {
+    const settings = parseGenerationSettings(deck.settings ?? {});
     snapshot = await loadDeckSnapshot(
       supabase,
-      { id: deck.id, name: deck.deck_name || deck.name || "Untitled deck" },
+      {
+        id: deck.id,
+        name: deck.deck_name || deck.name || "Untitled deck",
+        styleGuide: settings.styleGuide,
+        detailLevel: settings.detailLevel,
+      },
       body.view.hiddenIds,
     );
   } catch (err) {
@@ -143,6 +158,7 @@ export const POST = withApiTiming(async function POST(
         write: async (input) =>
           writeCards({ ...input, level: body.qualityLevel, keys, signal, style: await (learnedStyle ??= loadStyle()) }),
         rewrite: (input) => rewriteCards({ ...input, level: body.qualityLevel, keys, signal }),
+        audit: (input) => auditCards({ ...input, level: body.qualityLevel, keys, signal }),
         reserve: async (credits, kind) => {
           const key = creditIdempotencyKey(userId, "assistant:deck-writer", `${writerRequest}:${++writerCall}`);
           await reserveAiCredits({
@@ -171,8 +187,12 @@ export const POST = withApiTiming(async function POST(
           history: body.history,
           context: describeContext(snapshot, body.view),
           message: body.message,
-          execute: (name, input) => workspace.execute(name, input),
-          onToolCall: (name, input) => emit({ type: "step", label: workspace.stepLabel(name, input) }),
+          execute: (name, input, state) => workspace.execute(name, input, state),
+          onToolCall: (name, input) => {
+            const label = workspace.stepLabel(name, input);
+            if (label) emit({ type: "step", label });
+          },
+          onWebSearch: (query) => emit({ type: "step", label: `Searching the web for “${query}”` }),
           onText: (delta) => emit({ type: "text", delta }),
           signal,
         });
@@ -188,10 +208,12 @@ export const POST = withApiTiming(async function POST(
           emit({ type: "text", delta: "Done." });
         }
 
+        if (result.sources.length > 0) emit({ type: "sources", sources: result.sources });
+
         const fee = agentTurnCredits(workspace.feeChangedCount());
         // One line per message, for tracking what the assistant costs to run.
         console.info(
-          `[deck-agent] ${JSON.stringify({ model: result.model, steps: result.steps, ...result.usage, changed: workspace.changedCount(), fee, writerCredits: workspace.writerCredits, level: body.qualityLevel })}`,
+          `[deck-agent] ${JSON.stringify({ model: result.model, steps: result.steps, searches: result.searches, ...result.usage, changed: workspace.changedCount(), fee, writerCredits: workspace.writerCredits, level: body.qualityLevel })}`,
         );
         await settleAiCredits({ userId, idempotencyKey, chargedCredits: fee }).catch((error) => {
           console.error("[deck-agent credits] failed to settle", error);

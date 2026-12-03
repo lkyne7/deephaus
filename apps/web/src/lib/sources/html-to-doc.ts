@@ -178,13 +178,63 @@ function imageNode(node: ParsedElement): JSONContent | null {
   return { type: "image", attrs: { src, alt, title: alt || null } };
 }
 
-function decodeEntities(text: string): string {
-  return text
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x27;/g, "'");
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  ndash: "\u2013",
+  mdash: "\u2014",
+  hellip: "\u2026",
+  lsquo: "\u2018",
+  rsquo: "\u2019",
+  ldquo: "\u201C",
+  rdquo: "\u201D",
+  bull: "\u2022",
+  middot: "\u00B7",
+  deg: "\u00B0",
+  plusmn: "\u00B1",
+  times: "\u00D7",
+  divide: "\u00F7",
+  minus: "\u2212",
+  micro: "\u00B5",
+  copy: "\u00A9",
+  reg: "\u00AE",
+  trade: "\u2122",
+  thinsp: "\u2009",
+  ensp: "\u2002",
+  emsp: "\u2003",
+  larr: "\u2190",
+  rarr: "\u2192",
+  uarr: "\u2191",
+  darr: "\u2193",
+  harr: "\u2194",
+  alpha: "\u03B1",
+  beta: "\u03B2",
+  gamma: "\u03B3",
+  delta: "\u03B4",
+  mu: "\u03BC",
+};
+
+/** A no-break space reads as a plain space in the editor; anything unknown stays as written. */
+function codePoint(value: number, raw: string): string {
+  if (!Number.isFinite(value) || value <= 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return raw;
+  if (value === 0xa0) return " ";
+  return String.fromCodePoint(value);
+}
+
+/**
+ * Decode HTML entities in one pass, so "&amp;lt;" becomes "&lt;" and not "<".
+ * Numeric ones matter most: Wikipedia writes "PMC&#160;123" in every reference.
+ */
+export function decodeEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (raw, body: string) => {
+    if (body[0] === "#") {
+      const hex = body[1] === "x" || body[1] === "X";
+      return codePoint(parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10), raw);
+    }
+    return NAMED_ENTITIES[body] ?? raw;
+  });
 }

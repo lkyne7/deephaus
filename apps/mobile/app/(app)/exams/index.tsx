@@ -18,6 +18,7 @@ import { Icon } from "@/components/ui/icon";
 import type { NativeMenuItem } from "@/components/ui/menu-sheet";
 import { NativeContextMenu, NativeMenu } from "@/components/ui/native-menu";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { SurfaceRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import { TextPromptModal } from "@/components/ui/text-prompt-modal";
 import { useRequireConnection } from "@/hooks/use-require-connection";
 import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
@@ -196,9 +197,13 @@ export default function ExamsScreen() {
         ]}
       />
       {loading ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
+        <SurfaceRowsSkeleton
+          rows={4}
+          lines={2}
+          trailing="more"
+          label="Loading your exams"
+          style={styles.skeleton}
+        />
       ) : (
         <ScrollView
           contentContainerStyle={styles.content}
@@ -362,7 +367,7 @@ function ExamRowText({ exam }: { exam: ExamSummaryDto }) {
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.bgCanvas },
-    loading: { flex: 1, justifyContent: "center", alignItems: "center" },
+    skeleton: { paddingTop: 8, paddingHorizontal: 20 },
     content: { paddingTop: 8, paddingBottom: 32, gap: 20 },
     empty: {
       alignItems: "center",

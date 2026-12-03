@@ -20,7 +20,8 @@ export function isEmptySourceDoc(json: JSONContent | null | undefined): boolean 
 }
 
 /**
- * Flatten a source document to plain text. Page/slide heading markers are
+ * Flatten a source document to plain text, headings as markdown (`## Title`).
+ * Page/slide heading markers are
  * preserved as `--- Page N ---` / `--- Slide N ---` lines so downstream chunking
  * (which splits on those markers) keeps mapping cards to the right page.
  */
@@ -47,7 +48,10 @@ export function sourceDocToPlainText(json: JSONContent): string {
       case "heading": {
         const text = (node.content ?? []).map(inlineText).join("").trim();
         if (!text) return;
-        lines.push(pageMarker(text) ?? text);
+        // Kept as markdown headings so chunking, outlines and section names
+        // can still see a page's structure (websites, Notion, edited docs).
+        const level = Math.min(6, Math.max(1, Number(node.attrs?.level) || 2));
+        lines.push(pageMarker(text) ?? `${"#".repeat(level)} ${text}`);
         return;
       }
       case "paragraph": {

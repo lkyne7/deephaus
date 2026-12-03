@@ -27,7 +27,8 @@ import { supportsCardAiActions } from "@/lib/cards/mnemonic";
 import { CardsEmptyPreview } from "@/components/create/create-empty";
 import "@/components/workbench/workbench.css";
 import "@/components/browse/cards.css";
-import { formatSegmentLabel } from "@/lib/sources/chunks";
+import { webSourceUrl } from "@/lib/sources/chunks";
+import { sectionLabel, type SourceSection } from "@/lib/sources/section-names";
 import { motionTransition, motionTokens } from "@/lib/motion";
 
 /**
@@ -87,6 +88,10 @@ export type CreateCardsPaneProps = {
   onClearSourceFilter: () => void;
   /** Group headings by source id. */
   sourceHeadings: ReadonlyMap<string, SourceHeading>;
+  /** Named blocks of each source (source id → source ref → section), loaded as cards cite them. */
+  sourceSections?: ReadonlyMap<string, Readonly<Record<string, SourceSection>>>;
+  /** Open a card's source at the section it cites. */
+  onShowCardSource?: (cardId: string) => void;
   /** The chat column is folded away; show a button to bring it back. */
   onShowChat?: () => void;
   listScrollRef: RefObject<HTMLDivElement | null>;
@@ -138,14 +143,21 @@ const CardRowBody = memo(function CardRowBody({
   notice,
   onUndoRewrite,
   onDismissRewriteNotice,
+  section,
+  onShowSource,
 }: {
   card: CreateListCard;
   isNew: boolean;
   notice: CardAiAction | null;
+  /** The named block of the source this card cites, once loaded. */
+  section?: SourceSection;
+  /** Open the card's source at its section. */
+  onShowSource?: (cardId: string) => void;
   onUndoRewrite?: () => void;
   onDismissRewriteNotice?: () => void;
 }) {
-  const sourceLabel = card.source_ref ? formatSegmentLabel(card.source_ref) : null;
+  const sourceLabel = card.source_ref ? sectionLabel(card.source_ref, section) : null;
+  const webUrl = webSourceUrl(card.source_ref);
   const question = card.type === "cloze" ? card.cloze_text ?? "" : cardPreviewText(card);
   const answer = rowAnswerText(card);
   return (
@@ -198,14 +210,36 @@ const CardRowBody = memo(function CardRowBody({
           </span>
         ) : null}
         <span className="dh-cards-row__source" title={card.source_ref ?? undefined}>
-          {[
-            cardTypeLabel(card.type, "short"),
-            card.type === "cloze" && card.one_by_one ? "One by one" : null,
-            sourceLabel,
-            (card.tags ?? []).join(", "),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+          {cardTypeLabel(card.type, "short")}
+          {card.type === "cloze" && card.one_by_one ? " · One by one" : null}
+          {sourceLabel ? (
+            <>
+              {" · "}
+              {webUrl ? (
+                <a
+                  className="dhc-row__section"
+                  href={webUrl}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                  title={`Open ${webUrl}`}
+                >
+                  {sourceLabel}
+                </a>
+              ) : card.source_id && onShowSource ? (
+                <button
+                  type="button"
+                  className="dhc-row__section"
+                  title="Show in source"
+                  onClick={() => onShowSource(card.id)}
+                >
+                  {sourceLabel}
+                </button>
+              ) : (
+                sourceLabel
+              )}
+            </>
+          ) : null}
+          {card.tags?.length ? ` · ${card.tags.join(", ")}` : null}
         </span>
       </div>
     </div>
@@ -240,6 +274,8 @@ export function CreateCardsPane({
   sourceFilter,
   onClearSourceFilter,
   sourceHeadings,
+  sourceSections,
+  onShowCardSource,
   onShowChat,
   listScrollRef,
   loadMoreRef,
@@ -736,6 +772,12 @@ export function CreateCardsPane({
                     notice={rewriteNotice?.id === card.id ? rewriteNotice.action : null}
                     onUndoRewrite={rewriteNotice?.id === card.id ? onUndoRewrite : undefined}
                     onDismissRewriteNotice={rewriteNotice?.id === card.id ? onDismissRewriteNotice : undefined}
+                    section={
+                      card.source_id && card.source_ref
+                        ? sourceSections?.get(card.source_id)?.[card.source_ref]
+                        : undefined
+                    }
+                    onShowSource={onShowCardSource}
                   />
                   <div className="dhc-row__actions">
                     {aiActions ? (

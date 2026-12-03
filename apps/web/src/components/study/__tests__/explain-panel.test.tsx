@@ -104,7 +104,7 @@ it("still shows what a pending fix would replace", async () => {
   expect(fix.querySelector(".btn-primary")?.textContent).toBe("Apply to card");
 });
 
-it("lists each question with its answer", async () => {
+it("shows the questions and answers as a chat, in order", async () => {
   await open(
     saved([
       { role: "user", text: "Which side?", created_at: "t" },
@@ -113,8 +113,46 @@ it("lists each question with its answer", async () => {
       { role: "assistant", text: "Lateralisation.", created_at: "t" },
     ]),
   );
-  const rows = [...host.querySelectorAll(".dh-study__qa")].map((row) => row.textContent);
-  expect(rows).toEqual(["Which side?Left.", "Why?Lateralisation."]);
+  const chat = host.querySelector('[role="log"]')!;
+  const turns = [...chat.querySelectorAll(".dh-chat-user, .dh-chat-reply .dh-chat-text")].map((el) => [
+    el.classList.contains("dh-chat-user") ? "you" : "reply",
+    el.textContent,
+  ]);
+  expect(turns).toEqual([
+    ["you", "Which side?"],
+    ["reply", "Left."],
+    ["you", "Why?"],
+    ["reply", "Lateralisation."],
+  ]);
+  // Each reply has its own Copy action.
+  expect(chat.querySelectorAll('button[aria-label="Copy"]')).toHaveLength(2);
+});
+
+it("shows the web pages a reply cited behind a sources pill", async () => {
+  await open(
+    saved([
+      { role: "user", text: "Is it always the left?", created_at: "t" },
+      {
+        role: "assistant",
+        text: "In most people.",
+        sources: [
+          { url: "https://en.wikipedia.org/wiki/Broca%27s_area", title: "Broca's area" },
+          { url: "javascript:alert(1)", title: "Not a web page" },
+        ],
+        created_at: "t",
+      },
+    ]),
+  );
+  const toggle = host.querySelector(".dh-chat-sources__toggle") as HTMLButtonElement;
+  expect(toggle.textContent).toContain("1 source");
+  expect(host.querySelector(".dh-chat-sources__list")).toBeNull();
+  await act(async () => toggle.click());
+  const links = [...host.querySelectorAll<HTMLAnchorElement>(".dh-chat-sources__link")];
+  expect(links.map((a) => [a.href, a.textContent])).toEqual([
+    ["https://en.wikipedia.org/wiki/Broca%27s_area", "Broca's areaen.wikipedia.org"],
+  ]);
+  expect(links[0]!.target).toBe("_blank");
+  expect(links[0]!.rel).toContain("noopener");
 });
 
 it("reveals hints one at a time and keeps the earlier ones", async () => {

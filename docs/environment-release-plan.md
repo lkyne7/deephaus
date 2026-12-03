@@ -2319,3 +2319,23 @@ Release source: `1f70d23` on `main` (#164, on top of #165's release `99f81c2`). 
 **Not tested:** a real generation run on the phone through to the finished-cards block; dark mode; Android; the phone on a TestFlight build.
 
 Rollback reference: web `dpl_HRaexGee3FxKXrWDmTKW5shwmzyM` (source `99f81c2`, the #165 release).
+
+## Web release — December 3, 2026: phone loading skeletons
+
+Release source: `74c1fca` on `main` (#166, on top of #164's release `1f70d23`). #166 changes only `apps/mobile`, so this web build is the same code as `1f70d23` under a new release ID. It went out so production matches `main`. No migration, no PowerSync change, no worker change, no environment change. The phone side needs a TestFlight or local build.
+
+- **What changes (phone only):**
+  - **Skeletons:** first loads on the phone show placeholder bars shaped like the page, with a highlight sweeping across every 1.4 s like the web's `.skeleton-bar`, instead of a spinner. This covers Decks, the deck page and its forecast, sources, Cards, Exams and exam pages, Community and its deck and review pages, the inbox, Home's overview, Insights' advanced stats and leaderboard, search results, profile, the card editor, the study card, the session finish and Review new cards. With Reduce Motion on, the bars hold still.
+  - **AI status lines:** Explain, Hint and Create's "Starting…" show a shimmering status line like the web's `.dh-shimmer-text`, with skeleton lines beneath where the answer will appear.
+  - **Insights:** the teal spinner under the deck tabs while saved numbers refresh is gone. Pull to refresh keeps its own spinner.
+  - Spinners stay on buttons, inline saves and uploads, pull to refresh, per-row actions and the Cards load-more footer, as on the web.
+
+**Validation:** phone typecheck passed and 356 phone tests passed. On the iPhone Air simulator, every skeleton was checked in light and dark mode through a temporary signed-out preview route (since removed): the sweep animates and the shimmer highlight stays lined up with its text. The Insights change was checked on the same simulator.
+
+**Staging:** `dpl_6uHLjj3KZZWb5m2gpZa5erLCtJ2M`, release ID `74c1fca3` found in the served chunks. `/` and `/login` returned 200, and `/create` and `/decks` redirected to sign-in as expected. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac, not hosted) was down; the database and extraction worker were ok.
+
+**Production:** `dpl_B4AJDct1jUks4KMkcR1vk3wJ9vfM`, release ID `74c1fca3` found in the served chunks, alias `www.deephaus.ai`. `/`, `/login` and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `1f70d23` was confirmed to be an ancestor of `74c1fca`.
+
+**Not tested:** skeletons against real slow loads while signed in; Android; the phone on a TestFlight build.
+
+Rollback reference: web `dpl_vjzWcwnyZtTaYkbzEu1x7TgRstit` (source `1f70d23`, the #164 release).

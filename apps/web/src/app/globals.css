@@ -2490,3 +2490,11 @@ input[type="radio"] {
 .dh-empty { padding: 40px 20px; text-align: center; }
 .dh-empty h2 { margin: 0 0 2px; font: 400 21px/27px var(--font-serif); color: var(--fg-primary); }
 .dh-empty p { margin: 0 0 12px; font: 400 13.5px/20px var(--font-sans); color: var(--fg-quaternary); }
+
+/* Recents rows with Create work in flight: a spinner while generating, a dot for
+   cards not opened yet, a warning when a run failed (like Claude's chat list). */
+.notion-sidebar-recent-status { display: inline-flex; flex: none; align-items: center; gap: 6px; }
+.notion-sidebar-recent-spinner { flex: none; font-size: 12px; color: var(--fg-tertiary); }
+.notion-sidebar-recent-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.notion-sidebar-recent-failed { flex: none; font-size: 14px; color: var(--danger); }
+.notion-sidebar-recent.is-ready .notion-sidebar-recent-name { color: var(--fg-primary); font-weight: 500; }

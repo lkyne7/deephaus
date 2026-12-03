@@ -28,3 +28,15 @@ export function rewriteCredits(cards: number, level: QualityLevel): number {
   if (cards <= 0) return 0;
   return Math.ceil(cards * QUALITY_LEVEL_CREDITS_PER_CARD[level] * REWRITE_RATE_FACTOR);
 }
+
+/**
+ * Checking a card costs this share of writing one: the writer reads it (and
+ * its source passage) and returns a short verdict, not new card text.
+ */
+export const AUDIT_RATE_FACTOR = 0.2;
+
+/** Credits for cards the card writer checks in an audit. */
+export function auditCredits(cards: number, level: QualityLevel): number {
+  if (cards <= 0) return 0;
+  return Math.ceil(cards * QUALITY_LEVEL_CREDITS_PER_CARD[level] * AUDIT_RATE_FACTOR);
+}

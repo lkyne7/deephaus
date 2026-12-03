@@ -1,8 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const { openaiCreate, anthropicStream } = vi.hoisted(() => ({ openaiCreate: vi.fn(), anthropicStream: vi.fn() }));
+const { openaiCreate, anthropicStream, anthropicCreate } = vi.hoisted(() => ({
+  openaiCreate: vi.fn(),
+  anthropicStream: vi.fn(),
+  anthropicCreate: vi.fn(),
+}));
 vi.mock("../../packages/llm/node_modules/openai/index.mjs", () => ({ default: class { chat = { completions: { create: openaiCreate } }; } }));
-vi.mock("../../packages/llm/node_modules/@anthropic-ai/sdk/index.mjs", () => ({ default: class { beta = { messages: { stream: anthropicStream } }; } }));
+vi.mock("../../packages/llm/node_modules/@anthropic-ai/sdk/index.mjs", () => ({ default: class { beta = { messages: { stream: anthropicStream, create: anthropicCreate } }; } }));
 import {
   TUTOR_MODEL,
   answerFollowUp,
@@ -33,6 +37,7 @@ describe("card tutor", () => {
   beforeEach(() => {
     openaiCreate.mockReset();
     anthropicStream.mockReset();
+    anthropicCreate.mockReset();
   });
 
   it("runs on Haiku 5.5 at low effort and falls back to OpenAI without an Anthropic key", () => {
@@ -103,24 +108,43 @@ describe("card tutor", () => {
   it("sends Claude schemas it accepts for an explanation and for a follow-up", async () => {
     claudeReturns({ gist: "It turns meaning into speech.", why: [], confusable: null, hook: null, card_issue: null });
     const { explanation } = await explainCard(card, { anthropicApiKey: "a" }, { env: {} });
-    claudeReturns({ text: "The card is right.", fix: null, new_card: null });
-    await answerFollowUp(card, explanation, [], "Is this card right?", { anthropicApiKey: "a" }, { env: {} });
-
-    expect(anthropicStream).toHaveBeenCalledTimes(2);
-    for (const [request] of anthropicStream.mock.calls) {
-      const schema = request.output_config.format.schema;
-      expect(keywordsBesideAnyOf(schema)).toEqual([]);
-      expect(JSON.stringify(schema)).not.toContain('"type":["');
-    }
+    expect(anthropicStream).toHaveBeenCalledTimes(1);
     const explain = anthropicStream.mock.calls[0]![0].output_config.format.schema;
+    expect(keywordsBesideAnyOf(explain)).toEqual([]);
+    expect(JSON.stringify(explain)).not.toContain('"type":["');
     expect(explain.properties.card_issue.anyOf[0]).toMatchObject({
       type: "object",
       additionalProperties: false,
       required: ["problem", "fix"],
     });
     expect(explain.properties.card_issue.anyOf[1]).toEqual({ type: "null" });
-    const followUp = anthropicStream.mock.calls[1]![0].output_config.format.schema;
-    expect(followUp.properties.new_card.anyOf[0]).toMatchObject({ type: "object", required: ["front", "back"] });
+
+    // A follow-up is prose that may search the web; a suggested card comes back as a tool call.
+    anthropicCreate.mockResolvedValue({
+      stop_reason: "tool_use",
+      content: [
+        { type: "text", text: "The card is right, but a second card would help." },
+        {
+          type: "tool_use",
+          id: "t1",
+          name: "suggest_card_change",
+          input: { kind: "new_card", front: "Which lobe holds Broca's area?", back: "The left frontal lobe" },
+        },
+      ],
+      usage: { input_tokens: 5, output_tokens: 5 },
+    });
+    const reply = await answerFollowUp(card, explanation, [], "Is this card right?", { anthropicApiKey: "a" }, { env: {} });
+
+    expect(anthropicCreate).toHaveBeenCalledTimes(1);
+    const request = anthropicCreate.mock.calls[0]![0];
+    expect(request.output_config?.format).toBeUndefined();
+    const names = request.tools.map((tool: { name: string }) => tool.name);
+    expect(names).toEqual(expect.arrayContaining(["web_search", "suggest_card_change"]));
+    const suggest = request.tools.find((tool: { name: string }) => tool.name === "suggest_card_change");
+    expect(keywordsBesideAnyOf(suggest.input_schema)).toEqual([]);
+    expect(JSON.stringify(suggest.input_schema)).not.toContain('"type":["');
+    expect(reply.text).toBe("The card is right, but a second card would help.");
+    expect(reply.suggestion).not.toBeNull();
   });
 
   it("drops hints that give the answer away", async () => {

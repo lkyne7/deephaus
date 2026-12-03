@@ -50,10 +50,15 @@ export function serializeConversation(
 }
 
 /**
- * Rebuild a conversation from storage. Work that was in flight can't be resumed
- * from here, so it's replaced with a note instead of spinning forever.
+ * Rebuild a conversation from storage. Work that was in flight is picked up
+ * from `live` (the app's background tasks, which keep following a run after
+ * the page is left) so it shows its progress or real result; only work this
+ * session no longer knows about is replaced with a note.
  */
-export function restoreConversation(saved: unknown): {
+export function restoreConversation(
+  saved: unknown,
+  live: ReadonlyMap<string, BackgroundTask> = new Map(),
+): {
   messages: ThreadMessage[];
   tasks: Map<string, BackgroundTask>;
 } | null {
@@ -64,6 +69,11 @@ export function restoreConversation(saved: unknown): {
 
   const tasks = new Map<string, BackgroundTask>();
   for (const task of value.tasks) {
+    const current = live.get(task.id);
+    if (current) {
+      tasks.set(task.id, current);
+      continue;
+    }
     if (task.status === "running") continue;
     tasks.set(task.id, { ...task, phase: "generating", progress: 100, createdAt: 0 });
   }

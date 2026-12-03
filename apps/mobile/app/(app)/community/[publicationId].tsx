@@ -10,7 +10,6 @@ import {
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Platform,
   Pressable,
@@ -29,6 +28,7 @@ import { Icon } from "@/components/ui/icon";
 import { NativeMenu } from "@/components/ui/native-menu";
 import { NativeSheet } from "@/components/ui/native-sheet";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { CommunityDeckSkeleton } from "@/components/ui/skeleton-patterns";
 import { UIText } from "@/components/ui/text";
 import { api } from "@/lib/api";
 import { plainCardText } from "@/lib/card-preview";
@@ -242,9 +242,7 @@ export default function CommunityDeckScreen() {
         }
       />
       {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
+        <CommunityDeckSkeleton />
       ) : error || !detail || !deck ? (
         <View style={styles.center}>
           <FeaturedIcon icon="warning" variant="gray" size="lg" />

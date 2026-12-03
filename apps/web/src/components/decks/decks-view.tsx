@@ -446,7 +446,7 @@ export function DeckLibrary({
         <div className="dh-bench-top" data-head={headCollapsed ? "collapsed" : "open"}>
           <div className="dh-bench-head">
             <h1 className="dh-title">Decks</h1>
-            <Link href="/create" className="btn btn-secondary">
+            <Link href="/create?new=1" className="btn btn-secondary">
               <i className="ri-add-line" aria-hidden />
               New deck
             </Link>
@@ -533,7 +533,7 @@ export function DeckLibrary({
               <div className="dh-empty">
                 <h2>You haven&apos;t created any decks</h2>
                 <p>Paste any resource and let Dekki turn it into flashcards.</p>
-                <Link href="/create" className="btn btn-primary">
+                <Link href="/create?new=1" className="btn btn-primary">
                   <i className="ri-add-line" aria-hidden />
                   New deck
                 </Link>

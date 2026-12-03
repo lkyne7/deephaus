@@ -10,7 +10,8 @@ import type { NativeMenuEntry } from "@/components/ui/menu-sheet";
 import { TextPromptModal } from "@/components/ui/text-prompt-modal";
 import { api } from "@/lib/api";
 import { useBackgroundTasks } from "@/lib/background-tasks-context";
-import { classifyCreateInput, createInputLabel, truncateTitle } from "@/lib/create-input";
+import { classifyChatInput } from "@/lib/create-chat";
+import { createInputLabel, truncateTitle } from "@/lib/create-input";
 import {
   DEFAULT_CREATE_OPTIONS,
   loadCreateOptions,
@@ -178,20 +179,22 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
     },
   ];
 
-  const kind = file ? null : classifyCreateInput(draft);
-  const deckBusy = deck ? Boolean(getTaskForProject(deck.id)) : false;
-  // Send is ready from the first letter, as in Claude's composer. A topic
-  // still needs the API's minimum length, so a send before then only taps.
+  // As on the web: a link or very long notes become a source; anything else
+  // goes to the assistant, which works out what was meant.
+  const route = file ? null : classifyChatInput(draft);
+  // Create shows Stop while a deck is busy; Home, which only hands off, waits.
+  const deckBusy = base === "/home" && deck ? Boolean(getTaskForProject(deck.id)) : false;
+  // Send is ready from the first letter, as in Claude's composer.
   const canSend = online && !deckBusy && Boolean(file || draft.trim());
   const hint = file
     ? null
     : deckBusy
       ? "Already making cards for this deck"
-      : kind
-        ? createInputLabel(kind)
+      : route && route !== "message"
+        ? createInputLabel(route)
         : null;
-  /** Whether the text is something cards can be made from yet. */
-  const ready = Boolean(file || kind);
+  /** Whether there is something to send yet. */
+  const ready = Boolean(file || route);
   const writing = focused || draft.trim().length > 0 || file != null;
 
   /** The composer's props, apart from the placeholder and send. */

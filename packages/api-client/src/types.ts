@@ -967,3 +967,17 @@ export type SharedSuggestion = {
 };
 
 export type FlagReason = "wrong" | "unclear" | "duplicate" | "outdated" | "other";
+
+/** A deck in the Create sidebar's Recents: one with a saved Create conversation. */
+export type CreateRecentDeck = { id: string; name: string; updatedAt: string };
+
+/** POST /api/projects/:id/agent/feedback. */
+export type AgentReplyFeedbackBody = {
+  feedbackId: string;
+  rating: "up" | "down" | null;
+  reasons?: string[];
+  comment?: string;
+  request?: string;
+  reply?: string;
+  cardIds?: string[];
+};

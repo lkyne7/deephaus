@@ -26,9 +26,10 @@ import {
   useBackgroundTasks,
   type BackgroundTask,
 } from "@/lib/background-tasks-context";
+import { api } from "@/lib/api";
+import { deckDisplayName } from "@/lib/deck-name";
 import { haptics } from "@/lib/haptics";
 import { offlineData } from "@/lib/offline-data";
-import { recentDecks, type RecentDeck } from "@/lib/recent-decks";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 import { openDeck, openSection, registerSectionDrawer } from "@/lib/sections";
@@ -39,7 +40,33 @@ import {
   sidebarWidth,
 } from "./sidebar-motion";
 
-const RECENT_DECKS = 5;
+const RECENT_DECKS = 8;
+
+type RecentState = "running" | "ready" | "failed" | null;
+type RecentInfo = { state: RecentState; title: string; cards: number };
+
+/**
+ * What each deck's Create work is doing, for its Recents row, as on the web:
+ * a run still going, new cards not seen yet, or a run that failed.
+ */
+function recentStates(tasks: BackgroundTask[]) {
+  const states = new Map<string, RecentInfo & { at: number }>();
+  for (const task of tasks) {
+    if (task.kind !== "generation" || !task.projectId) continue;
+    const state: RecentState = task.status === "running" ? "running" : task.status === "failed" ? "failed" : "ready";
+    const prev = states.get(task.projectId);
+    // A run still going shows first; otherwise the newest run's outcome, so
+    // an old failure doesn't mark a deck whose next run worked.
+    if (prev && (prev.state === "running" ? true : state !== "running" && prev.at >= task.createdAt)) continue;
+    states.set(task.projectId, {
+      state,
+      title: task.deckName ?? task.title,
+      cards: task.cardsAdded ?? 0,
+      at: task.createdAt,
+    });
+  }
+  return states as Map<string, RecentInfo>;
+}
 
 /** Drawer screens, in sidebar order. `name` is the folder under app/(app). */
 export const SIDEBAR_SECTIONS: { name: string; label: string; icon: IconName; href: Href }[] = [
@@ -72,7 +99,8 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
   const growOrigin = `${((screenWidth / 2 / sidebarWidth(screenWidth)) * 100).toFixed(1)}%`;
   const { user } = useAuth();
   const { tasks } = useBackgroundTasks();
-  const [decks, setDecks] = useState<RecentDeck[]>([]);
+  // Decks worked on in Create, newest first, like Claude's recent chats.
+  const [recents, setRecents] = useState<{ id: string; name: string }[] | null>(null);
 
   const activeSection = state.routes[state.index]?.name;
 
@@ -91,11 +119,16 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
   // Refresh each time the sidebar opens, so a deck made or studied a moment
   // ago is already listed.
   const loadDecks = useCallback(() => {
-    void Promise.all([
-      offlineData.listProjects(),
-      offlineData.getDashboardStats().catch(() => null),
-    ])
-      .then(([projects, stats]) => setDecks(recentDecks(projects, stats, RECENT_DECKS)))
+    void Promise.all([offlineData.listProjects().catch(() => []), api.getCreateRecents()])
+      .then(([projects, { decks }]) => {
+        const names = new Map(projects.map((project) => [project.id, deckDisplayName(project.deck_name || project.name)]));
+        // A deck deleted since drops out; names follow renames made on this phone.
+        setRecents(
+          decks
+            .filter((deck) => projects.length === 0 || names.has(deck.id))
+            .map((deck) => ({ id: deck.id, name: names.get(deck.id) ?? deck.name })),
+        );
+      })
       .catch(() => undefined);
   }, []);
   useEffect(() => {
@@ -118,9 +151,23 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
   }, [drawerStatus]);
   useEffect(loadDecks, [loadDecks]);
 
+  // Card-making shows on its deck's Recents row instead.
   const visibleTasks = tasks.filter(
-    (task) => task.status === "running" || task.status === "failed",
+    (task) =>
+      (task.status === "running" || task.status === "failed") &&
+      !(task.kind === "generation" && task.projectId),
   );
+  const states = useMemo(() => recentStates(tasks), [tasks]);
+  // A deck whose first run just started may not have a saved conversation yet:
+  // it still belongs at the top while it runs.
+  const recentRows = useMemo(() => {
+    const listed = recents ?? [];
+    const known = new Set(listed.map((deck) => deck.id));
+    const extra = [...states.entries()]
+      .filter(([id, info]) => !known.has(id) && info.state === "running")
+      .map(([id, info]) => ({ id, name: info.title }));
+    return [...extra, ...listed].slice(0, RECENT_DECKS);
+  }, [recents, states]);
 
   const name =
     (user?.user_metadata?.full_name as string | undefined)?.trim() ||
@@ -239,32 +286,48 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
             </>
           ) : null}
 
-          {decks.length > 0 ? (
-            <>
-              <Text style={styles.caption} accessibilityRole="header">
-                Recent decks
-              </Text>
-              {decks.map((deck) => (
+          <Text style={styles.caption} accessibilityRole="header">
+            Recents
+          </Text>
+          {recents == null && recentRows.length === 0 ? null : recentRows.length === 0 ? (
+            <Text style={styles.recentsEmpty}>Decks you make in Create show up here.</Text>
+          ) : (
+            recentRows.map((deck) => {
+              const info = states.get(deck.id);
+              const state = info?.state ?? null;
+              const label =
+                state === "running"
+                  ? `${deck.name}, making cards${info!.cards ? `, ${info!.cards} so far` : ""}`
+                  : state === "ready"
+                    ? `${deck.name}, ${info!.cards ? `${info!.cards} new cards` : "finished"}`
+                    : state === "failed"
+                      ? `${deck.name}, didn't finish`
+                      : deck.name;
+              return (
                 <Pressable
                   key={deck.id}
-                  onPress={() => go(() => openDeck(deck.id))}
+                  onPress={() => go(() => openSection("create", { deck: deck.id, deckName: deck.name }))}
                   accessibilityRole="button"
-                  accessibilityLabel={deck.due > 0 ? `${deck.title}, ${deck.due} due` : deck.title}
+                  accessibilityLabel={label}
                   style={({ pressed }) => [styles.listRow, pressed && styles.navRowPressed]}
                 >
                   <Text style={[styles.listLabel, styles.deckLabel]} numberOfLines={1}>
-                    {deck.title}
+                    {deck.name}
                   </Text>
-                  {deck.due > 0 ? (
+                  {state === "running" ? (
                     <View style={styles.due}>
-                      <View style={styles.dueDot} />
-                      <Text style={styles.dueText}>{deck.due}</Text>
+                      {info!.cards > 0 ? <Text style={styles.dueText}>{info!.cards}</Text> : null}
+                      <ActivityIndicator size="small" color={colors.accent} />
                     </View>
+                  ) : state === "ready" ? (
+                    <View style={styles.readyDot} />
+                  ) : state === "failed" ? (
+                    <Icon name="warning" size={16} color={colors.fgError} />
                   ) : null}
                 </Pressable>
-              ))}
-            </>
-          ) : null}
+              );
+            })
+          )}
         </ScrollView>
 
         {/* Like Claude's app: your picture bottom-left, the main action bottom-right. */}
@@ -366,6 +429,8 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.dueDot,
     },
     dueText: { fontSize: 13, lineHeight: 18, color: colors.fgTertiary },
+    readyDot: { width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colors.accent },
+    recentsEmpty: { paddingHorizontal: 12, paddingVertical: 6, fontSize: 14, lineHeight: 19, color: colors.fgTertiary },
     footer: {
       flexDirection: "row",
       alignItems: "center",

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  ActivityIndicator,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -12,6 +11,7 @@ import { ApiError, type AdvancedStats, type AdvancedStatsDayCount } from "@deeph
 import { Button } from "@/components/ui/button";
 import { FeaturedIcon } from "@/components/ui/featured-icon";
 import { FilterPills } from "@/components/ui/filter-pills";
+import { AdvancedStatsSkeleton } from "@/components/ui/skeleton-patterns";
 import { api } from "@/lib/api";
 import { peekInsights, readInsights, saveInsights } from "@/lib/insights-cache";
 import { radius, type ThemeColors } from "@/lib/theme";
@@ -82,7 +82,6 @@ export function AdvancedStatsContent({
   const [stats, setStats] = useState<AdvancedStats | null>(
     () => peekInsights<AdvancedStats>(statsKey(initialDeckId ?? ALL)) ?? null,
   );
-  const [loading, setLoading] = useState(false);
   const latest = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [upgradeRequired, setUpgradeRequired] = useState(false);
@@ -99,7 +98,6 @@ export function AdvancedStatsContent({
   const load = useCallback(async (target: string) => {
     const request = ++latest.current;
     const key = statsKey(target);
-    setLoading(true);
     setError(null);
     setUpgradeRequired(false);
     const saved = await readInsights<AdvancedStats>(key);
@@ -127,8 +125,6 @@ export function AdvancedStatsContent({
             "Couldn't load your stats. Check your connection and try again.",
       );
       setStats(null);
-    } finally {
-      if (request === latest.current) setLoading(false);
     }
   }, []);
 
@@ -181,18 +177,11 @@ export function AdvancedStatsContent({
           )}
         </View>
       ) : !stats ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
+        <AdvancedStatsSkeleton />
       ) : (
-        <>
-          {loading ? (
-            <View style={styles.inlineLoading}>
-              <ActivityIndicator color={colors.accent} size="small" />
-            </View>
-          ) : null}
-          <StatsContent stats={stats} colors={colors} styles={styles} activity={activity} />
-        </>
+        // Saved numbers refresh in place, without a spinner over them: they
+        // were right a moment ago, and pull to refresh shows its own.
+        <StatsContent stats={stats} colors={colors} styles={styles} activity={activity} />
       )}
       {/* Activity isn't plan-gated, so it stays when advanced stats can't load. */}
       {stats ? null : activity}
@@ -402,10 +391,6 @@ function createStyles(colors: ThemeColors) {
       paddingTop: 8,
       paddingBottom: 48,
       gap: 14,
-    },
-    inlineLoading: {
-      alignItems: "center",
-      paddingBottom: 4,
     },
     tileGrid: {
       flexDirection: "row",

@@ -11,7 +11,6 @@ import {
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   FlatList,
   Platform,
   Pressable,
@@ -26,6 +25,7 @@ import { FeaturedIcon } from "@/components/ui/featured-icon";
 import { FilterPills } from "@/components/ui/filter-pills";
 import { Icon } from "@/components/ui/icon";
 import { Field } from "@/components/ui/input";
+import { SurfaceRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import {
   ScreenHeader,
   searchListKeyboardDismiss,
@@ -192,7 +192,7 @@ export default function CommunityScreen() {
           !online ? (
             <OfflineNotice feature="Community decks" />
           ) : loading ? (
-            <ActivityIndicator color={colors.accent} style={{ marginTop: 24 }} />
+            <SurfaceRowsSkeleton rows={6} lines={2} trailing="rating" label="Loading community decks" />
           ) : loadFailed ? (
             <LoadError title="Couldn't load community decks" onRetry={() => void load()} />
           ) : (

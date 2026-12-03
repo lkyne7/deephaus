@@ -2,7 +2,6 @@ import type { BrowseCardRow } from "@deephaus/api-client";
 import { router, useFocusEffect, useLocalSearchParams, type Href } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   FlatList,
   StyleSheet,
@@ -14,6 +13,7 @@ import { CardListItem } from "@/components/card-list-item";
 import { Button } from "@/components/ui/button";
 import { NativeContextMenu } from "@/components/ui/native-menu";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { CardRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import { plainCardText } from "@/lib/card-preview";
 import { loadJobCards } from "@/lib/job-cards";
 import { goBackOrReplace } from "@/lib/navigation";
@@ -88,7 +88,7 @@ export function ReviewNewCardsScreen({ base }: { base: "/home" | "/create" }) {
           <Text style={styles.helper}>Tap to edit. Press and hold to remove.</Text>
         }
         ListEmptyComponent={
-          loading ? <ActivityIndicator color={colors.accent} style={styles.loading} /> : null
+          loading ? <CardRowsSkeleton rows={6} label="Loading the new cards" /> : null
         }
         renderItem={({ item: card }) => {
           const front = plainCardText(card.type === "basic" ? card.front : card.cloze_text);
@@ -149,7 +149,6 @@ function createStyles(colors: ThemeColors) {
       lineHeight: 18,
       color: colors.fgTertiary,
     },
-    loading: { marginTop: 24 },
     footer: { gap: 4, paddingTop: 16 },
     pressed: { opacity: 0.6 },
   });

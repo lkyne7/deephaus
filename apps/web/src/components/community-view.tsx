@@ -498,7 +498,7 @@ export function CommunityView({
               ) : (
                 <>
                   <span>Decks you made, with at least one card, can be published.</span>
-                  <Link href="/create" className="btn btn-secondary btn-sm">
+                  <Link href="/create?new=1" className="btn btn-secondary btn-sm">
                     Make a deck
                   </Link>
                 </>
