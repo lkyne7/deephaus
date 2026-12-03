@@ -11,11 +11,13 @@ type Props = {
     rewriting: RewriteAction | null;
     run: (action: RewriteAction) => void;
   };
+  /** Opens the card in Create, for edits beyond this panel (its source, the agent). */
+  onOpenInCreate?: () => void;
   onDelete?: () => void;
 };
 
-/** The card editor's ··· menu: the one-click rewrites and Delete. */
-export function CardPanelMenu({ disabled, rewrite, onDelete }: Props) {
+/** The card editor's ··· menu: Open in Create, the one-click rewrites and Delete. */
+export function CardPanelMenu({ disabled, rewrite, onOpenInCreate, onDelete }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
 
@@ -38,7 +40,7 @@ export function CardPanelMenu({ disabled, rewrite, onDelete }: Props) {
     };
   }, [open]);
 
-  if (!rewrite && !onDelete) return null;
+  if (!rewrite && !onOpenInCreate && !onDelete) return null;
   const busy = rewrite?.rewriting ?? null;
 
   return (
@@ -58,6 +60,20 @@ export function CardPanelMenu({ disabled, rewrite, onDelete }: Props) {
       </button>
       {open ? (
         <div className="dh-bench-menu__list dh-card-menu" role="menu" aria-label="Card actions">
+          {onOpenInCreate ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="dh-menu-row"
+              onClick={() => {
+                setOpen(false);
+                onOpenInCreate();
+              }}
+            >
+              <i className="ri-sparkling-2-line" aria-hidden />
+              Open in Create
+            </button>
+          ) : null}
           {rewrite
             ? (["mnemonic", "regenerate"] as const).map((action) => (
                 <button
@@ -77,7 +93,7 @@ export function CardPanelMenu({ disabled, rewrite, onDelete }: Props) {
                 </button>
               ))
             : null}
-          {rewrite && onDelete ? <div className="dh-menu-sep" role="separator" /> : null}
+          {(rewrite || onOpenInCreate) && onDelete ? <div className="dh-menu-sep" role="separator" /> : null}
           {onDelete ? (
             <button
               type="button"

@@ -280,13 +280,16 @@ export function Sidebar({ user }: { user: SidebarUser }) {
   // overlay for this visit only; the saved desktop preference is untouched.
   const [overlayOpen, setOverlayOpen] = useState(false);
   const overlay = narrow && overlayOpen;
-  // Study sessions fold to the icon rail without changing the saved preference.
+  // Study sessions start folded to the icon rail. The toggle still opens the
+  // sidebar there, for this visit only, without changing the saved preference.
   const inStudySession = /^\/(?:decks|exams)\/[^/]+\/study$/.test(pathname) || pathname === "/review";
-  const collapsed = narrow ? !overlayOpen : storedCollapsed || inStudySession;
+  const [studyOpen, setStudyOpen] = useState(false);
+  const collapsed = narrow ? !overlayOpen : inStudySession ? !studyOpen : storedCollapsed;
 
-  // Following a link from the overlay closes it.
+  // Following a link from the overlay closes it; a new page folds a study session again.
   useEffect(() => {
     setOverlayOpen(false);
+    setStudyOpen(false);
   }, [pathname]);
 
   useEffect(() => {
@@ -312,8 +315,12 @@ export function Sidebar({ user }: { user: SidebarUser }) {
       setOverlayOpen((open) => !open);
       return;
     }
+    if (inStudySession) {
+      setStudyOpen((open) => !open);
+      return;
+    }
     setCollapsed(!getSidebarCollapsedSnapshot());
-  }, [setCollapsed]);
+  }, [inStudySession, setCollapsed]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {

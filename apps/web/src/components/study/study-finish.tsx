@@ -91,6 +91,15 @@ function reviewHref(options: StudyQueueOptions = {}): string {
   return `/review${query ? `?${query}` : ""}`;
 }
 
+/**
+ * "Study both" / "Study all N": just the decks listed, as one session. With an
+ * exam among them, every deck and exam with work today (exams can't be picked).
+ */
+function studyLeftHref(left: readonly FinishLeft[]): string {
+  if (left.some((entry) => entry.kind === "exam")) return reviewHref();
+  return `/review?decks=${left.map((entry) => entry.id).join(",")}`;
+}
+
 function leftHref(entry: FinishLeft): string {
   return entry.kind === "exam" ? `/exams/${entry.id}/study` : deckStudyHref(entry.id);
 }
@@ -476,6 +485,7 @@ export function StudyFinish({
                 returning={plan.returning}
                 deckId={session.id}
                 held={plan.held}
+                onStudyLeft={go}
               />
             )}
             {showExtras && plan.left.length > 0 ? (
@@ -703,6 +713,7 @@ function TodayRows({
   returning,
   held,
   deckId,
+  onStudyLeft,
 }: {
   decks: Array<{ id: string; name: string; cards: number; knew: number; ms: number }>;
   left: FinishLeft[];
@@ -710,6 +721,7 @@ function TodayRows({
   returning: { deckId: string | null; cards: number; at: string } | null;
   held: { deckId: string; cards: number; limit: number | null } | null;
   deckId?: string;
+  onStudyLeft: (href: string) => void;
 }) {
   const stillLeft = new Set(left.map((entry) => entry.id));
   const finished = decks.filter((deck) => !stillLeft.has(deck.id));
@@ -719,9 +731,11 @@ function TodayRows({
       label="Today"
       action={
         left.length > 1 ? (
-          <Link href="/review" replace className="dh-finish__link">
+          // Through `go`, which starts the session over when it is the one just
+          // finished (a link to the same address did nothing).
+          <button type="button" className="dh-finish__link" onClick={() => onStudyLeft(studyLeftHref(left))}>
             {left.length === 2 ? "Study both" : `Study all ${left.length}`}
-          </Link>
+          </button>
         ) : null
       }
     >

@@ -12,6 +12,7 @@ import {
   teardownPowerSync,
 } from "@/lib/offline/db";
 import { clearReviewQueueCache } from "@/lib/study/review-cache";
+import { enableSessionEndedRedirect } from "@/lib/auth/session-ended";
 import { createClient } from "@/lib/supabase/client";
 
 /**
@@ -21,6 +22,10 @@ import { createClient } from "@/lib/supabase/client";
  */
 export function PowerSyncProvider({ children }: { children: ReactNode }) {
   const db = useMemo(() => (offlineEnabled ? getPowerSync() : null), []);
+
+  // Inside the signed-in app, a sign-in that has ended goes to the sign-in page
+  // rather than leaving every page saying it couldn't load.
+  useEffect(() => enableSessionEndedRedirect(), []);
 
   useEffect(() => {
     if (!offlineEnabled) return;
