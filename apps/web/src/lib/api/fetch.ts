@@ -1,7 +1,9 @@
 import { fetchWithDeadline, observeServerClock } from "@deephaus/shared";
 import { markPowerSyncServerWrite } from "@/lib/offline/db";
+import { noteDeckFlagsFrom } from "@/lib/offline/deck-flags";
 import { tryLocalApi } from "@/lib/offline/local-api";
 import { createClient } from "@/lib/supabase/client";
+import { noteUnauthorizedResponse } from "@/lib/auth/session-ended";
 
 /**
  * Browser fetch to app API routes with session cookies and Supabase access token.
@@ -35,6 +37,7 @@ export async function apiFetch(
   if (local) return local;
 
   const headers = await withAuth(init);
+  const method = (init?.method ?? "GET").toUpperCase();
   try {
     const sentAt = Date.now();
     const response = await fetchWithDeadline(input, {
@@ -44,13 +47,12 @@ export async function apiFetch(
       headers,
     });
     observeServerClock(response.headers.get("date"), sentAt);
-    if (response.ok && (init?.method ?? "GET").toUpperCase() !== "GET") {
+    if (response.status === 401) noteUnauthorizedResponse();
+    if (response.ok && method === "GET") noteDeckFlagsFrom(input, response);
+    if (response.ok && method !== "GET") {
       markPowerSyncServerWrite();
     }
-    if (
-      response.status >= 500 &&
-      (init?.method ?? "GET").toUpperCase() === "GET"
-    ) {
+    if (response.status >= 500 && method === "GET") {
       const fallback = await tryLocalApi(input, init, true);
       if (fallback) return fallback;
     }

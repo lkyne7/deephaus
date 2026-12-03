@@ -41,10 +41,16 @@ export function useStudyPreferences() {
  * The open side panel. It stays open from card to card until the student
  * closes it; the third value says whether it was opened on this card.
  */
-export function useStudyPanel(cardKey: string) {
+export type StudyPanelState = readonly [
+  mode: StudyPanelMode | null,
+  setMode: (mode: StudyPanelMode | null) => void,
+  openedHere: boolean,
+];
+
+export function useStudyPanel(cardKey: string | undefined): StudyPanelState {
   const [panel, setPanel] = useState<{ mode: StudyPanelMode; cardKey: string } | null>(null);
   const setPanelMode = useCallback(
-    (mode: StudyPanelMode | null) => setPanel(mode ? { mode, cardKey } : null),
+    (mode: StudyPanelMode | null) => setPanel(mode && cardKey ? { mode, cardKey } : null),
     [cardKey],
   );
   return [panel?.mode ?? null, setPanelMode, panel?.cardKey === cardKey] as const;
@@ -64,7 +70,8 @@ export function ignoresStudyShortcuts(target: EventTarget | null): boolean {
 }
 
 /**
- * Session keyboard: Space/Enter reveal then Good, 1-4, E, X, @, [ and ].
+ * Session keyboard: Space/Enter reveal then Good, 1-4, E, X, @, [ and ], and
+ * "," to show a one-by-one card's blanks all at once.
  * Undo and redo are bound only when the session supports them. The keys keep
  * working while either panel is open; typing in a field, or anything inside
  * the edit panel's fields, is left alone.
@@ -74,6 +81,7 @@ export function useStudyShortcuts({
   setPanelMode,
   revealed,
   onReveal,
+  onRevealAll,
   onGrade,
   gradingBlocked = false,
   onUndo,
@@ -86,6 +94,8 @@ export function useStudyShortcuts({
   setPanelMode: (mode: StudyPanelMode | null) => void;
   revealed: boolean;
   onReveal: () => void;
+  /** One-by-one cloze cards: show the whole answer at once. */
+  onRevealAll?: () => void;
   onGrade: (grade: StudyGradeId) => void;
   gradingBlocked?: boolean;
   onUndo?: () => void;
@@ -125,6 +135,11 @@ export function useStudyShortcuts({
         else if (!gradingBlocked) onGrade("good");
         return;
       }
+      if (!revealed && onRevealAll && key === STUDY_ACTION_SHORTCUTS.revealAll) {
+        event.preventDefault();
+        onRevealAll();
+        return;
+      }
       if (revealed && !gradingBlocked && ["1", "2", "3", "4"].includes(key)) {
         onGrade(STUDY_GRADES[Number(key) - 1].id);
         return;
@@ -161,6 +176,7 @@ export function useStudyShortcuts({
     onGrade,
     onRedo,
     onReveal,
+    onRevealAll,
     onSuspend,
     onTextScaleChange,
     onUndo,

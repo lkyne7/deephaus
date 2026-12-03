@@ -17,7 +17,7 @@ const cards = [
   { type: "basic" as const, front: "Untouched front", back: "Untouched back", tags: [] },
   { type: "cloze" as const, clozeText: "The {{c1::first}} and {{c2::second}}", extra: "", tags: [] },
   { type: "basic" as const, front: "Suspended new", back: "Back", tags: [] },
-  { type: "basic" as const, front: "", back: "Skipped: no front", tags: [] },
+  { type: "basic" as const, front: "", back: "", tags: [] },
   { type: "basic" as const, front: "Learning front", back: "Learning back", tags: [] },
   { type: "basic" as const, front: "FSRS-7 front", back: "FSRS-7 back", tags: [] },
 ];
@@ -48,7 +48,7 @@ const progress: Array<ExportCardProgress | undefined> = [
     reviews: [{ clozeOrd: 0, due: iso(0), stability: 0, difficulty: 0, scheduledDays: 0, reps: 0, lapses: 0, state: 0, suspended: true }],
     logs: [],
   },
-  // A skipped card's progress must not shift later cards' progress.
+  // A skipped card (nothing on either side) must not shift later cards' progress.
   { reviews: [{ clozeOrd: 0, due: iso(1), stability: 1, difficulty: 5, scheduledDays: 1, reps: 1, lapses: 0, state: 2, suspended: false }], logs: [] },
   {
     reviews: [{ clozeOrd: 0, due: iso(10 / 1440), stability: 0.4, difficulty: 6, scheduledDays: 0, reps: 1, lapses: 0, state: 1, suspended: false }],

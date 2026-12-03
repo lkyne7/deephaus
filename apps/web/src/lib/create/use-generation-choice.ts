@@ -86,6 +86,8 @@ export function useGenerationChoice(deckId: string | null) {
     onFocusPresetChange: (focusPreset) => update({ focusPreset }),
     clozeHints: choice.clozeHints,
     onClozeHintsChange: (clozeHints) => update({ clozeHints }),
+    clozeOneByOne: choice.clozeOneByOne,
+    onClozeOneByOneChange: (clozeOneByOne) => update({ clozeOneByOne }),
     autoTags: choice.autoTags,
     onAutoTagsChange: (autoTags) => update({ autoTags }),
   };

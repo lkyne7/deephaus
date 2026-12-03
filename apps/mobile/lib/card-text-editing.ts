@@ -1,7 +1,7 @@
-import type { ImageOcclusionData } from "@deephaus/shared";
+import { MAX_CLOZE_DELETIONS, type ImageOcclusionData } from "@deephaus/shared";
 
 /** Cloze ids the keyboard toolbar offers; the editor itself allows the same range. */
-export const MAX_CLOZE_ID = 7;
+export const MAX_CLOZE_ID = MAX_CLOZE_DELETIONS;
 
 export const CLOZE_IDS = Array.from(
   { length: MAX_CLOZE_ID },
@@ -17,6 +17,8 @@ export type CardUpdateFields = {
   cloze_text?: string | null;
   extra?: string | null;
   occlusion_data?: ImageOcclusionData | null;
+  /** Cloze cards: reveal the asked blanks one at a time in study. */
+  one_by_one?: boolean;
   tags?: string[];
 };
 
@@ -35,6 +37,9 @@ export function buildCardUpdateBody(fields: CardUpdateFields): Record<string, un
     occlusion_data:
       fields.type === "image-occlusion" ? (fields.occlusion_data ?? null) : null,
   };
+  if (fields.type === "cloze" && fields.one_by_one !== undefined) {
+    body.one_by_one = fields.one_by_one;
+  }
   if (fields.tags !== undefined) {
     body.tags = fields.tags;
   }

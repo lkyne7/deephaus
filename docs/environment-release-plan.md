@@ -2065,3 +2065,355 @@ Release source: `81d5273` on `main` (#149, merged on top of #148's release `2215
 **Not tested:** signed in on production; the phone, which needs a TestFlight build (older builds keep exact tag matching locally, while server results include subtags). Tags differing only in case (`#AK_Step1_v12` / `_V12`) show as separate entries.
 
 Rollback reference: web `dpl_GMacsrpce5FhUSsLkR7ApXva7RZ3` (source `2215d99`, the #148 release). The migration is additive in effect (a tag without subtags matches as before) and can stay with the old web; to undo it, re-run the three functions from `20261217120000_deck_counts_in_one_pass.sql` (`browse_cards`), `20261212120000_browse_cards_large_collections.sql` (`browse_card_scope`) and `20261109130000_exams.sql` (`exam_units`), and drop `browse_tag_children`.
+
+## Web release — December 2, 2026: long subtag paths in exams (+ phone exam tag picker)
+
+Release source: `d381d91` on `main` (#151, on top of #149's release `81d5273`; #150 in between is phone-only). Web only on the server side: no migration, worker, PowerSync or environment change. The phone tag picker needs a TestFlight build.
+
+- **What changes:** exam requests take tag paths up to 500 characters (was 100; still at most 100 tags). On staging's AnKing test account 6,177 of 48,844 offered tags were over 100 characters (longest 211), so an exam on any of them was refused, on web and phone. The phone's New exam screen gets a Tags picker (tree with subtags, search); decks and tags narrow each other as on the web.
+
+**Validation:** web typecheck and exam schema tests (a 200+ character path accepted, 501 refused); phone typecheck and 245 phone tests, including new picker logic tests. GitHub ran no PR checks (one skipped).
+
+**Staging:** `dpl_HbYaSWAXJtf6axGtBW3UXLFpqUdU`, release ID `d381d91`. Bearer-token check as the staging test account: exam preview on 202–211 character subtags returns 200 (10 and 7 cards for two of them), a 501-character tag returns 400.
+
+**Production:** `dpl_EJgKN3DaM35SsNk8dyq9MPxCJxFJ`, release ID `d381d91` found in `main-app-*.js`. `/api/health` ok, database and both workers ok; `/`, `/login`, `/pricing`, `/download` return 200; `/api/exams/preview` signed out returns 401. The live release `81d5273` was an ancestor of `d381d91` before deploying.
+
+**Found, not fixed:** exam options' tag and deck counts include suspended cards when an account has more than 1,000 suspended review rows (`loadExamSelectorOptions` reads the suspended list without paging; the AnKing test account has 30,307). The exam itself leaves suspended cards out, so the preview can show fewer cards, or none, where a tag's count says some. Pre-existing.
+
+**Not tested:** signed in on production; the phone picker on a device beyond install and launch.
+
+Rollback reference: web `dpl_FmCnLmM9ZM2nfjZQixEbN5nJmanj` (source `81d5273`, the #149 release).
+
+## Web release — December 2, 2026: exam picker counts leave out every suspended card
+
+Release source: `3844ed9` on `main` (#153, on top of #151's release `d381d91`). Server only: no migration, worker, PowerSync or environment change; no phone build needed (the phone reads the same counts). #152, merged after, is phone-only and not part of this deploy.
+
+- **What changes:** `/api/exams/options` reads the suspended list page by page. One request stopped at the API's 1,000-row cap, so in accounts with more suspended review rows (the AnKing test account has 30,307) most suspended cards were still in the deck, source and tag counts, and a tag could show "7 cards" while the exam found none.
+
+**Validation:** web typecheck; exam tests including new `options.test.ts` (reads 2,500 rows over three requests; one request when there are few).
+
+**Staging:** `dpl_PfTwDEomnwDhaD4VYr2br4xD2o4i`, release ID `3844ed9`. As the staging test account: offered tags went from 48,844 to 28,318 (tags whose cards are all suspended are gone, e.g. the `*Metachromatic_Leukodystrophy` subtags); `#AK_Step1_v12` shows 3,325 cards, and `exam_units` for it has exactly 3,325 distinct cards (4,122 units: the preview's "Cards" counts cloze blanks one by one, so it reads higher than the picker).
+
+**Production:** `dpl_AS6v5NhbpcpJkzTTyoFzH3KHwfoB`, release ID `3844ed9` found in `main-app-*.js`. `/api/health` ok, database and both workers ok; `/`, `/login`, `/pricing`, `/download` return 200; `/api/exams/options` signed out returns 401. The live release `d381d91` was an ancestor of `3844ed9` before deploying.
+
+**Not tested:** signed in on production.
+
+Rollback reference: web `dpl_EJgKN3DaM35SsNk8dyq9MPxCJxFJ` (source `d381d91`, the #151 release).
+
+## Web release — December 2, 2026: study and card polish
+
+Release source: `21d5207` on `main` (#155, on top of #153's release `3844ed9`; #152 phone-only came with it). No migration, worker, PowerSync or environment change. The phone side of #155 (inline cloze blanks, upright hints, new cards after reviews) needs a TestFlight or local build.
+
+- **What changes:** reviews come before new cards in combined and exam sessions; undo returns to the question without a stutter; study view centred with edge blur on the bars; the Edit/Explain/Hint panel can be resized (width kept per browser) and stays open across a batch refill; "Study both" on the finish page studies exactly those decks (`/review?decks=a,b`); revealed cloze answers bold and underlined like the phone, hints on blanks upright; card menu changes; the top Select all buttons removed; the sidebar opens in the study view; a 401 with an ended session sends the person to `/login?next=…` instead of "couldn't load".
+
+**Validation:** at the merge commit in a clean worktree: web typecheck, 1,123 web tests (179 files). Earlier on the branch: 245 phone tests, 90 local-db tests, phone typecheck. GitHub Launch checks passed on the PR head.
+
+**Staging:** `dpl_9xkzs3jFSfAw5UTtRyTh7WcXPoxL`, release ID `21d5207` found in `app/error-*.js`. Signed in (built-in browser): `/review` loads a card, the new cloze and resizer CSS is served, opening Edit shows the panel (408 px) with the "Resize panel" handle at 1440 px.
+
+**Production:** `dpl_jmLe7vN3RxcHu8ic5ddaNdbkhZLs`, release ID `21d5207` found in `app/error-*.js`, alias `www.deephaus.ai`. `/api/health` and `/login` 200; 76 requests on the new deployment in the first minutes, all 200. The live release `3844ed9` was an ancestor of `21d5207` before deploying.
+
+**Not tested:** signed in on production; the panel surviving a real batch boundary and "Study both" on a real finish page (both need grading).
+
+Rollback reference: web `dpl_AS6v5NhbpcpJkzTTyoFzH3KHwfoB` (source `3844ed9`, the #153 release).
+
+## Web release — December 2, 2026: web mic voice prompts
+
+Release source: `7ae09ed` on `main` (#157, on top of #155's release `21d5207`). No migration, worker, PowerSync or environment change; web only (the phone records through its own path). #154, merged after as `274e509`, is not part of this deploy.
+
+- **What changes:** voice prompts on Home and Create kept failing with "We couldn't hear anything". The mic dot now scales with the live input level (Web Audio meter, `lib/voice/level-meter.ts`); a recording whose loudest moment stays below about -66 dBFS is not uploaded, and the message names the input device; `transcribeDictation` retries once without the spelling prompt when the first pass is empty; the transcribe route logs `[voice transcribe] empty transcript` (type, bytes, extension) before its 422.
+
+**Validation:** at the PR head, the Launch checks steps run locally (GitHub skipped the PR run): package build, web/mobile/desktop/extraction-worker typecheck, web lint, 1,128 web tests (180 files, including 5 new level-meter tests; the motion-token test caught a hardcoded transition duration, fixed in `eebe605`), extraction-worker and local-db tests, `test:launch`, `typecheck:e2e`. Desktop tests skipped (no desktop change). Local dev against staging: Playwright with fake-audio speech clips transcribed on Home and Create; Luke's real mic in Chrome transcribed on the first try.
+
+**Staging:** `dpl_2haBB627ymKKPUiEszmFQGXNVMew`, release ID `7ae09ed` found in `main-app-*.js`; the `--dh-voice-level` CSS is served. Signed in (built-in browser), a spoken m4a clip sent to `/api/voice/transcribe` returned 200 `"Krebs cycle cards."` in 1.5 s.
+
+**Production:** `dpl_9L9RfPWZkfByfLpdos3KbZDcECoz`, release ID `7ae09ed` found in the served chunks, alias `www.deephaus.ai`; the mic CSS is served. `/api/health` 200; `/api/voice/transcribe` signed out returns 401. The live release `21d5207` was an ancestor of `7ae09ed` before deploying.
+
+**Not tested:** a signed-in voice prompt on production. If one still comes back empty, the new log line shows what the server received.
+
+Rollback reference: web `dpl_jmLe7vN3RxcHu8ic5ddaNdbkhZLs` (source `21d5207`, the #155 release).
+
+## Web release — December 2, 2026: offline Cards tag cap
+
+Release source: `274e509` on `main` (#154, on top of #157's release `7ae09ed`). No migration, worker, PowerSync or environment change. The phone side (the fix for the Cards screen wedging and crashing offline) needs a TestFlight or local build.
+
+- **What changes:** the on-device filter list (`getLocalBrowseFilters` in `packages/local-db`) returns at most 1,000 tags, the same as the server's `browse_card_tags`. Before, it returned all of them (45,478 in the AnKing test account), and the phone Tag menu built about 60,000 native views, then hung and crashed. On web this only affects the offline `/api/browse/filters` (desktop app and offline browsers). The phone filter pill and native menu are also memoized.
+
+**Validation:** at the merge commit in a clean worktree: web typecheck, 1,128 web tests (180 files), 92 local-db tests. On the branch: mobile typecheck, plus an offline simulator run on the staging test account (Cards loads in about 1 s, 1,000 tags in the menu, "Purkinje" search returns 41 cards, no crash reports in a 7-minute watch). GitHub `checks` passed on the PR.
+
+**Staging:** `dpl_Dxyn2kz6hgKxyyhkoEid2Y9NxNev`, release ID `274e509` found in `main-app-*.js` and `app/error-*.js`. Signed in (built-in browser): `/cards` loads on the new deployment with its deck, tag and state filters. `/api/health` 503 as usual on staging (no Anki worker).
+
+**Production:** `dpl_8damtUA5TDq1G8iMNEnv55msaCwo`, release ID `274e509` found in `main-app-*.js` and `app/error-*.js`, alias `www.deephaus.ai`. `/api/health` 200 (database and both workers ok); `/`, `/login`, `/pricing` 200; `/api/browse/filters` signed out returns 401. The live release `7ae09ed` was an ancestor of `274e509` before deploying.
+
+**Not tested:** signed in on production; the web offline Tag filter with more than 1,000 tags.
+
+Rollback reference: web `dpl_9L9RfPWZkfByfLpdos3KbZDcECoz` (source `7ae09ed`, the #157 release).
+
+## Web + Anki worker release — December 2, 2026: large Anki export and Quizlet import fixes
+
+Release source: `0b08346` on `main` (#156, on top of #154's release `274e509`). No migration, PowerSync or environment change. Web and the Render Anki worker (export). The phone's Quizlet size check needs a TestFlight or local build.
+
+- **What changes:** the web Quizlet import gzips its request body (`application/gzip`), so 4.5–5 MB exports fit under Vercel's 4.5 MB request limit (they got `413 FUNCTION_PAYLOAD_TOO_LARGE`); the route gunzips with an output cap (413 for oversize, 400 for bad gzip). The phone checks the body size first. Anki export downloads images 16 at a time instead of 4 (`ANKI_EXPORT_MEDIA_CONCURRENCY`), loads schedules and logs 4 chunks at a time, writes progress only when the percent or phase changes (plus a 30 s keepalive) instead of once per image, finishes upload progress writes before completing the job, and sends a User-Agent on media fetches (Wikimedia answered 403). Test results: `docs/anki-upload-acceptance.md`, "Large exports and Quizlet imports (December 2, 2026)".
+
+**Validation:** GitHub `checks` passed on the PR (4m 21s). On the branch: web tests (43 files, 306 tests), export stream/audio/IO launch tests, typechecks for anki-export, worker, web and mobile; AnKing export (28,653 cards, 40,828 images, 5.62 GB) with the worker code on a Mac against staging, counts re-read identical.
+
+**Staging:** `dpl_G6NaQeMCL4cq1cKpQC35zYbDC2nD`, release ID `0b08346` found in `main-app-*.js`. As the staging test account: a 4.87 MB Quizlet export sent gzipped returned 201 with 20,000 cards in 9.9 s (the same file got 413 before); a plain-JSON 2 MB export returned 201 with 10,000 cards in 4.5 s. Both test decks deleted.
+
+**Production:** `dpl_AHkKN1MxGjvWzkJY2AfBzGoKS85v`, release ID `0b08346` found in `main-app-*.js`, alias `www.deephaus.ai`. `/` and `/login` 200; 99 of 101 requests on the new deployment in the first minutes were 200 (one 401). The live release `274e509` was an ancestor of `0b08346` before deploying. Render Anki worker `2fae4c3` → `0b08346` (`dep-dc8ci38m7kps73dq2uug`, 58.5 s; no import or export job was pending or processing). `/api/health` 200 with both workers ok.
+
+**Not tested:** an export on production or on the Render worker (the 16-at-a-time speed was measured on a Mac); a Quizlet import signed in on production.
+
+Rollback reference: web `dpl_8damtUA5TDq1G8iMNEnv55msaCwo` (source `274e509`, the #154 release); Anki worker `2fae4c3`.
+
+## Web release — December 2, 2026: leaderboard categories and Insights deck menu
+
+Release source: `0adc7ee` on `main` (#158, on top of #156's release `0b08346`). Migration `20261221120000_leaderboard_categories.sql` applied to staging (`20261203014048`) and production (`20261203014821`) before the web deploys. No worker, PowerSync or environment change; the phone leaderboard is unchanged.
+
+- **What changes:** the Insights leaderboard gets four categories (Reviews, Streak, Retention, Cards learned), a "Your standing" panel (rank of total, top-half percentile, who to pass next, who is closing in, bar against first place), a top-three podium and the rows around you. New `get_leaderboard` RPC (security definer, service role only); `get_review_leaderboard` stays for phone builds, and requests without `category` still get 25 reviews rows. The Insights deck dropdown now uses the app's own menu instead of the browser's select.
+
+**Validation:** at the PR head after merging main: web typecheck, lint, 1,138 web tests (181 files), `test:launch` (450), `typecheck:e2e`, package build (GitHub skipped the PR Launch checks run). SQL tested in PGlite with sample data, then on each database: `md5(prosrc)` = `e784a170…` matches the file, anon/authenticated cannot execute, each category under 75 ms on staging's 43k review rows (production has 21k).
+
+**Staging:** `dpl_12DnBFkFjEjhQPvG2zUNQ7aHwwxr`, release ID `0adc7ee` found in the served chunks. Signed in (built-in browser): all four categories return 200 with totals and neighbours, Streak tab renders, no console errors.
+
+**Production:** `dpl_xxfYhGiTUHDsie5MYuFAtWRiiUMf`, release ID `0adc7ee` found in the served chunks, alias `www.deephaus.ai`. `/api/health` 200; `/api/stats/leaderboard` signed out returns 401; 98 requests in the first 15 minutes, no 5xx. The live release `0b08346` was an ancestor of `0adc7ee` before deploying.
+
+**Not tested:** signed in on production.
+
+Rollback reference: web `dpl_AHkKN1MxGjvWzkJY2AfBzGoKS85v` (source `0b08346`, the #156 release). The migration is additive and can stay on a rollback.
+
+## Web release — December 2, 2026: phone deck page parity
+
+Release source: `76628f8` on `main` (#160, on top of #158's release `0adc7ee`). No migration, worker, PowerSync or environment change. The change is in `apps/mobile` plus new `packages/api-client` methods. The web snapshot carries that package code but serves the same pages. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - The phone deck page matches the web Decks panel: progress, next 30 days, three sample cards with See all → Cards, sources, Community rating and settings. Study and Add cards sit in a smaller pinned bottom bar.
+  - Sources open in a new screen. PDF, Word, PowerPoint and video files load in a web view from the signed `/api/sources/:id/file` link. Text sources load from `/api/sources/:id/document` and render with the shared `sourceDocToHtml` in an Expo DOM view.
+  - The study settings sheet adds the FSRS parameters row, Clear deck preset and a link to the global study settings.
+  - api-client adds `getDeckSummary`, `getDeckForecast`, `getSourceFile` and `getSourceDocument`.
+
+**Validation:** at the PR head after merging main, all ran locally because GitHub skipped the PR Launch checks run:
+- package build;
+- typechecks for web, mobile, desktop and extraction worker;
+- web lint and web tests;
+- extraction-worker and local-db tests;
+- `test:launch` and `typecheck:e2e`.
+
+Before the PR, checked in the iOS simulator against staging:
+- three sample cards, aligned with the Cards title;
+- two PDFs, a .docx and a text source opened;
+- all study settings fields shown.
+
+**Staging:** `dpl_GUDP112i6xyRwyp6bBXLiktgygpg`, release ID `76628f8` found in the served chunks. As the staging test account (bearer token):
+- `/api/decks/:id/summary`, `/api/decks/:id/simulate?days=30` and `/api/projects/:id` returned 200;
+- `/api/sources/:id/file` returned 200 with a URL for a PDF and a .docx;
+- `/api/sources/:id/document` returned 200 for the PDF (744 blocks), the .docx and a text source.
+
+**Production:** `dpl_8gdWWdWP1gnE66i3AWgP9MKuWorU`, release ID `76628f8` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200, and `/api/sources/:id/document` signed out returned 401. Before deploying, the live release `0adc7ee` was confirmed to be an ancestor of `76628f8`.
+
+**Not tested:** signed in on production; the phone screens on a TestFlight build.
+
+Rollback reference: web `dpl_xxfYhGiTUHDsie5MYuFAtWRiiUMf` (source `0adc7ee`, the #158 release).
+
+## Web release — December 2, 2026: phone leaderboard
+
+Release source: `db14f73` on `main` (#159, on top of #160's release `76628f8`). No migration, worker, PowerSync or environment change. The change is in `apps/mobile`, plus optional leaderboard fields and a `category` argument in `packages/api-client`. The web snapshot carries that package code but serves the same pages. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - The phone Insights leaderboard gets the web board's categories: Reviews, Streak, Retention and Learned. Streak hides the period control.
+  - It adds the "your standing" card, a top-three podium and the next rows.
+  - A late response for an earlier category is ignored, and the old board dims while the new one loads.
+  - `getLeaderboard(period, category?)` sends `category` only when given. Older phone builds keep calling without it and still get 25 review rows.
+
+**Validation:** with #159 merged into main locally, the package build and the mobile and web typechecks passed. GitHub skipped the PR Launch checks run. Before the PR, checked in the iOS simulator against a local API:
+- all four categories;
+- the period switch;
+- dark mode;
+- podiums with two and three people.
+
+**Staging:** `dpl_6oe1Xaeme7metN91M4xZVhxh4ddN`, release ID `db14f73` found in the served chunks. As the staging test account (bearer token), `/api/stats/leaderboard` returned 200 with the caller's standing for each of these:
+- no category, answered as reviews;
+- reviews;
+- retention;
+- streak;
+- learned.
+
+**Production:** `dpl_Bbj1zC74PpY2WapsPQuUTcvdfiCr`, release ID `db14f73` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200, and `/api/stats/leaderboard` signed out returned 401. Before deploying, the live release `76628f8` was confirmed to be an ancestor of `db14f73`.
+
+**Not tested:** signed in on production; the phone screen on a TestFlight build; the "around you" gap with a board larger than six people.
+
+Rollback reference: web `dpl_8gdWWdWP1gnE66i3AWgP9MKuWorU` (source `76628f8`, the #160 release).
+
+## Web release — December 3, 2026: one-by-one clozes, Anki export history, Quizlet export
+
+Release source: `29227ed` on `main` (#162, on top of #159's release `db14f73`). Migration `20261222120000_card_one_by_one.sql` (additive `cards.one_by_one boolean not null default false`) was applied to staging and production on 2026-12-02, before this release; the column was confirmed in production before deploying. PowerSync already syncs `cards.*`, so no sync change. The Render Anki worker was redeployed (import reads AnKing's "One by one" field; export writes it and the history fixes). No environment change. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - c1–c9 clozes, and a per-card "Reveal one by one" switch for clozes: study reveals the asked blanks one at a time (Space, click or Reveal next; "," shows all) on web and phone. Generation has a "One-by-one lists" setting (off by default); Anki import reads AnKing's "One by one" field.
+  - Anki export: one-by-one cards go to a "Cloze (one by one)" note type (fixed id 1732000000007) whose front reveals Anki's blanks one at a time. Note GUIDs are `dekki:<card id>` and Basic/Cloze note types have fixed ids, so a re-export updates notes instead of duplicating them. Review log answer times come from `review_logs.response_ms`. Empty-front basic cards export with "(No front)" instead of being dropped with their history. Suspended learning cards get an exact (epoch) due, which Anki's import leaves alone. The finished export says to tick "Import any learning progress" (off by default in Anki) and stays on screen.
+  - Export for Quizlet, words only: `GET /api/export/quizlet` (gzipped JSON), a web deck-menu dialog (Copy cards / Download .txt) and a phone deck-menu item that shares a .txt. One row per cloze number; image occlusion and picture-only cards are left out.
+
+**Validation:** with main merged into the branch, every Launch checks step ran locally (desktop Electron test skipped, no desktop change): web 1143 tests, launch 472, phone 246, all typechecks and lint. GitHub started no PR Launch checks run. The staging AnKing deck (28,653 cards) was exported and imported with Anki 25.09's own library; card by card, all dues, intervals, reps, lapses, suspensions and 20,620 review logs matched (3 suspended-new schedules for cloze numbers missing from the text have no card).
+
+**Staging:** `dpl_Fs7jCPeg3bPoFFXVHtMeSy1ugXom`, release ID `29227ed` found in the served chunks. Signed in (built-in browser, Luke's staging account): `/api/export/quizlet` returned 19 rows for the 8-card one-by-one test deck; an Anki export job ran inline to ready (8 cards, 1 schedule, 1 review log); the study page showed "Reveal next 1 of 3" with no new console errors. As the staging test account (bearer token), `/api/export/quizlet` on the AnKing deck returned 200 gzipped in 25 s: 35,065 rows, 14.65 MB of text, under Vercel's response limit only because of the gzip.
+
+**Production:** `dpl_BfSMVHtizAaLefzVy6UAFGvFWq4N`, release ID `29227ed` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200 and `/api/export/quizlet` signed out returned 401. Request logs for the new deployment over its first minutes: 83 × 200 and the one 401, no 5xx. Before deploying, the live release `db14f73` was confirmed to be an ancestor of `29227ed`.
+
+**Render Anki worker:** `0b08346` → `29227ed` (`dep-dc8gb03rjlhs73f905m0`, 2m 20s) from the built-in browser, after confirming no import or export job was pending or processing. Production `/api/health` afterwards: database, extraction worker and Anki worker all ok.
+
+**Not tested:** signed in on production; pasting into Quizlet itself (needs a Quizlet login); the phone screens on a TestFlight build. Production's "AnKing 2" deck predates the One by one import and needs a re-import to pick up the flag.
+
+Rollback reference: web `dpl_Bbj1zC74PpY2WapsPQuUTcvdfiCr` (source `db14f73`, the #159 release).
+
+## Web release — December 3, 2026: cross-device sync and offline fixes
+
+Release source: `48d1a74` on `main` (#163, on top of #162's release `29227ed`). Migration `20261224120000_review_suspend_and_clock_fixes.sql` (create or replace of `apply_card_review`, `apply_card_review_legacy` and `restore_card_review`, same signatures, grants unchanged) was applied to staging (`20261203060737`) and production (`20261203061332`) before this release. Before each apply, the three functions' `md5(prosrc)` on that database was checked against the repo migrations replayed in PGlite without this file: both databases matched, so the migration changes only what was tested. Afterwards both matched the replay with it. No PowerSync change, no worker change, no environment change. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - **Syncing:** writes the server will never accept no longer freeze the upload queue. An undone answer no longer makes the open session skip the card. Server deck stats and study decks are recomputed once older than their TTL instead of being served stale. Raw `fetch` writes mark a server write.
+  - **Review functions:** undoing a first review keeps a suspended card suspended; new cloze rows inherit an all-suspended card; a first review dated in the future is clamped to server time, with its due moved back by the same amount.
+  - **Offline (web and desktop):** `/review?decks=`, study ahead and learning-only links start the right session from cached HTML. The service worker keeps one copy per page and refreshes saved pages after an update. The deck pane works offline. "Sync failed" no longer shows just for being offline. Sign-out clears saved pages and the media manifest. The desktop warm-up retries when the connection returns.
+  - **Phone:** an open study session follows other devices (answered, deleted, suspended, edited, deck deleted). Deck and exam pages refresh on synced data, on resume and at rollover. Job retries check for a finished job first.
+
+**Validation:** with main merged into the branch, every Launch checks step ran locally: web 1148 tests, launch 582, phone 356, local-db 125, extraction worker, desktop (Electron), all typechecks, lint and e2e types. GitHub skipped the PR Launch checks run. Live suites before the merge, on a production-mode staging build: review sync 67/68 (the open case is a same-field offline edit conflict), study screen 9/9, local versus server routing 25/25, desktop shell 26/26, offline pages 15/15 rendered. Phone simulator checks against a second device also passed. After the staging migration: stuck-queue suite 22/22 (the 3 suspend cases that failed before now pass), and a first review dated tomorrow sent through `apply_card_review` was stored at server time.
+
+**Staging:** `dpl_CEFZ7xNJkWFjdPUYE5XwRNgBoPT9`, release ID `48d1a74` found in the served chunks. As the staging test account, all of these returned 200: tokens, search, browse, study decks, dashboard stats, advanced stats, notifications, FSRS settings, and the heatmap (with `today`). Session cookie in headless Chrome: 13 signed-in pages loaded with no page errors or hydration warnings, including `/review`, `/review?ahead=1` and `/settings/downloads`. The new service worker was registered and in control. With the browser then offline, `/decks`, `/cards`, `/review`, `/review?ahead=1` and `/insights` opened from saved pages. The login redirect guard stayed on the host.
+
+**Production:** `dpl_CfkgCHLkPKg9kytnTqGeFwHN9xAs`, release ID `48d1a74` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200 (database, extraction and Anki workers ok). Request logs for the new deployment over its first minutes: 72 × 200 and one expected 401, no 5xx. No Postgres errors since the migration. Before deploying, the live release `29227ed` was confirmed to be an ancestor of `48d1a74`.
+
+**Not tested:** signed in on production; the new review functions under production traffic (no reviews had happened there yet when this was written); the phone on a TestFlight build; real airplane mode on a device.
+
+Rollback reference: web `dpl_BfSMVHtizAaLefzVy6UAFGvFWq4N` (source `29227ed`, the #162 release). The migration is backward compatible with that build: same signatures, and older clients send the same payloads.
+
+## Web release — December 3, 2026: Insights speed, phone See all deck filter
+
+Release source: `99f81c2` on `main` (#165, on top of #161 `9f8d58e` and #163's release `48d1a74`). #161's migration `20261223120000_advanced_stats_card_summary.sql` (`get_advanced_card_stats`) was applied to staging and production by the #161 session before this release, and the route falls back to the old path if the function is missing. No PowerSync change, no worker change, no environment change. #164 (`1f70d23`, phone only) merged on top afterwards; its session deploys it next.
+
+- **What changes:**
+  - **Insights (#161):** `/api/stats/advanced` takes one database call instead of listing every card in pages (17–20 s → about 1–2.5 s on a 32k-card account). The phone draws Insights without waiting for its deck list.
+  - **Phone See all (#165):** See all on the deck page and Browse cards in the deck menu open Cards showing only that deck, like `/cards?deck=` on the web. Search, tag, state and selection are cleared, and the iOS search bar closes. Phone only: it needs a TestFlight or local build.
+
+**Validation:** phone typecheck passed with main merged in. On the iPhone 18 Pro simulator against staging, after a search in the psych deck (9 cards), tapping See all brought Cards back with the bar closed, only the deck filter set and all 2,683 cards. GitHub skipped the PR Launch checks run.
+
+**Staging:** `dpl_4gmcVgyGim5CBKakPQcMK9bNBJJP`, release ID `99f81c2` found in the served chunks. As the staging test account, all of these returned 200: deck summary, 30-day forecast, project, PDF and DOCX source file URLs, and the PDF, DOCX and text source documents. The #161 session checked Insights on this build: `/api/stats/advanced` returned 200 in 2.5 s cold and 1.0 s warm, and the leaderboard returned 200 in 125–320 ms for every period and category tried.
+
+**Production:** `dpl_HRaexGee3FxKXrWDmTKW5shwmzyM`, release ID `99f81c2` found in the served chunks, alias `www.deephaus.ai`. `/` and `/login` returned 200, and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `48d1a74` was confirmed to be an ancestor of `99f81c2`.
+
+**Not tested:** signed in on production; the phone on a TestFlight build.
+
+Rollback reference: web `dpl_CfkgCHLkPKg9kytnTqGeFwHN9xAs` (source `48d1a74`, the #163 release).
+
+## Web release — December 3, 2026: phone Create page
+
+Release source: `1f70d23` on `main` (#164, on top of #165's release `99f81c2`). #164 changes only `apps/mobile`, so this web build is the same code as `99f81c2` under a new release ID. It went out so production matches `main`. No migration, no PowerSync change, no worker change, no environment change. The phone side needs a TestFlight or local build.
+
+- **What changes (phone only):**
+  - **Create page:** the phone has its own Create section, like `/create` on the web. Sending from Home's composer hands the message to Create, where it shows as a chat-style turn: cards being made, then "Made N cards in Deck" with three sample cards, See all, Study now and Check cards. Failed runs offer Try again and Dismiss.
+  - **Links:** the sidebar's New cards button, Add cards on the deck page and in the deck menu, Make cards on Decks, and "Add more cards" after a study session all open Create, aimed at the right deck.
+  - **Shared composer:** `useCreateComposer` and the keyboard lift are shared by Home and Create. #163's protections moved into it: a failed run is re-checked with the server before retrying, making a new deck needs a connection, errors use friendly messages, the deck menu refreshes on resume, and a failed load no longer shows the first-run page. The deck menu lists every deck again, recent ones first.
+
+**Validation:** with main (#163) merged in, the phone typecheck passed and 356 phone tests passed. PR checks passed. On the iPhone 17 simulator (signed out): the sidebar entry, Create's empty page, the importer in Create's stack, deck deep links, the keyboard layout, the Home → Create hand-off and the send-error path that restores the text all worked. A local Release Staging build with this code is on Luke's iPhone.
+
+**Staging:** `dpl_FADjdA2Tzu4dpdAjqmmi7dz2haGg`, release ID `1f70d233` found in the served chunks. `/` returned 200, and `/create` and `/decks` redirected to sign-in as expected. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac, not hosted) was down; the database and extraction worker were ok. Signed-in checks were not repeated, because the web code is the same as `99f81c2`, which the #165 session had just checked signed in on staging.
+
+**Production:** `dpl_vjzWcwnyZtTaYkbzEu1x7TgRstit`, release ID `1f70d233` found in the served chunks, alias `www.deephaus.ai`. `/` and `/login` returned 200, and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `99f81c2` was confirmed to be an ancestor of `1f70d23`.
+
+**Not tested:** a real generation run on the phone through to the finished-cards block; dark mode; Android; the phone on a TestFlight build.
+
+Rollback reference: web `dpl_HRaexGee3FxKXrWDmTKW5shwmzyM` (source `99f81c2`, the #165 release).
+
+## Web release — December 3, 2026: phone loading skeletons
+
+Release source: `74c1fca` on `main` (#166, on top of #164's release `1f70d23`). #166 changes only `apps/mobile`, so this web build is the same code as `1f70d23` under a new release ID. It went out so production matches `main`. No migration, no PowerSync change, no worker change, no environment change. The phone side needs a TestFlight or local build.
+
+- **What changes (phone only):**
+  - **Skeletons:** first loads on the phone show placeholder bars shaped like the page, with a highlight sweeping across every 1.4 s like the web's `.skeleton-bar`, instead of a spinner. This covers Decks, the deck page and its forecast, sources, Cards, Exams and exam pages, Community and its deck and review pages, the inbox, Home's overview, Insights' advanced stats and leaderboard, search results, profile, the card editor, the study card, the session finish and Review new cards. With Reduce Motion on, the bars hold still.
+  - **AI status lines:** Explain, Hint and Create's "Starting…" show a shimmering status line like the web's `.dh-shimmer-text`, with skeleton lines beneath where the answer will appear.
+  - **Insights:** the teal spinner under the deck tabs while saved numbers refresh is gone. Pull to refresh keeps its own spinner.
+  - Spinners stay on buttons, inline saves and uploads, pull to refresh, per-row actions and the Cards load-more footer, as on the web.
+
+**Validation:** phone typecheck passed and 356 phone tests passed. On the iPhone Air simulator, every skeleton was checked in light and dark mode through a temporary signed-out preview route (since removed): the sweep animates and the shimmer highlight stays lined up with its text. The Insights change was checked on the same simulator.
+
+**Staging:** `dpl_6uHLjj3KZZWb5m2gpZa5erLCtJ2M`, release ID `74c1fca3` found in the served chunks. `/` and `/login` returned 200, and `/create` and `/decks` redirected to sign-in as expected. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac, not hosted) was down; the database and extraction worker were ok.
+
+**Production:** `dpl_B4AJDct1jUks4KMkcR1vk3wJ9vfM`, release ID `74c1fca3` found in the served chunks, alias `www.deephaus.ai`. `/`, `/login` and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `1f70d23` was confirmed to be an ancestor of `74c1fca`.
+
+**Not tested:** skeletons against real slow loads while signed in; Android; the phone on a TestFlight build.
+
+Rollback reference: web `dpl_vjzWcwnyZtTaYkbzEu1x7TgRstit` (source `1f70d23`, the #164 release).
+
+## Web release — December 3, 2026: Create agent chat on web and phone
+
+Release source: `566c077` on `main` (#167, on top of #166's release `74c1fca`). One additive migration (`20261226120000_reply_feedback`, applied to staging and then production before each deploy). No PowerSync change, no worker change, no environment change. The phone side needs a TestFlight or local build, which includes a native patch.
+
+- **What changes:**
+  - **Create agent (web):** a plain-language chat with a per-deck style guide, plus audit, leech doctor, outline checklist, reply chips, researched cards and Ask on selection. Each reply shows a steps line and has Stop, Undo, copy and thumbs up/down. A thumbs down asks what went wrong.
+  - **Web search:** Create chat and Explain follow-ups can search the web (at most 3 searches per reply, $0.01 each) and show a sources pill. Explain follow-ups now return a suggested card change through a tool call, because citations can't be combined with structured output.
+  - **Thumbs feed adaptive generation:** a rating is stored in `card_style_signals` with the new kind `feedback`.
+  - **Phone Create:** the same agent chat as the web: a shared conversation, streamed replies, Stop, Undo, copy, thumbs, a progress card, sidebar Recents, and it reopens the last deck. An expo-ui `TextField` patch (`patches/@expo__ui@57.0.26.patch`) stops fast typing from dropping the last letter.
+- **Migration:** `reply_feedback` widens the `card_style_signals_kind_check` constraint to `('edited', 'deleted', 'instruction', 'feedback')`. Before applying, both databases had the expected constraint without `feedback`.
+
+**Validation:** every Launch checks step was run locally on the merged branch: install, package build, typecheck (web, mobile, desktop, extraction worker, e2e), web lint, and the web, extraction worker, local-db and launch tests (598). Phone tests passed (372). `tests/launch/card-tutor.test.ts` was updated for the follow-up's beta call with the suggestion tool. A merge conflict with #166 in the phone Explain sheet kept #166's skeleton loading together with this branch's scroll pinning and Thinking row. A local Release Staging build with this code (`test/phone-integration-1203-chat`) is on Luke's iPhone.
+
+**Staging:** `dpl_DSg7pJAWG7t8JoGE2TCNWVkrFLKb`, release ID `566c0777` found in the served chunks. Signed-in bearer check on the test account's psych deck: one agent question answered from a web search, with a source, suggestion chips and no card changes, in about 5 s; a thumbs up and then taking it back both returned `recorded: true`. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac) was down.
+
+**Production:** `dpl_2sUFEbzCzHai4pRmSkJjTa2SS2aA`, release ID `566c0777` found in the served chunks, alias `www.deephaus.ai`. `/` and `/login` returned 200, and `/api/health` returned 200 (database, extraction and Anki workers ok). All 49 requests to the new deployment in its first minutes returned 200. Before deploying, the live release `74c1fca` was confirmed to be an ancestor of `566c077`. #168 (`025e5efa`) merged on top during the release and is released separately by its own session.
+
+**Not tested:** a signed-in agent run on production; the outline checklist, style guide and leech doctor on hosted builds; the phone on a TestFlight build.
+
+Rollback reference: web `dpl_B4AJDct1jUks4KMkcR1vk3wJ9vfM` (source `74c1fca`, the #166 release). The migration is additive and can stay in place on rollback.
+
+## Web release — December 3, 2026: collapsing bench titles, Insights scroll fix
+
+Release source: `025e5efa` on `main` (#168, merged on top of #167's release `566c077`, so it carries #167 unchanged). Web only. No migration, no PowerSync change, no worker change, no environment change. Released after #167's session confirmed its production deploy and pushed its record (agreed by message).
+
+- **What changes (web and desktop):**
+  - **Collapsing title row:** on Cards, Decks and Community, scrolling the list down folds the serif title row away, including New deck / Publish a deck, leaving search and filters above the list with a hairline under them. Back at the top it reopens. The list gains about 76px (header 174px → 98px). `useCollapsingHead` (`components/workbench`) folds the row past 24px and reopens it at 4px or less. It only folds when the list overflows by more than 120px, so a short list never flickers. The fold is scoped to `.dh-bench-top[data-head]`, so other bench pages (Inbox, shared deck) are unchanged. The heading stays readable to screen readers, and the button leaves the tab order while folded.
+  - **Cards bulk-action spinner:** the progress spinner was matched by `.dh-bench-notice > span { flex: 1 }` and spun as a flat, stretched ellipse. It is a 13px ring again.
+  - **Insights scroll:** the page scrolled about 400px past its last chart (more on 1y). The hidden screen-reader chart tables use 1px width/height with `overflow: hidden`, which tables ignore, so they kept their full height. The hiding styles now sit on a wrapper `<div>`.
+
+**Validation:** web vitest 191 files and 1,210 tests passed on the branch merged with `566c077`. That covers the new hook tests and the motion-token test. Web `tsc` and `eslint` were clean. On the local dev site (against staging), the row folded and reopened with real wheel scrolling on Cards and Community, and Insights ended at its 96px bottom padding on 30d and 1y.
+
+**Staging:** `dpl_2GbphDxx7hFD6P4FcoUKFdgbxZcd`, release ID `025e5efa` found in the served chunks. `/` and `/login` returned 200. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac) was down; the database and extraction worker were ok. Signed in as Luke on staging:
+- Cards and Decks folded the header from 174px to 98px and reopened it at the top.
+- On Decks, the New deck button was hidden while folded.
+- The progress spinner measured 13×13px.
+- Insights ended at its bottom padding on 30d and 1y, with every chart table 1px tall.
+
+The built-in browser's background tab delivered no scroll events and did not run transitions, so the Decks check fired the scroll event by hand and read the end state with transitions off.
+
+**Production:** `dpl_9hdQdzcum2Q142n3aJM3gVzziNWh`, release ID `025e5efa` found in the served chunks, alias `www.deephaus.ai`. `/`, `/login` and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `566c077` was confirmed to be an ancestor of `025e5ef`.
+
+**Not tested:** signed-in checks on production (same build as staging); Safari, where `transition-behavior: allow-discrete` falls back to flipping `overflow` at once; narrow windows under 900px.
+
+Rollback reference: web `dpl_2sUFEbzCzHai4pRmSkJjTa2SS2aA` (source `566c077`, the #167 release).
+
+## Web release — December 3, 2026: study top bar without the "1 of 10" counter
+
+Release source: `ab1e31c8` on `main` (#169, merged on top of #168's release `025e5efa`, so it carries #167 and #168 unchanged). Web only. No migration, no PowerSync change, no worker change, no environment change. Peer sessions were told before the deploy and held theirs.
+
+- **What changes (web and desktop):** the study header no longer shows the "N of M" position under the deck title. The progress bar stays, and the counts under the grades already show what is left. `StudyHeader` lost its `position` prop. The missed-card look-over screen keeps its own counter.
+
+**Validation:** web vitest 191 files and 1,210 tests passed; web `tsc` and `eslint` clean; PR CI passed.
+
+**Staging:** `dpl_BgSogFYsRcPSyUAmnCG1QFB3mpaR`, release ID `ab1e31c8` found in the served chunks. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac) was down; the database and extraction worker were ok.
+
+**Production:** `dpl_7hfnTftcemoEVM8Eqzzdzsxbx9Sg`, release ID `ab1e31c8` found in the served chunks, alias `www.deephaus.ai`. `/`, `/login` and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `025e5efa` was confirmed to be an ancestor of `ab1e31c8`, and no deployment was building.
+
+**Not tested:** a signed-in study session on staging or production (the change only removes one line of text).
+
+Rollback reference: web `dpl_9hdQdzcum2Q142n3aJM3gVzziNWh` (source `025e5efa`, the #168 release).
+
+## Release — December 3, 2026: phone study progress bar like the web review page
+
+Release source: `48060b34` on `main` (#170, merged on top of #169's release `ab1e31c8` and its record `21c5d14f`). Phone only: the web deploy carries no web change and keeps the hosted release in step with `main`. No migration, no PowerSync change, no worker change, no environment change. Released after the #169 session finished and handed over the lane.
+
+- **What changes (phone):** the study screen's 2px edge-to-edge line under the header becomes the web review page's bar: a rounded 6px bar on a soft track, inset 16px, whose accent fill animates (220 ms, web's `--motion-slow` curve; no animation with Reduce Motion) as cards are answered. No "N of M" beside it, matching #169. The finish page and look-over use the same component, `apps/mobile/components/study/study-progress.tsx`.
+
+**Validation:** mobile `tsc` clean and mobile tests (372) passed; PR CI passed. iPhone Air simulator against staging: Mitosis phases deck showed an empty bar, 20% fill after two grades and empty again after undo (the two grades were undone); the finish page showed the full bar.
+
+**Staging:** `dpl_BVT57hK8YhgsKRs7vSWZzKFQJjsu`, release ID `48060b34` found in the served chunks. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac) was down; the database and extraction worker were ok.
+
+**Production:** `dpl_HKHsbqLy5zMYgAhnoqX5tiBf7R4w`, release ID `48060b34` found in the served chunks, alias `www.deephaus.ai`. `/`, `/login` and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `ab1e31c8` was confirmed to be an ancestor of `48060b34`, and no deployment was building.
+
+**Phone delivery:** needs a TestFlight build or a local device build; none was made. **Not tested:** dark mode and look-over on the phone.
+
+Rollback reference: web `dpl_7hfnTftcemoEVM8Eqzzdzsxbx9Sg` (source `ab1e31c8`, the #169 release).

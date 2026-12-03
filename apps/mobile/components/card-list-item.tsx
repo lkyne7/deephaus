@@ -67,9 +67,14 @@ function labelSummary(data: ImageOcclusionData): string {
   return `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
 }
 
-/** The meta line: New, type, blanks or labels, the first tag, the caption, Suspended. */
+/**
+ * The meta line: New, Suspended, type, blanks or labels, the first tag, the caption.
+ * Suspended comes first so a long tag (AnKing's run to 100+ characters) can't push it
+ * past the one-line cut, leaving a faded row with no reason shown.
+ */
 function metaParts(card: CardFaces, caption?: string): string[] {
-  const parts: string[] = [TYPE_LABEL[card.type] ?? card.type];
+  const parts: string[] = card.suspended ? ["Suspended"] : [];
+  parts.push(TYPE_LABEL[card.type] ?? card.type);
   if (card.type === "cloze") {
     const blanks = clozeAnswers(card.cloze_text).length;
     if (blanks > 1) parts.push(`${blanks} blanks`);
@@ -81,7 +86,6 @@ function metaParts(card: CardFaces, caption?: string): string[] {
   const tag = card.tags?.find((t) => t.trim());
   if (tag) parts.push(`#${tag}`);
   if (caption) parts.push(caption);
-  if (card.suspended) parts.push("Suspended");
   return parts;
 }
 

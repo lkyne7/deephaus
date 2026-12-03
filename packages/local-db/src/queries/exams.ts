@@ -366,7 +366,7 @@ export async function getLocalExamQueue(
     cardIds.length === 0
       ? Promise.resolve([] as Row[])
       : db.getAll<Row>(
-          `SELECT id, type, front, back, cloze_text, extra, occlusion_data, tags
+          `SELECT id, type, front, back, cloze_text, extra, occlusion_data, one_by_one, tags
            FROM cards WHERE id IN (${cardIds.map(() => "?").join(", ")})`,
           cardIds,
         ),
@@ -416,6 +416,7 @@ export async function getLocalExamQueue(
       cloze_text: (body.cloze_text as string | null) ?? null,
       extra: (body.extra as string | null) ?? null,
       occlusion_data: parseJson(body.occlusion_data),
+      one_by_one: Number(body.one_by_one ?? 0) !== 0,
       tags: parseTags(body.tags),
       state: review?.state ?? 0,
       due: review?.due ?? student.now.toISOString(),
@@ -448,6 +449,7 @@ export async function getLocalExamQueue(
     day_start_hour: student.global.day_start_hour,
     timezone: student.global.timezone ?? exam.timezone,
     learn_ahead: queue.learnAhead,
+    new_card_position: student.global.review_order.newCardPosition,
     exam: summary,
     skipped: queue.skipped,
     next_ready_at: queue.nextReadyAt ? queue.nextReadyAt.toISOString() : null,

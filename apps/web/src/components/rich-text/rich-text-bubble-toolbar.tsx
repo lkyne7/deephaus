@@ -112,6 +112,8 @@ export type RichTextBubbleToolbarProps = {
   /** When set, shows Generate-from-selection (source/create only). */
   onGenerateFromSelection?: (text: string) => void;
   generateFromSelectionDisabled?: boolean;
+  /** When set, shows Ask: attaches the selection to the chat composer (Create only). */
+  onAskAboutSelection?: (text: string) => void;
   headingLevels?: readonly HeadingLevel[];
   showCode?: boolean;
   showBlockquote?: boolean;
@@ -360,6 +362,7 @@ export function RichTextBubbleToolbar({
   onEdit,
   onGenerateFromSelection,
   generateFromSelectionDisabled = false,
+  onAskAboutSelection,
   headingLevels = [1, 2, 3],
   showCode = false,
   showBlockquote = true,
@@ -466,6 +469,13 @@ export function RichTextBubbleToolbar({
       return;
     }
     onGenerateFromSelection(selected);
+  };
+
+  const handleAsk = () => {
+    if (!onAskAboutSelection) return;
+    const { from, to } = editor.state.selection;
+    const selected = editor.state.doc.textBetween(from, to, "\n").trim();
+    if (selected) onAskAboutSelection(selected);
   };
 
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
@@ -995,9 +1005,21 @@ export function RichTextBubbleToolbar({
               </div>
             </>
           ) : null}
+          {onGenerateFromSelection || onAskAboutSelection ? <div className="dh-rt-rule" /> : null}
+          {onAskAboutSelection ? (
+            <button
+              type="button"
+              className="dh-rt-generate"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleAsk}
+              title="Attach this passage to the chat, then ask for cards or anything else"
+            >
+              <i className="ri-chat-quote-line" aria-hidden />
+              <span>Ask</span>
+            </button>
+          ) : null}
           {onGenerateFromSelection ? (
             <>
-              <div className="dh-rt-rule" />
               <button
                 type="button"
                 className="dh-rt-generate"

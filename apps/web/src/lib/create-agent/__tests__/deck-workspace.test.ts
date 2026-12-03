@@ -53,6 +53,8 @@ function deck(): DeckSnapshot {
       { id: "src-1", title: "Ch4.pdf", type: "pdf", cardCount: 2 },
       { id: "src-2", title: "Lecture 5", type: "pptx", cardCount: 1 },
     ],
+    styleGuide: "",
+    detailLevel: "medium",
   };
 }
 
@@ -101,6 +103,11 @@ function fakeWriter(overrides: Partial<AgentWriter> = {}) {
     write: async () => ({ cards: [], model: { provider: "openai", model: "test" }, tokenUsage: 0 }),
     rewrite: async ({ cards }) => ({
       cards: cards.map((card) => ({ ...card, back: card.back ? `${card.back} (revised)` : card.back })),
+      model: { provider: "openai", model: "test" },
+      tokenUsage: 0,
+    }),
+    audit: async ({ cards }) => ({
+      cards: cards.map((card) => ({ ref: card.ref, issues: [], fix: null })),
       model: { provider: "openai", model: "test" },
       tokenUsage: 0,
     }),

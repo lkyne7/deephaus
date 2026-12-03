@@ -11,9 +11,11 @@ import { SidebarPanelIcon } from "@/components/ui/sidebar-panel-icon";
 import { useCardSearch } from "@/lib/card-search/context";
 import { prefetchRouteData } from "@/lib/client-cache/prefetch";
 import { SidebarAccountMenu } from "@/components/sidebar-account-menu";
-import { useDashboardStats } from "@/lib/client-cache/hooks/use-dashboard-stats";
+import { useCreateRecents } from "@/lib/client-cache/hooks/use-create-recents";
+import { useDeckList } from "@/lib/client-cache/hooks/use-deck-list";
+import { useBackgroundTasks, type BackgroundTask } from "@/lib/background-tasks/context";
+import { setSidebarRecentsVisible } from "@/lib/sidebar-recents-visibility";
 import { motionTokens, motionTransition } from "@/lib/motion";
-import { deckHref } from "@/lib/decks/deck-link";
 
 type NavItem = {
   id: string;
@@ -213,19 +215,61 @@ function SidebarNavButton({
   );
 }
 
-/** Most recently reviewed decks, with whatever is still due today. */
+type RecentState = "running" | "ready" | "failed" | null;
+
+/**
+ * What a deck's Create work is doing, for its Recents row: a generation still
+ * running, finished cards not opened yet, or a run that failed.
+ */
+function recentStates(tasks: BackgroundTask[], openDeckId: string | null) {
+  const states = new Map<string, { state: RecentState; title: string; cards: number; progress: number }>();
+  for (const task of tasks) {
+    if ((task.kind !== "generation" && task.kind !== "source") || !task.projectId) continue;
+    const prev = states.get(task.projectId);
+    // Running beats failed beats finished, so a deck shows its most urgent state.
+    const rank = (s: RecentState) => (s === "running" ? 3 : s === "failed" ? 2 : s === "ready" ? 1 : 0);
+    let state: RecentState = task.status === "running" ? "running" : task.status === "failed" ? "failed" : "ready";
+    // The deck open in Create shows its own results; its row needs no dot.
+    if (state === "ready" && task.projectId === openDeckId) state = null;
+    if (prev && rank(prev.state) >= rank(state)) continue;
+    states.set(task.projectId, {
+      state,
+      title: task.title,
+      cards: task.cardsAdded ?? 0,
+      progress: Math.round(Math.min(100, Math.max(0, task.progress))),
+    });
+  }
+  return states;
+}
+
+/**
+ * Decks recently worked on in Create, like Claude's recent chats. A deck still
+ * generating spins on its row and finished cards leave a dot, so a run started
+ * on Create can be followed, and reopened, from anywhere.
+ */
 function SidebarRecents({ transition }: { transition: Transition }) {
-  const { data: stats } = useDashboardStats();
+  const { data } = useCreateRecents();
+  const { data: deckList } = useDeckList();
+  const { tasks, inlineProjectId } = useBackgroundTasks();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const openDeckId = pathname === "/decks" ? searchParams.get("deck") : null;
-  const decks = useMemo(
-    () =>
-      [...(stats?.per_deck ?? [])]
-        .sort((a, b) => (b.last_reviewed ?? "").localeCompare(a.last_reviewed ?? ""))
-        .slice(0, RECENT_DECK_COUNT),
-    [stats],
-  );
+  const openDeckId = pathname === "/create" ? searchParams.get("deck") : null;
+  const states = useMemo(() => recentStates(tasks, inlineProjectId), [tasks, inlineProjectId]);
+
+  // A deck whose first generation just started may not have a saved
+  // conversation yet: it still belongs at the top while it runs.
+  const decks = useMemo(() => {
+    const listed = data?.decks ?? [];
+    const known = new Set(listed.map((deck) => deck.id));
+    const names = new Map((deckList?.decks ?? []).map((deck) => [deck.id, deck.name]));
+    const extra = [...states.entries()]
+      .filter(([id, info]) => !known.has(id) && info.state)
+      .map(([id, info]) => ({ id, name: names.get(id) ?? info.title }));
+    return [...extra, ...listed.map((deck) => ({ id: deck.id, name: names.get(deck.id) ?? deck.name }))].slice(
+      0,
+      RECENT_DECK_COUNT,
+    );
+  }, [data, deckList, states]);
 
   return (
     <m.div
@@ -237,20 +281,43 @@ function SidebarRecents({ transition }: { transition: Transition }) {
     >
       <div className="notion-sidebar-section-label">Recents</div>
       {/* Nothing until the decks are known: "no decks yet" is wrong while they load. */}
-      {!stats ? null : decks.length === 0 ? (
-        <p className="notion-sidebar-recents-empty">Your decks will show up here.</p>
+      {!data ? null : decks.length === 0 ? (
+        <p className="notion-sidebar-recents-empty">Decks you make in Create show up here.</p>
       ) : (
         decks.map((deck) => {
+          const info = states.get(deck.id);
+          const state = info?.state ?? null;
+          const label =
+            state === "running"
+              ? `${deck.name}, generating${info!.cards ? `, ${info!.cards} cards so far` : ""}`
+              : state === "ready"
+                ? `${deck.name}, ${info!.cards ? `${info!.cards} new cards` : "finished"}`
+                : state === "failed"
+                  ? `${deck.name}, generation failed`
+                  : deck.name;
           return (
             <Link
-              key={deck.deck_id}
-              href={deckHref(deck.deck_id)}
-              onMouseEnter={() => prefetchRouteData("/decks")}
-              className={`notion-sidebar-recent${openDeckId === deck.deck_id ? " is-active" : ""}`}
+              key={deck.id}
+              href={`/create?deck=${deck.id}`}
+              onMouseEnter={() => prefetchRouteData("/create")}
+              aria-label={label}
+              title={label}
+              className={`notion-sidebar-recent${openDeckId === deck.id ? " is-active" : ""}${
+                state ? ` is-${state}` : ""
+              }`}
             >
-              <span className="notion-sidebar-recent-name">{deck.name}</span>
-              {deck.due > 0 && !deck.paused ? (
-                <span className="notion-sidebar-recent-count">{deck.due}</span>
+              <span className={`notion-sidebar-recent-name${state === "running" ? " dh-shimmer-text" : ""}`}>
+                {deck.name}
+              </span>
+              {state === "running" ? (
+                <span className="notion-sidebar-recent-status" aria-hidden>
+                  {info!.cards > 0 ? <span className="notion-sidebar-recent-count">{info!.cards}</span> : null}
+                  <span className="dh-spinner notion-sidebar-recent-spinner" />
+                </span>
+              ) : state === "ready" ? (
+                <span className="notion-sidebar-recent-dot" aria-hidden />
+              ) : state === "failed" ? (
+                <i className="ri-error-warning-line notion-sidebar-recent-failed" aria-hidden />
               ) : null}
             </Link>
           );
@@ -280,13 +347,22 @@ export function Sidebar({ user }: { user: SidebarUser }) {
   // overlay for this visit only; the saved desktop preference is untouched.
   const [overlayOpen, setOverlayOpen] = useState(false);
   const overlay = narrow && overlayOpen;
-  // Study sessions fold to the icon rail without changing the saved preference.
+  // Study sessions start folded to the icon rail. The toggle still opens the
+  // sidebar there, for this visit only, without changing the saved preference.
   const inStudySession = /^\/(?:decks|exams)\/[^/]+\/study$/.test(pathname) || pathname === "/review";
-  const collapsed = narrow ? !overlayOpen : storedCollapsed || inStudySession;
+  const [studyOpen, setStudyOpen] = useState(false);
+  const collapsed = narrow ? !overlayOpen : inStudySession ? !studyOpen : storedCollapsed;
 
-  // Following a link from the overlay closes it.
+  // Recents on screen take over generation progress from the floating banner.
+  useEffect(() => {
+    setSidebarRecentsVisible(!collapsed && !narrow);
+    return () => setSidebarRecentsVisible(false);
+  }, [collapsed, narrow]);
+
+  // Following a link from the overlay closes it; a new page folds a study session again.
   useEffect(() => {
     setOverlayOpen(false);
+    setStudyOpen(false);
   }, [pathname]);
 
   useEffect(() => {
@@ -312,8 +388,12 @@ export function Sidebar({ user }: { user: SidebarUser }) {
       setOverlayOpen((open) => !open);
       return;
     }
+    if (inStudySession) {
+      setStudyOpen((open) => !open);
+      return;
+    }
     setCollapsed(!getSidebarCollapsedSnapshot());
-  }, [setCollapsed]);
+  }, [inStudySession, setCollapsed]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {

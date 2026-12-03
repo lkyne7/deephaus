@@ -2,7 +2,7 @@ import type { DashboardStats, ExamSummaryDto } from "@deephaus/api-client";
 import type { Project } from "@deephaus/shared";
 import { router, useNavigation } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, {
   FadeIn,
   interpolate,
@@ -17,6 +17,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FeaturedIcon } from "@/components/ui/featured-icon";
 import { Icon } from "@/components/ui/icon";
+import { HomeOverviewSkeleton } from "@/components/ui/skeleton-patterns";
+import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
 import { useAuth } from "@/lib/auth-context";
 import { useBackgroundTasks, type BackgroundTask } from "@/lib/background-tasks-context";
 import { deckDisplayName } from "@/lib/deck-name";
@@ -58,7 +60,11 @@ function formatLoadError(err: unknown): string {
   return "You're offline or Dekki can't be reached. Pull to refresh when you're back online.";
 }
 
-/** Loads Home's numbers on mount and whenever the screen regains focus. */
+/**
+ * Loads Home's numbers on mount and whenever the screen regains focus, and
+ * again when the app returns to the foreground, the study day rolls over or
+ * another device's changes sync in while Home is on show.
+ */
 export function useHomeStats() {
   const navigation = useNavigation();
   const { session } = useAuth();
@@ -116,6 +122,9 @@ export function useHomeStats() {
       void load();
     });
   }, [navigation, load, session]);
+
+  // "Done for today" must not survive the night, nor a count the web cleared.
+  useRefreshOnResume(load, { enabled: Boolean(session) });
 
   return {
     stats,
@@ -255,11 +264,7 @@ export function HomeOverview({
   }));
 
   if (loading && !stats) {
-    return (
-      <View style={styles.loading}>
-        <ActivityIndicator color={colors.accent} />
-      </View>
-    );
+    return <HomeOverviewSkeleton />;
   }
 
   if (loadError && !stats) {

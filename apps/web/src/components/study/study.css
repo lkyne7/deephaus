@@ -3,7 +3,9 @@
 .dh-app-main:has(.dh-study) { scrollbar-gutter: auto; }
 
 .dh-study {
-  --dh-panel-width: clamp(320px, 34vw, 420px); /* the Decks and Cards panel column */
+  /* The panel column: the Decks and Cards default until it is dragged (study-chrome.tsx
+     sets --dh-study-panel-width), and never so wide the card is squeezed out. */
+  --dh-panel-width: min(var(--dh-study-panel-width, clamp(320px, 34vw, 420px)), max(320px, calc(100vw - 680px)));
   position: relative;
   flex: 1 1 0%;
   min-width: 0;
@@ -19,12 +21,20 @@
 }
 
 .dh-study[data-panel="open"] { grid-template-columns: minmax(0, 1fr) var(--dh-panel-width); }
+/* While the panel's edge is dragged the column follows the pointer, with no glide. */
+.dh-study:has(> .dh-study__resizer[data-dragging="true"]) { transition: none; }
+/* An invisible grab strip on the panel's left edge (bench-resizer.tsx); as on Cards and Decks. */
+.dh-study__resizer { position: absolute; z-index: 6; top: 12px; bottom: 12px; right: calc(var(--dh-panel-width) - 6px); width: 12px; cursor: col-resize; touch-action: none; outline: none; }
+.dh-study__resizer:focus-visible { box-shadow: inset 2px 0 0 var(--accent); }
 
 .dh-study__main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
 /* Header: no rule, and tall enough that its controls line up with the panel's header */
 .dh-study__top { position: relative; z-index: 5; flex: none; container: dh-study-top / inline-size; }
-.dh-study__top::after { content: ""; position: absolute; z-index: -1; top: 100%; left: 0; right: 0; height: 12px; background: linear-gradient(var(--bg-canvas), transparent); pointer-events: none; }
+/* Soft edges where the card scrolls out of view: text blurs and fades into the
+   header and dock instead of being cut off. Only the band at each edge, never the bars. */
+.dh-study__top::after, .dh-study__dock-wrap::before { content: ""; position: absolute; left: 0; right: 0; height: 28px; -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); pointer-events: none; }
+.dh-study__top::after { z-index: -1; top: 100%; background: linear-gradient(var(--bg-canvas), transparent); -webkit-mask-image: linear-gradient(black 30%, transparent); mask-image: linear-gradient(black 30%, transparent); }
 .dh-study__bar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px) minmax(0, 1fr); align-items: center; gap: 16px; height: 69px; padding: 12px 16px 0; box-sizing: border-box; }
 .dh-study__where { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dh-study__heading { min-width: 0; }
@@ -60,7 +70,8 @@
 
 /* Card text sits on the canvas, with no box. Serif comes from --font-card so a
    setting can swap it. */
-.dh-study__mid { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; align-items: center; padding: max(24px, calc(9vh - 11px)) 40px 24px; }
+/* Gutters on both edges, so a scrollbar never pulls the card off the dock's centre. */
+.dh-study__mid { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; display: flex; flex-direction: column; align-items: center; padding: max(24px, calc(9vh - 11px)) 40px 24px; }
 .dh-study__card { width: 100%; max-width: 720px; text-align: center; font-family: var(--font-card, var(--font-serif)); }
 .dh-study__card--skeleton { display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .dh-study__question, .dh-study__answer { color: var(--fg-primary); font-size: var(--study-face-size, 34px); line-height: 1.3; letter-spacing: -0.008em; }
@@ -68,22 +79,38 @@
 .dh-study__question strong, .dh-study__question b, .dh-study__answer strong, .dh-study__answer b, .dh-study__extra strong, .dh-study__extra b { font-weight: 600; }
 .dh-study__question p, .dh-study__answer p, .dh-study__extra p { margin: 0; }
 .dh-study__question p + p, .dh-study__answer p + p, .dh-study__extra p + p { margin-top: 0.6em; }
+/* Lists centre with the text: the bullet sits before the first word instead of
+   hanging in a left indent that pushed every line right. */
+.dh-study__card :is(ul, ol):not([data-type="taskList"]) { padding-inline-start: 0; list-style-position: inside; }
+.dh-study__card :is(ul, ol):not([data-type="taskList"]) > li > p:first-child { display: inline; }
 .dh-study__rule { width: 48px; height: 1px; margin: 34px auto; background: var(--border-primary); }
 .dh-study__occlusion { display: flex; flex-direction: column; gap: 16px; width: 100%; }
 
 /* Dock */
-.dh-study__dock-wrap { flex: none; padding: 0 24px 14px; }
+.dh-study__dock-wrap { position: relative; z-index: 5; flex: none; padding: 0 24px 14px; }
+.dh-study__dock-wrap::before { bottom: 100%; background: linear-gradient(transparent, var(--bg-canvas)); -webkit-mask-image: linear-gradient(transparent, black 70%); mask-image: linear-gradient(transparent, black 70%); }
+@media (prefers-reduced-transparency: reduce) {
+  .dh-study__top::after, .dh-study__dock-wrap::before { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
 .dh-study__dock { max-width: 720px; margin: 0 auto; padding: 8px; border: 1px solid var(--border-secondary); border-radius: 20px; background: var(--bg-surface); box-shadow: var(--shadow-md); }
-.dh-study__show { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 56px; border: 0; border-radius: 13px; background: var(--action-primary-bg); color: var(--action-primary-fg); font: 500 15px/1 var(--font-sans); cursor: pointer; animation: dh-study-fade var(--motion-base) var(--motion-ease-out); transition: background var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease); }
+.dh-study__show { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 56px; border: 0; border-radius: 13px; background: var(--action-primary-bg); color: var(--action-primary-fg); font: 500 15px/1 var(--font-sans); cursor: pointer; transition: background var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease); }
 .dh-study__show:hover { background: var(--action-primary-bg-hover); }
 .dh-study__show .dh-kbd { background: var(--on-primary-chip); color: inherit; }
+/* One-by-one cloze cards: Reveal next beside Show all. */
+.dh-study__reveal-row { display: flex; gap: 6px; }
+.dh-study__reveal-row .dh-study__show { flex: 1; min-width: 0; }
+.dh-study__show-count { color: inherit; opacity: 0.7; font: 400 13px/1 var(--font-sans); font-variant-numeric: tabular-nums lining-nums; }
+.dh-study__show-all { display: flex; flex: none; align-items: center; justify-content: center; gap: 10px; height: 56px; padding: 0 18px; border: 0; border-radius: 13px; background: var(--hover); color: var(--fg-primary); font: 500 15px/1 var(--font-sans); cursor: pointer; transition: background var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease); }
+.dh-study__show-all:hover { background: var(--active); }
+.dh-study__show-all:active { scale: 0.98; }
 .dh-study__grades { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; animation: dh-study-fade var(--motion-base) var(--motion-ease-out); }
-.dh-study__grade { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 66px; padding: 0 0 6px; border: 0; border-radius: 13px; background: none; color: var(--fg-primary); font: 500 14.5px/21px var(--font-sans); cursor: pointer; transition: background var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease); }
+.dh-study__grade { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 56px; padding: 0 0 7px; border: 0; border-radius: 13px; background: none; color: var(--fg-primary); font: 500 14.5px/19px var(--font-sans); cursor: pointer; transition: background var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease); }
 .dh-study__grade:hover:not(:disabled) { background: var(--hover); }
 .dh-study__grade:disabled { cursor: not-allowed; opacity: 0.55; }
-.dh-study__grade small { color: var(--fg-quaternary); font: 400 12px/17px var(--font-sans); }
-.dh-study__grade em { position: absolute; top: 7px; right: 8px; color: var(--fg-quaternary); font: 500 11px/1 var(--font-sans); }
-.dh-study__grade u { position: absolute; left: 0; right: 0; bottom: 6px; width: 18px; height: 2.5px; margin: auto; border-radius: 9px; }
+.dh-study__grade small { color: var(--fg-quaternary); font: 400 12px/15px var(--font-sans); }
+.dh-study__grade em { position: absolute; top: 6px; right: 8px; color: var(--fg-quaternary); font: 500 11px/1 var(--font-sans); }
+.dh-study__grade u { position: absolute; left: 0; right: 0; bottom: 5px; width: 18px; height: 2.5px; margin: auto; border-radius: 9px; }
 
 .dh-study__meta { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 14px; min-height: 22px; max-width: 720px; margin: 8px auto 0; padding: 0 6px; color: var(--fg-quaternary); font: 400 12.5px/18px var(--font-sans); font-variant-numeric: tabular-nums lining-nums; }
 .dh-study__meta--spread { grid-template-columns: minmax(0, auto) auto auto; justify-content: space-between; }
@@ -116,14 +143,14 @@
 .dh-study__lines { display: flex; flex-direction: column; gap: 10px; }
 .dh-study__intro { display: flex; flex-direction: column; gap: 8px; }
 .dh-study__intro[data-stale] { opacity: 0.75; }
-.dh-study__panel-title { margin: 0; color: var(--fg-primary); font: 400 22px/29px var(--font-serif); letter-spacing: -0.008em; text-wrap: pretty; overflow-wrap: anywhere; }
+.dh-study__panel-title { margin: 0; color: var(--fg-primary); font: 500 18px/26px var(--font-sans); letter-spacing: -0.006em; text-wrap: pretty; overflow-wrap: anywhere; }
 .dh-study__panel-meta { color: var(--fg-quaternary); font: 400 13px/19px var(--font-sans); overflow-wrap: anywhere; }
 .dh-study__panel-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .dh-study__panel-actions .btn { height: 40px; padding-top: 0; padding-bottom: 0; }
 .dh-study__panel-actions .btn-primary { flex: 1; }
 .dh-section-label.dh-study__label { margin: 0 0 6px; }
 .dh-study__label h3 { margin: 0; color: inherit; font: inherit; }
-.dh-study__text, .dh-study__rows li { color: var(--fg-secondary); font: 400 14px/21px var(--font-sans); text-wrap: pretty; overflow-wrap: anywhere; }
+.dh-study__text, .dh-study__rows li { color: var(--fg-secondary); font: 400 14.5px/22px var(--font-sans); text-wrap: pretty; overflow-wrap: anywhere; }
 .dh-study__rows { margin: 0; padding: 0; list-style: none; }
 .dh-study__rows li { padding: 8px 0; }
 .dh-study__rows li + li, .dh-study__qa + .dh-study__qa { border-top: 1px solid var(--border-secondary); }
@@ -161,13 +188,18 @@
 .dh-study__chip:hover:not(:disabled) { background: var(--hover); color: var(--fg-primary); }
 .dh-study__chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .dh-study__chip:disabled { opacity: 0.5; cursor: default; }
-.dh-study__thread-end { margin-top: -18px; scroll-margin-bottom: 18px; }
+/* Follow-up questions read like a Claude chat: your question in a bubble, the reply as plain text. */
+.dh-study__chat { display: flex; flex-direction: column; gap: 14px; padding-top: 4px; }
+.dh-chat-reply { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.dh-chat-reply .dh-chat-text p + p { margin-top: 10px; }
+.dh-study__explain-body > .dh-chat-jump { margin-top: -18px; }
 
 .dh-study__composer { display: flex; flex-direction: column; gap: 8px; flex: none; padding: 12px 12px 10px; }
-.dh-study__ask { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 4px 0 12px; border: 1px solid var(--border-primary); border-radius: 10px; background: var(--bg-surface); box-sizing: border-box; }
+.dh-study__ask { display: flex; align-items: flex-end; gap: 8px; min-height: 44px; padding: 5px 6px 5px 14px; border: 1px solid var(--border-primary); border-radius: 16px; background: var(--bg-surface); box-shadow: var(--shadow-sm); box-sizing: border-box; }
 .dh-study__ask:focus-within { box-shadow: var(--focus-ring); }
-.dh-study__ask input { flex: 1; min-width: 0; height: 32px; padding: 0; border: 0; outline: none; background: none; color: var(--fg-primary); font: 400 14px/20px var(--font-sans); }
-.dh-study__ask button { display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: var(--action-primary-bg); color: var(--action-primary-fg); font-size: 16px; cursor: pointer; }
+.dh-study__ask textarea { flex: 1; min-width: 0; max-height: 140px; margin: 0; padding: 6px 0; border: 0; outline: none; resize: none; background: none; color: var(--fg-primary); font: 400 14.5px/21px var(--font-sans); box-sizing: border-box; }
+.dh-study__ask textarea::placeholder { color: var(--fg-placeholder); }
+.dh-study__ask button { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 10px; background: var(--action-primary-bg); color: var(--action-primary-fg); font-size: 16px; cursor: pointer; }
 .dh-study__ask button:disabled { background: var(--bg-surface-2); color: var(--fg-quaternary); cursor: default; }
 .dh-study__foot-status { display: flex; align-items: center; gap: 5px; padding: 0 4px; color: var(--fg-quaternary); font: 400 13px/19px var(--font-sans); }
 
@@ -242,6 +274,7 @@ a.dh-finish__row:hover, button.dh-finish__row:hover { background: var(--hover); 
 
 @media (max-width: 1000px) {
   .dh-study, .dh-study[data-panel="open"] { grid-template-columns: minmax(0, 1fr); }
+  .dh-study__resizer { display: none; }
   .dh-study__panel { position: absolute; z-index: 50; top: 12px; right: 12px; bottom: 12px; width: min(408px, calc(100% - 24px)); margin: 0; box-shadow: var(--shadow-lg); animation-name: dh-study-panel; }
 }
 

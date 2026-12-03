@@ -4,6 +4,7 @@ export const cacheKeys = {
   studyDecks: "/api/study/decks",
   communityDecks: "/api/community/decks",
   deckList: "/api/decks",
+  createRecents: "/api/create/recents",
   exams: "/api/exams",
   examOptions: "/api/exams/options",
 } as const;
@@ -22,6 +23,6 @@ export function advancedStatsKey(deck: string, range: number): string {
   return `/api/stats/advanced?deck=${deck}&range=${range}`;
 }
 
-export function leaderboardKey(period: string): string {
-  return `/api/stats/leaderboard?period=${period}`;
+export function leaderboardKey(period: string, category = "reviews"): string {
+  return `/api/stats/leaderboard?period=${period}&category=${category}`;
 }

@@ -267,6 +267,8 @@ export type ExamQueueCard = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  /** Cloze cards: the asked blanks are revealed one at a time. */
+  one_by_one?: boolean;
   tags: string[];
   state: number;
   due: string;
@@ -288,6 +290,12 @@ export type ExamQueueResponse = {
   /** IANA timezone the rollover hour is read in (missing from older servers). */
   timezone?: string | null;
   learn_ahead: boolean;
+  /**
+   * The student's study default for new cards ("after" | "mixed" | "before").
+   * With "after", a session holds the exam's new cards back until every
+   * review is done, the exam's and each deck's (see chainStudyQueues).
+   */
+  new_card_position?: string;
   exam: ExamSummaryDto;
   /** Ready cards left out because today's time cap is spent. */
   skipped: number;

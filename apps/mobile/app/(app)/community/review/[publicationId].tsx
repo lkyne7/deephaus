@@ -1,13 +1,14 @@
 import type { SharedAiCheck, SharedSuggestion } from "@deephaus/api-client";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { OfflineNotice } from "@/components/offline-notice";
 import { CardDiff, cardQuestion } from "@/components/shared-deck/card-diff";
 import { Button } from "@/components/ui/button";
 import { KeyboardScreen } from "@/components/ui/keyboard-screen";
 import type { NativeMenuEntry } from "@/components/ui/menu-sheet";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { FormFieldsSkeleton } from "@/components/ui/skeleton-patterns";
 import { api } from "@/lib/api";
 import { haptics } from "@/lib/haptics";
 import type { ThemeColors } from "@/lib/theme";
@@ -144,7 +145,9 @@ export default function ReviewSuggestionsScreen() {
           <OfflineNotice feature="Reviewing suggestions" />
         </View>
       ) : loading ? (
-        <ActivityIndicator color={colors.accent} style={{ marginTop: 32 }} />
+        <View style={styles.pad}>
+          <FormFieldsSkeleton fields={2} />
+        </View>
       ) : !current ? (
         <View style={styles.empty}>
           <Text style={styles.emptyTitle}>Nothing to review</Text>

@@ -6,7 +6,7 @@ export {
   resolveExportTarget,
 } from "./data.js";
 export type { ExportCardRow, ExportTarget } from "./data.js";
-export { fetchMediaBytes, writeApkgStream } from "./build.js";
+export { DEFAULT_MEDIA_PREFETCH, fetchMediaBytes, writeApkgStream } from "./build.js";
 export { fetchPublic, isNonPublicAddress, NonPublicAddressError } from "./public-fetch.js";
 export type { MediaBytesFetcher, StreamExportOptions, StreamExportResult } from "./build.js";
 export { uploadExportFile } from "./upload.js";
@@ -19,6 +19,7 @@ export {
   exportStoragePath,
   runAnkiExportJob,
   sweepExpiredExports,
+  throttledProgress,
   updateAnkiExportJob,
 } from "./run.js";
 export type {

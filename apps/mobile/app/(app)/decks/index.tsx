@@ -1,7 +1,6 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   FlatList,
   Platform,
   Pressable,
@@ -19,11 +18,13 @@ import { FilterMenuPill, FilterPills } from "@/components/ui/filter-pills";
 import { Icon } from "@/components/ui/icon";
 import { NativeContextMenu } from "@/components/ui/native-menu";
 import { ProgressBar } from "@/components/ui/progress-bar";
+import { SurfaceRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import {
   ScreenHeader,
   searchListKeyboardDismiss,
 } from "@/components/ui/screen-header";
 import { UIText } from "@/components/ui/text";
+import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
 import { formatDeckName } from "@/lib/deck-name";
 import {
   deckMetaLine,
@@ -93,6 +94,9 @@ export default function StudyHubScreen() {
       void load();
     }, [load]),
   );
+  // Also after a night in the background, at the day's rollover and when
+  // another device's changes sync in.
+  useRefreshOnResume(load);
 
   const rows = useMemo(() => toDeckRows(decks, stats), [decks, stats]);
   const visible = useMemo(
@@ -112,10 +116,13 @@ export default function StudyHubScreen() {
     onDeleted: (deckId) => setDecks((prev) => prev.filter((d) => d.id !== deckId)),
     onPublishedChange: (deck, published) =>
       setDecks((prev) => prev.map((d) => (d.id === deck.id ? { ...d, is_published: published } : d))),
-    onPausedChange: (deck, paused) => {
-      setDecks((prev) => prev.map((d) => (d.id === deck.id ? { ...d, paused } : d)));
-      void load();
-    },
+    // No reload here: with uploads still queued the list is read from this
+    // device, which hasn't heard of the pause yet, and the row would snap
+    // back. The reload after the next sync brings the new totals.
+    onPausedChange: (deck, paused) =>
+      setDecks((prev) => prev.map((d) => (d.id === deck.id ? { ...d, paused } : d))),
+    // New limits change what is left to study today.
+    onSettingsSaved: () => void load(),
   });
 
   return (
@@ -130,9 +137,12 @@ export default function StudyHubScreen() {
         }}
       />
       {loading ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
+        <SurfaceRowsSkeleton
+          rows={7}
+          trailing="study"
+          label="Loading your decks"
+          style={styles.skeleton}
+        />
       ) : (
         // Virtualised: an imported Anki library can hold hundreds of decks,
         // each row with its own native menu.
@@ -228,7 +238,7 @@ export default function StudyHubScreen() {
                   variant="primary"
                   size="md"
                   label="Make cards"
-                  onPress={() => openSection("home", { fresh: String(Date.now()) })}
+                  onPress={() => openSection("create", { fresh: String(Date.now()) })}
                   style={{ marginTop: 12 }}
                 />
               </Card>
@@ -337,7 +347,7 @@ function DeckListRow({
               variant="secondary"
               size="sm"
               label="Add cards"
-              onPress={() => openSection("home", { deck: row.id, deckName: row.title })}
+              onPress={() => openSection("create", { deck: row.id, deckName: row.title })}
             />
           ) : row.paused ? null : (
             <Pressable
@@ -382,7 +392,8 @@ function CountTag({ color, label }: { color: string; label: string }) {
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
-    loading: { flex: 1, justifyContent: "center", alignItems: "center" },
+    // Under the large title, where the first row will be.
+    skeleton: { paddingTop: 8, paddingHorizontal: 20 },
     content: { paddingTop: 8, paddingBottom: 32, paddingHorizontal: 20 },
     listHeader: { gap: 12, paddingBottom: 12 },
     // Full width, so the pills scroll to the screen edges like Cards'.

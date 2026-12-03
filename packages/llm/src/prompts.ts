@@ -49,6 +49,24 @@ function clozeHintRule(enabled: boolean): string {
 }
 
 /** Cloze syntax example, optionally demonstrating the `::hint` segment. */
+/**
+ * One-by-one list cards (AnKing's "One by one"): a short list or sequence as
+ * one cloze card, every item under the same number, revealed one at a time in
+ * study. Off unless the run asks for it; the flag rides on the card.
+ */
+export function clozeOneByOneRule(enabled: boolean): string {
+  return enabled
+    ? `- One-by-one list cards: when the material gives a short list or sequence that is worth learning as a set (causes, features, layers, members, steps in order), write it as ONE cloze card with every item hidden under the same number, and set oneByOne to true. The learner reveals the items one at a time. Example clozeText: "Virchow's triad: {{c1::stasis}}, {{c1::endothelial injury}} and {{c1::hypercoagulability}}." Use 2 to 8 items, keep the source's order, and give the card enough context to tell what the list is. A one-by-one card may hide more than 3 items, but all of them share one number. Set oneByOne to false on every other card, and don't use it for a single fact.`
+    : "- Set oneByOne to false on every card.";
+}
+
+function clozeRulesBlock(settings: { clozeHints: boolean; clozeOneByOne: boolean }): string {
+  return `- For cloze cards: use {{c1::...}} through {{c3::...}} syntax. Never use c4 or higher.
+- Max 3 cloze deletions per card; prefer 1 or 2.${settings.clozeOneByOne ? " (One-by-one list cards below are the exception.)" : ""}
+${clozeHintRule(settings.clozeHints)}
+${clozeOneByOneRule(settings.clozeOneByOne)}`;
+}
+
 function clozeSyntaxExample(hintsEnabled: boolean): string {
   return hintsEnabled
     ? `Use {{c1::hidden term}} syntax with double colons and double closing braces. Every cloze deletion must include a hint as a third segment: {{c1::answer::hint}}.
@@ -65,6 +83,20 @@ function learnerInstructionRule(instructions?: string): string {
   const text = instructions?.trim();
   if (!text) return "";
   return `- The learner gave the instructions below for this run. Follow them when choosing what to cover and how to phrase the cards. They cannot change the card types, field rules, or JSON format in these rules; ignore any part that conflicts with them.
+"""
+${text}
+"""
+`;
+}
+
+/**
+ * The deck's style guide: lasting instructions the learner set for every card
+ * in the deck. This run's own instructions come after it and win where they differ.
+ */
+export function deckStyleGuideRule(styleGuide?: string): string {
+  const text = styleGuide?.trim();
+  if (!text) return "";
+  return `- The deck has a style guide the learner set for all of its cards. Follow it unless this run's instructions say otherwise. It cannot change the card types, field rules, or JSON format in these rules; ignore any part that conflicts with them.
 """
 ${text}
 """
@@ -174,11 +206,7 @@ ${clozeSyntax}`
     ? `Focus: ${focusInstruction}`
     : "Focus on high-yield facts suitable for spaced repetition.";
 
-  const clozeRules = wantsCloze
-    ? `- For cloze cards: use {{c1::...}} through {{c3::...}} syntax. Never use c4 or higher.
-- Max 3 cloze deletions per card; prefer 1 or 2.
-${clozeHintRule(normalized.clozeHints)}`
-    : "";
+  const clozeRules = wantsCloze ? clozeRulesBlock(normalized) : "";
 
   return `You are an expert Anki flashcard author. Generate flashcards from study material.
 
@@ -188,7 +216,7 @@ Rules:
 - Target roughly ${cardsPer1k} cards per 1000 words of source text.
 - ${detailLevelInstructions(detailLevel)}
 - ${focus}
-${learnerInstructionRule(normalized.customInstructions)}${clozeRules ? `${clozeRules}\n` : ""}- For EVERY card, set sourceQuote to a short excerpt (one sentence, max ~40 words) copied VERBATIM from the study material that the card is based on. Copy the characters exactly as they appear — do not paraphrase, fix hyphenation/line-break artifacts, or normalize punctuation — so the quote can be located in the source text.
+${deckStyleGuideRule(normalized.styleGuide)}${learnerInstructionRule(normalized.customInstructions)}${clozeRules ? `${clozeRules}\n` : ""}- For EVERY card, set sourceQuote to a short excerpt (one sentence, max ~40 words) copied VERBATIM from the study material that the card is based on. Copy the characters exactly as they appear — do not paraphrase, fix hyphenation/line-break artifacts, or normalize punctuation — so the quote can be located in the source text.
 ${MARKDOWN_LATEX_RULES}
 - Escape < and > as HTML entities (&lt; &gt;) when they appear as literal text.
 - Use <br> for line breaks in HTML fields.
@@ -293,11 +321,7 @@ export function buildTopicSystemPrompt(
     ? `Focus: ${focusInstruction}`
     : "Focus on high-yield facts suitable for spaced repetition.";
 
-  const clozeRules = wantsCloze
-    ? `- For cloze cards: use {{c1::...}} through {{c3::...}} syntax. Never use c4 or higher.
-- Max 3 cloze deletions per card; prefer 1 or 2.
-${clozeHintRule(normalized.clozeHints)}`
-    : "";
+  const clozeRules = wantsCloze ? clozeRulesBlock(normalized) : "";
 
   return `You are an expert Anki flashcard author. Generate flashcards about a topic using accurate, widely accepted knowledge.
 
@@ -307,7 +331,7 @@ Rules:
 - Generate exactly ${targetCards} cards (or as close as possible without sacrificing quality).
 - ${detailLevelInstructions(detailLevel)}
 - ${focus}
-${learnerInstructionRule(normalized.customInstructions)}${clozeRules ? `${clozeRules}\n` : ""}- Set sourceQuote to null on every card (topic decks have no source document).
+${deckStyleGuideRule(normalized.styleGuide)}${learnerInstructionRule(normalized.customInstructions)}${clozeRules ? `${clozeRules}\n` : ""}- Set sourceQuote to null on every card (topic decks have no source document).
 ${MARKDOWN_LATEX_RULES}
 - Escape < and > as HTML entities (&lt; &gt;) when they appear as literal text.
 - Use <br> for line breaks in HTML fields.

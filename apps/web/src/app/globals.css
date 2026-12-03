@@ -1997,7 +1997,7 @@ input[type="radio"] {
   line-height: inherit;
 }
 
-.dh-create-card .dh-card-content-renderer .dh-cloze {
+.dh-create-card .dh-card-content-renderer.is-hidden .dh-cloze {
   padding: 2px 6px;
 }
 
@@ -2262,12 +2262,15 @@ input[type="radio"] {
   border-radius: 50%;
   background: currentColor;
   animation: dh-voice-pulse 1.2s ease-in-out infinite;
+  /* Grows with the input level, so a mic that hears nothing is plain to see. */
+  scale: calc(1 + var(--dh-voice-level, 0) * 0.85);
+  transition: scale var(--motion-fast) linear;
 }
 .dh-voice-btn__time {
   font-variant-numeric: tabular-nums;
 }
 @media (prefers-reduced-motion: reduce) {
-  .dh-voice-btn__dot { animation: none; }
+  .dh-voice-btn__dot { animation: none; transition: none; }
 }
 
 /* Quick entrances. These use `scale` and `translate` rather than `transform`, so
@@ -2487,3 +2490,11 @@ input[type="radio"] {
 .dh-empty { padding: 40px 20px; text-align: center; }
 .dh-empty h2 { margin: 0 0 2px; font: 400 21px/27px var(--font-serif); color: var(--fg-primary); }
 .dh-empty p { margin: 0 0 12px; font: 400 13.5px/20px var(--font-sans); color: var(--fg-quaternary); }
+
+/* Recents rows with Create work in flight: a spinner while generating, a dot for
+   cards not opened yet, a warning when a run failed (like Claude's chat list). */
+.notion-sidebar-recent-status { display: inline-flex; flex: none; align-items: center; gap: 6px; }
+.notion-sidebar-recent-spinner { flex: none; font-size: 12px; color: var(--fg-tertiary); }
+.notion-sidebar-recent-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.notion-sidebar-recent-failed { flex: none; font-size: 14px; color: var(--danger); }
+.notion-sidebar-recent.is-ready .notion-sidebar-recent-name { color: var(--fg-primary); font-weight: 500; }

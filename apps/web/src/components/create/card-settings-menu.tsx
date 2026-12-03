@@ -28,8 +28,12 @@ export type GenerationControls = {
   onFocusPresetChange: (preset: FocusPreset) => void;
   clozeHints: boolean;
   onClozeHintsChange: (next: boolean) => void;
+  clozeOneByOne: boolean;
+  onClozeOneByOneChange: (next: boolean) => void;
   autoTags: boolean;
   onAutoTagsChange: (next: boolean) => void;
+  /** The deck's style guide, when there's a deck to save one on. */
+  styleGuide?: { set: boolean; onEdit: () => void } | null;
 };
 
 const DETAIL_DESCRIPTIONS: Record<DetailLevel, string> = {
@@ -91,10 +95,13 @@ export function CardSettingsMenu({
   controls,
   placement,
   width = 268,
+  onClose,
 }: {
   controls: GenerationControls;
   placement: "up" | "down";
   width?: number;
+  /** Closes the menu, for rows that open something else. */
+  onClose?: () => void;
 }) {
   const [settingsView, setSettingsView] = useState<SettingsView>("root");
   const [flyout, setFlyout] = useState<Flyout | null>(null);
@@ -278,6 +285,39 @@ export function CardSettingsMenu({
               onHover={() => setFlyout(null)}
               onChange={controls.onClozeHintsChange}
             />
+            <ToggleItem
+              icon="ri-list-ordered"
+              label="One-by-one lists"
+              title={
+                clozeSelected
+                  ? "Write lists and steps as one fill-in-the-blank card whose blanks are revealed one at a time."
+                  : "Turn on Fill-in-the-Blank cards to use one-by-one lists."
+              }
+              checked={clozeSelected && controls.clozeOneByOne}
+              disabled={!clozeSelected}
+              onHover={() => setFlyout(null)}
+              onChange={controls.onClozeOneByOneChange}
+            />
+            {controls.styleGuide ? (
+              <>
+                <div className="dhc-menu__sep" onMouseEnter={() => setFlyout(null)} />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="dh-menu-item"
+                  title="Lasting instructions every card in this deck follows"
+                  onMouseEnter={() => setFlyout(null)}
+                  onClick={() => {
+                    onClose?.();
+                    controls.styleGuide?.onEdit();
+                  }}
+                >
+                  <i className="ri-quill-pen-line dh-menu-item__icon" aria-hidden />
+                  <span className="dh-menu-item__label">Style guide</span>
+                  <span className="dhc-setting__value">{controls.styleGuide.set ? "On" : "Add"}</span>
+                </button>
+              </>
+            ) : null}
           </>
         )}
       </div>

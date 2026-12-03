@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_VOICE_PROMPT_SECONDS } from "@deephaus/shared";
 import { apiFetch } from "@/lib/api/fetch";
+import { isSilentRecording, startLevelMeter, type LevelMeter } from "@/lib/voice/level-meter";
 
 export type VoicePromptStatus = "idle" | "recording" | "transcribing";
 
@@ -49,6 +50,9 @@ export function useVoicePrompt(onTranscript: (text: string) => void) {
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const cancelledRef = useRef(false);
+  const meterRef = useRef<LevelMeter | null>(null);
+  /** The recording dot, which the meter scales without re-rendering the composer. */
+  const levelElRef = useRef<HTMLElement | null>(null);
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
 
@@ -56,6 +60,9 @@ export function useVoicePrompt(onTranscript: (text: string) => void) {
   useEffect(() => setSupported(voicePromptSupported()), []);
 
   const releaseMic = useCallback(() => {
+    meterRef.current?.stop();
+    meterRef.current = null;
+    levelElRef.current?.style.removeProperty("--dh-voice-level");
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (timerRef.current != null) window.clearInterval(timerRef.current);
@@ -118,6 +125,11 @@ export function useVoicePrompt(onTranscript: (text: string) => void) {
     cancelledRef.current = false;
     streamRef.current = stream;
     chunksRef.current = [];
+    const deviceName = stream.getAudioTracks()[0]?.label ?? "";
+    const meter = startLevelMeter(stream, (level) => {
+      levelElRef.current?.style.setProperty("--dh-voice-level", level.toFixed(2));
+    });
+    meterRef.current = meter;
     const recorder = new MediaRecorder(stream, {
       ...(type.mimeType ? { mimeType: type.mimeType } : {}),
       audioBitsPerSecond: RECORDING_BITS_PER_SECOND,
@@ -127,9 +139,21 @@ export function useVoicePrompt(onTranscript: (text: string) => void) {
       if (event.data.size > 0) chunksRef.current.push(event.data);
     };
     recorder.onstop = () => {
+      // Read the meter before releaseMic stops it.
+      const silent = meter ? isSilentRecording(meter.peak(), meter.readings()) : false;
       releaseMic();
       recorderRef.current = null;
       if (cancelledRef.current) return;
+      if (silent) {
+        // Nothing came through the input at all, so there is nothing to send.
+        chunksRef.current = [];
+        setError(
+          `No sound came through${deviceName ? ` from ${deviceName}` : " from your microphone"}. ` +
+            "Check the input in your computer's sound settings and that your browser may use the microphone, then try again.",
+        );
+        setStatus("idle");
+        return;
+      }
       const mimeType = (recorder.mimeType || type.mimeType || "audio/webm").split(";")[0];
       const blob = new Blob(chunksRef.current, { type: mimeType });
       chunksRef.current = [];
@@ -165,7 +189,12 @@ export function useVoicePrompt(onTranscript: (text: string) => void) {
     setStatus("idle");
   }, [releaseMic, stop]);
 
-  return { status, seconds, error, clearError: () => setError(null), supported, toggle, cancel };
+  /** Attach to the recording dot so it grows with the input level. */
+  const levelRef = useCallback((el: HTMLElement | null) => {
+    levelElRef.current = el;
+  }, []);
+
+  return { status, seconds, error, clearError: () => setError(null), supported, toggle, cancel, levelRef };
 }
 
 /** Add dictated text after whatever is already typed. */

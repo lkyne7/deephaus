@@ -129,6 +129,77 @@
   font-size: 16px;
 }
 
+/* Scrolled down, the title row folds away like an iOS large title, leaving the
+   search and filters over the list with a hairline under them. Cards, Decks and
+   Community set data-head (useCollapsingHead); other bench pages don't. */
+.dh-bench-top[data-head] {
+  transition:
+    padding var(--motion-slow) var(--motion-ease),
+    box-shadow var(--motion-slow) var(--motion-ease);
+}
+
+/* max-height gives the fold something to animate from. Overflow turns visible
+   only once the row has opened, so the title doesn't spill over the search
+   while it grows, and the button's focus ring isn't clipped after. */
+.dh-bench-top[data-head] .dh-bench-head,
+.dh-bench-top[data-head] .dh-bench-title {
+  max-height: 48px;
+  transition:
+    max-height var(--motion-slow) var(--motion-ease),
+    margin var(--motion-slow) var(--motion-ease),
+    opacity var(--motion-base) var(--motion-ease),
+    overflow 0s linear var(--motion-slow);
+  transition-behavior: allow-discrete;
+}
+
+.dh-bench-top[data-head="collapsed"] {
+  padding-top: 12px;
+  padding-bottom: 10px;
+  box-shadow: 0 1px 0 var(--border-secondary);
+}
+
+/* The heading stays in the accessibility tree; only its button leaves the tab order. */
+.dh-bench-top[data-head="collapsed"] .dh-bench-head,
+.dh-bench-top[data-head="collapsed"] .dh-bench-title {
+  max-height: 0;
+  margin-bottom: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition-delay: 0s;
+}
+
+.dh-bench-top[data-head] .dh-bench-head .btn {
+  transition: visibility 0s;
+}
+
+.dh-bench-top[data-head="collapsed"] .dh-bench-head .btn {
+  visibility: hidden;
+  transition: visibility 0s linear var(--motion-slow);
+}
+
+/* Keeps .untitled-search's focus border transition. */
+.dh-bench-top[data-head] .dh-bench-search {
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    height var(--motion-slow) var(--motion-ease),
+    margin var(--motion-slow) var(--motion-ease);
+}
+
+.dh-bench-top[data-head="collapsed"] .dh-bench-search {
+  height: 36px;
+  margin-bottom: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dh-bench-top[data-head],
+  .dh-bench-top[data-head] .dh-bench-head,
+  .dh-bench-top[data-head] .dh-bench-title,
+  .dh-bench-top[data-head] .dh-bench-head .btn,
+  .dh-bench-top[data-head] .dh-bench-search {
+    transition: none;
+  }
+}
+
 .dh-bench-filters {
   display: flex;
   align-items: center;
@@ -620,9 +691,15 @@
   margin-top: 10px;
 }
 
-.dh-bench-notice > span {
+/* The text fills the row; the progress spinner is a span too, and stretched it
+   spun as a flat ellipse. */
+.dh-bench-notice > span:not(.dh-spinner) {
   flex: 1;
   min-width: 0;
+}
+
+.dh-bench-notice > .dh-spinner {
+  align-self: center;
 }
 
 .dh-bench-notice > button {

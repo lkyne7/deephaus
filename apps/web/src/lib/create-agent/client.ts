@@ -1,3 +1,4 @@
+import { feedbackHistoryNote } from "@/lib/create-agent/feedback";
 import type { BackgroundTask } from "@/lib/background-tasks/context";
 import { apiStream } from "@/lib/api/fetch";
 import { readJson as readApiJson } from "@/lib/background-tasks/api";
@@ -46,6 +47,7 @@ export function agentHistory(
         // Without this, the assistant finds its own change gone and thinks it failed.
         message.undone ? "The person pressed Undo, so those changes were reversed." : "",
         message.status === "error" ? `It failed: ${message.error ?? "error"}.` : "",
+        feedbackHistoryNote(message.feedback),
       ]
         .filter(Boolean)
         .join(" ");

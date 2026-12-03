@@ -27,12 +27,17 @@ type PickedFile = {
 };
 type ImportMode = "anki" | "quizlet";
 
+/** Vercel's 4.5 MB request limit, less headroom for headers. */
+const QUIZLET_PHONE_MAX_BODY_BYTES = 4_400_000;
+const QUIZLET_TOO_LARGE_MESSAGE =
+  "This export is over 4.4 MB, more than the phone can send in one go. Import it in the Dekki web or desktop app, or split it into smaller files.";
+
 const MAX_GB = Math.round(MAX_APKG_BYTES / (1024 * 1024 * 1024));
 
 export default function ImportDeckScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { tasks, startAnkiImport } = useBackgroundTasks();
+  const { tasks, startAnkiImport, recheckTask } = useBackgroundTasks();
   const [mode, setMode] = useState<ImportMode>("anki");
   const [file, setFile] = useState<PickedFile | null>(null);
   const [keepScheduling, setKeepScheduling] = useState(true);
@@ -41,6 +46,7 @@ export default function ImportDeckScreen() {
   const [quizletName, setQuizletName] = useState("");
   const [quizletImporting, setQuizletImporting] = useState(false);
   const [quizletResult, setQuizletResult] = useState<QuizletImportResponse | null>(null);
+  const [checkingImport, setCheckingImport] = useState(false);
 
   const headerInset = useHeaderInset();
   const scrollRef = useRef<ScrollView>(null);
@@ -58,7 +64,8 @@ export default function ImportDeckScreen() {
 
   const importTask = tasks.find((task) => task.kind === "anki-import");
   const result = mode === "anki" ? importTask?.ankiResult ?? null : quizletResult;
-  const importing = mode === "anki" ? importTask?.status === "running" : quizletImporting;
+  const importing =
+    mode === "anki" ? importTask?.status === "running" || checkingImport : quizletImporting;
 
   async function pickFile() {
     const picked = await DocumentPicker.getDocumentAsync({
@@ -101,6 +108,14 @@ export default function ImportDeckScreen() {
     if (importing) return;
     if (mode === "anki") {
       if (!file) return;
+      // The last import of this file may have failed only on the phone, with the
+      // server still working on it or done. Importing it again would make every
+      // deck twice, so ask the server first and carry on from there if so.
+      if (importTask?.status === "failed" && importTask.jobId && importTask.title === file.name) {
+        setCheckingImport(true);
+        const stillGoing = await recheckTask(importTask.id).finally(() => setCheckingImport(false));
+        if (stillGoing) return;
+      }
       startAnkiImport(file.uri, file.name, {
         deckName: combineName.trim() || undefined,
         scheduling: keepScheduling,
@@ -114,6 +129,15 @@ export default function ImportDeckScreen() {
   }
 
   async function importQuizlet(skipIncompleteRows: boolean) {
+    // The server's host refuses request bodies over 4.5 MB before the import
+    // runs; the web app compresses its upload, the phone sends plain JSON.
+    const bodyBytes = new TextEncoder().encode(
+      JSON.stringify({ content: quizletText, deck_name: quizletName }),
+    ).byteLength;
+    if (bodyBytes > QUIZLET_PHONE_MAX_BODY_BYTES) {
+      Alert.alert("Export too large", QUIZLET_TOO_LARGE_MESSAGE);
+      return;
+    }
     setQuizletImporting(true);
     setQuizletResult(null);
     try {
@@ -130,6 +154,10 @@ export default function ImportDeckScreen() {
             onPress: () => void importQuizlet(true),
           },
         ]);
+        return;
+      }
+      if (error instanceof ApiError && error.status === 413) {
+        Alert.alert("Export too large", QUIZLET_TOO_LARGE_MESSAGE);
         return;
       }
       Alert.alert(

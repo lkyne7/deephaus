@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parseGenerationSettings } from "@deephaus/shared";
@@ -6,6 +7,7 @@ import { loadGlobalStudySettings } from "@/lib/fsrs/user-study-settings";
 import {
   MAX_QUIZLET_IMPORT_BYTES,
   MAX_QUIZLET_IMPORT_CARDS,
+  QUIZLET_GZIP_CONTENT_TYPE,
   describeSkippedRows,
   parseQuizletImport,
 } from "@/lib/import/quizlet";
@@ -28,6 +30,31 @@ function jsonError(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
 }
 
+const TOO_LARGE = "Quizlet exports must be 5 MB or smaller.";
+
+/**
+ * Room for the JSON around the export: escaping turns each tab and line break
+ * into two bytes, so the decompressed body may be up to twice the content.
+ */
+const MAX_DECOMPRESSED_BODY_BYTES = 2 * MAX_QUIZLET_IMPORT_BYTES + 64 * 1024;
+
+class BodyTooLargeError extends Error {}
+
+/** The JSON body, gunzipped first when the client compressed it. */
+async function readImportBody(request: Request): Promise<unknown> {
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().startsWith(QUIZLET_GZIP_CONTENT_TYPE)) return request.json();
+  const compressed = Buffer.from(await request.arrayBuffer());
+  let json: string;
+  try {
+    json = gunzipSync(compressed, { maxOutputLength: MAX_DECOMPRESSED_BODY_BYTES }).toString("utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") throw new BodyTooLargeError();
+    throw error;
+  }
+  return JSON.parse(json);
+}
+
 function richText(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -45,13 +72,14 @@ export const POST = withApiTiming(async function POST(request: Request) {
 
   let body: z.infer<typeof importSchema>;
   try {
-    body = importSchema.parse(await request.json());
-  } catch {
+    body = importSchema.parse(await readImportBody(request));
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) return jsonError(TOO_LARGE, 413);
     return jsonError("Provide a Quizlet export and an optional deck name.", 400);
   }
 
-  if (new TextEncoder().encode(body.content).byteLength > MAX_QUIZLET_IMPORT_BYTES) {
-    return jsonError("Quizlet exports must be 5 MB or smaller.", 413);
+  if (Buffer.byteLength(body.content, "utf8") > MAX_QUIZLET_IMPORT_BYTES) {
+    return jsonError(TOO_LARGE, 413);
   }
 
   const { cards, skipped } = parseQuizletImport(body.content);

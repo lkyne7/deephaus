@@ -59,7 +59,7 @@
   font-weight: 600;
 }
 
-/* Clozes keep the shared tint (rich-text.css), tightened for a list row. */
+/* Shown answers are underlined, not tinted (rich-text.css); no extra space in a list row. */
 .dh-cards-row__question .dh-cloze,
 .dh-cards-row__answer .dh-cloze {
   margin: 0;
@@ -237,6 +237,31 @@
 }
 
 /* --- Shared by every card editor (Cards, Study, Create) ------------------ */
+
+/* Cloze cards: "Reveal one by one" (card-one-by-one-toggle.tsx). */
+.dh-card-one-by-one {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dh-card-one-by-one__text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dh-card-one-by-one__label {
+  font: 500 13px/18px var(--font-sans);
+  color: var(--fg-secondary);
+}
+
+.dh-card-one-by-one__hint {
+  font: 400 12px/16px var(--font-sans);
+  color: var(--fg-quaternary);
+}
 
 /* The passage the card was written from. */
 .dh-card-source {

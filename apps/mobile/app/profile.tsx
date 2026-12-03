@@ -22,7 +22,6 @@ import { usageLimitReachedMessage, usageResetLabel } from "@deephaus/shared";
 import { Redirect } from "expo-router";
 import { useMemo, type ReactNode } from "react";
 import {
-  ActivityIndicator,
   Platform,
   Pressable,
   RefreshControl,
@@ -32,6 +31,7 @@ import {
   View,
 } from "react-native";
 import { Avatar } from "@/components/ui/avatar";
+import { SkeletonBar, SkeletonGroup, SkeletonLine } from "@/components/ui/skeleton";
 import { BadgePill } from "@/components/ui/badge-pill";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/input";
@@ -87,6 +87,8 @@ export default function ProfileScreen() {
     setEasyDays,
     savingFsrs,
     globalFsrsDirty,
+    studyDefaultsLocked,
+    studyDefaultsNotice,
     fsrsSaveError,
     fsrsLogCount,
     fsrsProgress,
@@ -191,7 +193,14 @@ export default function ProfileScreen() {
         </View>
 
         {loading ? (
-          <ActivityIndicator color={colors.accent} style={{ marginVertical: 16 }} />
+          <SkeletonGroup label="Loading your stats" style={styles.statGrid}>
+            {[0, 1, 2, 3].map((tile) => (
+              <View key={tile} style={styles.statTile}>
+                <SkeletonLine width={tile % 2 === 0 ? 48 : 64} fontSize={22} lineHeight={28} />
+                <SkeletonLine width={tile % 2 === 0 ? 76 : 88} fontSize={12} lineHeight={16} />
+              </View>
+            ))}
+          </SkeletonGroup>
         ) : (
           stats && (
             <View style={styles.statGrid}>
@@ -262,6 +271,12 @@ export default function ProfileScreen() {
           <UIText variant="muted">
             Default retention and new-card limits for new decks and decks that inherit global settings.
           </UIText>
+          {studyDefaultsNotice ? <UIText variant="muted">{studyDefaultsNotice}</UIText> : null}
+          {/* Shown but not editable until the saved settings have loaded. */}
+          <View
+            style={[styles.studyDefaults, studyDefaultsLocked && styles.studyDefaultsLocked]}
+            pointerEvents={studyDefaultsLocked ? "none" : "auto"}
+          >
           <View style={styles.rowGroup}>
             <RetentionSlider value={retentionPct} onChange={setRetentionPct} />
             <NumberRow
@@ -286,10 +301,15 @@ export default function ProfileScreen() {
               placeholder="4"
             />
           </View>
-          <EasyDaysSettings value={easyDays} onChange={setEasyDays} disabled={savingFsrs} />
+          <EasyDaysSettings
+            value={easyDays}
+            onChange={setEasyDays}
+            disabled={savingFsrs || studyDefaultsLocked}
+          />
           <Text style={styles.groupLabel}>Review order</Text>
           <View style={styles.rowGroup}>
             <ReviewOrderControls value={reviewOrder} onChange={setReviewOrder} />
+          </View>
           </View>
           {globalFsrsDirty ? (
             <Button
@@ -359,7 +379,11 @@ export default function ProfileScreen() {
           ) : null}
 
           {billingLoading ? (
-            <ActivityIndicator color={colors.accent} />
+            <SkeletonGroup label="Loading your plan" style={{ gap: 7 }}>
+              <SkeletonLine width="40%" fontSize={14} lineHeight={20} />
+              <SkeletonBar height={6} radius={3} />
+              <SkeletonLine width="56%" fontSize={13} lineHeight={18} />
+            </SkeletonGroup>
           ) : (
             <>
               {billingStatus && usage ? (
@@ -582,6 +606,9 @@ function createStyles(colors: ThemeColors) {
       borderTopWidth: 1,
       borderTopColor: colors.line,
     },
+    // Keeps the section's own spacing between the wrapped groups.
+    studyDefaults: { gap: 14 },
+    studyDefaultsLocked: { opacity: 0.5 },
     rowGroup: {
       borderBottomWidth: 1,
       borderBottomColor: colors.line,

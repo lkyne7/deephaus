@@ -5,7 +5,14 @@ import {
   revertReviewFromCounts,
 } from "@deephaus/scheduling";
 import type { ExamSummaryDto, ReviewCardPayload, ReviewGrade } from "@deephaus/api-client";
-import { generateUuid } from "@deephaus/local-db";
+import {
+  SESSION_WATCH_TABLES,
+  applySessionQueueChange,
+  generateUuid,
+  getLocalSessionCardStates,
+  reconcileSessionQueue,
+  type SessionCardBaseline,
+} from "@deephaus/local-db";
 import {
   chainStudyQueues,
   extractCardMediaDisplayUrls,
@@ -26,7 +33,6 @@ import * as Linking from "expo-linking";
 import { router, type Href } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -43,10 +49,12 @@ import { ReviewDock, ReviewDockTools } from "@/components/study/review-dock";
 import { LookOver } from "@/components/study/look-over";
 import { SessionFinish } from "@/components/study/session-finish";
 import { StudyCardContent } from "@/components/study/study-card-content";
+import { StudyProgress } from "@/components/study/study-progress";
+import { useOneByOneReveal } from "@/lib/study/one-by-one";
 import { StudyCardPanel, type StudyCardFields } from "@/components/study/study-card-panel";
 import { SwipeGradeCard } from "@/components/study/swipe-grade-card";
 import { isMenuGroup } from "@/components/ui/menu-sheet";
-import { ProgressBar } from "@/components/ui/progress-bar";
+import { CardFaceSkeleton } from "@/components/ui/skeleton-patterns";
 import {
   ScreenHeader,
   type ScreenHeaderAction,
@@ -59,8 +67,9 @@ import { examReasonLabel, isCramWindow } from "@/lib/exams";
 import { haptics } from "@/lib/haptics";
 import { useHeaderInset } from "@/lib/header-inset";
 import { useStudyLiveActivity } from "@/lib/live-activities/use-study-live-activity";
-import { offlineData } from "@/lib/offline-data";
+import { isCardGoneError, offlineData } from "@/lib/offline-data";
 import { posthog } from "@/lib/posthog";
+import { getPowerSync, offlineEnabled } from "@/lib/powersync";
 import { openSection } from "@/lib/sections";
 import { readStoredStudyAudioAutoplay, writeStoredStudyAudioAutoplay } from "@/lib/study/audio-autoplay";
 import {
@@ -79,6 +88,14 @@ import {
   type StudySource,
 } from "@/lib/study/session";
 import { useControllerActions } from "@/lib/study/controller";
+import {
+  CARD_GONE_NOTICE,
+  CHANGED_ELSEWHERE_NOTICE,
+  dropCardFrom,
+  removedOnPage,
+  undoneKeysToSkip,
+  type UndoneAnswer,
+} from "@/lib/study/session-removal";
 import { studySitting } from "@/lib/study/sitting";
 import { useAutoplayCardAudio } from "@/lib/study/use-autoplay-card-audio";
 import type { ThemeColors } from "@/lib/theme";
@@ -251,6 +268,8 @@ export function StudySession({
   // Hint opens inside the dock before reveal; after it, the same button opens Explain.
   const [hintOpen, setHintOpen] = useState(false);
   const [suspending, setSuspending] = useState(false);
+  // One line saying why the card on screen left without being answered here.
+  const [notice, setNotice] = useState<string | null>(null);
 
   const chainRef = useRef<StudyQueueChain<SessionPage> | null>(null);
   const pendingRefillRef = useRef<PendingRefill | null>(null);
@@ -263,6 +282,12 @@ export function StudySession({
   // Cards answered this session, with the review count each had before its
   // grade (see dropStaleCards).
   const answeredRef = useRef<Map<string, number>>(new Map());
+  // What the replica said about each queued card when first asked (see syncWithReplica).
+  const replicaBaselinesRef = useRef(new Map<string, SessionCardBaseline>());
+  // Answers taken back here that the replica may still count (see undoneKeysToSkip).
+  const undoneRef = useRef(new Map<string, UndoneAnswer>());
+  // Cards edited in this session: their change is not another device's.
+  const editedHereRef = useRef(new Set<string>());
 
   const deckActions = useDeckActions({
     // The queue doesn't say whether the deck is published, so a label here
@@ -288,6 +313,28 @@ export function StudySession({
   const current = stoppedAtGoal ? null : (queue[index] ?? null);
   const [flagOpen, setFlagOpen] = useState(false);
   const suggestAfterSave = useRef(false);
+  // The session as last rendered, for work that finishes after the render it started in.
+  const liveRef = useRef({
+    queue,
+    index,
+    loading,
+    refilling,
+    busy,
+    suspending,
+    // A sheet over the card: Edit, Explain or Flag.
+    covered: panelMode !== null || flagOpen,
+    onScreen: current?.queue_key ?? null,
+  });
+  liveRef.current = {
+    queue,
+    index,
+    loading,
+    refilling,
+    busy,
+    suspending,
+    covered: panelMode !== null || flagOpen,
+    onScreen: current?.queue_key ?? null,
+  };
   const cardShare = useCardShare(current?.id ?? null);
   const fontScale = FONT_SCALES[fontIndex];
   const counts = useMemo(() => sumQueueCounts(countsBySource, NO_SESSION_COUNTS), [countsBySource]);
@@ -449,6 +496,9 @@ export function StudySession({
       savingKeysRef.current.clear();
       answeredRef.current.clear();
       lastPageRef.current.clear();
+      replicaBaselinesRef.current.clear();
+      undoneRef.current.clear();
+      editedHereRef.current.clear();
       if (seeded) {
         setCountsBySource(seeded);
         setMediaDeferredBySource({});
@@ -494,6 +544,7 @@ export function StudySession({
       setStats(NO_GRADES);
       setSessionKey(generateUuid());
       setLookOver(null);
+      setNotice(null);
       setSessionStartedAt(cards.length > 0 ? Date.now() : null);
     } catch {
       // Shown in place of the session, so a failure doesn't read as "done".
@@ -595,6 +646,39 @@ export function StudySession({
     [id, updateCounts],
   );
 
+  /**
+   * Takes a card out of the queue from `fromIndex` on, with its gaps still to
+   * come, and carries on with the next card. For a card that was deleted or
+   * suspended: cards before `fromIndex` keep their places, so the undo
+   * stack's indexes hold.
+   */
+  async function dropFromQueue(card: SessionCard, fromIndex: number) {
+    const { queue: kept, removed } = dropCardFrom(liveRef.current.queue, fromIndex, card.id);
+    for (const gone of removed) {
+      updateCounts(gone.source_id, (c) => removeCardFromCounts(c, cardCountBucket(gone)));
+    }
+    // An exam counts down from its page, which held these cards.
+    setPage((shown) =>
+      fromIndex >= shown.start
+        ? { ...shown, ready: Math.max(0, shown.ready - removed.length) }
+        : shown,
+    );
+    // A page fetched earlier may still hold the card.
+    pendingRefillRef.current = null;
+    // Redo entries point at queue positions from here on, which have moved.
+    setRedoStack([]);
+    setRevealed(false);
+    setQueue((prev) => dropCardFrom(prev, fromIndex, card.id).queue);
+    // `index` must point at a valid card or past the end (complete).
+    setIndex(Math.min(fromIndex, kept.length));
+    if (fromIndex < kept.length) {
+      setRefilling(false);
+      return;
+    }
+    // That was the page's last card: carry on with whatever is left.
+    await refillQueue(fromIndex);
+  }
+
   /** False when the grade wasn't taken (nothing on screen, or a save still running). */
   function grade(gradeId: ReviewGrade): boolean {
     // A suspend still saving is about to take this card out of the queue.
@@ -606,6 +690,7 @@ export function StudySession({
     inFlightGradesRef.current.add(gradedIndex);
     haptics.medium();
     setBusy(true);
+    setNotice(null);
     const gradedCard = current;
     const responseMs = responseMsSince(shownAt.current);
     const endOfPage = gradedIndex + 1 >= queue.length;
@@ -710,12 +795,20 @@ export function StudySession({
           await refillQueue(gradedIndex + 1);
         }
       })
-      .catch((e) => {
+      .catch(async (e) => {
         // Roll back the optimistic advance if the save failed.
         savingKeysRef.current.delete(gradedCard.queue_key);
         answeredRef.current.delete(gradedCard.queue_key);
         studySitting.remove(answer.id);
         setStats((s) => ({ ...s, [gradeId]: Math.max(0, s[gradeId] - 1) }));
+        if (isCardGoneError(e)) {
+          // The card was deleted elsewhere (another device, a shared deck's
+          // update). Put back, it could never be saved or suspended and the
+          // session would be stuck on it, so it leaves the queue instead.
+          setNotice(CARD_GONE_NOTICE);
+          await dropFromQueue(gradedCard, gradedIndex);
+          return;
+        }
         setRefilling(false);
         setIndex(gradedIndex);
         setRevealed(true);
@@ -741,6 +834,7 @@ export function StudySession({
 
     // Apply optimistically so the reviewer doesn't freeze on the network round-trip.
     setBusy(true);
+    setNotice(null);
     // A page fetched ahead was chosen with this card answered.
     pendingRefillRef.current = null;
     setUndoStack((stack) => stack.slice(0, -1));
@@ -750,9 +844,16 @@ export function StudySession({
     const after = nextStateFields(entry.nextState);
     updateCounts(entry.card.source_id, (c) => revertReviewFromCounts(c, before, after, dayStartHour, undefined, dayTimeZone));
     answeredRef.current.delete(entry.card.queue_key);
+    const repsAfter = Number(entry.nextState.reps);
+    undoneRef.current.set(entry.card.queue_key, {
+      id: entry.card.id,
+      ord: entry.card.cloze_ord ?? 0,
+      reps: Number.isFinite(repsAfter) ? repsAfter : entry.card.reps + 1,
+    });
     studySitting.remove(entry.answer.id);
     setIndex(entry.cardIndex);
-    setRevealed(true);
+    // Back to the question, so the card is answered again from recall.
+    setRevealed(false);
 
     offlineData
       .restoreReview(entry.card.id, {
@@ -787,6 +888,7 @@ export function StudySession({
           applyReviewToCounts(c, before, after, dayStartHour, undefined, dayTimeZone),
         );
         answeredRef.current.set(entry.card.queue_key, entry.card.reps);
+        undoneRef.current.delete(entry.card.queue_key);
         studySitting.add({ ...entry.answer, at: Date.now() });
         setIndex(Math.min(entry.cardIndex + 1, queue.length));
         setRevealed(false);
@@ -801,7 +903,9 @@ export function StudySession({
     haptics.light();
 
     setBusy(true);
+    setNotice(null);
     pendingRefillRef.current = null;
+    undoneRef.current.delete(entry.card.queue_key);
     setRedoStack((stack) => stack.slice(0, -1));
     setUndoStack((stack) => [...stack, entry]);
     setStats((s) => ({ ...s, [entry.grade]: s[entry.grade] + 1 }));
@@ -848,7 +952,7 @@ export function StudySession({
         answeredRef.current.delete(entry.card.queue_key);
         studySitting.remove(entry.answer.id);
         setIndex(entry.cardIndex);
-        setRevealed(true);
+        setRevealed(false);
         Alert.alert("Redo failed", e instanceof Error ? e.message : "Unknown error");
       })
       .finally(() => setBusy(false));
@@ -857,6 +961,7 @@ export function StudySession({
   function revealAnswer() {
     if (!revealed && !busy) {
       haptics.selection();
+      setNotice(null);
       setRevealed(true);
     }
   }
@@ -868,6 +973,7 @@ export function StudySession({
         ([key, value]) => key !== "cloze_ord" && value !== undefined,
       ),
     ) as Partial<SessionCard>;
+    editedHereRef.current.add(updated.id);
     studySitting.updateCard(
       (c) => c.id === updated.id,
       (c) => ({ ...c, ...fields }),
@@ -883,6 +989,7 @@ export function StudySession({
               back: updated.back !== undefined ? updated.back : c.back,
               cloze_text: updated.cloze_text !== undefined ? updated.cloze_text : c.cloze_text,
               extra: updated.extra !== undefined ? updated.extra : c.extra,
+              one_by_one: updated.one_by_one !== undefined ? updated.one_by_one : c.one_by_one,
             }
           : c,
       ),
@@ -892,32 +999,22 @@ export function StudySession({
   async function suspendCurrentCard() {
     if (!current || busy || suspending) return;
     setSuspending(true);
+    setNotice(null);
     pendingRefillRef.current = null;
     const suspendedIndex = index;
     const suspendedCard = current;
-    const lastOnPage = suspendedIndex >= queue.length - 1;
     try {
-      await offlineData.suspendCard(suspendedCard.id, true);
-      // Redo entries point at queue positions from here on, and the top one is
-      // the card just suspended: redoing it would grade the next card instead.
-      setRedoStack([]);
-      setRevealed(false);
-      updateCounts(suspendedCard.source_id, (c) =>
-        removeCardFromCounts(c, cardCountBucket(suspendedCard)),
-      );
-      setQueue((q) => {
-        const next = q.filter((_, i) => i !== suspendedIndex);
-        // `index` must point at a valid card or past the end (complete). Clamping
-        // to `length - 1` after deleting the final card renders a null card.
-        if (next.length === 0 || suspendedIndex >= next.length) {
-          setIndex(next.length);
-        } else {
-          setIndex(suspendedIndex);
-        }
-        return next;
-      });
-      // That was the page's last card: carry on with whatever is left.
-      if (lastOnPage) void refillQueue(suspendedIndex);
+      try {
+        await offlineData.suspendCard(suspendedCard.id, true);
+      } catch (e) {
+        // A card deleted elsewhere can't be suspended, but it leaves the queue all the same.
+        if (!isCardGoneError(e)) throw e;
+        setNotice(CARD_GONE_NOTICE);
+      }
+      // Suspending takes every gap of the card out of study, so the ones still
+      // to come go too. The top redo entry is the card just suspended: redoing
+      // it would grade the next card instead.
+      void dropFromQueue(suspendedCard, suspendedIndex);
     } catch (e) {
       Alert.alert("Suspend failed", e instanceof Error ? e.message : "Unknown error");
     } finally {
@@ -925,14 +1022,175 @@ export function StudySession({
     }
   }
 
+  // Another device can answer, suspend, delete or edit a card while this
+  // session is open. The queue was read once, so it is checked against the
+  // replica whenever the replica's cards change: cards dealt with elsewhere
+  // leave the queue, and edits show on the cards still to come.
+  const replicaSyncRef = useRef<{
+    timer: ReturnType<typeof setTimeout> | null;
+    running: boolean;
+    /** The session has closed: a check still in flight must not start another. */
+    stopped: boolean;
+  }>({ timer: null, running: false, stopped: false });
+  const syncWithReplica = async () => {
+    const sync = replicaSyncRef.current;
+    if (sync.stopped) return;
+    const again = (ms: number) => {
+      if (sync.timer) clearTimeout(sync.timer);
+      if (sync.stopped) return;
+      sync.timer = setTimeout(() => void syncWithReplicaRef.current(), ms);
+    };
+    // Not while an answer, undo, suspend or page load is changing the queue:
+    // it is looked at once that settles. The refs change before the next
+    // render does, so a grade just made is seen here too.
+    const unsettled = () => {
+      const live = liveRef.current;
+      return (
+        live.loading ||
+        live.refilling ||
+        live.busy ||
+        live.suspending ||
+        inFlightGradesRef.current.size > 0 ||
+        savingKeysRef.current.size > 0
+      );
+    };
+    if (sync.running || unsettled()) return again(500);
+    // A sheet over the card is not closed under the user; closing it looks again.
+    if (liveRef.current.covered) return;
+    const { queue: queueNow, index: from } = liveRef.current;
+    // Every card here was answered (or the next page is on its way): nothing to keep in step.
+    if (from >= queueNow.length) return;
+    sync.running = true;
+    try {
+      const states = await getLocalSessionCardStates(
+        getPowerSync(),
+        queueNow.map((card) => card.id),
+      );
+      // The session moved on while the replica was read: look again rather than act on an old picture.
+      const live = liveRef.current;
+      if (unsettled() || live.covered || live.queue !== queueNow || live.index !== from) {
+        return again(300);
+      }
+      const skip = undoneKeysToSkip(
+        undoneRef.current,
+        (answer) => states.get(answer.id)?.reps[answer.ord] ?? 0,
+      );
+      for (const key of savingKeysRef.current) skip.add(key);
+      const change = reconcileSessionQueue(
+        queueNow,
+        from,
+        states,
+        replicaBaselinesRef.current,
+        skip,
+      );
+      if (change.removed.length === 0 && change.content.size === 0) return;
+      setQueue((prev) => applySessionQueueChange(prev, change));
+      if (change.content.size > 0) {
+        // The finish page's copies of these cards show the edit too.
+        studySitting.updateCard(
+          (card) => change.content.has(card.id),
+          (card) => ({ ...card, ...change.content.get(card.id) }) as SessionCard,
+        );
+        setSittingEdits((count) => count + 1);
+      }
+      if (change.removed.length === 0) return;
+      if (change.removed.some((entry) => entry.reason === "deleted")) void leaveIfDeckGone();
+      for (const { card: removed } of change.removed) {
+        updateCounts(removed.source_id, (c) => removeCardFromCounts(c, cardCountBucket(removed)));
+      }
+      // An exam counts down from its page, which held these cards.
+      setPage((shown) => ({
+        ...shown,
+        ready: Math.max(
+          0,
+          shown.ready - removedOnPage(change.removed.map((entry) => entry.index), shown.start),
+        ),
+      }));
+      // A page fetched earlier may hold the same cards, and the cards after
+      // these move up, so a redo would land on the wrong one.
+      pendingRefillRef.current = null;
+      setRedoStack([]);
+      const shown = change.removed.find((entry) => entry.index === from);
+      // Only said for the card on screen (a short session stopped at its goal
+      // shows none), and not for a gap this session's own edit took away.
+      if (
+        shown &&
+        live.onScreen === shown.card.queue_key &&
+        !(shown.reason === "edited" && editedHereRef.current.has(shown.card.id))
+      ) {
+        setNotice(CHANGED_ELSEWHERE_NOTICE[shown.reason]);
+      }
+      if (shown) setRevealed(false);
+      if (from < change.queue.length) return;
+      // Nothing is left on this page: carry on with whatever else is ready.
+      await refillQueue(from);
+    } catch {
+      // Best effort: the session carries on as it was.
+    } finally {
+      sync.running = false;
+    }
+  };
+  // A deck deleted on another device takes its cards with it: say so and
+  // leave, rather than end on a finish page that offers to add cards to it.
+  const deckGoneRef = useRef(false);
+  async function leaveIfDeckGone() {
+    if (kind !== "deck" || !id || deckGoneRef.current) return;
+    try {
+      const found = await offlineData.findDeck(id);
+      if (found.state !== "gone" || deckGoneRef.current || replicaSyncRef.current.stopped) return;
+      deckGoneRef.current = true;
+      Alert.alert(
+        "This deck is no longer available",
+        "It may have been deleted on another device.",
+      );
+      openSection("decks");
+    } catch {
+      // Neither copy could say: the session ends as any other.
+    }
+  }
+  const syncWithReplicaRef = useRef(syncWithReplica);
+  syncWithReplicaRef.current = syncWithReplica;
+  useEffect(() => {
+    // Without a local database there is nothing to watch.
+    if (!offlineEnabled) return;
+    const sync = replicaSyncRef.current;
+    sync.stopped = false;
+    const schedule = () => {
+      if (sync.timer) clearTimeout(sync.timer);
+      sync.timer = setTimeout(() => void syncWithReplicaRef.current(), 150);
+    };
+    let dispose: (() => void) | null = null;
+    try {
+      dispose = getPowerSync().onChange(
+        { onChange: schedule },
+        { tables: SESSION_WATCH_TABLES, throttleMs: 300 },
+      );
+    } catch {
+      // The session carries on unwatched.
+    }
+    return () => {
+      sync.stopped = true;
+      dispose?.();
+      if (sync.timer) clearTimeout(sync.timer);
+    };
+  }, []);
+  // A new page of cards is noted as the replica has it now, so later changes
+  // show against it. A sheet that closes lets a change that waited behind it in.
+  const covered = panelMode !== null || flagOpen;
+  useEffect(() => {
+    if (!offlineEnabled || loading || covered || queue.length === 0) return;
+    void syncWithReplicaRef.current();
+  }, [covered, loading, queue.length]);
+
   // A game controller drives the card as the dock does. While a sheet covers
   // the card only its own toggle and Close answer; on the finish page, Undo.
+  const oneByOne = useOneByOneReveal(current, revealed, revealAnswer, haptics.selection);
+
   useControllerActions(!loading && !refilling && !loadError, (action) => {
     if (!current) {
       if (action === "undo" && !lookOver) undo();
       return;
     }
-    const covered = panelMode !== null || flagOpen;
     switch (action) {
       case "close":
         if (panelMode) setPanelMode(null);
@@ -950,7 +1208,7 @@ export function StudySession({
     switch (action) {
       case "revealOrGood":
         if (revealed) grade("good");
-        else revealAnswer();
+        else oneByOne.revealNext();
         return;
       case "again":
       case "hard":
@@ -1002,7 +1260,7 @@ export function StudySession({
         ) : null}
         <ScreenHeader title={title} backFallback={backFallback} actions={waitingActions} />
         <SafeAreaView style={styles.center} edges={["bottom"]}>
-          <ActivityIndicator color={colors.accent} />
+          <CardFaceSkeleton />
         </SafeAreaView>
       </View>
     );
@@ -1041,6 +1299,12 @@ export function StudySession({
     disabled: undoStack.length === 0,
     onPress: () => undo(),
   };
+
+  const noticeLine = notice ? (
+    <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>
+      {notice}
+    </Text>
+  ) : null;
 
   if (!current) {
     const undoAtEnd = undoStack.length > 0 ? [undoAction] : undefined;
@@ -1085,11 +1349,10 @@ export function StudySession({
           backFallback={backFallback}
           actions={[...(undoAtEnd ?? []), ...(kind === "deck" ? [deckMenuAction] : [])]}
         />
-        <ProgressBar
+        <StudyProgress
           value={stoppedAtGoal ? reviewed / Math.max(1, reviewed + remaining) : 1}
-          height={2}
-          style={styles.progressLine}
         />
+        {noticeLine}
         <SessionFinish
           // A new session, or an answer taken back and given again, is a new ending.
           key={`${sessionKey}:${undoStack.length}`}
@@ -1129,7 +1392,14 @@ export function StudySession({
   const cardSourceLine = cardSource.filter(Boolean).join(" · ");
 
   const cardBody = (
-    <Pressable style={styles.cardBody} onPress={revealAnswer} disabled={revealed || busy}>
+    <Pressable
+      style={styles.cardBody}
+      // On a one-by-one card a tap shows the next blank, as Reveal next does.
+      onPress={() => {
+        if (!busy) oneByOne.revealNext();
+      }}
+      disabled={revealed || busy}
+    >
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={cardSourceLine ? styles.questionWrapLabelled : styles.questionWrap}
@@ -1140,7 +1410,12 @@ export function StudySession({
             {cardSourceLine}
           </Text>
         ) : null}
-        <StudyCardContent card={current} revealed={revealed} fontScale={fontScale} />
+        <StudyCardContent
+          card={current}
+          revealed={revealed}
+          fontScale={fontScale}
+          clozeRevealed={oneByOne.stepping ? oneByOne.shown : undefined}
+        />
       </ScrollView>
     </Pressable>
   );
@@ -1235,7 +1510,8 @@ export function StudySession({
         ]}
       />
 
-      <ProgressBar value={progress} height={2} style={styles.progressLine} />
+      <StudyProgress value={progress} />
+      {noticeLine}
 
       {examOnly ? (
         cardBody
@@ -1255,9 +1531,14 @@ export function StudySession({
         revealed={revealed}
         disabled={busy || suspending}
         intervals={current.intervals}
-        onReveal={revealAnswer}
+        onReveal={oneByOne.revealNext}
         onGrade={(gradeId) => grade(gradeId)}
         bottomInset={insets.bottom}
+        steps={
+          oneByOne.stepping
+            ? { shown: oneByOne.shown, total: oneByOne.total, onRevealAll: revealAnswer }
+            : undefined
+        }
         panel={hintOpen && !revealed ? <HintCard card={current} embedded /> : null}
         tools={
           <ReviewDockTools
@@ -1368,8 +1649,13 @@ function createStyles(colors: ThemeColors) {
       color: colors.fgSecondary,
       padding: 12,
     },
-    progressLine: {
-      borderRadius: 0,
+    notice: {
+      fontSize: 13,
+      lineHeight: 18,
+      color: colors.fgSecondary,
+      textAlign: "center",
+      paddingTop: 12,
+      paddingHorizontal: 24,
     },
     cardBody: {
       flex: 1,

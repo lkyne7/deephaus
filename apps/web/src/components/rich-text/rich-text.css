@@ -267,6 +267,8 @@
 .dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c5::before { content: "5"; }
 .dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c6::before { content: "6"; }
 .dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c7::before { content: "7"; }
+.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c8::before { content: "8"; }
+.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c9::before { content: "9"; }
 
 .dh-inline-card-editor__content .ProseMirror .dh-cloze[data-cloze-hint]::after {
   content: attr(data-cloze-hint);
@@ -275,30 +277,83 @@
   color: var(--fg-tertiary);
 }
 
-/* The asked blank: the same width whatever the answer, so it gives nothing away. */
+/* A shown answer is bold and underlined in the accent, with no tint, as on the phone
+ * (cloze-text.tsx `answer`). The editor keeps the tint to mark what is a blank. */
+.dh-card-content-renderer:not(.is-hidden) .dh-cloze {
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  text-decoration-line: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.15em;
+}
+
+/* The asked blank and a hint share one box, so they sit on the same line at the
+ * same height. A blank is always the same width, whatever the answer, so its
+ * size gives nothing away. */
 .dh-card-content-renderer.is-hidden .dh-cloze {
   display: inline-block;
-  min-width: 2.4em;
   padding: 0 6px;
   box-sizing: border-box;
+  font-size: 0.8em;
   line-height: 1.25;
-  vertical-align: -0.12em;
+  vertical-align: 0.06em;
   text-align: center;
 }
 
 .dh-card-content-renderer.is-hidden .dh-cloze:not([data-cloze-hint]) {
+  width: 3.5em;
+  /* One line, never clipped: overflow other than visible would move the box's
+   * baseline to its bottom edge and lift it off the line. */
+  white-space: nowrap;
   color: transparent;
 }
 
 .dh-card-content-renderer.is-hidden .dh-cloze[data-cloze-hint] {
-  font-size: 0.8em;
-  font-style: italic;
-  font-weight: 500;
-  vertical-align: 0.06em;
+  min-width: 3.5em;
+  font-style: normal;
+  font-weight: 400;
 }
 
 .dh-card-content-renderer.is-hidden .dh-cloze {
   user-select: none;
+}
+
+/* One-by-one cards (AnKing "One by one"): the asked blanks come back in turn.
+ * A blank shown already reads as an answer, as on the answer side; the one to
+ * recall next is outlined; any blank still hidden can be clicked to go on. */
+.dh-card-content-renderer.is-hidden .dh-cloze[data-cloze-revealed] {
+  display: inline;
+  width: auto;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+  white-space: normal;
+  color: var(--accent-ink);
+  background: none;
+  box-shadow: none;
+  text-decoration-line: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.15em;
+  user-select: text;
+}
+
+.dh-card-content-renderer.is-stepping .dh-cloze:not([data-cloze-revealed]) {
+  cursor: pointer;
+}
+
+.dh-card-content-renderer.is-hidden .dh-cloze[data-cloze-next] {
+  box-shadow:
+    inset 0 -1.5px 0 var(--accent),
+    0 0 0 2px var(--accent);
 }
 
 

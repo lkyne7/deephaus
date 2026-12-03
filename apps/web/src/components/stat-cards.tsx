@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { StaggerItem, StaggerList } from "@/components/motion/stagger-list";
 import { motionTokens, motionTransition } from "@/lib/motion";
+import { markPowerSyncServerWrite } from "@/lib/offline/db";
 
 export type StateBreakdown = {
   new: number;
@@ -105,6 +106,8 @@ export function StatCards(props: Props) {
     setOptimizeError(null);
     try {
       const res = await fetch("/api/fsrs/optimize", { method: "POST", credentials: "include" });
+      // The replica is behind this change until its next checkpoint.
+      if (res.ok) markPowerSyncServerWrite();
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error ?? "Failed to optimize");
       router.refresh();

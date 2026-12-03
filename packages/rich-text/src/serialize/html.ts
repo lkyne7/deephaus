@@ -25,14 +25,17 @@ function formulaInClozeMode(
   hidden: boolean,
   activeClozeOrd: number | undefined,
   blank: (placeholder: string) => string,
+  /** One-by-one: called once per asked deletion, true when it is shown already. */
+  shownStep?: () => boolean,
 ): string {
   if (!formula.includes("{{c")) return formula;
   if (!hidden) return unwrapClozeSyntax(formula);
-  return replaceClozeSpans(formula, (span) =>
-    activeClozeOrd == null || (span.number > 0 ? span.number : 1) === activeClozeOrd
-      ? blank(clozeHintPlaceholder(span.hint))
-      : span.answer,
-  );
+  return replaceClozeSpans(formula, (span) => {
+    const asked = activeClozeOrd == null || (span.number > 0 ? span.number : 1) === activeClozeOrd;
+    if (!asked) return span.answer;
+    if (shownStep?.()) return span.answer;
+    return blank(clozeHintPlaceholder(span.hint));
+  });
 }
 
 export { sanitizeCardHtml } from "./sanitize.js";
@@ -133,15 +136,34 @@ export function richTextToPlainTextWithClozeMode(
   return parts.join("").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-export function applyClozeModeToJson(
+/**
+ * One-by-one reveal (AnKing's "One by one" field): the asked deletions, in
+ * reading order, come back one at a time instead of all at once.
+ */
+export type ClozeSteps = {
+  /** How many asked deletions are shown, counted from the first on the card. */
+  revealed: number;
+  /** Asked deletions in earlier parts of the card (text split around images). */
+  offset?: number;
+};
+
+function clozeModeJson(
   json: JSONContent,
   mode: "hidden" | "revealed" | "none",
-  activeClozeOrd?: number,
-): JSONContent {
-  if (mode === "none") return json;
-  if (mode === "revealed" && activeClozeOrd == null) return json;
+  activeClozeOrd: number | undefined,
+  steps: ClozeSteps | undefined,
+): { json: JSONContent; steps: number } {
+  if (mode === "none") return { json, steps: 0 };
+  if (mode === "revealed" && activeClozeOrd == null) return { json, steps: 0 };
 
   const clone = structuredClone(json);
+  // Steps only apply while one deletion number is asked.
+  const stepping = mode === "hidden" && activeClozeOrd != null && steps != null;
+  const firstStep = steps?.offset ?? 0;
+  let step = firstStep;
+  /** The asked deletion just passed, so a styled deletion split over several
+   *  text nodes (a bold cue letter) stays one step. */
+  let lastAsked: { attrs?: Record<string, unknown> } | null = null;
 
   function clozeOrdFromMark(mark: { attrs?: Record<string, unknown> }): number {
     const id = String(mark.attrs?.id ?? "c1");
@@ -160,7 +182,7 @@ export function applyClozeModeToJson(
     if (node.marks.length === 0) delete node.marks;
   }
 
-  function hideNode(node: JSONContent, clozeIndex: number) {
+  function hideNode(node: JSONContent, clozeIndex: number, next = false) {
     const cloze = node.marks![clozeIndex]!;
     // A hidden formula becomes a blank like any other hidden text.
     node.type = "text";
@@ -169,16 +191,17 @@ export function applyClozeModeToJson(
     const hint = cloze.attrs?.hint;
     node.text = hint ? String(hint) : blankPlaceholder(cloze);
     // A blank carries no inline styling of the hidden text (bold cue letters etc).
-    node.marks = [cloze];
+    node.marks = [next ? { ...cloze, attrs: { ...cloze.attrs, next: true } } : cloze];
   }
 
-  function sameCloze(a: JSONContent, b: JSONContent): boolean {
-    const ma = a.marks?.find((mark) => mark.type === "cloze");
-    const mb = b.marks?.find((mark) => mark.type === "cloze");
-    if (!ma || !mb) return false;
+  function sameCloze(
+    a: { attrs?: Record<string, unknown> } | undefined,
+    b: { attrs?: Record<string, unknown> } | undefined,
+  ): boolean {
+    if (!a || !b) return false;
     return (
-      String(ma.attrs?.id ?? "c1") === String(mb.attrs?.id ?? "c1") &&
-      String(ma.attrs?.hint ?? "") === String(mb.attrs?.hint ?? "")
+      String(a.attrs?.id ?? "c1") === String(b.attrs?.id ?? "c1") &&
+      String(a.attrs?.hint ?? "") === String(b.attrs?.hint ?? "")
     );
   }
 
@@ -192,29 +215,44 @@ export function applyClozeModeToJson(
           true,
           activeClozeOrd,
           (placeholder) => `\\text{${texText(placeholder)}}`,
+          // Each asked deletion in a formula is a step of its own.
+          stepping ? () => step++ < steps!.revealed : undefined,
         ),
       };
     }
-    if ((node.type === "text" || node.type === "latexInline") && node.marks) {
-      const clozeIndex = node.marks.findIndex((mark) => mark.type === "cloze");
-      if (clozeIndex >= 0) {
-        const cloze = node.marks[clozeIndex];
-        const ord = clozeOrdFromMark(cloze);
+    const cloze =
+      (node.type === "text" || node.type === "latexInline") && node.marks
+        ? node.marks.find((mark) => mark.type === "cloze")
+        : undefined;
+    if (!cloze) {
+      lastAsked = null;
+    } else {
+      const clozeIndex = node.marks!.indexOf(cloze);
+      const ord = clozeOrdFromMark(cloze);
 
-        if (activeClozeOrd != null) {
-          if (mode === "hidden") {
-            if (ord === activeClozeOrd) {
-              hideNode(node, clozeIndex);
-            } else {
-              stripClozeMark(node, clozeIndex);
-            }
-          } else if (ord !== activeClozeOrd) {
-            // Answer side: non-active clozes read as normal body text.
+      if (activeClozeOrd != null) {
+        if (mode === "hidden") {
+          if (ord !== activeClozeOrd) {
+            lastAsked = null;
             stripClozeMark(node, clozeIndex);
+          } else if (stepping) {
+            const index = sameCloze(lastAsked ?? undefined, cloze) ? step - 1 : step++;
+            lastAsked = cloze;
+            if (index < steps!.revealed) {
+              // Shown already: the answer, drawn as a revealed deletion.
+              node.marks![clozeIndex] = { ...cloze, attrs: { ...cloze.attrs, revealed: true } };
+            } else {
+              hideNode(node, clozeIndex, index === steps!.revealed);
+            }
+          } else {
+            hideNode(node, clozeIndex);
           }
-        } else if (mode === "hidden") {
-          hideNode(node, clozeIndex);
+        } else if (ord !== activeClozeOrd) {
+          // Answer side: non-active clozes read as normal body text.
+          stripClozeMark(node, clozeIndex);
         }
+      } else if (mode === "hidden") {
+        hideNode(node, clozeIndex);
       }
     }
     if (!node.content) return;
@@ -226,18 +264,39 @@ export function applyClozeModeToJson(
       if (index === 0 || child.type !== "text") return true;
       const prev = all[index - 1]!;
       const isBlank = (n: JSONContent) =>
-        n.type === "text" && n.marks?.length === 1 && n.marks[0]!.type === "cloze";
-      return !(isBlank(child) && isBlank(prev) && sameCloze(child, prev));
+        n.type === "text" &&
+        n.marks?.length === 1 &&
+        n.marks[0]!.type === "cloze" &&
+        !n.marks[0]!.attrs?.revealed;
+      return !(isBlank(child) && isBlank(prev) && sameCloze(child.marks?.[0], prev.marks?.[0]));
     });
   }
   walk(clone);
-  return clone;
+  return { json: clone, steps: step - firstStep };
+}
+
+export function applyClozeModeToJson(
+  json: JSONContent,
+  mode: "hidden" | "revealed" | "none",
+  activeClozeOrd?: number,
+  steps?: ClozeSteps,
+): JSONContent {
+  return clozeModeJson(json, mode, activeClozeOrd, steps).json;
+}
+
+/**
+ * How many steps a one-by-one card takes to reveal deletion `activeClozeOrd`:
+ * one per asked deletion, in reading order, counted as the renderer does.
+ */
+export function countClozeSteps(json: JSONContent, activeClozeOrd: number): number {
+  return clozeModeJson(json, "hidden", activeClozeOrd, { revealed: 0 }).steps;
 }
 
 export function richTextToHtmlWithClozeMode(
   json: JSONContent,
   mode: "hidden" | "revealed" | "none",
   activeClozeOrd?: number,
+  steps?: ClozeSteps,
 ): string {
-  return richTextToHtml(applyClozeModeToJson(json, mode, activeClozeOrd));
+  return richTextToHtml(applyClozeModeToJson(json, mode, activeClozeOrd, steps));
 }

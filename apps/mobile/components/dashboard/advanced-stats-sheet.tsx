@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  ActivityIndicator,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -12,7 +11,9 @@ import { ApiError, type AdvancedStats, type AdvancedStatsDayCount } from "@deeph
 import { Button } from "@/components/ui/button";
 import { FeaturedIcon } from "@/components/ui/featured-icon";
 import { FilterPills } from "@/components/ui/filter-pills";
+import { AdvancedStatsSkeleton } from "@/components/ui/skeleton-patterns";
 import { api } from "@/lib/api";
+import { peekInsights, readInsights, saveInsights } from "@/lib/insights-cache";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 
@@ -32,6 +33,10 @@ type Props = {
 };
 
 const ALL = "all";
+
+function statsKey(scope: string): string {
+  return `stats:${scope}`;
+}
 
 function fmt(n: number): string {
   return Math.round(n)
@@ -72,8 +77,12 @@ export function AdvancedStatsContent({
   const router = useRouter();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [scope, setScope] = useState<string>(initialDeckId ?? ALL);
-  const [stats, setStats] = useState<AdvancedStats | null>(null);
-  const [loading, setLoading] = useState(false);
+  // The numbers last seen for this scope show at once (they can take a few
+  // seconds on a large account); fresh ones replace them when they come.
+  const [stats, setStats] = useState<AdvancedStats | null>(
+    () => peekInsights<AdvancedStats>(statsKey(initialDeckId ?? ALL)) ?? null,
+  );
+  const latest = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [upgradeRequired, setUpgradeRequired] = useState(false);
 
@@ -87,16 +96,27 @@ export function AdvancedStatsContent({
   );
 
   const load = useCallback(async (target: string) => {
-    setLoading(true);
+    const request = ++latest.current;
+    const key = statsKey(target);
     setError(null);
     setUpgradeRequired(false);
+    const saved = await readInsights<AdvancedStats>(key);
+    if (request !== latest.current) return;
+    // Never leave another deck's numbers up while this one loads.
+    setStats(saved ?? null);
     try {
       const deckId = target === ALL ? null : target;
       const data = await api.getAdvancedStats(deckId);
+      if (request !== latest.current) return;
       setStats(data);
+      void saveInsights(key, data);
     } catch (err) {
+      if (request !== latest.current) return;
       const isUpgrade =
         err instanceof ApiError && err.code === "PLAN_UPGRADE_REQUIRED";
+      // Saved numbers stay up when a refresh fails (offline, say), but not
+      // once the plan no longer includes them.
+      if (saved && !isUpgrade) return;
       setUpgradeRequired(isUpgrade);
       setError(
         err instanceof ApiError
@@ -105,8 +125,6 @@ export function AdvancedStatsContent({
             "Couldn't load your stats. Check your connection and try again.",
       );
       setStats(null);
-    } finally {
-      setLoading(false);
     }
   }, []);
 
@@ -159,18 +177,11 @@ export function AdvancedStatsContent({
           )}
         </View>
       ) : !stats ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
+        <AdvancedStatsSkeleton />
       ) : (
-        <>
-          {loading ? (
-            <View style={styles.inlineLoading}>
-              <ActivityIndicator color={colors.accent} size="small" />
-            </View>
-          ) : null}
-          <StatsContent stats={stats} colors={colors} styles={styles} activity={activity} />
-        </>
+        // Saved numbers refresh in place, without a spinner over them: they
+        // were right a moment ago, and pull to refresh shows its own.
+        <StatsContent stats={stats} colors={colors} styles={styles} activity={activity} />
       )}
       {/* Activity isn't plan-gated, so it stays when advanced stats can't load. */}
       {stats ? null : activity}
@@ -380,10 +391,6 @@ function createStyles(colors: ThemeColors) {
       paddingTop: 8,
       paddingBottom: 48,
       gap: 14,
-    },
-    inlineLoading: {
-      alignItems: "center",
-      paddingBottom: 4,
     },
     tileGrid: {
       flexDirection: "row",

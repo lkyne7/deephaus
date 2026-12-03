@@ -49,6 +49,8 @@ export interface ImportedCard {
   extra: string | null;
   /** Set only on image-occlusion cards. */
   occlusion?: ImportedOcclusion;
+  /** Cloze cards from an AnKing-style note with its "One by one" field filled in. */
+  oneByOne?: boolean;
   tags: string[];
   sortOrder: number;
   reviews: ImportedReview[];
@@ -109,6 +111,18 @@ const OCCLUSION_SHAPE = /\{\{c(\d+)::image-occlusion:(?:rect|ellipse|polygon)\b/
 const MAX_IMPORT_CLOZE_ORD = 9;
 /** Anki's `StockNotetype.OriginalStockKind.IMAGE_OCCLUSION`. */
 const STOCK_KIND_IMAGE_OCCLUSION = 6;
+/**
+ * The AnKing note types' "One by one" field: filled in (any value, often a list
+ * of cloze numbers), its cloze cards reveal their blanks one at a time. We keep
+ * it as a per-card switch rather than per number.
+ */
+function oneByOneFieldIndex(notetype: { fieldNames: string[] } | undefined): number {
+  if (!notetype) return -1;
+  return notetype.fieldNames.findIndex(
+    (name) => name.trim().toLowerCase().replace(/[\s_-]+/g, " ") === "one by one",
+  );
+}
+
 /** Field number of `original_stock_kind` in Anki's `Notetype.Config`. */
 const NOTETYPE_CONFIG_STOCK_KIND_FIELD = 9;
 /** Anki's stock Image Occlusion fields, in their default order. */
@@ -613,8 +627,11 @@ export async function parseApkgCollectionBytes(
           .filter(Boolean)
           .join("\n\n");
         if (!clozeText) continue;
+        // AnKing's "One by one" field is a switch, not text to show with the answer.
+        const oneByOneIndex = oneByOneFieldIndex(notetypes.get(note.mid));
+        const oneByOne = oneByOneIndex >= 0 && Boolean(fieldTexts[oneByOneIndex]?.trim());
         const extra = fieldTexts
-          .filter((text, i) => text && !clozeIndexes.includes(i))
+          .filter((text, i) => text && !clozeIndexes.includes(i) && i !== oneByOneIndex)
           .join("\n\n");
 
         const reviews: ImportedReview[] = [];
@@ -647,6 +664,7 @@ export async function parseApkgCollectionBytes(
           back: null,
           clozeText,
           extra: extra || null,
+          ...(oneByOne ? { oneByOne: true } : {}),
           tags: note.tags,
           sortOrder: sorted[0].id,
           reviews,

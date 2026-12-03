@@ -43,6 +43,7 @@ import "@/components/workbench/workbench.css";
 import "@/components/community/community.css";
 import { BenchPanelClose, BenchPanelProvider, BenchResizer, useBenchPanel } from "@/components/workbench/bench-resizer";
 import { deckHref } from "@/lib/decks/deck-link";
+import { useCollapsingHead } from "@/components/workbench/use-collapsing-head";
 
 /** What the side panel is showing: the focused deck, or a listing being written. */
 type PanelMode =
@@ -71,6 +72,7 @@ export function CommunityView({
   const { mutate } = useSWRConfig();
   const { data: stats } = useDashboardStats();
   const listRef = useRef<HTMLDivElement>(null);
+  const headCollapsed = useCollapsingHead(listRef);
   const searchRef = useRef<HTMLInputElement>(null);
   const appliedSelection = useRef<string | null>(null);
   const [decks, setDecks] = useState(initialDecks);
@@ -333,7 +335,7 @@ export function CommunityView({
     <div className="dh-bench dh-community" {...benchPanel.benchProps}>
       <BenchResizer panel={benchPanel} />
       <div className="dh-bench-main">
-        <div className="dh-bench-top">
+        <div className="dh-bench-top" data-head={headCollapsed ? "collapsed" : "open"}>
           <div className="dh-bench-head">
             <h1 className="dh-title">Community</h1>
             <button type="button" className="btn btn-secondary" onClick={startPublishing}>
@@ -496,7 +498,7 @@ export function CommunityView({
               ) : (
                 <>
                   <span>Decks you made, with at least one card, can be published.</span>
-                  <Link href="/create" className="btn btn-secondary btn-sm">
+                  <Link href="/create?new=1" className="btn btn-secondary btn-sm">
                     Make a deck
                   </Link>
                 </>

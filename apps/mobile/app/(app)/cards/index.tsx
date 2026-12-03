@@ -34,12 +34,14 @@ import { Field } from "@/components/ui/input";
 import { Icon } from "@/components/ui/icon";
 import type { NativeMenuEntry, NativeMenuTreeEntry } from "@/components/ui/menu-sheet";
 import { NativeLinkMenu } from "@/components/ui/native-menu";
+import { CardRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import {
   ScreenHeader,
   searchListKeyboardDismiss,
 } from "@/components/ui/screen-header";
 import { UIText } from "@/components/ui/text";
 import { LoadError } from "@/components/load-error";
+import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
 import { browseFirstRows } from "@/lib/card-pages";
 import { deckDisplayName, formatDeckName } from "@/lib/deck-name";
 import { haptics } from "@/lib/haptics";
@@ -131,11 +133,13 @@ const CARD_STATES: Record<CardState, string> = { active: "Active", suspended: "S
 export default function BrowseScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const params = useLocalSearchParams<{ deck?: string }>();
+  const params = useLocalSearchParams<{ deck?: string; at?: string }>();
   const [cards, setCards] = useState<BrowseCardRow[]>([]);
   const [filters, setFilters] = useState<BrowseFilters | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
+  /** Changes when a deck link resets the filters, to empty the search bar too. */
+  const [searchResetKey, setSearchResetKey] = useState<string>();
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [deckId, setDeckId] = useState<string | undefined>();
   const [tag, setTag] = useState<string | undefined>();
@@ -153,13 +157,21 @@ export default function BrowseScreen() {
   const shownRef = useRef(0);
   shownRef.current = cards.length;
 
-  // Deep links from global search preselect a deck filter.
+  // A deck's "See all" (and Browse cards) opens Cards on just that deck, like
+  // the web's /cards?deck=: any search, tag or state filter left from before
+  // is dropped, so the list is the whole deck.
   useEffect(() => {
     if (typeof params.deck === "string" && params.deck) {
       setDeckId(params.deck);
-      router.setParams({ deck: undefined });
+      setTag(undefined);
+      setCardState(undefined);
+      setSearch("");
+      setDebouncedSearch("");
+      setSearchResetKey(params.at ?? params.deck);
+      setSelected(new Set());
+      router.setParams({ deck: undefined, at: undefined });
     }
-  }, [params.deck]);
+  }, [params.deck, params.at]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search), 250);
@@ -230,6 +242,12 @@ export default function BrowseScreen() {
       if (focusedOnceRef.current) void loadRef.current(0, false, true);
       focusedOnceRef.current = true;
     }, []),
+  );
+  // Cards edited on another device, and the app back from the background.
+  // The list re-reads every row shown, so sync reloads are kept a minute apart.
+  useRefreshOnResume(
+    useCallback(() => loadRef.current(0, false, true), []),
+    { syncGapMs: 60_000 },
   );
 
   // Same choices as the web's State filter.
@@ -363,6 +381,7 @@ export default function BrowseScreen() {
           placeholder: "Search cards",
           onChangeText: setSearch,
           onCancel: () => setSearch(""),
+          resetKey: searchResetKey,
         }}
         actions={
           selecting
@@ -494,7 +513,7 @@ export default function BrowseScreen() {
         renderItem={renderCard}
         ListEmptyComponent={
           loading ? (
-            <ActivityIndicator color={colors.accent} style={{ marginTop: 24 }} />
+            <CardRowsSkeleton rows={8} label="Loading your cards" />
           ) : loadFailed ? (
             <LoadError title="Couldn't load your cards" onRetry={() => void load(0, false)} />
           ) : (

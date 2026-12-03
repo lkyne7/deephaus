@@ -5,7 +5,8 @@ import { runInNewContext } from "node:vm";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { fetchMediaBytes, writeApkgStream } from "../../packages/anki-export/src/build";
+import { DEFAULT_MEDIA_PREFETCH, fetchMediaBytes, writeApkgStream } from "../../packages/anki-export/src/build";
+import { throttledProgress } from "../../packages/anki-export/src/run";
 import type { ExportCardRow } from "../../packages/anki-export/src/data";
 import { parseApkg } from "../../packages/apkg/src/importer";
 import { ApkgArchive, loadCollectionBytes } from "../../apps/anki-worker/src/zip-reader";
@@ -22,7 +23,8 @@ const cards: ExportCardRow[] = [
   { id: "1", type: "basic", front: 'One <img src="https://cdn.test/card-media/a.png">', back: "Back one", cloze_text: null, extra: null, tags: ["t"] },
   { id: "2", type: "cloze", front: null, back: null, cloze_text: "Two {{c1::x}} ![pic](https://cdn.test/card-media/noext)", extra: '<img src="https://cdn.test/card-media/a.png">', tags: [] },
   { id: "3", type: "basic", front: 'Three <img src="https://cdn.test/card-media/missing.png">', back: "Back three", cloze_text: null, extra: null, tags: [] },
-  { id: "4", type: "basic", front: "", back: "Skipped", cloze_text: null, extra: null, tags: [] },
+  // Nothing on either side, so there is no card to export.
+  { id: "4", type: "basic", front: "", back: "", cloze_text: null, extra: null, tags: [] },
 ];
 
 const fetchMedia = async (url: string) => MEDIA[url] ?? null;
@@ -214,4 +216,78 @@ describe("fetchMediaBytes", () => {
       await close();
     }
   }, 30_000);
+});
+
+describe("large exports", () => {
+  it("downloads images ahead of the zip in parallel, keeping every image with its card", async () => {
+    const count = 60;
+    let inflight = 0;
+    let peak = 0;
+    const many: ExportCardRow[] = Array.from({ length: count }, (_, i) => ({
+      id: String(i), type: "basic", front: `Q${i} <img src="https://cdn.test/card-media/${i}.png">`, back: `A${i}`,
+      cloze_text: null, extra: null, tags: [],
+    }));
+    const slowFetch = async (url: string) => {
+      inflight += 1;
+      peak = Math.max(peak, inflight);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      inflight -= 1;
+      const i = Number(/\/(\d+)\.png$/.exec(url)![1]);
+      return Uint8Array.from([...PNG, i]);
+    };
+    const outputPath = join(dir, "many.apkg");
+    const result = await writeApkgStream({ deckName: "Many", cards: many, outputPath, fetchMedia: slowFetch });
+
+    expect(result).toMatchObject({ cardCount: count, mediaBundled: count, mediaSkipped: 0 });
+    // The image being written plus the ones prefetched behind it.
+    expect(peak).toBeGreaterThan(4);
+    expect(peak).toBeLessThanOrEqual(DEFAULT_MEDIA_PREFETCH + 1);
+    const parsed = await parseApkg(new Uint8Array(await readFile(outputPath)), { fsrsParamCount: 21 });
+    for (const card of parsed.decks[0].cards) {
+      const i = Number(/^Q(\d+)/.exec(card.front ?? "")![1]);
+      const name = /src="([^"]+)"/.exec(card.front ?? "")![1];
+      expect(parsed.media.get(name)?.at(-1)).toBe(i);
+    }
+  });
+
+  it("honours a smaller media concurrency", async () => {
+    let inflight = 0;
+    let peak = 0;
+    const few: ExportCardRow[] = Array.from({ length: 12 }, (_, i) => ({
+      id: String(i), type: "basic", front: `Q${i} <img src="https://cdn.test/card-media/${i}.png">`, back: "A",
+      cloze_text: null, extra: null, tags: [],
+    }));
+    await writeApkgStream({
+      deckName: "Few", cards: few, outputPath: join(dir, "few.apkg"), mediaConcurrency: 2,
+      fetchMedia: async () => {
+        inflight += 1;
+        peak = Math.max(peak, inflight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inflight -= 1;
+        return PNG;
+      },
+    });
+    expect(peak).toBeLessThanOrEqual(3);
+  });
+});
+
+describe("throttledProgress", () => {
+  it("writes only when the percent or phase changes, plus a keepalive", () => {
+    let clock = 0;
+    const writes: string[] = [];
+    const report = throttledProgress((progress, phase) => { writes.push(`${phase}:${progress}`); }, 30_000, () => clock);
+
+    // 40,830 images spread over the 12–72 media band.
+    for (let done = 1; done <= 40_830; done++) report(12 + (done / 40_830) * 60, "media");
+    expect(writes.length).toBeLessThanOrEqual(61);
+    expect(writes.at(-1)).toBe("media:72");
+
+    report(72, "packaging");
+    expect(writes.at(-1)).toBe("packaging:72");
+    report(72, "packaging");
+    expect(writes.filter((w) => w === "packaging:72")).toHaveLength(1);
+    clock += 30_000;
+    report(72, "packaging");
+    expect(writes.filter((w) => w === "packaging:72")).toHaveLength(2);
+  });
 });

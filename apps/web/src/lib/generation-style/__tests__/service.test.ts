@@ -8,6 +8,7 @@ import {
   isAdaptiveGenerationEnabled,
   loadGenerationStyle,
   loadLearnedStyleSummary,
+  recordReplyFeedback,
   recordRunInstruction,
   resetLearnedStyle,
 } from "@/lib/generation-style/service";
@@ -252,5 +253,99 @@ describe("adaptive generation settings", () => {
       ["card_style_signals", "delete", ["user_id", USER]],
       ["generation_style_profiles", "delete", ["user_id", USER]],
     ]);
+  });
+});
+
+const rating = (minute: number, rating: "up" | "down", extra: { reasons?: string[]; note?: string | null } = {}): Row => ({
+  kind: "feedback",
+  project_id: DECK,
+  before: null,
+  after: {
+    rating,
+    reasons: extra.reasons ?? [],
+    request: "make 20 cards on the limbic system",
+    reply: "Added 20 cards.",
+    cards: [{ type: "basic", front: "What does the amygdala do?", back: "It processes fear, memory and emotional responses in the brain." }],
+  },
+  note: extra.note ?? null,
+  updated_at: at(minute),
+});
+
+describe("reply ratings", () => {
+  const profiles = [
+    { id: "p-learner", project_id: null, guidance: ["Keep answers short."], signals_through: at(3) },
+    { id: "p-deck", project_id: DECK, guidance: [], signals_through: at(3) },
+  ];
+
+  beforeEach(() => {
+    distillStylePreferences.mockReset();
+    vi.stubEnv("OPENAI_API_KEY", "k");
+  });
+
+  it("learns again right away from a thumbs down that says what was wrong", async () => {
+    distillStylePreferences.mockResolvedValue({ learner: ["Keep answers short."], deck: ["Keep answers under 8 words."], tokenUsage: 1, distilled: true });
+    const { client } = fakeSupabase({
+      card_style_signals: [rating(5, "down", { reasons: ["too_long"], note: "answers are way too wordy" }), edit(2), edit(1)],
+      generation_style_profiles: profiles,
+    });
+    const style = await loadGenerationStyle(client, input);
+    expect(distillStylePreferences).toHaveBeenCalledTimes(1);
+    const evidence = distillStylePreferences.mock.calls[0]![0];
+    expect(evidence.feedback).toEqual([
+      expect.objectContaining({
+        rating: "down",
+        reasons: ["Too long or too hard"],
+        comment: "answers are way too wordy",
+        request: "make 20 cards on the limbic system",
+        projectId: DECK,
+      }),
+    ]);
+    expect(evidence.feedback[0].cards).toHaveLength(1);
+    expect(style?.deck?.learned).toEqual(["Keep answers under 8 words."]);
+  });
+
+  it("waits for more before learning from a bare thumbs up or down", async () => {
+    const { client } = fakeSupabase({
+      card_style_signals: [rating(6, "up"), rating(5, "down"), edit(1)],
+      generation_style_profiles: profiles,
+    });
+    await loadGenerationStyle(client, input);
+    expect(distillStylePreferences).not.toHaveBeenCalled();
+  });
+
+  it("saves a rating with the cards it was about, and takes it back", async () => {
+    const { client, writes } = fakeSupabase({
+      cards: [{ id: "c1", type: "cloze", front: null, back: null, cloze_text: "The {{c1::amygdala}} processes fear.", extra: null }],
+    });
+    const base = { userId: USER, projectId: DECK, feedbackId: "f-1", cardIds: ["c1"], request: "make cards", reply: "Added 1 card." };
+    expect(await recordReplyFeedback(client, { ...base, rating: "down", reasons: ["too_easy"], comment: "  too   obvious " })).toBe(true);
+    expect(writes[0]).toMatchObject({
+      table: "card_style_signals",
+      op: "upsert",
+      payload: {
+        id: "f-1",
+        user_id: USER,
+        project_id: DECK,
+        kind: "feedback",
+        note: "too obvious",
+        after: {
+          rating: "down",
+          reasons: ["too_easy"],
+          request: "make cards",
+          reply: "Added 1 card.",
+          cards: [{ type: "cloze", front: null, back: null, cloze_text: "The {{c1::amygdala}} processes fear.", extra: null }],
+        },
+      },
+    });
+
+    await recordReplyFeedback(client, { ...base, rating: null });
+    expect(writes[1]).toMatchObject({ table: "card_style_signals", op: "delete" });
+    expect(writes[1]!.filters.map((filter) => filter.args)).toEqual([["id", "f-1"], ["user_id", USER]]);
+  });
+
+  it("keeps nothing while adaptive generation is off", async () => {
+    const { client, writes } = fakeSupabase({ user_study_settings: [{ adaptive_generation: false }] });
+    expect(await recordReplyFeedback(client, { userId: USER, projectId: DECK, feedbackId: "f-2", rating: "up" })).toBe(false);
+    expect(writes).toEqual([]);
   });
 });

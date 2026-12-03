@@ -19,6 +19,24 @@ function normalizeBaseUrl(baseUrl: string) {
   return baseUrl.replace(/\/$/, "");
 }
 
+/**
+ * Writes that do all their work inside the request (transcribing a video, importing
+ * a small Anki package or a Quizlet paste) and can run well past the usual 30 s write
+ * deadline. Giving up early reports a failure the server then completes, and sending
+ * it again makes everything twice. Each waits a little longer than its route may run.
+ */
+const LONG_WRITE_TIMEOUT_MS: Record<string, number> = {
+  "/api/sources/file": 310_000,
+  "/api/sources/file/from-storage": 310_000,
+  "/api/import/anki": 310_000,
+  "/api/import/quizlet": 70_000,
+};
+
+function writeTimeoutMs(path: string, init?: RequestInit): number | undefined {
+  if ((init?.method ?? "GET").toUpperCase() === "GET") return undefined;
+  return LONG_WRITE_TIMEOUT_MS[path];
+}
+
 export async function apiRequest<T>(
   ctx: RequestContext,
   path: string,
@@ -45,6 +63,7 @@ export async function apiRequest<T>(
       headers,
       credentials: auth.type === "credentials" ? "include" : init?.credentials,
     },
+    writeTimeoutMs(path, init),
   );
   observeServerClock(response.headers.get("date"), sentAt);
   if (!response.ok) {

@@ -1,12 +1,22 @@
 /* Insights: stat tiles, activity heatmap, charts and the leaderboard. */
 
-.dh-insights__deck { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 36px; max-width: 260px; padding: 0 14px; border: 1px solid var(--border-primary); border-radius: 9px; background: var(--bg-surface); color: var(--fg-primary); font: 500 13.5px/18px var(--font-sans); cursor: pointer; }
-.dh-insights__deck:hover { background: var(--bg-surface-2); }
-.dh-insights__deck:focus-within { box-shadow: var(--focus-ring); }
-.dh-insights__deck > i { flex: none; font-size: 16px; }
+.dh-insights__deck-anchor { position: relative; min-width: 0; }
+.dh-insights__deck { display: inline-flex; align-items: center; gap: 7px; height: 36px; max-width: 260px; padding: 0 14px; border: 1px solid var(--border-primary); border-radius: 9px; background: var(--bg-surface); color: var(--fg-primary); font: 500 13.5px/18px var(--font-sans); cursor: pointer; }
+.dh-insights__deck:hover:not(:disabled), .dh-insights__deck[aria-expanded="true"] { background: var(--bg-surface-2); }
+.dh-insights__deck:focus-visible { outline: 0; box-shadow: var(--focus-ring); }
+.dh-insights__deck:disabled { cursor: default; opacity: 0.6; }
+.dh-insights__deck > i { flex: none; font-size: 16px; color: var(--fg-quaternary); }
 .dh-insights__deck-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dh-insights__deck select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.dh-insights__deck select:disabled { cursor: default; }
+
+/* Deck menu: same panel as the Home deck picker. */
+.dh-insights-deck-menu { position: absolute; z-index: 30; top: calc(100% + 8px); right: 0; display: flex; flex-direction: column; width: 320px; max-height: 360px; padding: 6px; overflow: hidden; border: 1px solid var(--border-secondary); border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-md); }
+.dh-insights-deck-menu .dh-menu-sep, .dh-insights-deck-menu > .dh-menu-row { flex: none; }
+.dh-insights-deck-menu__list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.dh-insights-deck-menu__filter { display: flex; flex: none; align-items: center; gap: 8px; height: 34px; margin-bottom: 4px; padding: 0 10px; border-bottom: 1px solid var(--border-secondary); color: var(--fg-quaternary); }
+.dh-insights-deck-menu__filter input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg-primary); font: 400 13.5px/20px var(--font-sans); }
+.dh-insights-deck-menu__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dh-insights-deck-menu__check { flex: none; color: var(--accent-ink); font-size: 16px; }
+.dh-insights-deck-menu__empty { margin: 0; padding: 8px 10px; color: var(--fg-quaternary); font: 400 13px/19px var(--font-sans); }
 
 .dh-insights__stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 14px; transition: opacity var(--motion-base) var(--motion-ease); }
 .dh-insights__stats > div { padding: 14px 18px; border-right: 1px solid var(--border-secondary); border-bottom: 1px solid var(--border-secondary); }
@@ -38,7 +48,7 @@
 .dh-chart-tip b { color: var(--fg-primary); font-weight: 500; font-variant-numeric: tabular-nums lining-nums; }
 .dh-chart-tip span { color: var(--fg-quaternary); }
 
-.dh-chart-table { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.dh-chart-table { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Columns: each slot is the hit target, the mark is capped and rounded at the top */
 .dh-chart-cols { display: flex; align-items: flex-end; height: 112px; }
@@ -70,10 +80,19 @@
 .dh-heat__legend u:first-of-type { margin-left: 3px; }
 
 /* Leaderboard */
-.dh-board { max-height: 340px; overflow-y: auto; transition: opacity var(--motion-base) var(--motion-ease); }
+.dh-board-card .dh-load-error { height: auto; }
+.dh-board-card > .dh-chart__title { flex-wrap: wrap; row-gap: 8px; }
+.dh-board-card > .dh-chart__title > .dh-chart__aside { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; }
+.dh-board-card .dh-seg button { white-space: nowrap; }
+.dh-board-card__note { color: var(--fg-quaternary); font: 400 13px/19px var(--font-sans); }
+.dh-board-pick { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border: 1px solid var(--border-secondary); border-radius: 9px; background: transparent; color: var(--fg-secondary); font: 500 12.5px/18px var(--font-sans); cursor: pointer; }
+.dh-board-pick:hover { background: var(--hover); color: var(--fg-primary); }
+.dh-board { transition: opacity var(--motion-base) var(--motion-ease); }
+/* A quick load never flashes grey: the fade waits, and lifts at once. */
+.dh-insights .dh-board.is-loading { transition-delay: 250ms; }
 .dh-board__row { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 8px; border-radius: 9px; color: var(--fg-primary); font: 400 13.5px/20px var(--font-sans); }
 .dh-board__row.is-me { background: var(--accent-soft); font-weight: 500; }
-.dh-board__rank { width: 18px; flex: none; color: var(--fg-quaternary); font-weight: 400; font-variant-numeric: tabular-nums lining-nums; }
+.dh-board__rank { width: 22px; flex: none; color: var(--fg-quaternary); font-weight: 400; font-variant-numeric: tabular-nums lining-nums; }
 .dh-board__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dh-board__value { flex: none; font-variant-numeric: tabular-nums lining-nums; }
 .dh-board__gap { color: var(--fg-quaternary); font: 400 13px/16px var(--font-sans); text-align: center; }

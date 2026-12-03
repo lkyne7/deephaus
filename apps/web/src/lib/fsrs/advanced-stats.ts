@@ -219,6 +219,243 @@ async function fetchLogsSince(
   return rows;
 }
 
+type StudyDays = ReturnType<typeof studyDays>;
+
+interface DeckCardCounts {
+  due: number;
+  mature: number;
+  reviews: number;
+  passed: number;
+}
+
+/** What Insights shows about the cards themselves, counted one way or another. */
+interface CardSummary {
+  maturity: MaturityBreakdown;
+  stateBreakdown: StateBreakdown;
+  intervalSum: number;
+  intervalCount: number;
+  difficultySum: number;
+  difficultyCount: number;
+  /** Unsuspended cards due on each forecast day (overdue ones on today). */
+  forecast: Map<string, number>;
+  /** By deck id: due and mature cards, and grades since the rating window began. */
+  perDeck: Map<string, DeckCardCounts>;
+  /** Every grade of these cards that was not undone; null when not counted here. */
+  totalReviews: number | null;
+}
+
+interface CardSummaryRpc {
+  totals: {
+    new_cards: number;
+    state_learning: number;
+    state_review: number;
+    state_relearning: number;
+    suspended: number;
+    learning: number;
+    young: number;
+    mature: number;
+    interval_sum: number;
+    interval_count: number;
+    difficulty_sum: number;
+    difficulty_count: number;
+    total_reviews: number;
+  };
+  forecast: Array<{ bucket: number; cards: number }>;
+  per_deck: Array<{ project_id: string; due: number; mature: number; reviews: number; passed: number }>;
+}
+
+function isMissingFunction(error: { code?: string; message?: string }): boolean {
+  return (
+    error.code === "PGRST202" ||
+    /get_advanced_card_stats|does not exist|could not find the function/i.test(error.message ?? "")
+  );
+}
+
+/**
+ * The card counts in one database call (get_advanced_card_stats). Null when the
+ * database doesn't have the function yet, so the caller can count from rows.
+ */
+async function fetchCardSummary(
+  supabase: SupabaseClient,
+  userId: string,
+  deckId: string | null,
+  now: Date,
+  forecastStarts: Date[],
+  logsSince: Date,
+  days: StudyDays,
+): Promise<CardSummary | null> {
+  const { data, error } = await supabase.rpc("get_advanced_card_stats", {
+    p_user_id: userId,
+    p_deck_id: deckId,
+    p_now: now.toISOString(),
+    p_day_starts: forecastStarts.map((at) => at.toISOString()),
+    p_logs_since: logsSince.toISOString(),
+  });
+  if (error) {
+    if (isMissingFunction(error)) return null;
+    throw new Error(error.message);
+  }
+  const result = data as CardSummaryRpc;
+  const t = result.totals;
+  const forecast = new Map<string, number>();
+  for (const row of result.forecast ?? []) {
+    // Bucket 1 is the day starting at forecastStarts[0], today.
+    const date = days.key(Number(row.bucket) - 1);
+    forecast.set(date, (forecast.get(date) ?? 0) + Number(row.cards));
+  }
+  const perDeck = new Map<string, DeckCardCounts>();
+  for (const row of result.per_deck ?? []) {
+    perDeck.set(row.project_id, {
+      due: Number(row.due),
+      mature: Number(row.mature),
+      reviews: Number(row.reviews),
+      passed: Number(row.passed),
+    });
+  }
+  return {
+    maturity: {
+      new: Number(t.new_cards),
+      learning: Number(t.learning),
+      young: Number(t.young),
+      mature: Number(t.mature),
+      suspended: Number(t.suspended),
+    },
+    stateBreakdown: {
+      new: Number(t.new_cards),
+      learning: Number(t.state_learning),
+      review: Number(t.state_review),
+      relearning: Number(t.state_relearning),
+    },
+    intervalSum: Number(t.interval_sum),
+    intervalCount: Number(t.interval_count),
+    difficultySum: Number(t.difficulty_sum),
+    difficultyCount: Number(t.difficulty_count),
+    forecast,
+    perDeck,
+    totalReviews: Number(t.total_reviews),
+  };
+}
+
+/**
+ * The same counts from the rows: every card of the decks, then each card's
+ * first schedule. Slow on a large account (a request per 200 cards); used only
+ * where get_advanced_card_stats is missing.
+ */
+async function cardSummaryFromRows(
+  supabase: SupabaseClient,
+  userId: string,
+  deckIds: string[],
+  deckId: string | null,
+  rightNow: Date,
+  forecastStarts: Date[],
+  days: StudyDays,
+  recentLogs: LogRow[],
+): Promise<CardSummary> {
+  const { deckByCard } = await loadDeckCardIndex(supabase, deckIds, deckId);
+  const reviewByCard: Map<string, ReviewRow> = await fetchReviewsForCardIds(
+    supabase,
+    userId,
+    Array.from(deckByCard.keys()),
+  );
+
+  const maturity: MaturityBreakdown = { new: 0, learning: 0, young: 0, mature: 0, suspended: 0 };
+  const stateBreakdown: StateBreakdown = { new: 0, learning: 0, review: 0, relearning: 0 };
+  let intervalSum = 0;
+  let intervalCount = 0;
+  let difficultySum = 0;
+  let difficultyCount = 0;
+  const now = rightNow.getTime();
+  const forecastEnd = forecastStarts[forecastStarts.length - 1]!.getTime();
+  const forecast = new Map<string, number>();
+  const perDeck = new Map<string, DeckCardCounts>();
+  const deckCounts = (pid: string) => {
+    let counts = perDeck.get(pid);
+    if (!counts) {
+      counts = { due: 0, mature: 0, reviews: 0, passed: 0 };
+      perDeck.set(pid, counts);
+    }
+    return counts;
+  };
+
+  for (const [cardId, pid] of deckByCard) {
+    const r = reviewByCard.get(cardId);
+    if (!r || r.state === 0) {
+      maturity.new += 1;
+      stateBreakdown.new += 1;
+      continue;
+    }
+    if (r.suspended) maturity.suspended += 1;
+
+    if (r.state === 1) stateBreakdown.learning += 1;
+    else if (r.state === 2) stateBreakdown.review += 1;
+    else if (r.state === 3) stateBreakdown.relearning += 1;
+
+    if (!r.suspended) {
+      if (r.state === 1 || r.state === 3) {
+        maturity.learning += 1;
+      } else if (r.state === 2) {
+        if (r.scheduled_days >= MATURE_INTERVAL_DAYS) {
+          maturity.mature += 1;
+          deckCounts(pid).mature += 1;
+        } else maturity.young += 1;
+      }
+    }
+
+    if (r.state === 2) {
+      intervalSum += r.scheduled_days;
+      intervalCount += 1;
+    }
+    difficultySum += r.difficulty;
+    difficultyCount += 1;
+
+    // Upcoming workload, overdue cards on today.
+    if (!r.suspended) {
+      const dueMs = new Date(r.due).getTime();
+      if (dueMs <= now) deckCounts(pid).due += 1;
+      if (dueMs < forecastEnd) {
+        const key = dueMs <= now ? days.today : days.keyOf(new Date(dueMs));
+        forecast.set(key, (forecast.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  for (const log of recentLogs) {
+    const pid = deckByCard.get(log.card_id);
+    if (!pid) continue;
+    const counts = deckCounts(pid);
+    counts.reviews += 1;
+    if (log.rating >= 2) counts.passed += 1;
+  }
+
+  return {
+    maturity,
+    stateBreakdown,
+    intervalSum,
+    intervalCount,
+    difficultySum,
+    difficultyCount,
+    forecast,
+    perDeck,
+    totalReviews: null,
+  };
+}
+
+/** Grades that were not undone, all of the user's or one deck's (through the join). */
+async function countReviews(
+  supabase: SupabaseClient,
+  userId: string,
+  deckId: string | null,
+): Promise<number> {
+  let q = supabase
+    .from("review_logs")
+    .select(deckId ? `id${DECK_LOG_JOIN}` : "*", { count: "exact", head: true })
+    .eq("undone", false)
+    .eq("user_id", userId);
+  if (deckId) q = q.eq(DECK_LOG_FILTER, deckId);
+  const { count } = await q;
+  return count ?? 0;
+}
+
 export async function getAdvancedStats(
   supabase: SupabaseClient,
   userId: string,
@@ -251,8 +488,6 @@ export async function getAdvancedStats(
     return emptyStats(deckId, deckName, windows);
   }
 
-  const { deckByCard } = await loadDeckCardIndex(supabase, deckIds, deckId);
-  const cardIds = Array.from(deckByCard.keys());
   const totalCards = deckId
     ? await countDeckCards(supabase, deckId)
     : await countTotalUserCards(supabase, userId, deckIds);
@@ -271,88 +506,41 @@ export async function getAdvancedStats(
   const sinceStreak = streakWindowStart(rightNow);
   // A deck's streak is counted from its own logs, read once for both uses.
   const sinceDeckLogs = sinceStreak < sinceLogs ? sinceStreak : sinceLogs;
+  // When each forecast day begins, today first, then the end of the last day.
+  const forecastStarts = Array.from({ length: windows.forecast + 1 }, (_, i) =>
+    days.startOf(days.key(i)),
+  );
 
-  const [reviewByCard, totalReviewsRes, loadedLogs, cardCountByDeck] =
-    await Promise.all([
-      fetchReviewsForCardIds(supabase, userId, cardIds),
-      (() => {
-        let q = supabase
-          .from("review_logs")
-          .select(deckId ? `id${DECK_LOG_JOIN}` : "*", { count: "exact", head: true })
-          .eq("undone", false)
-    .eq("user_id", userId);
-        if (deckId) q = q.eq(DECK_LOG_FILTER, deckId);
-        return q;
-      })(),
-      fetchLogsSince(supabase, userId, (deckId ? sinceDeckLogs : sinceLogs).toISOString(), deckId),
-      deckId ? Promise.resolve(new Map<string, number>()) : fetchCardCountsByDeck(supabase, deckIds),
-    ]);
+  const [summaryFromDb, accountReviews, loadedLogs, cardCountByDeck] = await Promise.all([
+    fetchCardSummary(supabase, userId, deckId, rightNow, forecastStarts, sinceLogs, days),
+    // One deck's total comes with the card summary: through the join it took
+    // about 2 s on a deck of 20,000 reviews. The account's own count is quick.
+    deckId ? Promise.resolve(null) : countReviews(supabase, userId, null),
+    fetchLogsSince(supabase, userId, (deckId ? sinceDeckLogs : sinceLogs).toISOString(), deckId),
+    deckId ? Promise.resolve(new Map<string, number>()) : fetchCardCountsByDeck(supabase, deckIds),
+  ]);
   const recentLogs = deckId
     ? loadedLogs.filter((log) => Date.parse(log.review) >= sinceLogs.getTime())
     : loadedLogs;
+  // A database without get_advanced_card_stats yet: count from the rows.
+  const summary =
+    summaryFromDb ??
+    (await cardSummaryFromRows(supabase, userId, deckIds, deckId, rightNow, forecastStarts, days, recentLogs));
+  const totalReviews =
+    accountReviews ?? summary.totalReviews ?? (await countReviews(supabase, userId, deckId));
+  const {
+    maturity,
+    stateBreakdown,
+    intervalSum,
+    intervalCount,
+    difficultySum,
+    difficultyCount,
+  } = summary;
 
-  // --- Card-state derived metrics (maturity, state breakdown, interval) ---
-  const maturity: MaturityBreakdown = { new: 0, learning: 0, young: 0, mature: 0, suspended: 0 };
-  const stateBreakdown: StateBreakdown = { new: 0, learning: 0, review: 0, relearning: 0 };
-  let intervalSum = 0;
-  let intervalCount = 0;
-  let difficultySum = 0;
-  let difficultyCount = 0;
-  const now = rightNow.getTime();
-
-  // Forecast buckets: day 0 (includes overdue) .. FORECAST_DAYS-1.
-  const forecastEnd = days.startOf(days.key(windows.forecast)).getTime();
-  const forecastMap = new Map<string, number>();
-  for (let i = 0; i < windows.forecast; i++) {
-    forecastMap.set(days.key(i), 0);
-  }
-  const todayKey = days.today;
-
-  for (const cardId of cardIds) {
-    const r = reviewByCard.get(cardId);
-    if (!r || r.state === 0) {
-      maturity.new += 1;
-      stateBreakdown.new += 1;
-      continue;
-    }
-    if (r.suspended) {
-      maturity.suspended += 1;
-    }
-
-    if (r.state === 1) stateBreakdown.learning += 1;
-    else if (r.state === 2) stateBreakdown.review += 1;
-    else if (r.state === 3) stateBreakdown.relearning += 1;
-
-    if (!r.suspended) {
-      if (r.state === 1 || r.state === 3) {
-        maturity.learning += 1;
-      } else if (r.state === 2) {
-        if (r.scheduled_days >= MATURE_INTERVAL_DAYS) maturity.mature += 1;
-        else maturity.young += 1;
-      }
-    }
-
-    if (r.state === 2) {
-      intervalSum += r.scheduled_days;
-      intervalCount += 1;
-    }
-    difficultySum += r.difficulty;
-    difficultyCount += 1;
-
-    // Upcoming workload.
-    if (!r.suspended) {
-      const dueMs = new Date(r.due).getTime();
-      if (dueMs < forecastEnd) {
-        const key = dueMs <= now ? todayKey : days.keyOf(new Date(dueMs));
-        if (forecastMap.has(key)) forecastMap.set(key, (forecastMap.get(key) ?? 0) + 1);
-        else if (dueMs <= now) forecastMap.set(todayKey, (forecastMap.get(todayKey) ?? 0) + 1);
-      }
-    }
-  }
-
-  const dueForecast: DayCount[] = Array.from(forecastMap.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([date, count]) => ({ date, count }));
+  const dueForecast: DayCount[] = Array.from({ length: windows.forecast }, (_, i) => {
+    const date = days.key(i);
+    return { date, count: summary.forecast.get(date) ?? 0 };
+  });
 
   // --- Review-log derived metrics (ratings, retention, daily series) ---
   const ratingDistribution: RatingDistribution = { again: 0, hard: 0, good: 0, easy: 0 };
@@ -406,39 +594,18 @@ export async function getAdvancedStats(
   // --- Per-deck rows (only meaningful for the all-decks scope) ---
   const perDeck: DeckStatRow[] = [];
   if (!deckId) {
-    const deckDue = new Map<string, number>();
-    const deckMature = new Map<string, number>();
-    for (const [cardId, pid] of deckByCard) {
-      const r = reviewByCard.get(cardId);
-      if (!r || r.suspended) continue;
-      if (r.state !== 0 && new Date(r.due).getTime() <= now) {
-        deckDue.set(pid, (deckDue.get(pid) ?? 0) + 1);
-      }
-      if (r.state === 2 && r.scheduled_days >= MATURE_INTERVAL_DAYS) {
-        deckMature.set(pid, (deckMature.get(pid) ?? 0) + 1);
-      }
-    }
-
-    const deckReviews = new Map<string, number>();
-    const deckPassed = new Map<string, number>();
-    for (const log of recentLogs) {
-      const pid = deckByCard.get(log.card_id);
-      if (!pid) continue;
-      deckReviews.set(pid, (deckReviews.get(pid) ?? 0) + 1);
-      if (log.rating >= 2) deckPassed.set(pid, (deckPassed.get(pid) ?? 0) + 1);
-    }
-
     for (const deck of deckRows) {
       const total = cardCountByDeck.get(deck.id) ?? 0;
       if (total === 0) continue;
-      const reviews = deckReviews.get(deck.id) ?? 0;
-      const passed = deckPassed.get(deck.id) ?? 0;
+      const counts = summary.perDeck.get(deck.id);
+      const reviews = counts?.reviews ?? 0;
+      const passed = counts?.passed ?? 0;
       perDeck.push({
         deck_id: deck.id,
         name: deck.deck_name || deck.name,
         total_cards: total,
-        due: deckDue.get(deck.id) ?? 0,
-        mature: deckMature.get(deck.id) ?? 0,
+        due: counts?.due ?? 0,
+        mature: counts?.mature ?? 0,
         reviews_90d: reviews,
         retention_90d: reviews > 0 ? passed / reviews : null,
       });
@@ -468,7 +635,7 @@ export async function getAdvancedStats(
   return {
     scope: { deck_id: deckId, deck_name: deckName },
     total_cards: totalCards,
-    total_reviews: totalReviewsRes.count ?? 0,
+    total_reviews: totalReviews,
     reviews_30d: reviews30d,
     retention_30d: retention30d,
     retention_window_days: windows.retention,

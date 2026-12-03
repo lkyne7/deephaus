@@ -13,6 +13,7 @@ import { isAiCreditsExhaustedMessage } from "@/lib/credits/exhausted-message";
 import { useUsageLimitCopy } from "@/lib/credits/use-usage-limit";
 import { useSettings } from "@/components/settings/settings-context";
 import { useAutoDismiss } from "@/lib/use-auto-dismiss";
+import { useSidebarRecentsVisible } from "@/lib/sidebar-recents-visibility";
 
 function pickBannerTask(tasks: BackgroundTask[]) {
   const running = tasks.filter((task) => task.status === "running");
@@ -32,19 +33,20 @@ function taskHref(task: BackgroundTask) {
 }
 
 export function BackgroundTasksBanner() {
-  const { tasks, activeCount, dismissTask, inlineProjectId } = useBackgroundTasks();
+  const { tasks, dismissTask, inlineProjectId } = useBackgroundTasks();
   const { openSettings } = useSettings();
   const usageLimit = useUsageLimitCopy();
-  // The Create page reports its open deck's progress in the conversation.
-  const task = pickBannerTask(
-    inlineProjectId
-      ? tasks.filter(
-          (candidate) =>
-            candidate.projectId !== inlineProjectId ||
-            (candidate.kind !== "generation" && candidate.kind !== "source"),
-        )
-      : tasks,
-  );
+  const recentsVisible = useSidebarRecentsVisible();
+  // The Create page reports its open deck's progress in the conversation, and
+  // an open sidebar shows every deck's generation on its Recents row.
+  const shown = tasks.filter((candidate) => {
+      const createWork = candidate.kind === "generation" || candidate.kind === "source";
+      if (!createWork) return true;
+      if (recentsVisible) return false;
+      return !inlineProjectId || candidate.projectId !== inlineProjectId;
+  });
+  const task = pickBannerTask(shown);
+  const activeCount = shown.filter((candidate) => candidate.status === "running").length;
   const [, setNowTick] = useState(0);
 
   // Refresh ETA every second while a task is running.
@@ -60,11 +62,13 @@ export function BackgroundTasksBanner() {
 
   // Successes fade on their own; failures stay until the user dismisses them,
   // otherwise a missed 6-second toast makes an upload look like it vanished.
+  // A finished export that carries progress stays up: it says how to keep
+  // that progress when importing into Anki.
   useAutoDismiss(
     () => {
       if (task) dismissTask(task.id);
     },
-    Boolean(task && task.status === "ready"),
+    Boolean(task && task.status === "ready" && !(task.kind === "anki-export" && task.exportCarriesProgress)),
     task?.id,
   );
 

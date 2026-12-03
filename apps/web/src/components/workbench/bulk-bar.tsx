@@ -51,39 +51,3 @@ export function BulkBar({
     </div>
   );
 }
-
-/**
- * "Select all" beside a list's count, or "Clear selection" once every row is
- * selected. Hidden when the list has fewer than two rows.
- */
-export function SelectAllToggle({
-  rowCount,
-  allSelected,
-  onSelectAll,
-  onClear,
-  title,
-}: {
-  rowCount: number;
-  allSelected: boolean;
-  onSelectAll: () => void;
-  onClear: () => void;
-  /** Says what "all" covers, e.g. "Select the 50 loaded cards". */
-  title?: string;
-}) {
-  if (rowCount < 2) return null;
-  return allSelected ? (
-    <button type="button" className="btn btn-ghost btn-sm" onClick={onClear}>
-      Clear selection
-    </button>
-  ) : (
-    <button
-      type="button"
-      className="btn btn-ghost btn-sm"
-      onClick={onSelectAll}
-      title={title}
-      aria-keyshortcuts="Meta+A Control+A"
-    >
-      Select all
-    </button>
-  );
-}

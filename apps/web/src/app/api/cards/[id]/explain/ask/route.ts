@@ -71,7 +71,13 @@ export const POST = withApiTiming(async function POST(
       const next: ExplainThreadMessage[] = [
         ...thread,
         { role: "user", text: body.message, created_at: now },
-        { role: "assistant", text: reply.text, suggestion: reply.suggestion, created_at: now },
+        {
+          role: "assistant",
+          text: reply.text,
+          suggestion: reply.suggestion,
+          ...(reply.sources.length > 0 ? { sources: reply.sources } : {}),
+          created_at: now,
+        },
       ];
       return saveExplanation(supabase, user!.id, card, row, { thread: next, model: reply.model });
     },

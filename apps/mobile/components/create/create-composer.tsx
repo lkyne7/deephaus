@@ -50,6 +50,8 @@ const ReactNativeComposer = forwardRef<ComposerHandle, ComposerProps>(function R
     onSend,
     canSend,
     sending,
+    onStop,
+    stopLabel = "Stop",
     onFocus,
     onBlur,
   },
@@ -162,6 +164,16 @@ const ReactNativeComposer = forwardRef<ComposerHandle, ComposerProps>(function R
             />
           )}
         </Pressable>
+        {onStop ? (
+          <Pressable
+            onPress={onStop}
+            accessibilityRole="button"
+            accessibilityLabel={stopLabel}
+            style={({ pressed }) => [styles.send, pressed && styles.pressed]}
+          >
+            <View style={styles.stopSquare} />
+          </Pressable>
+        ) : (
         <Pressable
           onPress={onSend}
           disabled={!canSend || sending}
@@ -185,6 +197,7 @@ const ReactNativeComposer = forwardRef<ComposerHandle, ComposerProps>(function R
             />
           )}
         </Pressable>
+        )}
       </View>
     </View>
   );
@@ -192,6 +205,7 @@ const ReactNativeComposer = forwardRef<ComposerHandle, ComposerProps>(function R
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
+    stopSquare: { width: 12, height: 12, borderRadius: 2.5, backgroundColor: colors.actionBrandFg },
     attachment: {
       flexDirection: "row",
       alignItems: "center",

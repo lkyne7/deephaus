@@ -7,6 +7,7 @@ import {
   resolveReviewOrder,
   type ReviewContext,
   MAX_SESSION_NEW_LIMIT,
+  type NewCardPosition,
   type ReviewOrderSettings,
   type StudyQueueOptions,
 } from "@deephaus/shared";
@@ -121,6 +122,7 @@ export interface LocalReviewCardPayload {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data: unknown;
+  one_by_one: boolean;
   tags: string[];
   state: number;
   due: string;
@@ -137,6 +139,8 @@ export interface LocalStudyQueuePayload {
   /** IANA timezone the rollover hour is read in; null means the device's own. */
   timezone: string | null;
   learn_ahead: boolean;
+  /** Where the deck puts new cards; a combined session holds "after" decks' new cards to the end. */
+  new_card_position: NewCardPosition;
   counts: {
     due: number;
     new: number;
@@ -169,6 +173,7 @@ function queueItemToPayload(
     cloze_text: item.card.cloze_text,
     extra: item.card.extra,
     occlusion_data: item.card.occlusion_data ?? null,
+    one_by_one: item.card.one_by_one === true,
     tags: item.card.tags ?? [],
     state: item.review ? row.state : 0,
     due: item.review ? row.due : now.toISOString(),
@@ -262,6 +267,7 @@ export async function getLocalStudyQueuePayload(
     day_start_hour: global.day_start_hour,
     timezone: global.timezone,
     learn_ahead: session.usedLearnAhead,
+    new_card_position: settings.reviewOrder.newCardPosition,
     counts: {
       due: session.due.length,
       new: session.newTotal,
@@ -416,13 +422,16 @@ export async function restoreLocalReviewState(
 
   if (!input.logId)
     throw new Error("Refresh your study session before undoing a review.");
+  // `+user_id` keeps these on the card indexes. A bare `user_id=?` makes SQLite
+  // pick the user's index and read every review in the account (0.3-0.4 s each
+  // on a 37k-review replica, which was most of the wait after pressing Undo).
   await db.writeTransaction(async (tx) => {
     const target = await tx.getOptional<{
       id: string;
       review: string;
       previous_state: string | null;
     }>(
-      `SELECT id,review,previous_state FROM review_logs WHERE id=? AND user_id=? AND card_id=? AND cloze_ord=?`,
+      `SELECT id,review,previous_state FROM review_logs WHERE id=? AND +user_id=? AND card_id=? AND cloze_ord=?`,
       [input.logId, input.userId, input.cardId, input.clozeOrd],
     );
     if (!target) throw new Error("Sync this review before undoing it.");
@@ -431,11 +440,11 @@ export async function restoreLocalReviewState(
       input.logId,
     ]);
     const winner = await tx.getOptional<{ next_state: string | null }>(
-      `SELECT next_state FROM review_logs WHERE card_id=? AND user_id=? AND cloze_ord=? AND COALESCE(undone,0)=0 ORDER BY julianday(review) DESC,id DESC LIMIT 1`,
+      `SELECT next_state FROM review_logs WHERE card_id=? AND +user_id=? AND cloze_ord=? AND COALESCE(undone,0)=0 ORDER BY julianday(review) DESC,id DESC LIMIT 1`,
       [input.cardId, input.userId, input.clozeOrd],
     );
     const current = await tx.getOptional<CardReviewRow>(
-      `SELECT * FROM card_reviews WHERE card_id=? AND user_id=? AND cloze_ord=?`,
+      `SELECT * FROM card_reviews WHERE card_id=? AND +user_id=? AND cloze_ord=?`,
       [input.cardId, input.userId, input.clozeOrd],
     );
     if (
@@ -447,7 +456,7 @@ export async function restoreLocalReviewState(
       input.reviewState = JSON.parse(winner.next_state) as CardReviewRow;
     else if (!winner) {
       const first = await tx.getOptional<{ previous_state: string | null }>(
-        `SELECT previous_state FROM review_logs WHERE card_id=? AND user_id=? AND cloze_ord=? ORDER BY created_at,id LIMIT 1`,
+        `SELECT previous_state FROM review_logs WHERE card_id=? AND +user_id=? AND cloze_ord=? ORDER BY created_at,id LIMIT 1`,
         [input.cardId, input.userId, input.clozeOrd],
       );
       input.reviewState = first?.previous_state
@@ -471,9 +480,30 @@ export async function restoreLocalReviewState(
 
     if (input.reviewState == null) {
       if (existing) {
-        await tx.execute(`DELETE FROM card_reviews WHERE id = ?`, [
-          existing.id,
-        ]);
+        // The suspended flag lives on this row. A card suspended after the
+        // review being undone created the row stays suspended: keep the row
+        // as the placeholder a never-studied suspended card has (a new card
+        // at version 0), as restore_card_review does. Deleting it would hand
+        // the card back to study.
+        const flag = await tx.getOptional<{ suspended: number | null }>(
+          `SELECT suspended FROM card_reviews WHERE id = ?`,
+          [existing.id],
+        );
+        if (Number(flag?.suspended ?? 0) !== 0) {
+          await tx.execute(
+            `UPDATE card_reviews SET
+               due = ?, stability = 0, difficulty = 0, elapsed_days = 0,
+               scheduled_days = 0, learning_steps = 0, reps = 0, lapses = 0,
+               state = 0, last_review = NULL, stability_fast = NULL,
+               fsrs_version = 6, version = 0, updated_at = ?
+             WHERE id = ?`,
+            [nowIso, nowIso, existing.id],
+          );
+        } else {
+          await tx.execute(`DELETE FROM card_reviews WHERE id = ?`, [
+            existing.id,
+          ]);
+        }
       }
     } else {
       const state = input.reviewState;
@@ -587,6 +617,24 @@ export async function restoreLocalReviewState(
       now,
     }),
   };
+}
+
+/**
+ * Whether the card is on this device. A card deleted on another device leaves
+ * the replica at the next sync, but a study session or list opened before then
+ * still shows it. Answering or suspending it here would look saved, be refused
+ * by the server ("Card not found") and be dropped, so callers check first and
+ * answer as the server does: 404.
+ */
+export async function localCardExists(
+  db: AbstractPowerSyncDatabase,
+  cardId: string,
+): Promise<boolean> {
+  const row = await db.getOptional<{ id: string }>(
+    `SELECT id FROM cards WHERE id = ?`,
+    [cardId],
+  );
+  return row != null;
 }
 
 /** Suspend/unsuspend every ordinal of a card locally. */

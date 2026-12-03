@@ -10,7 +10,9 @@ import {
 import { isValidTimeZone } from "@/lib/exams/time";
 
 const idArray = z.array(z.string().uuid()).max(500);
-const tagArray = z.array(z.string().trim().min(1).max(100)).max(100);
+// Anki subtag paths run long (AnKing's reach 211 characters), and an exam
+// stores the full path of each tag it covers.
+const tagArray = z.array(z.string().trim().min(1).max(500)).max(100);
 
 // What a student can choose: decks, sources and tags. Chunk and card lists
 // stay in the stored shape for callers that build selections another way.

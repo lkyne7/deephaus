@@ -124,7 +124,7 @@ export function HomeComposer({ placeholder, variant = "flat", decks = [] }: Prop
           </button>
           {menu === "add" ? (
             <div className="dh-home-composer__menu" role="menu">
-              <Link href="/create" role="menuitem" className="dh-menu-row">
+              <Link href="/create?new=1" role="menuitem" className="dh-menu-row">
                 <i className="ri-attachment-2" aria-hidden />
                 Add a source
               </Link>
@@ -212,6 +212,7 @@ export function HomeComposer({ placeholder, variant = "flat", decks = [] }: Prop
           <VoicePromptButton
             className="dh-home-tool"
             status={voice.status}
+            levelRef={voice.levelRef}
             seconds={voice.seconds}
             disabled={!online && voice.status === "idle"}
             onToggle={voice.toggle}

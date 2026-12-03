@@ -18,11 +18,12 @@ import {
 } from "@deephaus/shared";
 import { router, type Href } from "expo-router";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeInDown, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { REVIEW_GRADES, gradeColor } from "@/components/study/review-dock";
 import { Button } from "@/components/ui/button";
+import { SkeletonGroup, SkeletonLine } from "@/components/ui/skeleton";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { NativeSheet } from "@/components/ui/native-sheet";
 import { PressableScale } from "@/components/ui/pressable-scale";
@@ -188,9 +189,11 @@ export function SessionFinish({
 
   if (!plan) {
     return (
-      <View style={styles.loading}>
-        <ActivityIndicator color={colors.accent} />
-      </View>
+      <SkeletonGroup label="Adding up your session" style={styles.content}>
+        <SkeletonLine width="82%" fontSize={33} lineHeight={39} />
+        <SkeletonLine width="58%" fontSize={33} lineHeight={39} />
+        <SkeletonLine width="70%" fontSize={16} lineHeight={22} style={{ marginTop: 8 }} />
+      </SkeletonGroup>
     );
   }
 
@@ -502,7 +505,7 @@ export function SessionFinish({
           detail="Your next chapter or notes"
           onPress={() => {
             leave();
-            openSection("home", { deck: deckId, deckName: name });
+            openSection("create", { deck: deckId, deckName: name });
           }}
         />,
       ];

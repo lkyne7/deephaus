@@ -21,6 +21,9 @@ const CHUNK_SIZE = 6 * 1024 * 1024;
  * into memory.
  */
 export async function uploadExportFile(options: UploadExportOptions): Promise<void> {
+  // Progress callbacks run one after another and finish before this resolves,
+  // so a late "98%" write can never land after the caller marks the job done.
+  let progressChain: Promise<void> = Promise.resolve();
   await new Promise<void>((resolve, reject) => {
     const stream = createReadStream(options.filePath);
     const upload = new Upload(stream, {
@@ -54,7 +57,9 @@ export async function uploadExportFile(options: UploadExportOptions): Promise<vo
         reject(new Error(`Export upload failed: ${error.message}`));
       },
       onProgress: (sent, total) => {
-        void options.onProgress?.(sent, total);
+        progressChain = progressChain
+          .then(() => options.onProgress?.(sent, total))
+          .catch(() => undefined);
       },
       onSuccess: () => {
         stream.destroy();
@@ -63,4 +68,5 @@ export async function uploadExportFile(options: UploadExportOptions): Promise<vo
     });
     upload.start();
   });
+  await progressChain;
 }

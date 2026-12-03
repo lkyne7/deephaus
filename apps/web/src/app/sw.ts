@@ -15,7 +15,47 @@ self.addEventListener("activate", (event) => {
   // cache. Remove those entries so empty/stale user data cannot survive an
   // application upgrade.
   event.waitUntil(caches.delete("apis"));
+  // Not waited for: activation must not hang on the network.
+  void refreshSavedPages();
 });
+
+/** A page's address without its query: the one copy of a page is kept under this. */
+function pageKey(url: string): string {
+  const key = new URL(url);
+  key.search = "";
+  key.hash = "";
+  return key.href;
+}
+
+/**
+ * A new release has taken over. The pages saved for offline use were rendered
+ * by the last one and load its scripts, which are no longer kept, so offline
+ * they would open as a blank or broken page once the browser dropped the old
+ * scripts. Fetch each saved page again, a couple at a time. A page that can't
+ * be fetched now (offline, signed out) keeps its old copy.
+ */
+async function refreshSavedPages(): Promise<void> {
+  try {
+    const cache = await caches.open(PAGES_CACHE_NAME.html);
+    const urls = [...new Set((await cache.keys()).map((request) => pageKey(request.url)))];
+    const next = async () => {
+      for (let url = urls.pop(); url; url = urls.pop()) {
+        try {
+          const response = await fetch(url, { credentials: "same-origin", redirect: "manual" });
+          if (response.status !== 200 || response.redirected) continue;
+          const stale = await cache.keys(url, { ignoreSearch: true });
+          await Promise.all(stale.map((request) => cache.delete(request)));
+          await cache.put(url, response);
+        } catch {
+          // Keep the old copy.
+        }
+      }
+    };
+    await Promise.all([next(), next()]);
+  } catch {
+    // Cache Storage unavailable: nothing was saved.
+  }
+}
 
 const serwist = new Serwist({
   precacheEntries: self.__SW_MANIFEST,
@@ -41,9 +81,53 @@ const serwist = new Serwist({
         (request.mode === "navigate" || request.headers.get("Content-Type")?.includes("text/html") === true),
       handler: new NetworkFirst({
         cacheName: PAGES_CACHE_NAME.html,
+        // One copy per page, under its path without the query (see the
+        // plugin below): offline "/decks?deck=…" or "/review?decks=…" found
+        // nothing and showed the offline page, because only the address first
+        // opened had been saved. The saved shell reads the query itself, so
+        // the same path with any query can use it. `ignoreSearch` also finds
+        // a copy saved with its query by the in-app navigation hook.
+        matchOptions: { ignoreSearch: true },
         // Room for the desktop route warm-up (7 core routes + up to 20 decks)
-        // on top of pages the user visits.
-        plugins: [new ExpirationPlugin({ maxEntries: 64, maxAgeSeconds: 24 * 60 * 60 })],
+        // on top of pages the user visits. The network is always tried first,
+        // so the age limit only matters offline: at a day, opening the app
+        // offline two days after last using it showed "You're offline" with
+        // the whole library on the device.
+        // Counted from when a page was last opened, not from when it was
+        // fetched: pages reached by moving around inside the app are never
+        // fetched again, so their saved copies kept the date of the first visit.
+        plugins: [
+          new ExpirationPlugin({
+            maxEntries: 64,
+            maxAgeSeconds: 30 * 24 * 60 * 60,
+            maxAgeFrom: "last-used",
+          }),
+          {
+            cacheKeyWillBeUsed: async ({ request }) => pageKey(request.url),
+            // A page asked for after the sign-in ran out answers with a
+            // redirect to the sign-in page. Saved under the page's own
+            // address, it was replayed offline later, and someone signed in
+            // again with all their cards on the device looked signed out.
+            cacheWillUpdate: async ({ response }) =>
+              response.type === "opaqueredirect" || response.redirected || response.status !== 200
+                ? null
+                : response,
+            // The copy just saved is the newest: older copies of the same
+            // page kept with a query would be found first and shown instead.
+            cacheDidUpdate: async ({ cacheName, request }) => {
+              const cache = await caches.open(cacheName);
+              const copies = await cache.keys(request.url, { ignoreSearch: true });
+              await Promise.all(
+                copies
+                  .filter((copy) => copy.url !== request.url)
+                  .map((copy) => cache.delete(copy)),
+              );
+            },
+            // A followed redirect can't answer a page load; treat it as not saved.
+            cachedResponseWillBeUsed: async ({ cachedResponse }) =>
+              cachedResponse?.redirected ? null : (cachedResponse ?? null),
+          },
+        ],
       }),
     },
     ...defaultCache,

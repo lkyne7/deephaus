@@ -35,7 +35,7 @@
 .dh-home-today__foot { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-top: 1px solid var(--border-secondary); }
 
 /* Composer */
-.dh-home-composer { position: relative; padding: 10px 10px 8px; border: 1px solid var(--border-secondary); border-radius: 16px; background: var(--bg-surface); box-shadow: var(--shadow-sm); transition: border-color var(--motion-fast) var(--motion-ease); }
+.dh-home-composer { position: relative; padding: 10px 10px 8px; border: 1px solid var(--border-secondary); border-radius: 16px; background: var(--bg-surface); box-shadow: var(--shadow-md); transition: border-color var(--motion-fast) var(--motion-ease); }
 .dh-home-composer:focus-within { border-color: var(--border-primary); }
 .dh-home-composer--start { padding: 14px 12px 10px; border-radius: 20px; box-shadow: var(--shadow-md); }
 .dh-home-composer__input { display: block; width: 100%; min-height: 30px; max-height: 160px; padding: 2px 6px; border: 0; outline: 0; resize: none; box-sizing: border-box; background: transparent; color: var(--fg-primary); font: 400 14px/23px var(--font-sans); }

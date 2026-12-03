@@ -65,8 +65,12 @@ import {
   type AgentChanges,
   type AgentThreadMessage,
   type ThreadMessage,
+  type ThreadSourceRef,
 } from "@/components/create/create-thread";
 import { DeckMenu } from "@/components/create/deck-menu";
+import { StyleGuideDialog } from "@/components/create/style-guide-dialog";
+import { ReplyFeedbackDialog } from "@/components/create/reply-feedback-dialog";
+import type { ReplyRating } from "@/lib/create-agent/feedback";
 import { restoreConversation, serializeConversation } from "@/components/create/thread-storage";
 import {
   attachmentIcon,
@@ -101,8 +105,12 @@ import { useSettings } from "@/components/settings/settings-context";
 import { prefetchSourceDocument } from "@/lib/sources/source-document-cache";
 import { sourceTypeIconClass, sourceTypeLabel } from "@/lib/sources/file-types";
 import { taskJobIds, useNewCardReview } from "@/lib/create/new-card-review";
+import { forgetCreateDeck, pickResumeDeck, readLastCreateDeck, rememberCreateDeck } from "@/lib/create/last-deck";
 import { cardEditorKey, mergeRefreshedPage, withBumpedRevisions } from "@/lib/create/card-list";
 import { apiFetch } from "@/lib/api/fetch";
+import { cacheKeys } from "@/lib/client-cache/keys";
+import { mutate as mutateSwr } from "swr";
+import { isBlockRef, type SourceSection } from "@/lib/sources/section-names";
 import { isAuthNetworkError } from "@/lib/auth-errors";
 import "@/components/rich-text/rich-text.css";
 import "@/components/create/create-chat.css";
@@ -111,6 +119,17 @@ type DeckOption = { id: string; name: string };
 type SourceViewTab = "notes" | "original";
 
 const NEW_DECK_VALUE = "__new__";
+
+/** Decks with a Create conversation, newest first: where a bare /create resumes without a stored deck. */
+async function fetchCreateRecentIds(): Promise<string[]> {
+  try {
+    const res = await apiFetch(cacheKeys.createRecents, { credentials: "include" });
+    const data = await readJson<{ decks?: Array<{ id: string }> }>(res);
+    return (data.decks ?? []).map((deck) => deck.id);
+  } catch {
+    return [];
+  }
+}
 const CARD_PAGE_SIZE = 50;
 
 /** Column widths in px, remembered in this browser. The card list takes what's left. */
@@ -150,8 +169,18 @@ type LeftTab = "source" | "chat";
 type NarrowPane = "left" | "cards" | "card";
 
 /** Which cards the middle column asks the server for. */
-type CardQuery = { filter: CardListFilter; search: string; sourceId: string | null; jobIds: string[] };
-const DEFAULT_CARD_QUERY: CardQuery = { filter: "all", search: "", sourceId: null, jobIds: [] };
+type CardQuery = {
+  filter: CardListFilter;
+  search: string;
+  sourceId: string | null;
+  jobIds: string[];
+  /**
+   * The New list leaves out cards already opened when it was switched to.
+   * Cards opened while it's showing stay put, so the list doesn't jump.
+   */
+  seenIds: string[];
+};
+const DEFAULT_CARD_QUERY: CardQuery = { filter: "all", search: "", sourceId: null, jobIds: [], seenIds: [] };
 
 /** Sources sent together that wait to finish processing before one generation run. */
 type PendingGeneration = {
@@ -164,6 +193,12 @@ type PendingGeneration = {
 
 function messageId(): string {
   return `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** A selected passage as a short chip label. */
+function quotePreview(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > 60 ? `“${flat.slice(0, 59)}…”` : `“${flat}”`;
 }
 
 function plural(count: number, noun: string): string {
@@ -190,6 +225,7 @@ function draftToOverlayCard(card: DraftCard): OverlayCard {
     cloze_text: card.cloze_text,
     extra: card.extra,
     occlusion_data: card.occlusion_data,
+    one_by_one: card.one_by_one === true,
     tags: card.tags ?? [],
     source_ref: card.source_ref ?? null,
     source_quote: card.source_quote ?? null,
@@ -210,6 +246,7 @@ function browseRowToDraft(row: BrowseCardRow): CreateListCard {
     cloze_text: row.cloze_text,
     extra: row.extra,
     occlusion_data: row.occlusion_data,
+    one_by_one: row.one_by_one === true,
     tags: row.tags ?? [],
     sort_order: row.sort_order,
     user_edited: row.user_edited,
@@ -230,6 +267,7 @@ function apiCardToDraft(card: {
   cloze_text?: string | null;
   extra?: string | null;
   occlusion_data?: unknown;
+  one_by_one?: boolean | null;
   tags?: string[] | null;
   sort_order?: number | null;
   user_edited?: boolean | null;
@@ -247,6 +285,7 @@ function apiCardToDraft(card: {
     cloze_text: card.cloze_text ?? null,
     extra: card.extra ?? null,
     occlusion_data: card.occlusion_data,
+    one_by_one: card.one_by_one === true,
     tags: card.tags ?? [],
     sort_order: card.sort_order ?? 0,
     user_edited: card.user_edited ?? true,
@@ -304,6 +343,8 @@ type Props = {
   greetingName?: string | null;
   /** From Explain's "Show in source": focus this card and scroll to its quote. */
   initialCardId?: string | null;
+  /** From `/create?new=1`: a "New deck" link, so don't reopen the last deck. */
+  initialNew?: boolean;
 };
 
 export function CreateDeckView({
@@ -313,6 +354,7 @@ export function CreateDeckView({
   initialImportMode = null,
   initialPrompt = null,
   initialComposer,
+  initialNew = false,
 }: Props) {
   const router = useRouter();
   const {
@@ -326,6 +368,18 @@ export function CreateDeckView({
   } = useBackgroundTasks();
   const { openSettings } = useSettings();
   const [deckName, setDeckName] = useState("");
+  /** The deck's lasting card-writing instructions (its style guide). */
+  const [styleGuide, setStyleGuide] = useState("");
+  const [styleGuideOpen, setStyleGuideOpen] = useState(false);
+  /** The reply whose thumbs-down is being explained, and whether ratings are being learned from. */
+  const [feedbackFor, setFeedbackFor] = useState<string | null>(null);
+  const [feedbackLearningOff, setFeedbackLearningOff] = useState(false);
+  /** A passage selected in a source and attached to the next message. */
+  const [quotedPassage, setQuotedPassage] = useState<{
+    sourceId: string | null;
+    sourceTitle: string | null;
+    text: string;
+  } | null>(null);
   const [detailLevel, setDetailLevel] = useState<DetailLevel>(initialComposer?.detail ?? "medium");
   const [qualityLevel, setQualityLevel] = useState<QualityLevel>("medium");
   const [selectedTypes, setSelectedTypes] = useState<Set<GenerationCardType>>(
@@ -335,14 +389,31 @@ export function CreateDeckView({
     initialComposer?.focus ?? DEFAULT_FOCUS_PRESET,
   );
   const [clozeHints, setClozeHints] = useState(true);
+  const [clozeOneByOne, setClozeOneByOne] = useState(false);
   const [autoTags, setAutoTags] = useState(true);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [existingDecks, setExistingDecks] = useState<DeckOption[]>([]);
+  /**
+   * A bare /create (the sidebar, a back link) reopens the deck last open here.
+   * Links that start something (a prompt, an import, a source, "New deck")
+   * keep their own start.
+   */
+  const resumeOnLoadRef = useRef(
+    !initialDeckId &&
+      !initialNew &&
+      !initialPrompt &&
+      !initialImportMode &&
+      !initialSourceId &&
+      !initialComposer?.intent,
+  );
+  const [resuming, setResuming] = useState(resumeOnLoadRef.current);
   /** Cards matching the list's current filter (paging). */
   const [totalCards, setTotalCards] = useState(0);
   /** Every card in the deck, whatever the list shows. */
   const [deckTotal, setDeckTotal] = useState(0);
   const [cardsLoading, setCardsLoading] = useState(false);
+  /** The deck whose card list has loaded at least once (cardsLoading starts false, before any load). */
+  const [cardsLoadedFor, setCardsLoadedFor] = useState<string | null>(null);
   const [cardsRefreshing, setCardsRefreshing] = useState(false);
   const [loadingMoreCards, setLoadingMoreCards] = useState(false);
   const [decksLoading, setDecksLoading] = useState(true);
@@ -366,6 +437,9 @@ export function CreateDeckView({
   const setDraftText = draft.set;
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [thread, setThread] = useState<ThreadMessage[]>([]);
+  /** The thread as last rendered, for callbacks that shouldn't re-create on every message. */
+  const threadRef = useRef(thread);
+  threadRef.current = thread;
   /** Last seen state of every task the thread reports on (outlives toast dismissal). */
   const [threadTasks, setThreadTasks] = useState<Map<string, BackgroundTask>>(() => new Map());
   const pendingGenerationsRef = useRef<PendingGeneration[]>([]);
@@ -410,6 +484,8 @@ export function CreateDeckView({
   const cardLoadSeqRef = useRef(0);
   /** The card assistant's reply in flight, aborted when the conversation is reset. */
   const agentTurnRef = useRef<AbortController | null>(null);
+  /** The turn the person stopped: it finishes as "stopped", unlike one cut off by a deck switch. */
+  const stoppedTurnRef = useRef<AbortController | null>(null);
   /** A send in progress, including creating the deck, so a second Enter doesn't repeat it. */
   const sendingRef = useRef(false);
   /** Per-card one-click AI actions in flight (tile lightbulb / refresh buttons). */
@@ -772,9 +848,12 @@ export function CreateDeckView({
           }
           return [] as CreateListCard[];
         }
+        const newList = query.filter === "new";
         const params = new URLSearchParams({
           deck_id: deckId,
-          limit: String(CARD_PAGE_SIZE),
+          // The New list is one batch (at most BATCH_CARD_LIMIT cards), fetched
+          // whole so leaving out opened cards can't leave a page looking empty.
+          limit: String(newList ? BATCH_CARD_LIMIT : CARD_PAGE_SIZE),
           offset: String(append ? cardsLengthRef.current : 0),
           origin: "1",
           // Newest first, so what was just added is at the top of the list.
@@ -790,7 +869,10 @@ export function CreateDeckView({
         // Another deck opened, or a newer search or filter, while this was loading.
         if (stale()) return [] as CreateListCard[];
         const hidden = hiddenCardIdsRef.current;
-        const nextCards = data.cards.map(browseRowToDraft).filter((card) => !hidden.has(card.id));
+        const seenAtStart = newList ? new Set(query.seenIds) : null;
+        const fetched = data.cards.map(browseRowToDraft).filter((card) => !hidden.has(card.id));
+        const nextCards = seenAtStart ? fetched.filter((card) => !seenAtStart.has(card.id)) : fetched;
+        const leftOut = fetched.length - nextCards.length;
         // A next page with nothing new means the list already holds every card
         // it can reach. Without saying so, the list would ask for that page
         // again and again for as long as its end is on screen.
@@ -809,7 +891,10 @@ export function CreateDeckView({
         } else {
           setCards(nextCards);
         }
-        setTotalCards(pagingDone ? cardsLengthRef.current : Math.max(0, data.total - hidden.size));
+        if (!append) setCardsLoadedFor(deckId);
+        setTotalCards(
+          pagingDone ? cardsLengthRef.current : Math.max(0, data.total - hidden.size - leftOut),
+        );
         if (query.filter === "all" && !query.search.trim() && !query.sourceId) {
           setDeckTotal(Math.max(0, data.total - hidden.size));
         }
@@ -876,7 +961,9 @@ export function CreateDeckView({
       // A deck still opens without its history.
     }
     if (projectIdRef.current !== deckId) return;
-    const restored = restoreConversation(saved);
+    // Runs that kept going after the page was left are still followed by the
+    // background tasks: show where they are, not "still running when you left".
+    const restored = restoreConversation(saved, new Map(tasksRef.current.map((task) => [task.id, task])));
     if (restored) {
       lastSavedConversationRef.current = JSON.stringify(saved);
       setThreadTasks(restored.tasks);
@@ -895,6 +982,7 @@ export function CreateDeckView({
     setSelectedTypes(new Set<GenerationCardType>(choice.cardTypes.length ? choice.cardTypes : ["basic"]));
     setFocusPreset(choice.focusPreset);
     setClozeHints(choice.clozeHints);
+    setClozeOneByOne(choice.clozeOneByOne);
     setAutoTags(choice.autoTags);
   }, []);
 
@@ -927,6 +1015,10 @@ export function CreateDeckView({
       setProjectId(deckId);
       const deck = decks.find((d) => d.id === deckId);
       setDeckName(deck?.name ?? "");
+      if (projectIdRef.current !== deckId) {
+        setStyleGuide("");
+        setQuotedPassage(null);
+      }
       setFocusedId(null);
       setOverlayOpen(false);
       resetCardView();
@@ -957,6 +1049,8 @@ export function CreateDeckView({
           // Another deck opened while this was loading: its settings aren't this deck's.
           if (projectIdRef.current !== deckId) return;
           setDeckName(project.deck_name ?? project.name ?? "");
+          const storedGuide = (project.settings as { styleGuide?: unknown } | null)?.styleGuide;
+          setStyleGuide(typeof storedGuide === "string" ? storedGuide : "");
           const saved = choiceFromSettings(project.settings, DEFAULT_FOCUS_PRESET);
           // Choices made on the deck page win over the deck's saved settings, once.
           const fromLink = linkedComposerRef.current;
@@ -986,6 +1080,8 @@ export function CreateDeckView({
   const startNewDeck = useCallback(() => {
     setProjectId(null);
     setDeckName("");
+    setStyleGuide("");
+    setQuotedPassage(null);
     setCards([]);
     setTotalCards(0);
     setDeckTotal(0);
@@ -1023,6 +1119,20 @@ export function CreateDeckView({
           decks.some((d) => d.id === initialDeckId)
         ) {
           await activateExistingDeck(initialDeckId, decks);
+        } else if (resumeOnLoadRef.current && !initialDeckId) {
+          const last = readLastCreateDeck();
+          const deckIds = new Set(decks.map((d) => d.id));
+          const needsRecents = !last || !deckIds.has(last);
+          const recentIds = needsRecents ? await fetchCreateRecentIds() : [];
+          if (cancelled) return;
+          resumeOnLoadRef.current = false;
+          const target = pickResumeDeck(last, deckIds, recentIds);
+          if (target && !projectIdRef.current) {
+            const opening = activateExistingDeck(target, decks);
+            router.replace(`/create?deck=${target}`);
+            setResuming(false);
+            await opening;
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -1031,26 +1141,36 @@ export function CreateDeckView({
       } finally {
         if (!cancelled) {
           setDecksLoading(false);
+          setResuming(false);
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [initialDeckId, activateExistingDeck]);
+  }, [initialDeckId, activateExistingDeck, router]);
 
-  // Sidebar "Create" lands here with no deck: go back to the start screen.
+  // Coming back to Create reopens this deck.
+  useEffect(() => {
+    if (projectId) rememberCreateDeck(projectId);
+  }, [projectId]);
+
+  // The deck left the URL: a "New deck" link starts one; Create in the sidebar
+  // (a bare /create) keeps the deck that's open.
   const previousDeckParamRef = useRef(initialDeckId);
   useEffect(() => {
     const previous = previousDeckParamRef.current;
     previousDeckParamRef.current = initialDeckId;
-    if (previous && !initialDeckId) startNewDeck();
-  }, [initialDeckId, startNewDeck]);
+    if (!previous || initialDeckId) return;
+    const open = projectIdRef.current;
+    if (initialNew || !open) startNewDeck();
+    else router.replace(`/create?deck=${open}`);
+  }, [initialDeckId, initialNew, startNewDeck, router]);
 
   async function handleDeckChange(value: string) {
     if (value === NEW_DECK_VALUE) {
       startNewDeck();
-      router.replace("/create");
+      router.replace("/create?new=1");
       return;
     }
     const opening = activateExistingDeck(value, existingDecks);
@@ -1090,6 +1210,7 @@ export function CreateDeckView({
     cardTypes: textCardTypes,
     focusPreset,
     clozeHints,
+    clozeOneByOne,
     autoTags,
   };
   const currentChoiceRef = useRef(currentChoice);
@@ -1146,13 +1267,28 @@ export function CreateDeckView({
       cardMix: textCardTypes[0] ?? "basic",
       cardTypes: textCardTypes,
       clozeHints: clozeSelected ? clozeHints : false,
+      clozeOneByOne: clozeSelected ? clozeOneByOne : false,
       autoTags,
       detailLevel,
       qualityLevel,
       focusPreset,
     }),
-    [textCardTypes, clozeSelected, clozeHints, autoTags, detailLevel, qualityLevel, focusPreset],
+    [textCardTypes, clozeSelected, clozeHints, clozeOneByOne, autoTags, detailLevel, qualityLevel, focusPreset],
   );
+
+  /** Saves the deck's style guide, which every later card in it follows. */
+  const saveStyleGuide = useCallback(async (next: string) => {
+    const deckId = projectIdRef.current;
+    if (!deckId) throw new Error("Open a deck first.");
+    const response = await apiFetch(`/api/projects/${deckId}`, {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings: { styleGuide: next.trim() } }),
+    });
+    if (!response.ok) throw new Error("Couldn't save the style guide. Try again.");
+    if (projectIdRef.current === deckId) setStyleGuide(next.trim());
+  }, []);
 
   const topbarDeckLabel = useMemo(() => {
     const fromList = existingDecks.find((d) => d.id === projectId)?.name;
@@ -1303,7 +1439,10 @@ export function CreateDeckView({
         keepalive: body.length < 60_000,
         headers: { "Content-Type": "application/json" },
         body: `{"conversation":${body}}`,
-      }).catch(() => {
+      })
+        // The sidebar's Recents lists decks by their latest Create activity.
+        .then(() => void mutateSwr(cacheKeys.createRecents))
+        .catch(() => {
         // The conversation is a convenience: losing a save never blocks the work.
       });
     };
@@ -1392,9 +1531,16 @@ export function CreateDeckView({
 
   /** One run's settings: the deck's settings plus this message's instructions. */
   const runSettings = useCallback(
-    (instructions: string): Partial<GenerationSettings> => ({
+    (instructions: string, options: { oneByOne?: boolean } = {}): Partial<GenerationSettings> => ({
       ...settings,
       customInstructions: instructions.trim().slice(0, MAX_CUSTOM_INSTRUCTIONS_CHARS),
+      // The assistant asked for one-by-one cards: they are cloze cards, so cloze joins the mix.
+      ...(options.oneByOne
+        ? {
+            clozeOneByOne: true,
+            cardTypes: [...new Set([...(settings.cardTypes ?? []), "cloze" as const])],
+          }
+        : {}),
     }),
     [settings],
   );
@@ -1546,7 +1692,7 @@ export function CreateDeckView({
    * haven't been used yet; an instruction can apply to any of them, so it covers all.
    */
   const generateFromDeckSources = useCallback(
-    (instructions: string, chosen?: DeckSource[], options: { quiet?: boolean } = {}) => {
+    (instructions: string, chosen?: DeckSource[], options: { quiet?: boolean; oneByOne?: boolean } = {}) => {
       if (!projectId || sources.length === 0) return;
       setError(null);
       const unused = sources.filter((source) => source.cardCount === 0);
@@ -1555,7 +1701,7 @@ export function CreateDeckView({
       const taskId = startMultiSourceGeneration({
         projectId,
         deckName: topbarDeckLabel,
-        settings: runSettings(instructions),
+        settings: runSettings(instructions, { oneByOne: options.oneByOne }),
         sources: targets.map((source) => ({ id: source.id, title: source.title })),
       });
       setActiveTaskId(taskId);
@@ -1585,13 +1731,14 @@ export function CreateDeckView({
 
   /** No source at all: the message itself is the topic. Returns false if nothing started. */
   const generateFromTopic = useCallback(
-    async (topic: string, options: { quiet?: boolean } = {}): Promise<boolean> => {
+    async (topic: string, options: { quiet?: boolean; oneByOne?: boolean } = {}): Promise<boolean> => {
       if (topic.length < 3) {
         setError("Describe the topic in at least 3 characters.");
         return false;
       }
       const fallbackName = suggestDeckName([], topic);
-      let pid = projectId;
+      // A deck made earlier in this same send isn't in this render's state yet.
+      let pid = projectId ?? projectIdRef.current;
       try {
         if (!pid) pid = await createProject(fallbackName);
       } catch (err) {
@@ -1602,7 +1749,7 @@ export function CreateDeckView({
       const taskId = startDeckGeneration({
         projectId: pid,
         deckName: (deckName ?? "").trim() || fallbackName,
-        settings: runSettings(""),
+        settings: runSettings("", { oneByOne: options.oneByOne }),
         sourceMode: "topic",
         topicQuery: topic,
         file: null,
@@ -1682,6 +1829,22 @@ export function CreateDeckView({
       topbarDeckLabel,
       runSettings,
     ],
+  );
+
+  /** Attach a selected passage to the next chat message, like quoting it to Claude. */
+  const handleAskAboutSelection = useCallback(
+    (selectedText: string) => {
+      const text = selectedText.trim();
+      if (!text) return;
+      setQuotedPassage({
+        sourceId: activeSource?.id ?? null,
+        sourceTitle: activeSource?.title ?? null,
+        text: text.slice(0, 20000),
+      });
+      // The composer sits under the source too, so the passage attaches in place.
+      window.setTimeout(() => composerRef.current?.focus(), 0);
+    },
+    [activeSource],
   );
 
   const removeCardsLocally = useCallback((ids: Set<string>) => {
@@ -1860,9 +2023,92 @@ export function CreateDeckView({
    * acts through its tools; each change streams back and lands in the list as
    * it happens. A generation run it asks for starts once the reply is in.
    */
+  /** Send a reply's rating; null takes it back. Resolves to whether it will be learned from. */
+  const sendReplyFeedback = useCallback(
+    async (
+      message: AgentThreadMessage,
+      feedback: { id: string; rating: ReplyRating | null; reasons?: string[]; comment?: string },
+    ): Promise<boolean> => {
+      const deckId = projectIdRef.current;
+      if (!deckId) return false;
+      const messages = threadRef.current;
+      const index = messages.findIndex((item) => item.id === message.id);
+      const asked = messages
+        .slice(0, Math.max(0, index))
+        .reverse()
+        .find((item): item is Extract<ThreadMessage, { role: "user" }> => item.role === "user");
+      const response = await apiFetch(`/api/projects/${deckId}/agent/feedback`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          feedbackId: feedback.id,
+          rating: feedback.rating,
+          ...(feedback.reasons ? { reasons: feedback.reasons } : {}),
+          ...(feedback.comment ? { comment: feedback.comment } : {}),
+          ...(asked?.text ? { request: asked.text.slice(0, 4000) } : {}),
+          reply: message.text.slice(0, 8000),
+          cardIds: message.cardIds ?? [],
+        }),
+      });
+      if (!response.ok) throw new Error("Couldn't send your feedback. Try again.");
+      const json = (await response.json().catch(() => ({}))) as { recorded?: boolean };
+      return json.recorded !== false;
+    },
+    [],
+  );
+
+  /** Thumbs up or down on an assistant reply; pressing the same thumb again takes it back. */
+  const rateReply = useCallback(
+    (messageId: string, rating: ReplyRating) => {
+      const message = threadRef.current.find(
+        (item): item is AgentThreadMessage => item.id === messageId && item.role === "assistant" && item.kind === "agent",
+      );
+      if (!message) return;
+      const previous = message.feedback;
+      const id = previous?.id ?? crypto.randomUUID();
+      const next = previous?.rating === rating ? null : rating;
+      patchAgentMessage(messageId, (m) => ({ ...m, feedback: next ? { id, rating: next } : undefined }));
+      posthog.capture("card_agent_feedback", { rating: next ?? "cleared" });
+      if (next === "down") setFeedbackFor(messageId);
+      void sendReplyFeedback(message, { id, rating: next })
+        .then((recorded) => setFeedbackLearningOff(!recorded && next !== null))
+        .catch(() => {
+          // Put the thumbs back as they were; the person can press again.
+          patchAgentMessage(messageId, (m) => ({ ...m, feedback: previous }));
+        });
+    },
+    [patchAgentMessage, sendReplyFeedback],
+  );
+
+  const submitReplyFeedback = useCallback(
+    async ({ reasons, comment }: { reasons: string[]; comment: string }) => {
+      const message = threadRef.current.find(
+        (item): item is AgentThreadMessage => item.id === feedbackFor && item.role === "assistant" && item.kind === "agent",
+      );
+      if (!message) return;
+      // The thumbs down may not have saved; sending the reasons saves it too.
+      const feedback = {
+        id: message.feedback?.id ?? crypto.randomUUID(),
+        rating: "down" as const,
+        reasons,
+        comment: comment || undefined,
+      };
+      await sendReplyFeedback(message, feedback);
+      patchAgentMessage(message.id, (m) => ({ ...m, feedback }));
+    },
+    [feedbackFor, patchAgentMessage, sendReplyFeedback],
+  );
+
   const runAgent = useCallback(
-    async (message: string, view: AgentView, scopeLabel?: string) => {
-      const deckId = projectId;
+    async (
+      message: string,
+      view: AgentView,
+      scopeLabel?: string,
+      options: { deckId?: string; refs?: ThreadSourceRef[] } = {},
+    ) => {
+      // A deck made for this message isn't in this render's state yet.
+      const deckId = options.deckId ?? projectId;
       if (!deckId || editRunning) return;
       const replyId = messageId();
       const history = agentHistory(thread, threadTasks);
@@ -1873,7 +2119,7 @@ export function CreateDeckView({
             ? { ...entry, canUndo: false }
             : entry,
         ),
-        { id: messageId(), role: "user", text: message, sources: [], scope: scopeLabel },
+        { id: messageId(), role: "user", text: message, sources: options.refs ?? [], scope: scopeLabel },
         { id: replyId, role: "assistant", kind: "agent", status: "running", text: "", steps: [] },
       ]);
       setEditRunning(true);
@@ -1881,25 +2127,47 @@ export function CreateDeckView({
       agentTurnRef.current?.abort();
       const turn = new AbortController();
       agentTurnRef.current = turn;
+      // Stop ends the turn here; anything it already changed stays (and can be undone).
+      const stopped = () => stoppedTurnRef.current === turn;
       // Switching decks or starting over aborts the turn; nothing after that is this view's.
-      const stale = () => turn.signal.aborted || projectIdRef.current !== deckId;
+      const stale = () => (turn.signal.aborted && !stopped()) || projectIdRef.current !== deckId;
 
       const before = new Map<string, AssistantSnapshot>();
       const created: string[] = [];
       const editedIds = new Set<string>();
       const changes: AgentChanges = { edited: 0, added: 0, deleted: 0 };
-      let generate: { instructions: string; sourceIds: string[] } | null = null;
+      let generate: { instructions: string; sourceIds: string[]; oneByOne?: boolean } | null = null;
       let failure: string | null = null;
 
       try {
         await streamAgentTurn(deckId, { message, history, view, qualityLevel }, (event) => {
-          if (stale()) return;
+          if (stale() || stopped()) return;
           switch (event.type) {
             case "step":
               patchAgentMessage(replyId, (m) => ({ ...m, steps: [...m.steps, event.label] }));
               break;
             case "text":
               patchAgentMessage(replyId, (m) => ({ ...m, text: m.text + event.delta }));
+              break;
+            case "sources":
+              patchAgentMessage(replyId, (m) => ({ ...m, sources: event.sources }));
+              break;
+            case "suggestions":
+              patchAgentMessage(replyId, (m) => ({ ...m, suggestions: event.replies }));
+              break;
+            case "outline":
+              patchAgentMessage(replyId, (m) => ({ ...m, outline: event.outline, outlineGenerated: [] }));
+              break;
+            case "renamed":
+              setDeckName(event.name);
+              setExistingDecks((prev) =>
+                prev.some((deck) => deck.id === deckId)
+                  ? prev.map((deck) => (deck.id === deckId ? { ...deck, name: event.name } : deck))
+                  : [{ id: deckId, name: event.name }, ...prev],
+              );
+              break;
+            case "style_guide":
+              setStyleGuide(event.styleGuide);
               break;
             case "edited": {
               for (const card of event.before) {
@@ -1968,7 +2236,7 @@ export function CreateDeckView({
               break;
             }
             case "generate":
-              generate = { instructions: event.instructions, sourceIds: event.sourceIds };
+              generate = { instructions: event.instructions, sourceIds: event.sourceIds, oneByOne: event.oneByOne };
               changes.generated = true;
               break;
             case "error":
@@ -1979,20 +2247,31 @@ export function CreateDeckView({
           }
         }, turn.signal);
       } catch (err) {
-        failure = friendlyError(err, "The assistant couldn't be reached. Please try again.");
+        if (!stopped()) failure = friendlyError(err, "The assistant couldn't be reached. Please try again.");
       }
       if (agentTurnRef.current === turn) agentTurnRef.current = null;
       // The view has moved on (and may be running a newer turn): leave it alone.
       if (stale()) return;
+      const wasStopped = stopped();
+      if (wasStopped) {
+        stoppedTurnRef.current = null;
+        failure = null;
+        // Stopped before it could start generating: don't start it now.
+        generate = null;
+        changes.generated = false;
+      }
 
       const canUndo = before.size > 0 || created.length > 0;
       agentUndoRef.current = canUndo ? { messageId: replyId, before, created } : null;
+      const touched = [...new Set([...created, ...editedIds])].slice(0, 200);
       patchAgentMessage(replyId, (m) => ({
         ...m,
         status: failure ? "error" : "done",
         error: failure ?? undefined,
         changes: { ...changes },
         canUndo,
+        ...(wasStopped ? { stopped: true, suggestions: undefined } : {}),
+        ...(touched.length ? { cardIds: touched } : {}),
       }));
       setEditRunning(false);
       // A single-card scope is one-shot; a selection stays for follow-ups.
@@ -2004,15 +2283,16 @@ export function CreateDeckView({
         deleted: changes.deleted,
         generated: Boolean(changes.generated),
         failed: Boolean(failure),
+        stopped: wasStopped,
       });
 
-      const run = generate as { instructions: string; sourceIds: string[] } | null;
+      const run = generate as { instructions: string; sourceIds: string[]; oneByOne?: boolean } | null;
       if (run) {
         const chosen = sources.filter((source) => run.sourceIds.includes(source.id));
         if (sources.length > 0) {
-          generateFromDeckSources(run.instructions, chosen.length ? chosen : undefined, { quiet: true });
+          generateFromDeckSources(run.instructions, chosen.length ? chosen : undefined, { quiet: true, oneByOne: run.oneByOne });
         } else {
-          void generateFromTopic(run.instructions, { quiet: true });
+          void generateFromTopic(run.instructions, { quiet: true, oneByOne: run.oneByOne });
         }
       }
     },
@@ -2365,7 +2645,9 @@ export function CreateDeckView({
   const pendingCardFocusRef = useRef<string | null>(initialCardId);
   useEffect(() => {
     const cardId = pendingCardFocusRef.current;
-    if (!cardId || !projectId || cardsLoading) return;
+    // Wait for this deck's list to load: before its first load the list is
+    // empty and not yet loading, and the card would never be found.
+    if (!cardId || !projectId || cardsLoading || cardsLoadedFor !== projectId) return;
     pendingCardFocusRef.current = null;
     const loaded = cards.find((c) => c.id === cardId);
     if (loaded) {
@@ -2389,7 +2671,7 @@ export function CreateDeckView({
       }
       if (sourceId) handleViewSource({ sourceId, snippet: quote ?? "" });
     })();
-  }, [projectId, cardsLoading, cards, handleViewSource, initialSourceId]);
+  }, [projectId, cardsLoading, cardsLoadedFor, cards, handleViewSource, initialSourceId]);
 
   const openSourceMenu = useCallback(() => {
     setNarrowPane("left");
@@ -2559,6 +2841,43 @@ export function CreateDeckView({
     return map;
   }, [sources]);
 
+  // Names for the blocks cards cite ("Website::Chunk3" → its heading or opening
+  // words), fetched once per source the first time a loaded card cites a block.
+  const [sourceSections, setSourceSections] = useState<ReadonlyMap<string, Readonly<Record<string, SourceSection>>>>(
+    () => new Map(),
+  );
+  const sectionsRequestedRef = useRef(new Set<string>());
+  useEffect(() => {
+    for (const card of cards) {
+      const sourceId = card.source_id;
+      if (!sourceId || !isBlockRef(card.source_ref) || sectionsRequestedRef.current.has(sourceId)) continue;
+      sectionsRequestedRef.current.add(sourceId);
+      void (async () => {
+        try {
+          const res = await apiFetch(`/api/sources/${sourceId}/sections`);
+          if (!res.ok) throw new Error(String(res.status));
+          const json = (await res.json()) as { sections?: Record<string, SourceSection> };
+          if (json.sections) setSourceSections((prev) => new Map(prev).set(sourceId, json.sections!));
+        } catch {
+          // Labels stay "Section N"; try again the next time the list changes.
+          sectionsRequestedRef.current.delete(sourceId);
+        }
+      })();
+    }
+  }, [cards]);
+
+  /** A card row's section label: open its source there (or at the card's quote). */
+  const showCardSource = useCallback(
+    (cardId: string) => {
+      const card = cardsRef.current.find((c) => c.id === cardId);
+      const sourceId = card?.source_id;
+      if (!card || !sourceId) return;
+      const section = card.source_ref ? sourceSections.get(sourceId)?.[card.source_ref] : undefined;
+      handleViewSource({ sourceId, snippet: section?.snippet || card.source_quote || "" });
+    },
+    [handleViewSource, sourceSections],
+  );
+
   const filterSource = cardQuery.sourceId
     ? (sources.find((source) => source.id === cardQuery.sourceId) ?? null)
     : null;
@@ -2658,11 +2977,11 @@ export function CreateDeckView({
     (filter: CardListFilter) => {
       applyCardQuery(
         filter === "new"
-          ? { filter, jobIds: newReview.jobs, sourceId: null }
-          : { filter, jobIds: [] },
+          ? { filter, jobIds: newReview.jobs, sourceId: null, seenIds: newReview.seen }
+          : { filter, jobIds: [], seenIds: [] },
       );
     },
-    [applyCardQuery, newReview.jobs],
+    [applyCardQuery, newReview.jobs, newReview.seen],
   );
 
   /** Deleted cards stop counting as new, even if the delete is undone. */
@@ -2723,6 +3042,42 @@ export function CreateDeckView({
       message.role === "assistant" && message.kind === "tasks" && message.pendingGeneration,
   );
 
+  /** The newest cards each running generation has saved, for its progress card. */
+  const taskPreviews = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const task of tasks) {
+      if (task.kind !== "generation" || task.status !== "running" || task.projectId !== projectId) continue;
+      const jobs = new Set(taskJobIds(task));
+      if (jobs.size === 0) continue;
+      const fronts = cards
+        .filter((card) => card.job_id && jobs.has(card.job_id))
+        .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))
+        .slice(0, 3)
+        .map((card) => cardScopePreview(card))
+        .filter(Boolean);
+      if (fronts.length) map.set(task.id, fronts);
+    }
+    return map;
+  }, [cards, projectId, tasks]);
+
+  const stopTask = useCallback(
+    (task: { id: string; jobId?: string }) => {
+      if (!task.jobId) return;
+      void stopGeneration(task.id, task.jobId).catch((err) =>
+        setError(friendlyError(err, "Could not stop generating. Please try again.")),
+      );
+    },
+    [stopGeneration],
+  );
+
+  /** Stop the assistant's reply, like Claude's stop button. */
+  function stopAgentTurn() {
+    const turn = agentTurnRef.current;
+    if (!turn) return;
+    stoppedTurnRef.current = turn;
+    turn.abort();
+  }
+
   async function handleStop() {
     setStopping(true);
     setError(null);
@@ -2755,9 +3110,9 @@ export function CreateDeckView({
     }
   }
 
-  async function sendMessage() {
+  async function sendMessage(typed?: string) {
     setError(null);
-    const message = draft.get().trim();
+    const message = (typed ?? draft.get()).trim();
     // A message too long to be an instruction is study material in its own right.
     if (message.length > MAX_CUSTOM_INSTRUCTIONS_CHARS) {
       await sendSources(
@@ -2767,32 +3122,95 @@ export function CreateDeckView({
       );
       return;
     }
-    if (attachments.length > 0) {
+    if (attachments.length > 0 && typed === undefined) {
       await sendSources(attachments, message, true);
       return;
     }
     if (!message) return;
-    // Inside a deck, every message goes to the card assistant, which decides what to do.
-    if (projectId && (cardCount > 0 || sources.length > 0)) {
-      setDraftText("");
-      await runAgent(
-        message,
-        {
-          openCardId: assistantCardId ?? (overlayOpen ? focusedId : null),
-          selectedIds: [...selectedIds],
-          readingSourceId: leftTab === "source" ? (activeSource?.id ?? null) : null,
-          filterSourceId: cardQuery.sourceId,
-          showingNew: cardQuery.filter === "new",
-          search: cardQuery.search.trim() || null,
-          hiddenIds: [...hiddenCardIdsRef.current],
-        },
-        editScope.kind === "all" ? undefined : editScope.label,
-      );
-      return;
+    // Every message goes to the card assistant, which works out what was meant:
+    // "make 100 cards on the Krebs cycle" as much as "shorten cards 3 to 8".
+    // A first message with no deck yet gets one, which the assistant then names.
+    let deckId = projectId;
+    let newDeck = false;
+    if (!deckId) {
+      try {
+        deckId = await createProject(suggestDeckName([], message));
+        newDeck = true;
+      } catch (err) {
+        setError(friendlyError(err, "Could not create the deck"));
+        return;
+      }
     }
-    if (await generateFromTopic(message)) {
-      setDraftText("");
-    }
+    const quote = quotedPassage;
+    if (typed === undefined) setDraftText("");
+    setQuotedPassage(null);
+    await runAgent(
+      message,
+      {
+        openCardId: assistantCardId ?? (overlayOpen ? focusedId : null),
+        selectedIds: [...selectedIds],
+        readingSourceId: leftTab === "source" ? (activeSource?.id ?? null) : null,
+        filterSourceId: cardQuery.sourceId,
+        showingNew: cardQuery.filter === "new",
+        search: cardQuery.search.trim() || null,
+        hiddenIds: [...hiddenCardIdsRef.current],
+        ...(newDeck ? { newDeck: true } : {}),
+        ...(quote ? { selection: quote } : {}),
+      },
+      editScope.kind === "all" ? undefined : editScope.label,
+      {
+        deckId,
+        refs: quote ? [{ icon: "ri-double-quotes-l", label: quotePreview(quote.text) }] : [],
+      },
+    );
+  }
+
+  /** A suggested reply, sent as if typed. */
+  function sendSuggestion(text: string) {
+    if (working || deckLoading || sendingRef.current) return;
+    sendingRef.current = true;
+    void sendMessage(text).finally(() => {
+      sendingRef.current = false;
+    });
+  }
+
+  /** Generate from the sections picked in an outline the assistant showed. */
+  function generateFromOutline(replyId: string, picked: number[]) {
+    const reply = thread.find(
+      (message): message is AgentThreadMessage =>
+        message.id === replyId && message.role === "assistant" && message.kind === "agent",
+    );
+    const outline = reply?.outline;
+    if (!projectId || !outline || picked.length === 0 || working) return;
+    const sections = picked.map((index) => outline.sections[index]).filter(Boolean);
+    const chunkIndices = sections.flatMap((section) => section!.chunkIndices);
+    if (chunkIndices.length === 0) return;
+    setError(null);
+    const taskId = startDeckGeneration({
+      projectId,
+      deckName: topbarDeckLabel,
+      settings: runSettings(""),
+      existingSourceId: outline.sourceId,
+      chunkIndices,
+      sourceMode: "document",
+      file: null,
+    });
+    setActiveTaskId(taskId);
+    patchAgentMessage(replyId, (message) => ({
+      ...message,
+      outlineGenerated: [...new Set([...(message.outlineGenerated ?? []), ...picked])],
+    }));
+    const label =
+      sections.length === 1 ? sections[0]!.title : `${sections.length} sections of ${outline.sourceTitle}`;
+    appendThread(
+      {
+        id: messageId(),
+        role: "user",
+        text: `Generate cards from ${label}.`,
+        sources: [{ icon: "ri-list-check-2", label: outline.sourceTitle }],
+      },
+      { id: messageId(), role: "assistant", kind: "tasks", taskIds: [taskId], labels: { [taskId]: label } },
+    );
   }
 
   // A prompt sent from Home or a deck page runs as soon as the deck has loaded.
@@ -2825,11 +3243,17 @@ export function CreateDeckView({
       setClozeHints(value);
       rememberChoice({ clozeHints: value });
     },
+    clozeOneByOne,
+    onClozeOneByOneChange: (value) => {
+      setClozeOneByOne(value);
+      rememberChoice({ clozeOneByOne: value });
+    },
     autoTags,
     onAutoTagsChange: (value) => {
       setAutoTags(value);
       rememberChoice({ autoTags: value });
     },
+    styleGuide: projectId ? { set: styleGuide.trim().length > 0, onEdit: () => setStyleGuideOpen(true) } : null,
   };
 
   const workingLabel = editRunning
@@ -2847,7 +3271,12 @@ export function CreateDeckView({
     canSend,
     working,
     workingLabel,
-    onStop: stoppableTasks.length > 0 || waitingToGenerate ? () => void handleStop() : undefined,
+    onStop: editRunning
+      ? stopAgentTurn
+      : stoppableTasks.length > 0 || waitingToGenerate
+        ? () => void handleStop()
+        : undefined,
+    stopLabel: editRunning ? "Stop the reply" : "Stop generating and keep the cards so far",
     stopping,
     returnTo: projectId ? `/create?deck=${projectId}` : "/create",
     onSend: () => void handleSend(),
@@ -2859,6 +3288,13 @@ export function CreateDeckView({
       });
     },
     onImport: openDeckImport,
+    quote: quotedPassage
+      ? {
+          label: quotePreview(quotedPassage.text),
+          title: quotedPassage.text,
+          onClear: () => setQuotedPassage(null),
+        }
+      : null,
   };
 
   const errorBanner = error ? (
@@ -2882,8 +3318,13 @@ export function CreateDeckView({
       </div>
     ) : null;
 
+  /** The assistant's last reply offered its own next steps; those replace the generic ones. */
+  const lastMessage = thread[thread.length - 1];
+  const replyHasSuggestions = Boolean(
+    lastMessage && lastMessage.role === "assistant" && "suggestions" in lastMessage && lastMessage.suggestions?.length,
+  );
   const showSuggestions =
-    canEditCards && !working && attachments.length === 0 && !draftHasText;
+    canEditCards && !working && attachments.length === 0 && !draftHasText && !replyHasSuggestions;
 
   const narrow = workspaceWidth > 0 && workspaceWidth <= NARROW_WIDTH;
   /** Too narrow for a card column: the open card floats over the list. */
@@ -3085,6 +3526,7 @@ export function CreateDeckView({
               onCardLinkClick={openCard}
               onGenerateFromSelection={handleGenerateFromSelection}
               generateFromSelectionDisabled={generating}
+              onAskAboutSelection={handleAskAboutSelection}
               onCreateOcclusionFromImage={beginSourceImageOcclusion}
               createOcclusionDisabled={generating || sourceTaskRunning}
             />
@@ -3105,7 +3547,7 @@ export function CreateDeckView({
   );
 
   /** Opening a deck by URL: hold the start screen back until the deck resolves. */
-  const booting = Boolean(initialDeckId) && decksLoading && !projectId;
+  const booting = (Boolean(initialDeckId) && decksLoading && !projectId) || (resuming && !projectId);
   /** Nothing in the deck yet: the left pane offers ways to start. */
   const showWelcome =
     thread.length === 0 && !hasSources && cardCount === 0 && !deckLoading && !working;
@@ -3225,6 +3667,7 @@ export function CreateDeckView({
                         void activateExistingDeck(copy.id, nextDecks);
                       }}
                       onDeleted={(deletedId) => {
+                        forgetCreateDeck(deletedId);
                         setExistingDecks((prev) => prev.filter((d) => d.id !== deletedId));
                         startNewDeck();
                         router.replace("/create");
@@ -3297,6 +3740,13 @@ export function CreateDeckView({
                       setCardFilter("new");
                       setNarrowPane("cards");
                     }}
+                    busy={working || deckLoading}
+                    onSuggestion={sendSuggestion}
+                    onGenerateOutline={generateFromOutline}
+                    onRate={rateReply}
+                    onShowSource={(sourceId, snippet) => handleViewSource({ sourceId, snippet })}
+                    taskPreviews={taskPreviews}
+                    onStopTask={stopTask}
                   />
                   </>
                 )}
@@ -3351,11 +3801,13 @@ export function CreateDeckView({
                     placeholder={
                       scoped
                         ? `What should I do with ${editScope.kind === "card" ? "this card" : "these cards"}?`
-                        : showWelcome
-                          ? "Name a topic or paste your notes…"
-                          : !canEditCards
-                            ? "Name a topic, or add a source…"
-                            : "Ask me to change, add or find cards…"
+                        : quotedPassage
+                          ? "Ask about this passage, or make cards from it…"
+                          : showWelcome
+                            ? "What do you want to learn?"
+                            : !canEditCards
+                              ? "Ask for cards on anything, or add a source…"
+                              : "Ask for more cards, or to fix, find or check them…"
                     }
                     scope={
                       scoped
@@ -3435,6 +3887,8 @@ export function CreateDeckView({
                 }
                 onClearSourceFilter={() => applyCardQuery({ sourceId: null })}
                 sourceHeadings={sourceHeadings}
+                sourceSections={sourceSections}
+                onShowCardSource={showCardSource}
                 onShowChat={
                   !narrow && !layout.leftShown ? () => setLeftOpenPersisted(true) : undefined
                 }
@@ -3506,6 +3960,20 @@ export function CreateDeckView({
         onClose={() => setDeckImportOpen(false)}
       />
 
+      <ReplyFeedbackDialog
+        open={feedbackFor !== null}
+        learningOff={feedbackLearningOff}
+        onClose={() => setFeedbackFor(null)}
+        onSubmit={submitReplyFeedback}
+      />
+
+      <StyleGuideDialog
+        open={styleGuideOpen}
+        deckName={topbarDeckLabel}
+        value={styleGuide}
+        onClose={() => setStyleGuideOpen(false)}
+        onSave={saveStyleGuide}
+      />
     </div>
   );
 }

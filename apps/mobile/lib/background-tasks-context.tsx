@@ -1,6 +1,11 @@
 import { posthog } from "@/lib/posthog";
-import { startSerialPolling } from "@deephaus/shared";
-import type { AnkiImportResponse } from "@deephaus/api-client";
+import { ankiExportReadyLabel, startSerialPolling } from "@deephaus/shared";
+import type {
+  AnkiExportJobResponse,
+  AnkiImportJobResponse,
+  AnkiImportResponse,
+  SourceExtractionJobResponse,
+} from "@deephaus/api-client";
 import * as Sharing from "expo-sharing";
 import * as Linking from "expo-linking";
 import type { GenerationJob, GenerationSettings } from "@deephaus/shared";
@@ -27,8 +32,23 @@ import {
   useTaskLiveActivities,
   type TaskLiveActivityState,
 } from "@/lib/live-activities/use-task-live-activities";
-import { resumableUpload, safeStorageName } from "@/lib/resumable-upload";
+import {
+  resumableUpload,
+  resumableUploadTarget,
+  safeStorageName,
+} from "@/lib/resumable-upload";
 import { checkJobStall, createStallTracker } from "@/lib/background-job-stall";
+import {
+  GENERATION_TIMEOUT_MESSAGE,
+  GENERATION_TIMEOUT_MS,
+  checkExtractionStall,
+  createJobPollState,
+  decideJobPoll,
+  isJobGone,
+  jobSignature,
+  refusedGenerationMessage,
+  shouldPollNow,
+} from "@/lib/job-polling";
 
 const DIRECT_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
 /** Videos are transcribed in one request that takes at most 25 MB (see the web's lib/video/limits.ts). */
@@ -36,6 +56,8 @@ const MAX_VIDEO_UPLOAD_BYTES = 25 * 1024 * 1024;
 const VIDEO_FILE_RE = /\.(mp4|webm|mov|m4v|mpeg|mpg|mkv)$/i;
 const SOURCE_FILES_BUCKET = "pdfs";
 const TASKS_STORAGE_KEY = "@deephaus/background-tasks";
+/** A task the phone stopped waiting on is not looked at again once it is this old. */
+const OPEN_JOB_MAX_AGE_MS = 24 * 60 * 60_000;
 
 export type BackgroundTaskKind = "generation" | "anki-import" | "anki-export";
 export type BackgroundTaskPhase =
@@ -65,12 +87,45 @@ export type BackgroundTask = {
   exportPhase?: string;
   exportFilename?: string;
   exportSize?: number;
+  /** The finished export carries schedules or review history. */
+  exportCarriesProgress?: boolean;
   /** Local file of a finished export, ready to share again. */
   exportLocalUri?: string;
   /** Deck a generation task adds to, named in the finished banner. */
   deckName?: string;
+  /** The person stopped this run; the cards it had made stay. */
+  stopped?: boolean;
+  /**
+   * On a failed task: the phone stopped waiting, but the server job had not ended.
+   * It is still looked at now and then, so the row can put itself right if the job
+   * finishes after all.
+   */
+  serverJobOpen?: boolean;
   createdAt: number;
   progressStartedAt?: number;
+};
+
+/** What every server job has in common, as far as polling it goes. */
+type PolledJob = { status: string; phase?: string | null; progress?: number | null };
+
+type JobPoller<Job extends PolledJob> = {
+  intervalMs: number;
+  fetchJob: () => Promise<Job>;
+  /** Handles a job that has ended, well or badly, and returns true. False while it is still going. */
+  finish: (job: Job) => boolean | Promise<boolean>;
+  /** Puts a job that is still going on its row. */
+  show: (job: Job) => void;
+  /** Anything beyond status, phase and progress that shows the job is moving. */
+  detail?: (job: Job) => string | number | null;
+  /** Why to stop waiting on a job that is still going, or null. */
+  stalled?: (job: Job) => string | null;
+  timeoutMs?: number;
+  timeoutMessage?: string;
+};
+
+type PollOptions = {
+  /** The task already failed here with its job still open: only look in now and then. */
+  gaveUp?: boolean;
 };
 
 export type GenerationTaskMeta = { deckName?: string };
@@ -92,6 +147,12 @@ type BackgroundTasksContextValue = {
   tasks: BackgroundTask[];
   activeCount: number;
   dismissTask: (taskId: string) => void;
+  /**
+   * Call before sending a failed task's work again. Asks the server once whether the
+   * task's job is in fact still going or finished; if so the row shows that again and
+   * this resolves true, and nothing should be sent a second time.
+   */
+  recheckTask: (taskId: string) => Promise<boolean>;
   getTaskForProject: (projectId: string) => BackgroundTask | undefined;
   recentRuns: Record<string, RecentGenerationRun>;
   markRunSeen: (projectId: string) => void;
@@ -130,6 +191,19 @@ type BackgroundTasksContextValue = {
     settings?: Partial<GenerationSettings>,
     meta?: GenerationTaskMeta,
   ) => string;
+  /**
+   * Makes cards from a source already in the deck, or just some of its
+   * sections (chunk indices), as Create's outline checklist does.
+   */
+  startGenerationFromSource: (
+    projectId: string,
+    sourceId: string,
+    title: string,
+    settings?: Partial<GenerationSettings>,
+    meta?: GenerationTaskMeta & { chunkIndices?: number[] },
+  ) => string;
+  /** Stops a running generation; the cards it already made stay. */
+  stopGeneration: (taskId: string) => Promise<void>;
   startAnkiImport: (
     uri: string,
     filename: string,
@@ -229,6 +303,8 @@ function AccountBackgroundTasks({
     [userId],
   );
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
   // Dynamic Island / Lock Screen progress for running tasks (iOS only).
   const liveActivityTasks = useMemo(() => tasks.map(toLiveActivityState), [tasks]);
   useTaskLiveActivities(liveActivityTasks);
@@ -315,202 +391,256 @@ function AccountBackgroundTasks({
     }
   }, []);
 
-  const startPolling = useCallback(
-    (taskId: string, jobId: string) => {
+  // One poller per task. lib/job-polling.ts decides what each answer leads to: a
+  // dropped connection or a token that can't be renewed keeps it going, and only the
+  // server saying the job is gone, or the job running far too long, fails the task.
+  const runJobPoller = useCallback(
+    <Job extends PolledJob>(
+      taskId: string,
+      poller: JobPoller<Job>,
+      options: PollOptions = {},
+    ) => {
       if (!active.current) return;
       stopPolling(taskId);
-      const startedAt = Date.now();
-      let consecutiveFailures = 0;
+      const state = createJobPollState(Date.now(), options);
+      let interval: ReturnType<typeof setInterval> | undefined;
+      // True once this task's polling was stopped, or handed to another job, while
+      // a request was out.
+      const stale = () => pollTimers.current.get(taskId) !== interval;
       const tick = async () => {
+        if (!shouldPollNow(state)) return;
+        let job: Job;
         try {
-          if (Date.now() - startedAt > 30 * 60_000) {
+          job = await poller.fetchJob();
+        } catch (error) {
+          if (stale()) return;
+          const decision = decideJobPoll(state, { kind: "error", error });
+          if (decision.action === "fail") {
             stopPolling(taskId);
             updateTask(taskId, {
               status: "failed",
-              error:
-                "Generation timed out. Refresh the deck to check for completed cards.",
-            });
-            return;
-          }
-          const job = (await api.getJob(jobId)) as GenerationJob & {
-            card_count?: number;
-          };
-          consecutiveFailures = 0;
-          if (job.status === "ready") {
-            stopPolling(taskId);
-            updateTask(taskId, {
-              status: "ready",
-              phase: "generating",
-              progress: 100,
-              jobId: job.id,
-              cardsAdded: job.card_count ?? 0,
-              error: null,
-            });
-            return;
-          }
-          if (job.status === "failed") {
-            stopPolling(taskId);
-            updateTask(taskId, {
-              status: "failed",
-              error: job.error ?? "Generation failed",
-            });
-            return;
-          }
-          const progress = Math.min(99, Math.max(0, job.progress ?? 0));
-          const phase: BackgroundTaskPhase =
-            job.status === "extracting" || job.status === "uploaded"
-              ? "extracting"
-              : job.status === "chunking"
-                ? "chunking"
-                : "generating";
-          setTasks((prev) =>
-            prev.map((task) => {
-              if (task.id !== taskId) return task;
-              return {
-                ...task,
-                phase,
-                progress,
-                jobId: job.id,
-                progressStartedAt:
-                  task.progressStartedAt ??
-                  (progress >= 10 ? Date.now() : undefined),
-              };
-            }),
-          );
-        } catch {
-          consecutiveFailures += 1;
-          if (consecutiveFailures >= 8) {
-            stopPolling(taskId);
-            updateTask(taskId, {
-              status: "failed",
-              error:
-                "Lost contact with the generation job. Check your connection and try again.",
+              error: decision.error,
+              serverJobOpen: undefined,
             });
           }
+          return;
         }
+        if (stale()) return;
+        if (await poller.finish(job)) {
+          updateTask(taskId, { serverJobOpen: undefined });
+          return;
+        }
+        const decision = decideJobPoll(
+          state,
+          {
+            kind: "running",
+            signature: jobSignature({ ...job, detail: poller.detail?.(job) }),
+            stalled: poller.stalled?.(job),
+          },
+          { timeoutMs: poller.timeoutMs, timeoutMessage: poller.timeoutMessage },
+        );
+        if (decision.action === "keep-polling") return;
+        if (decision.action === "stop") {
+          stopPolling(taskId);
+          updateTask(taskId, { serverJobOpen: undefined });
+          return;
+        }
+        if (decision.action === "fail") {
+          // The job is still open on the server, so polling goes on at a slow pace:
+          // if it finishes after all, the row says so instead of inviting a second send.
+          if (!decision.jobOpen) stopPolling(taskId);
+          updateTask(taskId, {
+            status: "failed",
+            error: decision.error,
+            serverJobOpen: decision.jobOpen || undefined,
+          });
+          return;
+        }
+        if (decision.action === "revive") {
+          updateTask(taskId, {
+            status: "running",
+            error: null,
+            serverJobOpen: undefined,
+          });
+        }
+        poller.show(job);
       };
-      const interval = startSerialPolling(tick, 1000);
+      interval = startSerialPolling(tick, poller.intervalMs);
       pollTimers.current.set(taskId, interval);
     },
     [stopPolling, updateTask],
   );
 
+  const startPolling = useCallback(
+    (taskId: string, jobId: string, options?: PollOptions) => {
+      runJobPoller<GenerationJob & { card_count?: number }>(
+        taskId,
+        {
+          intervalMs: 1000,
+          timeoutMs: GENERATION_TIMEOUT_MS,
+          timeoutMessage: GENERATION_TIMEOUT_MESSAGE,
+          fetchJob: async () =>
+            (await api.getJob(jobId)) as GenerationJob & { card_count?: number },
+          detail: (job) => job.card_count ?? null,
+          finish: (job) => {
+            if (job.status === "ready") {
+              stopPolling(taskId);
+              updateTask(taskId, {
+                status: "ready",
+                phase: "generating",
+                progress: 100,
+                jobId: job.id,
+                cardsAdded: job.card_count ?? 0,
+                error: null,
+              });
+              return true;
+            }
+            if (job.status === "failed") {
+              stopPolling(taskId);
+              updateTask(taskId, {
+                status: "failed",
+                error: job.error ?? "Generation failed",
+              });
+              return true;
+            }
+            return false;
+          },
+          show: (job) => {
+            const progress = Math.min(99, Math.max(0, job.progress ?? 0));
+            const phase: BackgroundTaskPhase =
+              job.status === "extracting" || job.status === "uploaded"
+                ? "extracting"
+                : job.status === "chunking"
+                  ? "chunking"
+                  : "generating";
+            setTasks((prev) =>
+              prev.map((task) => {
+                if (task.id !== taskId) return task;
+                return {
+                  ...task,
+                  phase,
+                  progress,
+                  jobId: job.id,
+                  progressStartedAt:
+                    task.progressStartedAt ??
+                    (progress >= 10 ? Date.now() : undefined),
+                };
+              }),
+            );
+          },
+        },
+        options,
+      );
+    },
+    [api, runJobPoller, stopPolling, updateTask],
+  );
+
   const startExtractionPolling = useCallback(
-    (taskId: string, extractionJobId: string) => {
-      if (!active.current) return;
-      stopPolling(taskId);
-      let consecutiveFailures = 0;
-      const tick = async () => {
-        try {
-          const job = await api.getSourceExtractionJob(extractionJobId);
-          consecutiveFailures = 0;
-          if (job.status === "failed") {
-            stopPolling(taskId);
-            updateTask(taskId, {
-              status: "failed",
-              error: job.error ?? "PDF extraction failed",
-            });
-            return;
-          }
-          if (job.status === "ready") {
+    (taskId: string, extractionJobId: string, options?: PollOptions) => {
+      // Extraction runs on its own worker. With that worker down the job would sit
+      // here for good, and its deck's composer would stay blocked.
+      const stall = createStallTracker();
+      runJobPoller<SourceExtractionJobResponse>(
+        taskId,
+        {
+          intervalMs: 1_000,
+          fetchJob: () => api.getSourceExtractionJob(extractionJobId),
+          // The worker's heartbeat touches updated_at, so a job being worked on
+          // always reads as moving.
+          detail: (job) => `${job.pages_completed}:${job.updated_at ?? ""}`,
+          stalled: (job) => checkExtractionStall(stall, job),
+          finish: (job) => {
+            if (job.status === "failed") {
+              stopPolling(taskId);
+              updateTask(taskId, {
+                status: "failed",
+                error: job.error ?? "PDF extraction failed",
+              });
+              return true;
+            }
+            if (job.status !== "ready") return false;
             stopPolling(taskId);
             if (job.generation_job_id) {
               updateTask(taskId, {
+                status: "running",
+                error: null,
                 phase: "generating",
                 progress: 45,
                 jobId: job.generation_job_id,
               });
               startPolling(taskId, job.generation_job_id);
-            } else {
-              updateTask(taskId, {
-                status: "ready",
-                phase: "extracting",
-                progress: 100,
-              });
+              return true;
             }
-            return;
-          }
-          updateTask(taskId, {
-            phase: "extracting",
-            progress:
-              18 + Math.round(Math.min(100, Math.max(0, job.progress)) * 0.27),
-          });
-        } catch {
-          consecutiveFailures += 1;
-          if (consecutiveFailures >= 8) {
-            stopPolling(taskId);
+            // Read, but with no card run. Either none was asked for, or it was
+            // refused: the usage limit was reached, or too many runs were going.
+            const refused = refusedGenerationMessage(job);
+            updateTask(
+              taskId,
+              refused
+                ? { status: "failed", error: refused }
+                : {
+                    status: "ready",
+                    phase: "extracting",
+                    progress: 100,
+                    error: null,
+                  },
+            );
+            return true;
+          },
+          show: (job) =>
             updateTask(taskId, {
-              status: "failed",
-              error:
-                "Lost contact with PDF extraction. Check your connection and try again.",
-            });
-          }
-        }
-      };
-      const interval = startSerialPolling(tick, 1_000);
-      pollTimers.current.set(taskId, interval);
+              phase: "extracting",
+              progress:
+                18 + Math.round(Math.min(100, Math.max(0, job.progress)) * 0.27),
+            }),
+        },
+        options,
+      );
     },
-    [startPolling, stopPolling, updateTask],
+    [api, runJobPoller, startPolling, stopPolling, updateTask],
   );
 
   const startAnkiPolling = useCallback(
-    (taskId: string, jobId: string) => {
-      if (!active.current) return;
-      stopPolling(taskId);
-      let consecutiveFailures = 0;
+    (taskId: string, jobId: string, options?: PollOptions) => {
       const stall = createStallTracker();
-      const tick = async () => {
-        try {
-          const job = await api.getAnkiImportJob(jobId);
-          consecutiveFailures = 0;
-          const stalled =
-            job.status === "pending" || job.status === "processing"
-              ? checkJobStall(stall, "import", job)
-              : null;
-          if (stalled) {
-            stopPolling(taskId);
-            updateTask(taskId, { status: "failed", error: stalled });
-            return;
-          }
-          if (job.status === "ready") {
-            stopPolling(taskId);
+      runJobPoller<AnkiImportJobResponse>(
+        taskId,
+        {
+          intervalMs: 1_500,
+          fetchJob: () => api.getAnkiImportJob(jobId),
+          stalled: (job) => checkJobStall(stall, "import", job),
+          finish: (job) => {
+            if (job.status === "ready") {
+              stopPolling(taskId);
+              updateTask(taskId, {
+                status: "ready",
+                progress: 100,
+                ankiResult: job.result ?? undefined,
+                error: null,
+              });
+              return true;
+            }
+            if (job.status === "failed") {
+              stopPolling(taskId);
+              updateTask(taskId, {
+                status: "failed",
+                error: job.error ?? "Import failed",
+              });
+              return true;
+            }
+            return false;
+          },
+          show: (job) =>
             updateTask(taskId, {
-              status: "ready",
-              progress: 100,
-              ankiResult: job.result ?? undefined,
-              error: null,
-            });
-            return;
-          }
-          if (job.status === "failed") {
-            stopPolling(taskId);
-            updateTask(taskId, {
-              status: "failed",
-              error: job.error ?? "Import failed",
-            });
-            return;
-          }
-          updateTask(taskId, {
-            phase: "importing",
-            progress:
-              55 + Math.round(Math.min(100, Math.max(0, job.progress)) * 0.44),
-          });
-        } catch {
-          consecutiveFailures += 1;
-          if (consecutiveFailures >= 8) {
-            stopPolling(taskId);
-            updateTask(taskId, {
-              status: "failed",
-              error:
-                "Lost contact with the import job. Check your connection and try again.",
-            });
-          }
-        }
-      };
-      const interval = startSerialPolling(tick, 1_500);
-      pollTimers.current.set(taskId, interval);
+              phase: "importing",
+              progress:
+                55 + Math.round(Math.min(100, Math.max(0, job.progress)) * 0.44),
+            }),
+        },
+        options,
+      );
     },
-    [stopPolling, updateTask],
+    [api, runJobPoller, stopPolling, updateTask],
   );
 
   const handleGenerationJob = useCallback(
@@ -652,14 +782,29 @@ function AccountBackgroundTasks({
             if (!active.current || session?.user.id !== userId) {
               throw new Error("Sign in again before uploading this file.");
             }
-            const storagePath = `${session.user.id}/${projectId}/${Date.now()}-${safeStorageName(filename)}`;
+            const ownerId = session.user.id;
+            // The same file sent to this deck again, after an upload that didn't
+            // finish, keeps its path so the upload carries on where it stopped.
+            const target = await resumableUploadTarget({
+              userId: ownerId,
+              scope: projectId,
+              uri,
+              filename,
+              size,
+              fresh: () => ({
+                bucket: SOURCE_FILES_BUCKET,
+                storagePath: `${ownerId}/${projectId}/${Date.now()}-${safeStorageName(filename)}`,
+              }),
+            });
+            const storagePath = target.storagePath;
             await resumableUpload({
               userId: userId ?? undefined,
               signal: accountController.current.signal,
               uri,
               size,
               storagePath,
-              bucketName: SOURCE_FILES_BUCKET,
+              bucketName: target.bucket,
+              resumeKey: target.resumeKey,
               contentType,
               onProgress: (fraction) =>
                 updateTask(taskId, {
@@ -845,25 +990,78 @@ function AccountBackgroundTasks({
     [appendTask, handleGenerationJob, updateTask],
   );
 
-  const startAnkiExportPolling = useCallback(
-    (taskId: string, jobId: string) => {
-      stopPolling(taskId);
-      let consecutiveFailures = 0;
-      const stall = createStallTracker();
-      const tick = async () => {
+  const startGenerationFromSource = useCallback(
+    (
+      projectId: string,
+      sourceId: string,
+      title: string,
+      settings?: Partial<GenerationSettings>,
+      meta?: GenerationTaskMeta & { chunkIndices?: number[] },
+    ) => {
+      const taskId = createTaskId();
+      appendTask({
+        id: taskId,
+        kind: "generation",
+        title,
+        phase: "generating",
+        status: "running",
+        progress: 8,
+        projectId,
+        deckName: meta?.deckName,
+        createdAt: Date.now(),
+      });
+
+      void (async () => {
         try {
-          const job = await api.getAnkiExportJob(jobId);
-          consecutiveFailures = 0;
-          const stalled =
-            job.status === "pending" || job.status === "processing"
-              ? checkJobStall(stall, "export", job)
-              : null;
-          if (stalled) {
-            stopPolling(taskId);
-            updateTask(taskId, { status: "failed", error: stalled });
-            return;
-          }
-          if (job.status === "ready") {
+          const result = await api.startGeneration(sourceId, settings, { chunkIndices: meta?.chunkIndices });
+          handleGenerationJob(taskId, result.job);
+        } catch (error) {
+          updateTask(taskId, {
+            status: "failed",
+            error: error instanceof Error ? error.message : "Generation failed",
+          });
+        }
+      })();
+
+      return taskId;
+    },
+    [appendTask, handleGenerationJob, updateTask],
+  );
+
+  const stopGeneration = useCallback(
+    async (taskId: string) => {
+      const jobId = tasksRef.current.find((task) => task.id === taskId)?.jobId;
+      if (!jobId) return;
+      const result = (await api.cancelJob(jobId)) as { card_count?: number } | undefined;
+      stopPolling(taskId);
+      updateTask(taskId, {
+        status: "ready",
+        phase: "generating",
+        progress: 100,
+        cardsAdded: result?.card_count ?? tasksRef.current.find((task) => task.id === taskId)?.cardsAdded ?? 0,
+        stopped: true,
+        error: null,
+      });
+    },
+    [stopPolling, updateTask],
+  );
+
+  const startAnkiExportPolling = useCallback(
+    (taskId: string, jobId: string, options?: PollOptions) => {
+      const stall = createStallTracker();
+      runJobPoller<AnkiExportJobResponse>(
+        taskId,
+        {
+          intervalMs: 1_500,
+          fetchJob: () => api.getAnkiExportJob(jobId),
+          stalled: (job) => checkJobStall(stall, "export", job),
+          finish: async (job) => {
+            if (job.status === "failed" || job.status === "expired") {
+              stopPolling(taskId);
+              updateTask(taskId, { status: "failed", error: job.error ?? "Export failed" });
+              return true;
+            }
+            if (job.status !== "ready") return false;
             stopPolling(taskId);
             // Polling has stopped, so nothing retries a failed download: fail
             // the task (which also ends its Live Activity) instead of leaving
@@ -873,7 +1071,7 @@ function AccountBackgroundTasks({
             try {
               download = await api.getAnkiExportDownload(jobId);
               const target = `${LegacyFileSystem.cacheDirectory}${download.filename}`;
-              updateTask(taskId, { phase: "downloading", progress: 90, exportSize: download.size ?? undefined });
+              updateTask(taskId, { status: "running", error: null, phase: "downloading", progress: 90, exportSize: download.size ?? undefined });
               const task = LegacyFileSystem.createDownloadResumable(download.url, target, {}, (p) => {
                 if (p.totalBytesExpectedToWrite > 0) {
                   updateTask(taskId, {
@@ -891,50 +1089,42 @@ function AccountBackgroundTasks({
                 status: "failed",
                 error: "Could not download the export. Check your connection and try again.",
               });
-              return;
+              return true;
             }
             updateTask(taskId, {
               status: "ready",
               progress: 100,
               exportLocalUri: result.uri,
               exportFilename: download.filename,
+              exportCarriesProgress: Boolean(job.result && (job.result.scheduledExported > 0 || job.result.reviewLogsExported > 0)),
               error: null,
             });
-            if (await Sharing.isAvailableAsync()) {
-              await Sharing.shareAsync(result.uri, {
-                mimeType: "application/octet-stream",
-                dialogTitle: "Export Anki deck",
-              });
+            // The download can outlast the session: no share sheet once this
+            // account has signed out.
+            if (!active.current) return true;
+            try {
+              if (await Sharing.isAvailableAsync()) {
+                await Sharing.shareAsync(result.uri, {
+                  mimeType: "application/octet-stream",
+                  dialogTitle: "Export Anki deck",
+                });
+              }
+            } catch {
+              // The file is saved; "Export ready" opens the share sheet again.
             }
-            return;
-          }
-          if (job.status === "failed" || job.status === "expired") {
-            stopPolling(taskId);
-            updateTask(taskId, { status: "failed", error: job.error ?? "Export failed" });
-            return;
-          }
-          updateTask(taskId, {
-            phase: "exporting",
-            exportPhase: job.phase ?? undefined,
-            progress: Math.max(6, Math.min(89, Math.round((job.progress ?? 0) * 0.85))),
-          });
-        } catch (error) {
-          consecutiveFailures += 1;
-          if (consecutiveFailures >= 8) {
-            stopPolling(taskId);
+            return true;
+          },
+          show: (job) =>
             updateTask(taskId, {
-              status: "failed",
-              error: error instanceof Error && /Download failed/.test(error.message)
-                ? "Could not download the export. Check your connection and try again."
-                : "Lost contact with the export job. Check your connection and try again.",
-            });
-          }
-        }
-      };
-      const interval = startSerialPolling(tick, 1_500);
-      pollTimers.current.set(taskId, interval);
+              phase: "exporting",
+              exportPhase: job.phase ?? undefined,
+              progress: Math.max(6, Math.min(89, Math.round((job.progress ?? 0) * 0.85))),
+            }),
+        },
+        options,
+      );
     },
-    [api, stopPolling, updateTask],
+    [api, runJobPoller, stopPolling, updateTask],
   );
 
   const startAnkiExport = useCallback(
@@ -1005,7 +1195,19 @@ function AccountBackgroundTasks({
 
           if (size > DIRECT_UPLOAD_MAX_BYTES) {
             updateTask(taskId, { phase: "uploading", progress: 6 });
-            const prepared = await api.prepareAnkiImport(filename);
+            // The same package sent again after an upload that didn't finish keeps
+            // the path it was given, so the upload carries on where it stopped.
+            const prepared = await resumableUploadTarget({
+              userId: userId ?? "signed-out",
+              scope: "anki-import",
+              uri,
+              filename,
+              size,
+              fresh: async () => {
+                const reserved = await api.prepareAnkiImport(filename);
+                return { bucket: reserved.bucket, storagePath: reserved.storagePath };
+              },
+            });
             await resumableUpload({
               userId: userId ?? undefined,
               signal: accountController.current.signal,
@@ -1013,6 +1215,7 @@ function AccountBackgroundTasks({
               size,
               storagePath: prepared.storagePath,
               bucketName: prepared.bucket,
+              resumeKey: prepared.resumeKey,
               contentType: opts?.mimeType ?? "application/octet-stream",
               onProgress: (fraction) =>
                 updateTask(taskId, {
@@ -1124,39 +1327,110 @@ function AccountBackgroundTasks({
     });
   }, [tasks, recentRunsLoaded]);
 
+  // The server job behind a task, if it has one: whether it is still worth waiting
+  // for, and how to poll it.
+  const jobForTask = useCallback(
+    (task: BackgroundTask) => {
+      // A generation's own job comes first: once it has one, the reading before it is over.
+      if (task.kind === "generation" && task.jobId) {
+        const jobId = task.jobId;
+        return {
+          alive: async () => (await api.getJob(jobId)).status !== "failed",
+          poll: (options?: PollOptions) => startPolling(task.id, jobId, options),
+        };
+      }
+      if (task.extractionJobId) {
+        const jobId = task.extractionJobId;
+        return {
+          alive: async () => {
+            const job = await api.getSourceExtractionJob(jobId);
+            if (job.status === "failed") return false;
+            return job.status !== "ready" || refusedGenerationMessage(job) == null;
+          },
+          poll: (options?: PollOptions) =>
+            startExtractionPolling(task.id, jobId, options),
+        };
+      }
+      if (task.kind === "anki-import" && task.jobId) {
+        const jobId = task.jobId;
+        return {
+          alive: async () => (await api.getAnkiImportJob(jobId)).status !== "failed",
+          poll: (options?: PollOptions) => startAnkiPolling(task.id, jobId, options),
+        };
+      }
+      if (task.kind === "anki-export" && task.jobId) {
+        const jobId = task.jobId;
+        return {
+          alive: async () => {
+            const { status } = await api.getAnkiExportJob(jobId);
+            return status !== "failed" && status !== "expired";
+          },
+          poll: (options?: PollOptions) =>
+            startAnkiExportPolling(task.id, jobId, options),
+        };
+      }
+      return null;
+    },
+    [
+      api,
+      startAnkiExportPolling,
+      startAnkiPolling,
+      startExtractionPolling,
+      startPolling,
+    ],
+  );
+
+  const recheckTask = useCallback(
+    async (taskId: string) => {
+      const task = tasksRef.current.find((item) => item.id === taskId);
+      if (!task || task.status !== "failed") return false;
+      const job = jobForTask(task);
+      if (!job) return false;
+      try {
+        if (!(await job.alive())) return false;
+      } catch (error) {
+        // No answer either way. A job that was open when the phone stopped waiting
+        // is taken to be open still; anything else is free to be sent again.
+        if (!task.serverJobOpen || isJobGone(error)) return false;
+      }
+      if (!active.current) return false;
+      updateTask(taskId, {
+        status: "running",
+        error: null,
+        serverJobOpen: undefined,
+      });
+      job.poll();
+      return true;
+    },
+    [jobForTask, updateTask],
+  );
+
   useEffect(() => {
     for (const task of tasks) {
       if (
         !restoredTaskIdsRef.current.has(task.id) ||
-        task.status !== "running" ||
         resumedTasksRef.current.has(task.id)
       ) {
         continue;
       }
+      // A task the phone stopped waiting on is still looked at now and then, for a day.
+      const watching =
+        task.status === "failed" &&
+        task.serverJobOpen === true &&
+        Date.now() - task.createdAt < OPEN_JOB_MAX_AGE_MS;
+      if (task.status !== "running" && !watching) continue;
       resumedTasksRef.current.add(task.id);
-      if (task.extractionJobId) {
-        startExtractionPolling(task.id, task.extractionJobId);
-      } else if (task.kind === "anki-import" && task.jobId) {
-        startAnkiPolling(task.id, task.jobId);
-      } else if (task.kind === "anki-export" && task.jobId) {
-        startAnkiExportPolling(task.id, task.jobId);
-      } else if (task.kind === "generation" && task.jobId) {
-        startPolling(task.id, task.jobId);
-      } else {
+      const job = jobForTask(task);
+      if (job) {
+        job.poll({ gaveUp: watching });
+      } else if (!watching) {
         updateTask(task.id, {
           status: "failed",
           error: interruptedTaskMessage(task),
         });
       }
     }
-  }, [
-    startAnkiPolling,
-    startAnkiExportPolling,
-    startExtractionPolling,
-    startPolling,
-    tasks,
-    updateTask,
-  ]);
+  }, [jobForTask, tasks, updateTask]);
 
   useEffect(() => {
     active.current = true;
@@ -1174,6 +1448,7 @@ function AccountBackgroundTasks({
       tasks,
       activeCount: tasks.filter((task) => task.status === "running").length,
       dismissTask,
+      recheckTask,
       getTaskForProject,
       recentRuns,
       markRunSeen,
@@ -1183,12 +1458,15 @@ function AccountBackgroundTasks({
       startGenerationFromYoutube,
       startGenerationFromWebsite,
       startGenerationFromTopic,
+      startGenerationFromSource,
+      stopGeneration,
       startAnkiImport,
       startAnkiExport,
     }),
     [
       tasks,
       dismissTask,
+      recheckTask,
       getTaskForProject,
       recentRuns,
       markRunSeen,
@@ -1198,6 +1476,8 @@ function AccountBackgroundTasks({
       startGenerationFromYoutube,
       startGenerationFromWebsite,
       startGenerationFromTopic,
+      startGenerationFromSource,
+      stopGeneration,
       startAnkiImport,
       startAnkiExport,
     ],
@@ -1221,7 +1501,7 @@ export function useBackgroundTasks() {
 export function taskPhaseLabel(task: BackgroundTask) {
   if (task.status === "ready") {
     if (task.kind === "anki-import") return "Import complete";
-    if (task.kind === "anki-export") return "Export ready";
+    if (task.kind === "anki-export") return ankiExportReadyLabel(task.exportCarriesProgress === true);
     const count = task.cardsAdded ?? 0;
     return count > 0
       ? `${count} card${count === 1 ? "" : "s"} added`

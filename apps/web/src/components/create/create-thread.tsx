@@ -1,6 +1,10 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { WebSource } from "@deephaus/shared";
+import type { AgentOutline } from "@/lib/create-agent/events";
+import type { ReplyRating } from "@/lib/create-agent/feedback";
+import { summarizeSteps } from "@/lib/create-agent/steps";
 import { shortTaskError } from "@/lib/background-tasks/task-error";
 import {
   estimateTaskEtaMs,
@@ -11,115 +15,231 @@ import {
 import { isAiCreditsExhaustedMessage, usageLimitMessage } from "@/lib/credits/exhausted-message";
 import { useUsageLimitCopy } from "@/lib/credits/use-usage-limit";
 import { taskJobIds } from "@/lib/create/new-card-review";
+import { useStickToBottom } from "@/lib/chat/use-stick-to-bottom";
+import { GenerationProgress } from "@/components/create/generation-progress";
+import {
+  ChatActions,
+  ChatCopyButton,
+  ChatFeedbackButtons,
+  ChatJumpButton,
+  ChatSources,
+  ChatText,
+  ChatThinking,
+} from "@/components/chat/chat-bits";
 
-export type ThreadSourceRef = { icon: string; label: string };
+export type {
+  CreateAgentChanges as AgentChanges,
+  CreateAgentMessage as AgentThreadMessage,
+  CreateThreadMessage as ThreadMessage,
+  CreateThreadSourceRef as ThreadSourceRef,
+} from "@deephaus/shared";
+import { agentChangesText } from "@deephaus/shared";
+import type {
+  CreateAgentChanges as AgentChanges,
+  CreateAgentMessage as AgentThreadMessage,
+  CreateThreadMessage as ThreadMessage,
+} from "@deephaus/shared";
+
+/** About this many cards, in words: "about 40 cards". */
+function aboutCards(count: number): string {
+  return `about ${count} ${count === 1 ? "card" : "cards"}`;
+}
 
 /**
- * One entry in the Create conversation. The thread is a client-side record of
- * this session: user requests, live background-task progress, and edit results.
+ * A long source's sections as a checklist, like the plan Claude shows before a
+ * big job: tick what to cover, see roughly how many cards it makes, generate.
  */
-export type ThreadMessage =
-  | {
-      id: string;
-      role: "user";
-      text: string;
-      sources: ThreadSourceRef[];
-      /** Cards the message was scoped to, e.g. "3 selected cards". */
-      scope?: string;
-    }
-  | {
-      id: string;
-      role: "assistant";
-      kind: "tasks";
-      taskIds: string[];
-      /** Shown while sources finish processing before generation starts. */
-      pendingGeneration?: boolean;
-      /** Cards come from a named topic rather than a stored source. */
-      topic?: boolean;
-      /** What each task is working from, by task id, when its own title is less specific. */
-      labels?: Record<string, string>;
-    }
-  | {
-      id: string;
-      role: "assistant";
-      kind: "edit";
-      status: "running" | "done" | "error";
-      scopeLabel: string;
-      updated?: number;
-      summary?: string;
-      error?: string;
-      canUndo?: boolean;
-    }
-  | { id: string; role: "assistant"; kind: "note"; text: string; tone?: "error" }
-  | AgentThreadMessage;
+function OutlineChecklist({
+  outline,
+  generated,
+  disabled,
+  onGenerate,
+  onShowSection,
+}: {
+  outline: AgentOutline;
+  generated: number[];
+  disabled?: boolean;
+  onGenerate: (sections: number[]) => void;
+  /** Open the source at a section's first passage. */
+  onShowSection?: (snippet: string) => void;
+}) {
+  const done = new Set(generated);
+  const [picked, setPicked] = useState<Set<number>>(
+    () => new Set(outline.sections.map((_, index) => index).filter((index) => !done.has(index))),
+  );
+  const open = outline.sections.map((_, index) => index).filter((index) => !done.has(index));
+  const chosen = open.filter((index) => picked.has(index));
+  const cards = chosen.reduce((sum, index) => sum + outline.sections[index]!.cards, 0);
+  const allPicked = open.length > 0 && chosen.length === open.length;
+  const toggle = (index: number) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  return (
+    <div className="dhc-outline" role="group" aria-label={`Sections of ${outline.sourceTitle}`}>
+      <div className="dhc-outline__head">
+        <i className="ri-list-check-2" aria-hidden />
+        <span className="dhc-outline__title">{outline.sourceTitle}</span>
+        {open.length > 1 ? (
+          <button
+            type="button"
+            className="dhc-link"
+            onClick={() => setPicked(allPicked ? new Set() : new Set(open))}
+          >
+            {allPicked ? "Clear" : "Select all"}
+          </button>
+        ) : null}
+      </div>
+      <ul className="dhc-outline__list">
+        {outline.sections.map((section, index) => {
+          const isDone = done.has(index);
+          return (
+            <li key={index}>
+              <label className={isDone ? "is-done" : undefined}>
+                <input
+                  type="checkbox"
+                  checked={isDone || picked.has(index)}
+                  disabled={isDone || disabled}
+                  onChange={() => toggle(index)}
+                />
+                <span className="dhc-outline__name">
+                  <span>{section.title}</span>
+                  {section.where ? <span className="dhc-outline__where">{section.where}</span> : null}
+                </span>
+                <span className="dhc-outline__cards">{isDone ? "Generating" : `~${section.cards}`}</span>
+              </label>
+              {section.snippet && onShowSection ? (
+                <button
+                  type="button"
+                  className="dhc-outline__show"
+                  aria-label={`Show “${section.title}” in the source`}
+                  title="Show in source"
+                  onClick={() => onShowSection(section.snippet!)}
+                >
+                  <i className="ri-arrow-right-up-line" aria-hidden />
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {open.length > 0 ? (
+        <div className="dhc-outline__foot">
+          <span>
+            {chosen.length === 0
+              ? "Pick the sections to make cards from."
+              : `${chosen.length} of ${outline.sections.length} sections · ${aboutCards(cards)}`}
+          </span>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={disabled || chosen.length === 0}
+            onClick={() => onGenerate(chosen)}
+          >
+            Generate
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
-/** What one agent message changed in the deck. */
-export type AgentChanges = { edited: number; added: number; deleted: number; generated?: boolean };
-
-/** A reply from the card assistant: the steps it took, its answer, and what changed. */
-export type AgentThreadMessage = {
-  id: string;
-  role: "assistant";
-  kind: "agent";
-  status: "running" | "done" | "error";
-  text: string;
-  steps: string[];
-  changes?: AgentChanges;
-  error?: string;
-  canUndo?: boolean;
-  /** Its changes were put back. */
-  undone?: boolean;
-};
+/** Tappable replies under the newest assistant message. */
+function SuggestedReplies({ replies, onPick }: { replies: string[]; onPick: (text: string) => void }) {
+  return (
+    <div className="dhc-suggestions" aria-label="Suggested replies">
+      {replies.map((reply) => (
+        <button key={reply} type="button" className="dhc-suggestion" onClick={() => onPick(reply)}>
+          {reply}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function cardCount(count: number): string {
   return `${count} ${count === 1 ? "card" : "cards"}`;
 }
 
 /** "Edited 3 cards · added 2" for a finished agent message. */
-export function agentChangesText(changes: AgentChanges | undefined): string {
-  if (!changes) return "";
-  const parts = [
-    changes.edited ? `edited ${cardCount(changes.edited)}` : "",
-    changes.added ? `added ${cardCount(changes.added)}` : "",
-    changes.deleted ? `deleted ${cardCount(changes.deleted)}` : "",
-  ].filter(Boolean);
-  const text = parts.join(" · ");
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
-}
+export { agentChangesText };
 
-function AgentReply({
-  message,
-  undoing,
-  onUndo,
-  onOpenBilling,
-}: {
-  message: AgentThreadMessage;
-  undoing?: boolean;
-  onUndo: () => void;
-  onOpenBilling: () => void;
-}) {
-  const running = message.status === "running";
-  const changes = agentChangesText(message.changes);
+/**
+ * What the assistant did, as one line like Claude: the current step while it
+ * works, then a past-tense summary. Click to see every step.
+ */
+function AgentSteps({ steps, working }: { steps: string[]; working: boolean }) {
+  const [open, setOpen] = useState(false);
+  const label = working ? steps[steps.length - 1] : summarizeSteps(steps);
   return (
-    <div className="dhc-msg dhc-msg--assistant dhc-agent">
-      {message.steps.length > 0 ? (
+    <div className="dhc-agent__activity" data-open={open || undefined}>
+      <button
+        type="button"
+        className="dhc-agent__activity-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {working ? <span className="dh-spinner" aria-hidden /> : null}
+        <span className={working ? "dh-shimmer-text" : undefined}>{label}</span>
+        <i className="ri-arrow-down-s-line dhc-agent__activity-chevron" aria-hidden />
+      </button>
+      {open ? (
         <ol className="dhc-agent__steps" aria-label="Steps">
-          {message.steps.map((step, index) => {
-            const active = running && index === message.steps.length - 1 && !message.text;
+          {steps.map((step, index) => {
+            const active = working && index === steps.length - 1;
             return (
               <li key={index} className={active ? "is-active" : undefined}>
                 {active ? <span className="dh-spinner" aria-hidden /> : <i className="ri-check-line" aria-hidden />}
-                <span className={active ? "dh-shimmer-text" : undefined}>{step}</span>
+                <span>{step}</span>
               </li>
             );
           })}
         </ol>
       ) : null}
-      {running && !message.text && message.steps.length === 0 ? <Working label="Thinking…" /> : null}
-      {message.text ? <div className="dhc-agent__text">{message.text.trim()}</div> : null}
+    </div>
+  );
+}
+
+function AgentReply({
+  message,
+  latest,
+  undoing,
+  busy,
+  onUndo,
+  onOpenBilling,
+  onSuggestion,
+  onGenerateOutline,
+  onRate,
+  onShowSource,
+}: {
+  message: AgentThreadMessage;
+  /** The newest message in the thread: its actions stay visible. */
+  latest: boolean;
+  undoing?: boolean;
+  /** Something is running, so new requests wait. */
+  busy?: boolean;
+  onUndo: () => void;
+  onOpenBilling: () => void;
+  onSuggestion?: (text: string) => void;
+  onGenerateOutline?: (sections: number[]) => void;
+  onRate?: (rating: ReplyRating) => void;
+  onShowSource?: (sourceId: string, snippet: string) => void;
+}) {
+  const running = message.status === "running";
+  const changes = agentChangesText(message.changes);
+  return (
+    <div className="dhc-msg dhc-msg--assistant dhc-agent">
+      {message.steps.length > 0 ? <AgentSteps steps={message.steps} working={running && !message.text} /> : null}
+      {running && !message.text && message.steps.length === 0 ? <ChatThinking /> : null}
+      {message.text ? <ChatText text={message.text} /> : null}
+      {!running ? <ChatSources sources={message.sources} /> : null}
       {message.status === "error" ? (
         <Failure message={message.error ?? "The assistant ran into a problem."} onOpenBilling={onOpenBilling} />
       ) : null}
+      {message.stopped ? <p className="dhc-agent__stopped">You stopped this reply.</p> : null}
       {!running && (changes || message.canUndo) ? (
         <div className="dhc-agent__changes">
           {changes ? <span className={message.undone ? "is-undone" : undefined}>{changes}</span> : null}
@@ -130,6 +250,26 @@ function AgentReply({
             </button>
           ) : null}
         </div>
+      ) : null}
+      {!running && message.outline && onGenerateOutline ? (
+        <OutlineChecklist
+          outline={message.outline}
+          generated={message.outlineGenerated ?? []}
+          disabled={busy}
+          onGenerate={onGenerateOutline}
+          onShowSection={onShowSource ? (snippet) => onShowSource(message.outline!.sourceId, snippet) : undefined}
+        />
+      ) : null}
+      {!running && message.text.trim() ? (
+        <ChatActions latest={latest}>
+          <ChatCopyButton text={message.text.trim()} />
+          {onRate && message.status === "done" ? (
+            <ChatFeedbackButtons rating={message.feedback?.rating} onRate={onRate} />
+          ) : null}
+        </ChatActions>
+      ) : null}
+      {latest && !running && !busy && message.suggestions?.length && onSuggestion ? (
+        <SuggestedReplies replies={message.suggestions} onPick={onSuggestion} />
       ) : null}
     </div>
   );
@@ -148,6 +288,20 @@ type Props = {
   reviewJobIds?: ReadonlySet<string>;
   /** Show just the new cards in the list. */
   onReviewNew?: () => void;
+  /** Something is running, so suggestions and the outline wait. */
+  busy?: boolean;
+  /** Send a suggested reply as the next message. */
+  onSuggestion?: (text: string) => void;
+  /** Generate from the picked sections of an agent message's outline. */
+  onGenerateOutline?: (messageId: string, sections: number[]) => void;
+  /** Thumbs up or down on an agent reply. */
+  onRate?: (messageId: string, rating: ReplyRating) => void;
+  /** Open a source at a passage (an outline section's start). */
+  onShowSource?: (sourceId: string, snippet: string) => void;
+  /** Fronts of the newest cards each running generation has saved, by task id. */
+  taskPreviews?: ReadonlyMap<string, string[]>;
+  /** Stop one running generation. */
+  onStopTask?: (task: BackgroundTask) => void;
 };
 
 function Working({ label, meta, progress }: { label: string; meta?: string | null; progress?: number }) {
@@ -166,8 +320,14 @@ function Working({ label, meta, progress }: { label: string; meta?: string | nul
   );
 }
 
-function Done({ children }: { children: ReactNode }) {
-  return <div>{children}</div>;
+function Done({ children, generated }: { children: ReactNode; generated?: boolean }) {
+  if (!generated) return <div>{children}</div>;
+  return (
+    <div className="dhc-gen-done">
+      <i className="ri-checkbox-circle-fill" aria-hidden />
+      <div>{children}</div>
+    </div>
+  );
 }
 
 function Failure({ message, onOpenBilling }: { message: string; onOpenBilling: () => void }) {
@@ -195,21 +355,20 @@ function TaskRow({
   task,
   label,
   topic,
+  previews,
+  onStop,
   onOpenBilling,
 }: {
   task: BackgroundTask;
   label?: string;
   topic?: boolean;
+  previews?: string[];
+  onStop?: () => void;
   onOpenBilling: () => void;
 }) {
   const title = label ?? task.title;
   if (task.status === "running") {
-    const eta = estimateTaskEtaMs(task);
-    const soFar = task.cardsAdded ? `${task.cardsAdded} so far` : null;
-    const meta = [title, soFar, eta != null ? formatTaskEta(eta) : null]
-      .filter(Boolean)
-      .join(" · ");
-    return <Working label={taskPhaseLabel(task)} meta={meta} progress={task.progress} />;
+    return <GenerationProgress task={task} title={title} previews={previews} onStop={onStop} />;
   }
   if (task.status === "failed") {
     return (
@@ -249,7 +408,7 @@ function TaskRow({
   // Titles can already end in "…" or a full stop; the sentence adds its own.
   const subject = title.trim().replace(/[.…\s]+$/, "");
   return (
-    <Done>
+    <Done generated>
       Generated <strong>{count} {count === 1 ? "card" : "cards"}</strong>
       {subject ? (
         <>
@@ -272,15 +431,25 @@ export function CreateThread({
   onOpenBilling,
   reviewJobIds,
   onReviewNew,
+  busy,
+  onSuggestion,
+  onGenerateOutline,
+  onRate,
+  onShowSource,
+  taskPreviews,
+  onStopTask,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const lastId = messages[messages.length - 1]?.id;
+  const last = messages[messages.length - 1];
+  const lastId = last?.id;
+  // Follows replies while you're at the bottom; scroll up and it stays put.
+  const { atBottom, scrollToBottom } = useStickToBottom(scrollRef);
 
-  // Keep the newest message in view as the conversation grows.
+  // Sending a message brings you back to the newest, like Claude.
   useEffect(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [lastId, messages.length]);
+    if (last?.role === "user") scrollToBottom();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastId]);
 
   return (
     <div ref={scrollRef} className="dhc-thread" aria-live="polite">
@@ -315,9 +484,15 @@ export function CreateThread({
             <AgentReply
               key={message.id}
               message={message}
+              latest={message.id === lastId}
               undoing={undoing}
+              busy={busy}
               onUndo={() => onUndoEdit(message.id)}
               onOpenBilling={onOpenBilling}
+              onSuggestion={onSuggestion}
+              onGenerateOutline={onGenerateOutline ? (sections) => onGenerateOutline(message.id, sections) : undefined}
+              onRate={onRate ? (rating) => onRate(message.id, rating) : undefined}
+              onShowSource={onShowSource}
             />
           );
         }
@@ -400,6 +575,8 @@ export function CreateThread({
                 task={task}
                 label={message.labels?.[task.id]}
                 topic={message.topic}
+                previews={taskPreviews?.get(task.id)}
+                onStop={onStopTask && task.kind === "generation" && task.jobId ? () => onStopTask(task) : undefined}
                 onOpenBilling={onOpenBilling}
               />
             ))}
@@ -423,6 +600,7 @@ export function CreateThread({
           </div>
         );
       })}
+      <ChatJumpButton visible={!atBottom} onClick={() => scrollToBottom()} />
     </div>
   );
 }

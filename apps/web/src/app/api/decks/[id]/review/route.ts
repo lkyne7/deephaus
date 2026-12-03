@@ -131,6 +131,8 @@ export const GET = withApiTiming(async function GET(
     day_start_hour: global.dayStartHour,
     timezone: global.timezone,
     learn_ahead: session.usedLearnAhead,
+    // A combined session holds "after" decks' new cards until every deck's reviews are done.
+    new_card_position: settings.reviewOrder.newCardPosition,
     counts: {
       due: session.due.length,
       new: session.newTotal,
@@ -165,6 +167,7 @@ function queueItemToPayload(
     cloze_text: item.card.cloze_text,
     extra: item.card.extra,
     occlusion_data: item.card.occlusion_data ?? null,
+    one_by_one: item.card.one_by_one === true,
     tags: item.card.tags ?? [],
     state: row?.state ?? 0,
     due: row?.due ?? now.toISOString(),

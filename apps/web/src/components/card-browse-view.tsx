@@ -43,15 +43,15 @@ import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
 import { CardTagsEditor, parseTagsInput } from "@/components/card-tags-editor";
 import { TagFilterMenu } from "@/components/browse/tag-filter-menu";
 import { CardLinkedSource } from "@/components/card-editor/card-linked-source";
+import { CardOneByOneToggle } from "@/components/card-editor/card-one-by-one-toggle";
 import { CardPanelMenu } from "@/components/card-editor/card-panel-menu";
-import { useCardRewrite, type CardContentFields } from "@/components/card-editor/card-rewrite";
 import { useAutoSaveCard } from "@/hooks/use-auto-save-card";
 import { BATCH_REQUEST_SIZE, CardBatchRequestError, sendCardBatch, type CardBatchResult } from "@/lib/cards/batch-request";
 import { buildCardUpdateBody, cardUpdateSnapshot, updateCardApi } from "@/lib/cards/update";
 import { MoveCardsMenu, TagCardsMenu } from "@/components/browse/bulk-card-menus";
 import { CardsListSkeleton } from "@/components/browse/cards-skeleton";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
-import { BulkBar, SelectAllToggle } from "@/components/workbench/bulk-bar";
+import { BulkBar } from "@/components/workbench/bulk-bar";
 import {
   handleListKeyDown,
   useSelectAllShortcut,
@@ -65,6 +65,7 @@ import { invalidateDeckCaches } from "@/lib/client-cache/prefetch";
 import "@/components/workbench/workbench.css";
 import "@/components/browse/cards.css";
 import { BenchPanelClose, BenchPanelProvider, BenchResizer, useBenchPanel } from "@/components/workbench/bench-resizer";
+import { useCollapsingHead } from "@/components/workbench/use-collapsing-head";
 
 type DeckOption = { id: string; name: string };
 
@@ -160,6 +161,7 @@ export function CardBrowseView({ initialDecks }: Props) {
   const [batchBusy, setBatchBusy] = useState(false);
 
   const listRef = useRef<HTMLDivElement>(null);
+  const headCollapsed = useCollapsingHead(listRef);
   const searchRef = useRef<HTMLInputElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -607,6 +609,7 @@ export function CardBrowseView({ initialDecks }: Props) {
             focused.occlusion_data ??
             null)
           : undefined,
+      one_by_one: type === "cloze" && (draft.one_by_one ?? focused.one_by_one) === true,
       tags: parsedTags,
     };
   }, [focused, draft, parsedTags]);
@@ -624,6 +627,7 @@ export function CardBrowseView({ initialDecks }: Props) {
         (draft.occlusion_data as ImageOcclusionData | undefined) ??
         (focused.occlusion_data as ImageOcclusionData | undefined) ??
         null,
+      one_by_one: (draft.one_by_one ?? focused.one_by_one) === true,
       tags: parsedTags,
     });
   }, [focused, draft, parsedTags]);
@@ -641,6 +645,7 @@ export function CardBrowseView({ initialDecks }: Props) {
         (draft.occlusion_data as ImageOcclusionData | undefined) ??
         (focused.occlusion_data as ImageOcclusionData | undefined) ??
         null,
+      one_by_one: (draft.one_by_one ?? focused.one_by_one) === true,
       tags: parsedTags,
     });
     const saved = await updateCardApi<BrowseCardRow>(focused.id, body);
@@ -666,43 +671,6 @@ export function CardBrowseView({ initialDecks }: Props) {
     onRestore: (value) => { const restored = JSON.parse(value); setDraft(previous=>({...previous,...restored})); setTagsInput((restored.tags ?? []).join(", ")); },
     save: persistFocusedCard,
     updatedAt: focused?.updated_at ?? null,
-  });
-
-  const rewriteFields = useMemo<CardContentFields>(
-    () => ({
-      front: draft.front ?? focused?.front ?? null,
-      back: draft.back ?? focused?.back ?? null,
-      cloze_text: draft.cloze_text ?? focused?.cloze_text ?? null,
-      extra: draft.extra ?? focused?.extra ?? null,
-    }),
-    [draft.front, draft.back, draft.cloze_text, draft.extra, focused],
-  );
-
-  const focusedRowId = focused?.id ?? null;
-  const applyRewrite = useCallback(
-    (fields: CardContentFields, source: "rewrite" | "undo") => {
-      setDraft((d) => ({ ...d, ...fields }));
-      // The server already saved a rewrite; an undo is saved by auto-save.
-      if (source === "rewrite" && focusedRowId) {
-        setCards((prev) => prev.map((c) => (c.id === focusedRowId ? { ...c, ...fields } : c)));
-      }
-    },
-    [focusedRowId],
-  );
-  // A rewrite that finishes after the focus moved: the server saved it on that
-  // card, so only its list row changes.
-  const applyRewriteElsewhere = useCallback((cardId: string, fields: CardContentFields) => {
-    setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, ...fields } : c)));
-  }, []);
-
-  const rewrite = useCardRewrite({
-    cardId: focusedRowId ?? "",
-    cardType: (draft.type ?? focused?.type ?? "") as string,
-    current: rewriteFields,
-    flush,
-    apply: applyRewrite,
-    applyElsewhere: applyRewriteElsewhere,
-    disabled: batchBusy || draft.id !== focusedId,
   });
 
   async function toggleSuspendSingle(next: boolean) {
@@ -766,7 +734,7 @@ export function CardBrowseView({ initialDecks }: Props) {
     <div className="dh-bench dh-cards" {...benchPanel.benchProps}>
       <BenchResizer panel={benchPanel} />
       <div className="dh-bench-main">
-        <div className="dh-bench-top">
+        <div className="dh-bench-top" data-head={headCollapsed ? "collapsed" : "open"}>
           <h1 className="dh-title dh-bench-title">Cards</h1>
           <label className="untitled-search dh-bench-search">
             <i className="ri-search-line" aria-hidden />
@@ -848,13 +816,6 @@ export function CardBrowseView({ initialDecks }: Props) {
                 }))}
               />
             </div>
-            <SelectAllToggle
-              rowCount={cards.length}
-              allSelected={everySelected}
-              onSelectAll={selectAllFromButton}
-              onClear={clearBulkFromBar}
-              title={`Select all ${cardsNoun(total)} in the list (⌘A)`}
-            />
             <span className="dh-bench-count">
               {loading && cards.length === 0 ? (
                 <SkeletonBar width={64} height={12} />
@@ -1041,13 +1002,17 @@ export function CardBrowseView({ initialDecks }: Props) {
               ) : null}
               <CardPanelMenu
                 disabled={batchBusy}
-                rewrite={rewrite.supported ? rewrite : undefined}
+                onOpenInCreate={() => {
+                  const href = `/create?deck=${focused.deck_id}&card=${focused.id}`;
+                  // Save any edit still waiting, so Create opens the card as it reads here.
+                  void flush()
+                    .catch(() => undefined)
+                    .finally(() => router.push(href));
+                }}
                 onDelete={() => void runBatch("delete", [focused.id])}
               />
               <BenchPanelClose />
             </div>
-
-            {rewrite.notice}
 
             <div className="dh-panel__body dh-cards-panel__body">
               {editorCardType === "image-occlusion" ? (
@@ -1115,6 +1080,13 @@ export function CardBrowseView({ initialDecks }: Props) {
                     placeholder={editorCardType === "cloze" ? "Answer shown on reveal" : "Answer"}
                     disabled={batchBusy}
                   />
+                  {editorCardType === "cloze" ? (
+                    <CardOneByOneToggle
+                      checked={(draft.one_by_one ?? focused.one_by_one) === true}
+                      disabled={batchBusy}
+                      onChange={(checked) => setDraft((d) => ({ ...d, one_by_one: checked }))}
+                    />
+                  ) : null}
                 </>
               )}
 

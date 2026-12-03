@@ -52,3 +52,13 @@ describe('parseSegments', () => {
     ]);
   });
 });
+
+describe('countAskedClozes', () => {
+  it('counts each deletion with the asked number', async () => {
+    const { countAskedClozes } = await import('../lib/cloze-segments');
+    const text = 'Causes: {{c1::gallstones}}, {{c1::ethanol}}, {{c2::trauma}} and {{c1::<u>**S**</u>teroids}}';
+    expect(countAskedClozes(text, 1)).toBe(3);
+    expect(countAskedClozes(text, 2)).toBe(1);
+    expect(countAskedClozes(text, 3)).toBe(0);
+  });
+});

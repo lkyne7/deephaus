@@ -82,3 +82,8 @@ export function mergeMarks(outer: InlineMarks, inner: InlineMarks): InlineMarks 
     link: inner.link ?? outer.link,
   };
 }
+
+/** Deletions numbered `ord` in `text`, each one step of a one-by-one card. */
+export function countAskedClozes(text: string, ord: number): number {
+  return parseSegments(text).filter((segment) => segment.kind === "cloze" && segment.ord === ord).length;
+}

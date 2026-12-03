@@ -6,7 +6,7 @@ export type SearchAction = {
 };
 
 const STATIC_ACTIONS: SearchAction[] = [
-  { id: "new-deck", label: "New deck", icon: "ri-add-line", href: "/create" },
+  { id: "new-deck", label: "New deck", icon: "ri-add-line", href: "/create?new=1" },
   { id: "study-settings", label: "Open study settings", icon: "ri-settings-3-line", href: "/settings/study" },
   { id: "insights", label: "Go to Insights", icon: "ri-bar-chart-2-line", href: "/insights" },
   { id: "import", label: "Import a deck", icon: "ri-upload-2-line", href: "/create/import" },

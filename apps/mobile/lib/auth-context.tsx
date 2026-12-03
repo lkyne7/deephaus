@@ -30,6 +30,7 @@ import {
 } from "@/lib/auth-session";
 import { configureBilling, logOutBilling } from "@/lib/billing";
 import { AUTH_SCHEME, SUPABASE_URL, authStorage, supabase } from "@/lib/config";
+import { clearInsights } from "@/lib/insights-cache";
 import { signOutOrForgetSession } from "@/lib/sign-out";
 import { analyticsContext, posthog } from "@/lib/posthog";
 import { teardownPowerSync, waitForPowerSyncUploads } from "@/lib/powersync";
@@ -330,6 +331,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await completeExplicitSignOut();
       await signOutNativeProviders();
       await teardownPowerSync();
+      await clearInsights();
       await logOutBilling().catch(() => undefined);
       posthog.capture("user_signed_out");
       posthog.reset();

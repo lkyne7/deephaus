@@ -1,7 +1,7 @@
 import { posthog } from "@/lib/posthog";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Switch, View } from "react-native";
-import { useStatus, useQuery } from "@powersync/react";
+import { useQuery } from "@powersync/react";
 import * as Network from "expo-network";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createLibraryMediaSource, type LibraryMediaSource } from "@deephaus/local-db";
@@ -11,6 +11,8 @@ import {
   setActiveMedia,
   type MediaReadiness,
 } from "@deephaus/shared";
+import { useNeedsSignIn } from "@/hooks/use-needs-sign-in";
+import { useSyncHealth } from "@/hooks/use-sync-health";
 import { useAuth } from "@/lib/auth-context";
 import { shouldPauseMediaDownloads } from "@/lib/media-download-policy";
 import {
@@ -25,7 +27,8 @@ import { UIText } from "@/components/ui/text";
 type LibraryControls = {
   state: MediaReadiness | null;
   pending: number;
-  uploadError: boolean;
+  /** Why saved changes are not syncing, when it is not just being offline. */
+  uploadNote: string | null;
   paused: boolean;
   cellular: boolean;
   togglePaused: () => void;
@@ -41,7 +44,8 @@ export function OfflineLibraryProvider({ children }: { children: ReactNode }) {
   ) : <>{children}</>;
 }
 function AccountLibrary({ userId, children }: { userId: string; children: ReactNode }) {
-  const status = useStatus();
+  const { status, uploadFailed } = useSyncHealth();
+  const needsSignIn = useNeedsSignIn();
   const { data: pending } = useQuery<{ count: number }>(
     "SELECT COUNT(*) count FROM ps_crud",
   );
@@ -161,9 +165,15 @@ function AccountLibrary({ userId, children }: { userId: string; children: ReactN
       });
     reportedFailure.current = failed;
   }, [state]);
+  // Being offline is neither of these: the changes are only waiting.
+  const uploadNote = needsSignIn
+    ? "Your changes are saved on this device. Sign in again to sync."
+    : uploadFailed
+      ? "Your changes are saved on this device. Syncing them failed and will be tried again."
+      : null;
   return (
     <LibraryContext.Provider value={{
-      state, pending: Number(pending?.[0]?.count ?? 0), uploadError: !!status.uploadError,
+      state, pending: Number(pending?.[0]?.count ?? 0), uploadNote,
       paused, cellular, togglePaused: () => setPaused(value => !value),
       setCellular: (enabled) => {
         setCellular(enabled);
@@ -188,7 +198,7 @@ export function OfflineLibrarySettings() {
   const library = useOfflineLibrary();
   const { colors } = useTheme();
   if (!library) return null;
-  const { state, pending, uploadError, paused, cellular, togglePaused, setCellular, retry } = library;
+  const { state, pending, uploadNote, paused, cellular, togglePaused, setCellular, retry } = library;
   const label = paused ? "Downloads paused" : state?.state === "Ready offline" ? "Downloaded" : state?.state ?? "Checking downloads…";
   return (
     <View style={{ gap: 14, paddingVertical: 24, borderTopWidth: 1, borderTopColor: colors.line }}>
@@ -200,7 +210,7 @@ export function OfflineLibrarySettings() {
         <UIText variant="muted">{pending === 0 ? "All changes synced" : `${pending} changes waiting to sync`}</UIText>
       </View>
       {state?.error && <UIText accessibilityRole="alert" style={{ color: colors.fgError }}>{state.error}</UIText>}
-      {uploadError && <UIText accessibilityRole="alert">Your changes are saved on this device. Sign in again to sync.</UIText>}
+      {uploadNote && <UIText accessibilityRole="alert">{uploadNote}</UIText>}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 16, minHeight: 52, paddingVertical: 10, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line }}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <UIText style={{ color: colors.fgPrimary }}>Use cellular data</UIText>

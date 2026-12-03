@@ -18,7 +18,10 @@ import { Icon } from "@/components/ui/icon";
 import type { NativeMenuItem } from "@/components/ui/menu-sheet";
 import { NativeContextMenu, NativeMenu } from "@/components/ui/native-menu";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { SurfaceRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import { TextPromptModal } from "@/components/ui/text-prompt-modal";
+import { useRequireConnection } from "@/hooks/use-require-connection";
+import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
 import { api } from "@/lib/api";
 import {
   compareExams,
@@ -28,11 +31,11 @@ import {
   formatRecall,
   isCramWindow,
 } from "@/lib/exams";
+import { friendlyError, serverError } from "@/lib/friendly-error";
 import { haptics } from "@/lib/haptics";
 import { offlineData } from "@/lib/offline-data";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
-import { useOnline } from "@/lib/use-online";
 
 const SECTIONS: { status: ExamStatus; title: string | null }[] = [
   { status: "active", title: null },
@@ -43,7 +46,6 @@ const SECTIONS: { status: ExamStatus; title: string | null }[] = [
 export default function ExamsScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const online = useOnline();
   const [exams, setExams] = useState<ExamSummaryDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -51,13 +53,16 @@ export default function ExamsScreen() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [renameExam, setRenameExam] = useState<ExamSummaryDto | null>(null);
 
-  const load = useCallback(async () => {
+  // `quiet` is a refresh nobody asked for: if it fails, the list stays.
+  const load = useCallback(async (quiet = false) => {
     try {
-      setError(null);
+      if (!quiet) setError(null);
       const { exams: items } = await offlineData.listExams();
       setExams(items);
+      setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load your exams.");
+      if (quiet) return;
+      setError(friendlyError(e, "Could not load your exams."));
       setExams([]);
     } finally {
       setLoading(false);
@@ -71,6 +76,8 @@ export default function ExamsScreen() {
       void load();
     }, [load]),
   );
+  // Countdowns and "ready now" move with the day and with other devices.
+  useRefreshOnResume(useCallback(() => load(true), [load]));
 
   const sections = useMemo(() => {
     const sorted = exams.slice().sort(compareExams);
@@ -85,11 +92,7 @@ export default function ExamsScreen() {
   }, []);
 
   /** Exams are read-only offline, so say so before a change is attempted. */
-  function requireConnection(): boolean {
-    if (online) return true;
-    Alert.alert("You're offline", "Changing an exam needs a connection.");
-    return false;
-  }
+  const requireConnection = useRequireConnection("Changing an exam needs a connection.");
 
   async function runRename(exam: ExamSummaryDto, nextName: string) {
     const next = nextName.trim();
@@ -103,7 +106,7 @@ export default function ExamsScreen() {
       applyDetail(await api.updateExam(exam.id, { name: next }));
       haptics.success();
     } catch (e) {
-      Alert.alert("Rename failed", e instanceof Error ? e.message : "Unknown error");
+      Alert.alert("Rename failed", serverError(e));
     } finally {
       setBusyId(null);
     }
@@ -116,7 +119,7 @@ export default function ExamsScreen() {
       applyDetail(await api.runExamAction(exam.id, action));
       haptics.success();
     } catch (e) {
-      Alert.alert("Action failed", e instanceof Error ? e.message : "Unknown error");
+      Alert.alert("Action failed", serverError(e));
     } finally {
       setBusyId(null);
     }
@@ -140,7 +143,7 @@ export default function ExamsScreen() {
                 setExams((prev) => prev.filter((item) => item.id !== exam.id));
                 haptics.success();
               } catch (e) {
-                Alert.alert("Delete failed", e instanceof Error ? e.message : "Unknown error");
+                Alert.alert("Delete failed", serverError(e));
               } finally {
                 setBusyId(null);
               }
@@ -194,9 +197,13 @@ export default function ExamsScreen() {
         ]}
       />
       {loading ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
+        <SurfaceRowsSkeleton
+          rows={4}
+          lines={2}
+          trailing="more"
+          label="Loading your exams"
+          style={styles.skeleton}
+        />
       ) : (
         <ScrollView
           contentContainerStyle={styles.content}
@@ -360,7 +367,7 @@ function ExamRowText({ exam }: { exam: ExamSummaryDto }) {
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.bgCanvas },
-    loading: { flex: 1, justifyContent: "center", alignItems: "center" },
+    skeleton: { paddingTop: 8, paddingHorizontal: 20 },
     content: { paddingTop: 8, paddingBottom: 32, gap: 20 },
     empty: {
       alignItems: "center",

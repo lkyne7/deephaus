@@ -92,8 +92,15 @@ export const ICON_NAMES = {
   settings: "settings-outline",
   lightbulb: "bulb-outline",
   arrowUp: "arrow-up",
+  arrowDownward: "arrow-down",
+  leaf: "leaf-outline",
+  target: "locate-outline",
   cursor: "hand-left-outline",
   boxDraw: "scan-outline",
+  thumbsUp: "thumbs-up-outline",
+  thumbsUpFill: "thumbs-up",
+  thumbsDown: "thumbs-down-outline",
+  thumbsDownFill: "thumbs-down",
 } as const;
 
 export type IconName = keyof typeof ICON_NAMES;
@@ -190,6 +197,13 @@ export const SF_SYMBOLS: Partial<Record<IconName, string>> = {
   pause: "pause.circle",
   lightbulb: "lightbulb",
   arrowUp: "arrow.up",
+  arrowDownward: "arrow.down",
+  leaf: "leaf",
+  target: "scope",
   cursor: "cursorarrow",
   boxDraw: "rectangle.dashed",
+  thumbsUp: "hand.thumbsup",
+  thumbsUpFill: "hand.thumbsup.fill",
+  thumbsDown: "hand.thumbsdown",
+  thumbsDownFill: "hand.thumbsdown.fill",
 };

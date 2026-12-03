@@ -14,6 +14,7 @@ import {
 import { CardTagsEditor, parseTagsInput } from "@/components/card-tags-editor";
 import { CardSaveStatus } from "@/components/card-save-status";
 import { CardLinkedSource } from "@/components/card-editor/card-linked-source";
+import { CardOneByOneToggle } from "@/components/card-editor/card-one-by-one-toggle";
 import { CardPanelMenu } from "@/components/card-editor/card-panel-menu";
 import { useCardRewrite, type CardContentFields } from "@/components/card-editor/card-rewrite";
 import { useAutoSaveCard } from "@/hooks/use-auto-save-card";
@@ -30,6 +31,8 @@ export type OverlayCard = {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: ImageOcclusionData | unknown | null;
+  /** Cloze cards: reveal the asked blanks one at a time in study. */
+  one_by_one?: boolean;
   tags: string[];
   source_ref?: string | null;
   /** Verbatim excerpt of the source passage this card was generated from. */
@@ -120,6 +123,7 @@ export function CardEditorContent({
       cloze_text: draft.cloze_text ?? card.cloze_text,
       extra: cardType === "basic" ? null : draft.extra ?? card.extra,
       occlusion_data: draft.occlusion_data ?? card.occlusion_data ?? null,
+      one_by_one: cardType === "cloze" && (draft.one_by_one ?? card.one_by_one) === true,
       tags,
       source_ref: sourceRef,
       source_quote: sourceQuote,
@@ -137,6 +141,7 @@ export function CardEditorContent({
       cloze_text: merged.cloze_text,
       extra: merged.extra,
       occlusion_data: merged.occlusion_data,
+      one_by_one: merged.one_by_one,
       tags: merged.tags,
       source_ref: null,
       source_quote: null,
@@ -151,6 +156,7 @@ export function CardEditorContent({
       cloze_text: merged.type === "cloze" ? merged.cloze_text : null,
       extra: merged.type === "basic" ? null : merged.extra,
       occlusion_data: merged.type === "image-occlusion" ? merged.occlusion_data : undefined,
+      one_by_one: merged.type === "cloze" && merged.one_by_one === true,
       tags,
     }),
     [merged, tags],
@@ -165,6 +171,7 @@ export function CardEditorContent({
         cloze_text: merged.cloze_text,
         extra: merged.extra,
         occlusion_data: merged.occlusion_data as ImageOcclusionData | null | undefined,
+        one_by_one: merged.one_by_one === true,
         tags,
       }),
     [merged, tags],
@@ -178,6 +185,7 @@ export function CardEditorContent({
       cloze_text: merged.cloze_text,
       extra: merged.extra,
       occlusion_data: merged.occlusion_data as ImageOcclusionData | null | undefined,
+      one_by_one: merged.one_by_one === true,
       tags,
     });
     const saved = await updateCardApi<OverlayCard>(card.id, body);
@@ -317,6 +325,13 @@ export function CardEditorContent({
               placeholder={cardType === "cloze" ? "Answer shown on reveal" : "Answer"}
               disabled={busy}
             />
+            {cardType === "cloze" ? (
+              <CardOneByOneToggle
+                checked={merged.one_by_one === true}
+                disabled={busy}
+                onChange={(checked) => setDraft((d) => ({ ...d, one_by_one: checked }))}
+              />
+            ) : null}
           </>
         )}
 

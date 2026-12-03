@@ -113,3 +113,14 @@ it("lets Enter on a focused card link open the link instead of grading", () => {
   expect(shown.onGrade).toHaveBeenCalledWith("good");
   link.remove();
 });
+
+it("shows a one-by-one card's blanks all at once with a comma, before the answer only", () => {
+  const props = render({ onRevealAll: vi.fn() });
+  press(",");
+  expect(props.onRevealAll).toHaveBeenCalledTimes(1);
+  expect(props.onReveal).not.toHaveBeenCalled();
+
+  const revealed = render({ revealed: true, onRevealAll: vi.fn() });
+  press(",");
+  expect(revealed.onRevealAll).not.toHaveBeenCalled();
+});

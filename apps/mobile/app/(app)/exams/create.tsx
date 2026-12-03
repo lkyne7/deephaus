@@ -2,11 +2,15 @@ import DateTimePicker, {
   DateTimePickerAndroid,
 } from "@react-native-community/datetimepicker";
 import type { ExamInsightDto, ExamSelectorOptions } from "@deephaus/api-client";
-import { EXAM_DATE_ONLY_HOUR, EXAM_DEFAULT_TARGET } from "@deephaus/shared";
+import {
+  EXAM_DATE_ONLY_HOUR,
+  EXAM_DEFAULT_TARGET,
+  tagLeafName,
+  tagParentPath,
+} from "@deephaus/shared";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -17,16 +21,20 @@ import {
   Text,
   View,
 } from "react-native";
-import { ExamStatRow } from "@/components/exams/stat-row";
+import { ExamStatRow, ExamStatRowSkeleton } from "@/components/exams/stat-row";
+import { TagPickerSheet } from "@/components/exams/tag-picker-sheet";
 import { OfflineNotice } from "@/components/offline-notice";
 import { Button } from "@/components/ui/button";
 import { DeckSelect } from "@/components/ui/deck-select";
 import { FeaturedIcon } from "@/components/ui/featured-icon";
+import { PlainRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import { Field } from "@/components/ui/input";
 import { Icon } from "@/components/ui/icon";
 import { ScreenHeader } from "@/components/ui/screen-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { deckDisplayName } from "@/lib/deck-name";
+import { buildExamTagIndex, examCoverageNote, toggleExamTag } from "@/lib/exam-tags";
+import { seedExamDetail } from "@/lib/exam-seed";
 import { api } from "@/lib/api";
 import {
   dailyCapLabel,
@@ -102,6 +110,8 @@ export default function CreateExamScreen() {
   const [selectedDecks, setSelectedDecks] = useState<Set<string>>(
     () => new Set(typeof presetDeck === "string" && presetDeck ? [presetDeck] : []),
   );
+  const [selectedTags, setSelectedTags] = useState<Set<string>>(() => new Set());
+  const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [offsetDays, setOffsetDays] = useState(7);
   const [customDay, setCustomDay] = useState<Date | null>(null);
   const [time, setTime] = useState<Date | null>(null);
@@ -147,6 +157,17 @@ export default function CreateExamScreen() {
       .reduce((sum, deck) => sum + deck.card_count, 0);
   }, [options, selectedDecks]);
 
+  // Built once per load: an Anki collection can have tens of thousands of tags.
+  const tagIndex = useMemo(() => (options ? buildExamTagIndex(options.tags) : null), [options]);
+  const tagCounts = useMemo(
+    () => new Map((options?.tags ?? []).map((option) => [option.tag, option.count])),
+    [options],
+  );
+
+  function toggleTag(path: string) {
+    setSelectedTags((prev) => toggleExamTag(prev, path));
+  }
+
   function toggleDeck(id: string) {
     setSelectedDecks((prev) => {
       const next = new Set(prev);
@@ -166,18 +187,20 @@ export default function CreateExamScreen() {
   const capChoiceId = capMinutes == null ? NO_LIMIT : String(capMinutes);
   const deckIds = useMemo(() => Array.from(selectedDecks).sort(), [selectedDecks]);
   const deckKey = deckIds.join(",");
+  const tagList = useMemo(() => Array.from(selectedTags).sort(), [selectedTags]);
+  const tagKey = tagList.join("\n");
+  const hasSelection = deckIds.length > 0 || tagList.length > 0;
+  // Decks and tags narrow each other, so with tags only the preview knows the count.
+  const hasCards =
+    tagList.length > 0 ? !(preview && !previewing && preview.snapshot.total === 0) : selectedCardCount > 0;
   const canCreate =
-    online &&
-    name.trim().length > 0 &&
-    deckIds.length > 0 &&
-    selectedCardCount > 0 &&
-    inFuture &&
-    !creating;
+    online && name.trim().length > 0 && hasSelection && hasCards && inFuture && !creating;
+  const coverageNote = examCoverageNote(deckIds.length, tagList.length);
 
   // What this exam would ask for and reach, before it is saved.
   useEffect(() => {
     const request = ++previewRequest.current;
-    if (!online || deckIds.length === 0 || !inFuture) {
+    if (!online || !hasSelection || !inFuture) {
       setPreview(null);
       setPreviewError(null);
       setPreviewing(false);
@@ -192,6 +215,7 @@ export default function CreateExamScreen() {
           target_recall: target,
           daily_minutes_cap: capMinutes,
           deck_ids: deckIds,
+          ...(tagList.length > 0 ? { tags: tagList } : {}),
         })
         .then((result) => {
           if (request !== previewRequest.current) return;
@@ -208,9 +232,9 @@ export default function CreateExamScreen() {
         });
     }, PREVIEW_DELAY_MS);
     return () => clearTimeout(timer);
-    // deckKey stands in for deckIds, which is a new array on every selection.
+    // deckKey and tagKey stand in for deckIds and tagList, new arrays on every selection.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [online, deckKey, examAtIso, inFuture, target, capMinutes, timeZone]);
+  }, [online, deckKey, tagKey, examAtIso, inFuture, target, capMinutes, timeZone]);
 
   function selectDate(id: string) {
     if (id !== CUSTOM_DATE) {
@@ -265,7 +289,10 @@ export default function CreateExamScreen() {
         target_recall: target,
         daily_minutes_cap: capMinutes,
         deck_ids: deckIds,
+        ...(tagList.length > 0 ? { tags: tagList } : {}),
       });
+      // The exam's page shows this answer while its own load catches up.
+      seedExamDetail(detail);
       router.replace(`/exams/${detail.exam.id}`);
     } catch (e) {
       Alert.alert("Could not add exam", e instanceof Error ? e.message : "Unknown error");
@@ -392,7 +419,7 @@ export default function CreateExamScreen() {
             What does it cover?
           </Text>
           {!options && !optionsError && (
-            <ActivityIndicator color={colors.accent} style={{ paddingVertical: 12 }} />
+            <PlainRowsSkeleton rows={4} label="Loading your decks" />
           )}
           {optionsError && !options && (
             <View style={styles.inlineNote}>
@@ -435,10 +462,63 @@ export default function CreateExamScreen() {
               })}
             </View>
           )}
-          {selectedDecks.size > 0 && (
+          {selectedDecks.size > 0 && tagList.length === 0 && (
             <Text style={styles.helper}>
               {selectedCardCount} card{selectedCardCount === 1 ? "" : "s"} selected
             </Text>
+          )}
+          {options && options.tags.length > 0 && (
+            <>
+              <Text style={[styles.helper, { marginTop: 6 }]}>Tags</Text>
+              <View style={styles.group}>
+                {tagList.map((tag, index) => {
+                  const parentPath = tagParentPath(tag);
+                  const count = tagCounts.get(tag);
+                  return (
+                    <View key={tag} style={[styles.deckOption, index > 0 && styles.rowLine]}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={styles.deckName} numberOfLines={1}>
+                          {tagLeafName(tag)}
+                        </Text>
+                        <Text style={styles.helper} numberOfLines={1}>
+                          {[
+                            parentPath ? `In ${parentPath}` : null,
+                            count != null ? `${count} card${count === 1 ? "" : "s"}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() => toggleTag(tag)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${tag}`}
+                        hitSlop={10}
+                      >
+                        <Icon name="close" size={18} color={colors.fgTertiary} />
+                      </Pressable>
+                    </View>
+                  );
+                })}
+                <Pressable
+                  onPress={() => setTagPickerOpen(true)}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.row,
+                    tagList.length > 0 && styles.rowLine,
+                    pressed && styles.deckOptionPressed,
+                  ]}
+                >
+                  <Text style={styles.rowValue}>
+                    {tagList.length > 0 ? "Change tags" : "Choose tags"}
+                  </Text>
+                  <Icon name="arrowRightSmall" size={18} color={colors.fgTertiary} />
+                </Pressable>
+              </View>
+              <Text style={styles.helper}>
+                {coverageNote ?? "Optional. A tag takes its subtags too."}
+              </Text>
+            </>
           )}
         </View>
 
@@ -479,7 +559,7 @@ export default function CreateExamScreen() {
               You're offline. Creating an exam needs a connection.
             </Text>
           </View>
-        ) : deckIds.length > 0 && inFuture ? (
+        ) : hasSelection && inFuture ? (
           <View style={styles.section}>
             <Text accessibilityRole="header" style={styles.sectionTitle}>
               What this would take
@@ -502,7 +582,13 @@ export default function CreateExamScreen() {
                   ]}
                 />
                 {preview.snapshot.total === 0 ? (
-                  <Text style={styles.helper}>These decks have no cards to study.</Text>
+                  <Text style={styles.helper}>
+                    {tagList.length === 0
+                      ? "These decks have no cards to study."
+                      : deckIds.length > 0
+                        ? "No cards in these decks have these tags."
+                        : "No cards have these tags."}
+                  </Text>
                 ) : !preview.plan.on_track ? (
                   <Text style={styles.helper}>
                     {capMinutes != null
@@ -516,7 +602,7 @@ export default function CreateExamScreen() {
             ) : previewError ? (
               <Text style={styles.helper}>{previewError}</Text>
             ) : (
-              <ActivityIndicator color={colors.accent} style={{ paddingVertical: 12 }} />
+              <ExamStatRowSkeleton />
             )}
           </View>
         ) : null}
@@ -531,6 +617,15 @@ export default function CreateExamScreen() {
           style={{ marginTop: 4 }}
         />
       </ScrollView>
+      {tagIndex ? (
+        <TagPickerSheet
+          visible={tagPickerOpen}
+          onClose={() => setTagPickerOpen(false)}
+          index={tagIndex}
+          selected={selectedTags}
+          onToggle={toggleTag}
+        />
+      ) : null}
     </KeyboardAvoidingView>
   );
 }

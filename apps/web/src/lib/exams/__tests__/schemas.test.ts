@@ -43,6 +43,13 @@ describe("exam request schemas", () => {
     expect(parsed.selection_spec.tags).toEqual(["week1", "week2"]);
   });
 
+  it("takes long Anki subtag paths", () => {
+    const path = `#AK_Step1_v12::${"#Subject::".repeat(20)}Leaf`;
+    expect(path.length).toBeGreaterThan(200);
+    expect(createExamSchema.parse({ ...base, tags: [path] }).selection_spec.tags).toEqual([path]);
+    expect(() => createExamSchema.parse({ ...base, tags: ["x".repeat(501)] })).toThrow();
+  });
+
   it("rejects settings outside what an exam allows", () => {
     for (const bad of [
       { target_recall: 0.5 },

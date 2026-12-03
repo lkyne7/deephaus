@@ -17,6 +17,11 @@ export const generatedCardSchema = z.object({
    */
   sourceQuote: z.string().nullish(),
   tags: z.array(z.string()).default([]),
+  /**
+   * Cloze cards: a list or sequence whose items share one number, revealed one
+   * at a time in study (cards.one_by_one). Only kept when the run asks for it.
+   */
+  oneByOne: z.boolean().nullish(),
 });
 
 export type GeneratedCard = z.infer<typeof generatedCardSchema> & {
@@ -65,6 +70,8 @@ export const DEFAULT_FOCUS_PRESET: FocusPreset = "balanced";
 
 /** Upper bound for free-text generation instructions typed in the Create composer. */
 export const MAX_CUSTOM_INSTRUCTIONS_CHARS = 2000;
+/** Longest deck style guide (lasting card-writing instructions). */
+export const MAX_STYLE_GUIDE_CHARS = 1500;
 
 export interface FocusPresetOption {
   value: FocusPreset;
@@ -157,6 +164,11 @@ const generationSettingsBaseSchema = z.object({
    * (Anki `{{c1::answer::hint}}` syntax). Ignored for non-cloze cards.
    */
   clozeHints: z.boolean().optional(),
+  /**
+   * Let the model write a list or sequence as one cloze card whose items share
+   * one number, revealed one at a time in study (AnKing's "One by one").
+   */
+  clozeOneByOne: z.boolean().optional(),
   /** Auto-generate flat topic/source tags on new cards. Defaults to true. */
   autoTags: z.boolean().optional(),
   detailLevel: detailLevelSchema.default("medium"),
@@ -173,6 +185,12 @@ const generationSettingsBaseSchema = z.object({
    * Applied on top of the focus preset; never inherited by later runs.
    */
   customInstructions: z.string().max(MAX_CUSTOM_INSTRUCTIONS_CHARS).optional(),
+  /**
+   * The deck's lasting card-writing instructions ("always cloze, British
+   * spelling"), set from the Create chat or its settings. Unlike
+   * customInstructions, every later run and chat write follows it.
+   */
+  styleGuide: z.string().max(MAX_STYLE_GUIDE_CHARS).optional(),
   desiredRetention: z.number().min(0.7).max(0.97).default(0.9),
   newCardsPerDay: z.number().int().min(0).max(200).default(10),
   /** Deck-level FSRS weights (e.g. imported from an Anki preset). */
@@ -200,6 +218,7 @@ export type GenerationSettings = {
   cardTypes: CardMix[];
   autoImageOcclusion: boolean;
   clozeHints: boolean;
+  clozeOneByOne: boolean;
   autoTags: boolean;
   detailLevel: DetailLevel;
   qualityLevel: QualityLevel;
@@ -207,6 +226,7 @@ export type GenerationSettings = {
   focusPreset?: FocusPreset;
   focusPrompt?: string;
   customInstructions?: string;
+  styleGuide?: string;
   desiredRetention: number;
   newCardsPerDay: number;
   fsrsParams?: number[];
@@ -273,10 +293,12 @@ export function parseGenerationSettings(raw: unknown): GenerationSettings {
     cardTypes,
     autoImageOcclusion: data.autoImageOcclusion ?? false,
     clozeHints: data.clozeHints ?? false,
+    clozeOneByOne: data.clozeOneByOne ?? false,
     autoTags: data.autoTags ?? true,
     detailLevel,
     qualityLevel: data.qualityLevel ?? "medium",
     customInstructions: data.customInstructions?.trim() || undefined,
+    styleGuide: data.styleGuide?.trim() || undefined,
   };
 }
 
@@ -384,6 +406,8 @@ export interface DraftCard {
   cloze_text: string | null;
   extra: string | null;
   occlusion_data?: unknown;
+  /** Cloze cards: in study, the asked blanks are revealed one at a time (AnKing "One by one"). */
+  one_by_one?: boolean;
   tags: string[];
   sort_order: number;
   user_edited: boolean;

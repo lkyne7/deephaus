@@ -290,6 +290,24 @@
   padding-left: 1.4em;
 }
 
+/* Each top-level block clips to its own box (content-visibility, above), and an
+   ordered list's numbers sit in its left padding. Long lists get room for two-
+   and three-digit numbers, or "145." loses its first digit. A list that starts
+   past 1 (continued numbering) gets the widest room, since its count can't be
+   read from CSS. */
+.dh-source-doc__content .ProseMirror ol:has(> li:nth-child(10)) {
+  padding-left: 1.9em;
+}
+
+.dh-source-doc__content .ProseMirror ol:has(> li:nth-child(100)),
+.dh-source-doc__content .ProseMirror ol[start]:not([start="1"]) {
+  padding-left: 2.7em;
+}
+
+.dh-source-doc__content .ProseMirror ol:has(> li:nth-child(1000)) {
+  padding-left: 3.4em;
+}
+
 .dh-source-doc__content .ProseMirror li {
   margin: 0.15em 0;
 }

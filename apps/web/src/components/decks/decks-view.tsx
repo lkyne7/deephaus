@@ -20,7 +20,7 @@ import { DecksListSkeleton } from "@/components/decks/decks-skeleton";
 import { FadeIn } from "@/components/motion/fade-in";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
-import { BulkBar, SelectAllToggle } from "@/components/workbench/bulk-bar";
+import { BulkBar } from "@/components/workbench/bulk-bar";
 import { ConfirmDialog } from "@/components/workbench/confirm-dialog";
 import {
   handleListKeyDown,
@@ -59,6 +59,7 @@ import {
 import "@/components/workbench/workbench.css";
 import "./decks.css";
 import { BenchPanelClose, BenchPanelProvider, BenchResizer, useBenchPanel } from "@/components/workbench/bench-resizer";
+import { useCollapsingHead } from "@/components/workbench/use-collapsing-head";
 
 const VIRTUAL_THRESHOLD = 100;
 const ROW_HEIGHT = 65;
@@ -131,6 +132,7 @@ export function DeckLibrary({
   const [paneView, setPaneView] = useState<{ deckId: string; view: DeckPaneView } | null>(null);
 
   const listRef = useRef<HTMLDivElement>(null);
+  const headCollapsed = useCollapsingHead(listRef);
   const searchRef = useRef<HTMLInputElement>(null);
   const mergeNameRef = useRef<HTMLInputElement>(null);
   const appliedSelection = useRef<string | null>(null);
@@ -441,10 +443,10 @@ export function DeckLibrary({
     <div className="dh-bench dhk" {...benchPanel.benchProps}>
       <BenchResizer panel={benchPanel} />
       <div className="dh-bench-main">
-        <div className="dh-bench-top">
+        <div className="dh-bench-top" data-head={headCollapsed ? "collapsed" : "open"}>
           <div className="dh-bench-head">
             <h1 className="dh-title">Decks</h1>
-            <Link href="/create" className="btn btn-secondary">
+            <Link href="/create?new=1" className="btn btn-secondary">
               <i className="ri-add-line" aria-hidden />
               New deck
             </Link>
@@ -501,13 +503,6 @@ export function DeckLibrary({
               </button>
             ) : null}
             <span className="dh-spacer" />
-            <SelectAllToggle
-              rowCount={visible.length}
-              allSelected={allChecked}
-              onSelectAll={selectAllRows}
-              onClear={clearSelectionToList}
-              title={hasFilters ? "Select every deck that matches (⌘A)" : "Select every deck (⌘A)"}
-            />
             {decksProp ? (
               <span className="dh-bench-count">
                 {cardlessCount(visible.length)}
@@ -538,7 +533,7 @@ export function DeckLibrary({
               <div className="dh-empty">
                 <h2>You haven&apos;t created any decks</h2>
                 <p>Paste any resource and let Dekki turn it into flashcards.</p>
-                <Link href="/create" className="btn btn-primary">
+                <Link href="/create?new=1" className="btn btn-primary">
                   <i className="ri-add-line" aria-hidden />
                   New deck
                 </Link>
