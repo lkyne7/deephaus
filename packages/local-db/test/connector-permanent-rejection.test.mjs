@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   SupabaseConnector,
   isPermanentUploadRejection,
+  storableText,
 } from "../dist/connector.js";
 
 const LOG_ID = "11111111-1111-4111-8111-111111111111";
@@ -81,6 +82,11 @@ function harness(
         return chain;
       },
       single: () => finish({ ...call, single: true }),
+      limit: () => chain,
+      or(expression) {
+        call.or = expression;
+        return chain;
+      },
       // update(...).eq(...).select(...): return the rows the write touched.
       select(columns) {
         call.returning = columns;
@@ -403,13 +409,18 @@ test("an offline suspend lands on the server's existing review row without touch
   ]);
 });
 
-test("a duplicate review row carrying a real schedule is not folded into the server's row", async () => {
-  const { completed, upload } = harness(
+test("a duplicate review row carrying a real schedule is dropped, leaving the server's row as it is", async (t) => {
+  // An occlusion region added on two devices, or studied on one of them: the
+  // conflict repeats on every retry, so the copy gives way to the server's row.
+  const warn = t.mock.method(console, "warn", () => {});
+  const { calls, completed, upload } = harness(
     [{ ...suspendPut, opData: { ...suspendPut.opData, state: 2, reps: 4 } }],
     (call) => (call.op === "upsert" ? { error: duplicate } : {}),
   );
-  await assert.rejects(upload, duplicate);
-  assert.equal(completed(), 0);
+  await upload();
+  assert.equal(completed(), 1);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(calls.filter((call) => call.op === "update").length, 0);
 });
 
 const suspendPatch = {
@@ -495,4 +506,163 @@ test("a review patch that carries a schedule is never re-keyed", async () => {
   await upload();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].returning, undefined);
+});
+
+const rlsRefusal = (table) => ({
+  code: "42501",
+  message: `new row violates row-level security policy for table "${table}"`,
+});
+
+test("a card made offline in a deck deleted elsewhere is dropped once its parent is confirmed gone", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const { calls, completed, upload } = harness(
+    [
+      [{ table: "cards", id: "card-new", op: "PUT", opData: { job_id: "job-gone", front: "Q" } }],
+      [{ table: "cards", id: "card-2", op: "PATCH", opData: { front: "later" } }],
+    ],
+    (call) => {
+      if (call.op === "upsert") return { error: rlsRefusal("cards") };
+      if (call.op === "select") return { data: [] };
+      return {};
+    },
+  );
+  await upload();
+  await upload();
+  assert.equal(completed(), 2);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.deepEqual(
+    calls.filter((call) => call.op === "select").map((call) => [call.table, call.filters]),
+    [["generation_jobs", [["id", "job-gone"]]]],
+  );
+  assert.equal(calls.filter((call) => call.op === "update").length, 1);
+});
+
+test("a refused insert whose parent is still there stays queued", async () => {
+  const { completed, upload } = harness(
+    [{ table: "cards", id: "card-new", op: "PUT", opData: { job_id: "job-1", front: "Q" } }],
+    (call) => {
+      if (call.op === "upsert") return { error: rlsRefusal("cards") };
+      if (call.op === "select") return { data: [{ id: "job-1" }] };
+      return {};
+    },
+  );
+  await assert.rejects(upload(), { code: "42501" });
+  assert.equal(completed(), 0);
+});
+
+test("a refused insert stays queued when the parent lookup itself fails", async () => {
+  const { completed, upload } = harness(
+    [{ table: "card_reviews", id: "review-new", op: "PUT", opData: { card_id: "card-1", suspended: 1, state: 0, reps: 0 } }],
+    (call) => {
+      if (call.op === "upsert") return { error: rlsRefusal("card_reviews") };
+      if (call.op === "select") return { error: { code: "", message: "TypeError: Failed to fetch" } };
+      return {};
+    },
+  );
+  await assert.rejects(upload(), { code: "42501" });
+  assert.equal(completed(), 0);
+});
+
+test("the first card of an empty deck deleted elsewhere does not hold the queue", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const { completed, upload } = harness(
+    [
+      { table: "sources", id: "source-new", op: "PUT", opData: { project_id: "deck-gone", type: "text" } },
+      { table: "generation_jobs", id: "job-new", op: "PUT", opData: { source_id: "source-new", status: "ready" } },
+      { table: "cards", id: "card-new", op: "PUT", opData: { job_id: "job-new", front: "Q" } },
+    ],
+    (call) => {
+      if (call.op === "select") return { data: [] };
+      if (call.op !== "upsert") return {};
+      if (call.table === "sources")
+        return { error: { code: "23503", message: "violates foreign key constraint" } };
+      if (call.table === "generation_jobs")
+        return { error: { code: "P0001", message: "GENERATION_JOB_OWNER_MISSING" } };
+      return { error: rlsRefusal("cards") };
+    },
+  );
+  await upload();
+  assert.equal(completed(), 1);
+  assert.equal(warn.mock.callCount(), 3);
+});
+
+test("a row uploaded a second time does not overwrite the server's copy", async () => {
+  const { calls, upload } = harness([
+    { table: "cards", id: "card-new", op: "PUT", opData: { job_id: "job-1", front: "Q" } },
+    { table: "user_study_settings", id: "user-1", op: "PUT", opData: { day_start_hour: 4 } },
+  ]);
+  await upload();
+  const upserts = calls.filter((call) => call.op === "upsert");
+  assert.deepEqual(upserts.map((call) => [call.table, call.options]), [
+    ["cards", { onConflict: "id", ignoreDuplicates: true }],
+    ["user_study_settings", { onConflict: "user_id", ignoreDuplicates: false }],
+  ]);
+});
+
+test("text the database cannot store is cleaned before upload", async () => {
+  assert.equal(storableText("plain"), "plain");
+  assert.equal(storableText("a\u0000b"), "ab");
+  assert.equal(storableText("ok \u{1F600} \uD83D end \uDE00"), "ok \u{1F600} \uFFFD end \uFFFD");
+  const { calls, upload } = harness([
+    { table: "cards", id: "card-1", op: "PATCH", opData: { front: "bad \u0000 char", tags: JSON.stringify(["a\u0000"]) } },
+  ]);
+  await upload();
+  assert.deepEqual(calls.find((call) => call.op === "update").payload, {
+    front: "bad  char",
+    tags: ["a"],
+  });
+});
+
+test("a value the database refuses every time is dropped, not retried forever", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  assert.equal(isPermanentUploadRejection({ code: "22P05", message: "unsupported Unicode escape sequence" }), true);
+  assert.equal(isPermanentUploadRejection({ code: "22003", message: "numeric field overflow" }), true);
+  assert.equal(isPermanentUploadRejection({ code: "23502", message: "null value in column" }), true);
+  assert.equal(isPermanentUploadRejection({ code: "23514", message: "violates check constraint" }), true);
+  const { completed, upload } = harness(
+    [
+      [{ table: "cards", id: "card-1", op: "PATCH", opData: { sort_order: 1e30 } }],
+      [{ table: "cards", id: "card-2", op: "PATCH", opData: { front: "later" } }],
+    ],
+    (call) =>
+      call.op === "update" && call.filters[0][1] === "card-1"
+        ? { error: { code: "22003", message: "integer out of range" } }
+        : {},
+  );
+  await upload();
+  await upload();
+  assert.equal(completed(), 2);
+  assert.equal(warn.mock.callCount(), 1);
+});
+
+test("a document saved offline does not replace a later save from another device", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const save = {
+    table: "sources",
+    id: "source-1",
+    op: "PATCH",
+    opData: {
+      edited_content: JSON.stringify({ type: "doc", content: [] }),
+      raw_text: "older text",
+      content_edited_at: "2026-12-01T10:00:00.000Z",
+    },
+  };
+  const { calls, completed, upload } = harness([[save], [save]], (call) =>
+    // First upload: the server's copy is older, one row changes. Second: it is newer.
+    call.op === "update" ? { data: completedSoFar() === 0 ? [{ id: "source-1" }] : [] } : {},
+  );
+  function completedSoFar() {
+    return completed();
+  }
+  await upload();
+  await upload();
+  assert.equal(completed(), 2);
+  const [first] = calls.filter((call) => call.op === "update");
+  assert.deepEqual(first.filters, [["id", "source-1"]]);
+  assert.equal(
+    first.or,
+    'content_edited_at.is.null,content_edited_at.lte."2026-12-01T10:00:00.000Z"',
+  );
+  assert.deepEqual(first.payload.edited_content, { type: "doc", content: [] });
+  assert.equal(warn.mock.callCount(), 1);
 });

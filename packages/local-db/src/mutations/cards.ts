@@ -1,3 +1,4 @@
+import { occlusionOrdinals, parseImageOcclusionData } from "@deephaus/shared";
 import type { AbstractPowerSyncDatabase } from "@powersync/common";
 import { suspendLocalCard } from "../queries/session";
 import { generateUuid } from "../uuid";
@@ -31,6 +32,14 @@ const UPDATABLE_COLUMNS: Array<keyof LocalCardUpdateFields> = [
 ];
 
 /** Edit card content locally; marks user_edited like PUT /api/cards/[id]. */
+/**
+ * Text pasted from a PDF can carry a NUL character. SQLite ends the text
+ * there, so everything after it was lost on save, and Postgres refuses it.
+ */
+function withoutNul(text: string): string {
+  return text.includes("\u0000") ? text.replaceAll("\u0000", "") : text;
+}
+
 export async function updateLocalCard(
   db: AbstractPowerSyncDatabase,
   cardId: string,
@@ -48,11 +57,89 @@ export async function updateLocalCard(
       // Booleans are 0/1 in the replica; the connector turns them back for upload.
       args.push(value ? 1 : 0);
     } else {
-      args.push(value ?? null);
+      args.push(typeof value === "string" ? withoutNul(value) : (value ?? null));
     }
   }
   args.push(cardId);
-  await db.execute(`UPDATE cards SET ${sets.join(", ")} WHERE id = ?`, args);
+  if (!("occlusion_data" in fields) || fields.occlusion_data == null) {
+    await db.execute(`UPDATE cards SET ${sets.join(", ")} WHERE id = ?`, args);
+    return;
+  }
+  await db.writeTransaction(async (tx) => {
+    await tx.execute(`UPDATE cards SET ${sets.join(", ")} WHERE id = ?`, args);
+    const card = await tx.getOptional<{ type: string | null }>(
+      `SELECT type FROM cards WHERE id = ?`,
+      [cardId],
+    );
+    if (card?.type === "image-occlusion")
+      await reconcileLocalOcclusionReviews(tx, cardId, fields.occlusion_data);
+  });
+}
+
+const OCCLUSION_REVIEW_COLUMNS = [
+  "due",
+  "stability",
+  "difficulty",
+  "elapsed_days",
+  "scheduled_days",
+  "learning_steps",
+  "reps",
+  "lapses",
+  "state",
+  "last_review",
+  "stability_fast",
+  "fsrs_version",
+  "suspended",
+] as const;
+
+/**
+ * Keep an image-occlusion card's schedules in step with its regions, as
+ * PUT /api/cards/[id] does on the server (reconcileOcclusionStudyReviews). An
+ * edit saved here only uploads the card, so without this a removed region kept
+ * its schedule and stayed due with nothing hidden, and a region added to a
+ * card already in review was served as a brand-new card.
+ *
+ * A card nobody has studied gets no rows: with none, every region is new.
+ */
+async function reconcileLocalOcclusionReviews(
+  tx: Pick<AbstractPowerSyncDatabase, "getAll" | "execute">,
+  cardId: string,
+  occlusionData: unknown,
+): Promise<void> {
+  const data = parseImageOcclusionData(occlusionData);
+  if (!data) return;
+  const ords = occlusionOrdinals(data);
+  const rows = await tx.getAll<Record<string, unknown>>(
+    `SELECT * FROM card_reviews WHERE card_id = ?`,
+    [cardId],
+  );
+  const byOrd = new Map(rows.map((row) => [Number(row.cloze_ord ?? 0), row]));
+  const keep = new Set(ords);
+  for (const [ord, row] of byOrd) {
+    if (ord > 0 && !keep.has(ord))
+      await tx.execute(`DELETE FROM card_reviews WHERE id = ?`, [row.id]);
+  }
+  const template = byOrd.get(ords[0] ?? 1) ?? byOrd.get(0) ?? null;
+  if (!template || typeof template.user_id !== "string" || !template.due) return;
+  const nowIso = new Date().toISOString();
+  for (const ord of ords) {
+    if (byOrd.has(ord)) continue;
+    await tx.execute(
+      `INSERT INTO card_reviews (
+         id, card_id, user_id, cloze_ord, ${OCCLUSION_REVIEW_COLUMNS.join(", ")},
+         version, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ${OCCLUSION_REVIEW_COLUMNS.map(() => "?").join(", ")}, 0, ?, ?)`,
+      [
+        generateUuid(),
+        cardId,
+        template.user_id,
+        ord,
+        ...OCCLUSION_REVIEW_COLUMNS.map((column) => template[column] ?? null),
+        nowIso,
+        nowIso,
+      ],
+    );
+  }
 }
 
 /**
@@ -109,6 +196,19 @@ export interface CreateLocalCardInput {
   append?: boolean;
   /** Owner of any manual source created for a deck without generation jobs. */
   userId: string;
+  /**
+   * The source the card was made from (an occlusion drawn on its image, a card
+   * written beside its document). The card joins that source's latest run, as
+   * POST /api/cards does, instead of whichever source ran last.
+   */
+  sourceId?: string | null;
+}
+
+/** The deck or source a new card was meant for is not on this device. */
+export class LocalCardParentMissingError extends Error {
+  constructor(readonly parent: "deck" | "source") {
+    super(parent === "deck" ? "Deck not found" : "Source not found");
+  }
 }
 
 /**
@@ -123,14 +223,36 @@ export async function createLocalCard(
   const nowIso = new Date().toISOString();
   const cardId = generateUuid();
 
-  const jobRow = await db.getOptional<{ id: string }>(
-    `SELECT gj.id FROM generation_jobs gj
-     JOIN sources s ON s.id = gj.source_id
-     WHERE s.project_id = ?
-     ORDER BY gj.created_at DESC
-     LIMIT 1`,
+  // A deck deleted on another device: a card made for it would be refused by
+  // the server and vanish at the next sync, after looking saved.
+  const deck = await db.getOptional<{ id: string }>(
+    `SELECT id FROM projects WHERE id = ?`,
     [input.projectId],
   );
+  if (!deck) throw new LocalCardParentMissingError("deck");
+  const sourceId = input.sourceId ?? null;
+  if (sourceId) {
+    const source = await db.getOptional<{ id: string }>(
+      `SELECT id FROM sources WHERE id = ? AND project_id = ?`,
+      [sourceId, input.projectId],
+    );
+    if (!source) throw new LocalCardParentMissingError("source");
+  }
+
+  const jobRow = sourceId
+    ? await db.getOptional<{ id: string }>(
+        `SELECT id FROM generation_jobs WHERE source_id = ?
+         ORDER BY created_at DESC LIMIT 1`,
+        [sourceId],
+      )
+    : await db.getOptional<{ id: string }>(
+        `SELECT gj.id FROM generation_jobs gj
+         JOIN sources s ON s.id = gj.source_id
+         WHERE s.project_id = ?
+         ORDER BY gj.created_at DESC
+         LIMIT 1`,
+        [input.projectId],
+      );
 
   const insertAtTop = input.append === false;
   const edgeRow = await db.getOptional<{ sort_order: number }>(
@@ -150,20 +272,23 @@ export async function createLocalCard(
 
   await db.writeTransaction(async (tx) => {
     if (!jobId) {
-      const sourceId = generateUuid();
-      // user_id must be set locally: the server trigger only heals the first
-      // INSERT, and a retried upsert with user_id null violates NOT NULL/RLS
-      // and wedges the upload queue.
-      await tx.execute(
-        `INSERT INTO sources (id, project_id, user_id, type, raw_text, created_at)
-         VALUES (?, ?, ?, 'text', '', ?)`,
-        [sourceId, input.projectId, input.userId, nowIso],
-      );
+      let jobSourceId = sourceId;
+      if (!jobSourceId) {
+        jobSourceId = generateUuid();
+        // user_id must be set locally: the server trigger only heals the first
+        // INSERT, and a retried upsert with user_id null violates NOT NULL/RLS
+        // and wedges the upload queue.
+        await tx.execute(
+          `INSERT INTO sources (id, project_id, user_id, type, raw_text, created_at)
+           VALUES (?, ?, ?, 'text', '', ?)`,
+          [jobSourceId, input.projectId, input.userId, nowIso],
+        );
+      }
       jobId = generateUuid();
       await tx.execute(
         `INSERT INTO generation_jobs (id, source_id, status, progress, created_at, updated_at)
          VALUES (?, ?, 'ready', 100, ?, ?)`,
-        [jobId, sourceId, nowIso, nowIso],
+        [jobId, jobSourceId, nowIso, nowIso],
       );
     }
 
@@ -177,10 +302,10 @@ export async function createLocalCard(
         cardId,
         jobId,
         input.type ?? "basic",
-        input.front ?? null,
-        input.back ?? null,
-        input.cloze_text ?? null,
-        input.extra ?? null,
+        input.front == null ? null : withoutNul(input.front),
+        input.back == null ? null : withoutNul(input.back),
+        input.cloze_text == null ? null : withoutNul(input.cloze_text),
+        input.extra == null ? null : withoutNul(input.extra),
         JSON.stringify(input.tags ?? []),
         sortOrder,
         input.occlusion_data == null ? null : JSON.stringify(input.occlusion_data),

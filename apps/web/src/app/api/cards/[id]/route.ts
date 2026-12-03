@@ -29,13 +29,16 @@ export const GET = withApiTiming(async function GET(
   const src = Array.isArray(gj?.sources) ? gj.sources[0] : gj?.sources;
   const project = Array.isArray(src?.projects) ? src.projects[0] : src?.projects;
 
-  const { data: review } = await supabase
+  // Any of the card's blanks or regions, as the Cards list and the on-device
+  // copy read it. A studied cloze has rows for its blanks and none at 0, so
+  // looking only there showed a suspended card as active.
+  const { data: reviews } = await supabase
     .from("card_reviews")
     .select("suspended")
     .eq("card_id", id)
     .eq("user_id", user!.id)
-    .eq("cloze_ord", 0)
-    .maybeSingle();
+    .eq("suspended", true)
+    .limit(1);
 
   return NextResponse.json({
     id: data.id,
@@ -51,7 +54,7 @@ export const GET = withApiTiming(async function GET(
     tags: data.tags ?? [],
     sort_order: data.sort_order,
     user_edited: data.user_edited,
-    suspended: review?.suspended ?? false,
+    suspended: (reviews?.length ?? 0) > 0,
   });
 }, "GET /api/cards/[id]");
 

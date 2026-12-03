@@ -2,6 +2,15 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system/legacy";
 import { Upload } from "tus-js-client";
 import { SUPABASE_URL, supabase } from "./config";
+import {
+  UploadStoppedError,
+  hashText,
+  readRememberedUpload,
+  rememberedUpload,
+  uploadErrorMessage,
+  uploadResumeKey,
+  type UploadTarget,
+} from "./upload-resume";
 
 const TUS_CHUNK_SIZE = 6 * 1024 * 1024;
 const URL_STORAGE_PREFIX = "@deephaus/tus-upload:";
@@ -80,6 +89,61 @@ export function safeStorageName(filename: string): string {
   return filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-180);
 }
 
+/** Bytes read from each end of a file to tell it from another of the same name and size. */
+const SAMPLE_BYTES = 48 * 1024;
+
+async function sampleFile(uri: string, size: number): Promise<string> {
+  const length = Math.min(size, SAMPLE_BYTES);
+  const read = (position: number) =>
+    FileSystem.readAsStringAsync(uri, {
+      encoding: FileSystem.EncodingType.Base64,
+      position,
+      length,
+    });
+  const head = await read(0);
+  const tail = size > length ? await read(size - length) : "";
+  return hashText(`${head}:${tail}`);
+}
+
+/**
+ * Where to send this file. If the same file was going to the same place and the upload
+ * didn't finish, this is the path it had then, so tus finds the earlier upload and
+ * carries on from where it stopped. Otherwise `fresh` picks a path, which is remembered
+ * until the upload completes. Pass `resumeKey` on to `resumableUpload`.
+ */
+export async function resumableUploadTarget(input: {
+  userId: string;
+  /** What the file is for: a deck id, or "anki-import". */
+  scope: string;
+  uri: string;
+  filename: string;
+  size: number;
+  fresh: () => UploadTarget | Promise<UploadTarget>;
+}): Promise<UploadTarget & { resumeKey: string | null }> {
+  // Resuming is a saving, not a need: if anything here fails the file goes up from the start.
+  let resumeKey: string | null = null;
+  try {
+    resumeKey = uploadResumeKey({
+      userId: input.userId,
+      scope: input.scope,
+      filename: input.filename,
+      size: input.size,
+      sample: await sampleFile(input.uri, input.size),
+    });
+    const earlier = readRememberedUpload(await AsyncStorage.getItem(resumeKey));
+    if (earlier) return { ...earlier, resumeKey };
+  } catch {
+    // Fall through to a fresh path.
+  }
+  const target = await input.fresh();
+  if (resumeKey) {
+    await AsyncStorage.setItem(resumeKey, rememberedUpload(target)).catch(
+      () => undefined,
+    );
+  }
+  return { ...target, resumeKey };
+}
+
 export async function resumableUpload(input: {
   uri: string;
   size: number;
@@ -89,6 +153,8 @@ export async function resumableUpload(input: {
   onProgress?: (fraction: number) => void;
   userId?: string;
   signal?: AbortSignal;
+  /** From `resumableUploadTarget`: cleared once the whole file is on the server. */
+  resumeKey?: string | null;
 }): Promise<void> {
   if (!SUPABASE_URL) throw new Error("Supabase is not configured.");
   const {
@@ -107,9 +173,25 @@ export async function resumableUpload(input: {
     const upload = new Upload({ uri: input.uri } as never, {
       endpoint: `${SUPABASE_URL}/storage/v1/upload/resumable`,
       retryDelays: [0, 1_000, 3_000, 5_000, 10_000],
-      headers: {
-        authorization: `Bearer ${session.access_token}`,
-        "x-upsert": "true",
+      headers: { "x-upsert": "true" },
+      // Each request asks for the current token: tokens last an hour, and a large
+      // upload on a slow connection outlives the one it started with.
+      onBeforeRequest: async (request) => {
+        const {
+          data: { session: current },
+        } = await supabase.auth.getSession();
+        if (input.userId && current && current.user.id !== input.userId) {
+          abort();
+          throw new UploadStoppedError("The account changed. Upload stopped.");
+        }
+        if (!current?.access_token) {
+          // Offline with an expired token looks the same as signed out. tus tries
+          // this request again a few times before giving up.
+          throw new UploadStoppedError(
+            "The upload stopped because your session couldn't be renewed. Check your connection and send the file again.",
+          );
+        }
+        request.setHeader("authorization", `Bearer ${current.access_token}`);
       },
       uploadDataDuringCreation: true,
       removeFingerprintOnSuccess: true,
@@ -126,13 +208,18 @@ export async function resumableUpload(input: {
       },
       onError: (error) => {
         input.signal?.removeEventListener("abort", abort);
-        reject(error);
+        reject(new Error(uploadErrorMessage(error)));
       },
       onProgress: (sent, total) =>
         input.onProgress?.(total > 0 ? sent / total : 0),
       onSuccess: () => {
         input.signal?.removeEventListener("abort", abort);
-        resolve();
+        // The whole file is on the server, so there is nothing left to resume: the
+        // same file sent again later is a new upload at a new path.
+        const forgotten = input.resumeKey
+          ? AsyncStorage.removeItem(input.resumeKey).catch(() => undefined)
+          : Promise.resolve();
+        void forgotten.then(() => resolve());
       },
     });
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api/fetch";
+import { useOnline } from "@/lib/offline/use-online";
 import { DeckPaneHead } from "@/components/deck-page/deck-pane-head";
 import { OptionMenu } from "@/components/ui/option-menu";
 import "./deck-forecast.css";
@@ -37,6 +38,8 @@ export function formatForecastDate(iso: string): string {
   });
 }
 
+const FORECAST_OFFLINE = "The forecast needs a connection.";
+
 function useDeckForecast(
   projectId: string,
   opts: { days: number; newPerDay: number; retention: number; maxPerDay?: number | "" },
@@ -46,9 +49,17 @@ function useDeckForecast(
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestSeq = useRef(0);
+  // The forecast is worked out on the server. Offline it says so rather than
+  // showing a failed request, and it loads by itself once the connection is back.
+  const online = useOnline();
 
   useEffect(() => {
     const seq = ++requestSeq.current;
+    if (!online) {
+      setLoading(false);
+      setError(FORECAST_OFFLINE);
+      return;
+    }
     setLoading(true);
     setError(null);
     const timer = window.setTimeout(async () => {
@@ -70,13 +81,20 @@ function useDeckForecast(
         setData(json as ForecastData);
       } catch (e) {
         if (seq !== requestSeq.current) return;
-        setError(e instanceof Error ? e.message : "Simulation failed");
+        // A request with no answer: the connection, not the forecast.
+        setError(
+          e instanceof TypeError
+            ? FORECAST_OFFLINE
+            : e instanceof Error
+              ? e.message
+              : "Simulation failed",
+        );
       } finally {
         if (seq === requestSeq.current) setLoading(false);
       }
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [projectId, days, newPerDay, retention, maxPerDay]);
+  }, [projectId, days, newPerDay, retention, maxPerDay, online]);
 
   return { data, loading, error };
 }
@@ -183,7 +201,13 @@ export function DeckForecastMini({
   retention: number;
 }) {
   const { data, error } = useDeckForecast(projectId, { days: 30, newPerDay, retention });
-  if (error) return <p className="dhd-muted">Couldn&apos;t load the forecast.</p>;
+  if (error) {
+    return (
+      <p className="dhd-muted">
+        {error === FORECAST_OFFLINE ? error : "Couldn\u2019t load the forecast."}
+      </p>
+    );
+  }
   return (
     <ForecastChart
       days={data?.days ?? []}

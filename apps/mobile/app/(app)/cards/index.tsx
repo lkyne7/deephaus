@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/screen-header";
 import { UIText } from "@/components/ui/text";
 import { LoadError } from "@/components/load-error";
+import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
 import { browseFirstRows } from "@/lib/card-pages";
 import { deckDisplayName, formatDeckName } from "@/lib/deck-name";
 import { haptics } from "@/lib/haptics";
@@ -230,6 +231,12 @@ export default function BrowseScreen() {
       if (focusedOnceRef.current) void loadRef.current(0, false, true);
       focusedOnceRef.current = true;
     }, []),
+  );
+  // Cards edited on another device, and the app back from the background.
+  // The list re-reads every row shown, so sync reloads are kept a minute apart.
+  useRefreshOnResume(
+    useCallback(() => loadRef.current(0, false, true), []),
+    { syncGapMs: 60_000 },
   );
 
   // Same choices as the web's State filter.

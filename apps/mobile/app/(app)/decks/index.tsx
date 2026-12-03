@@ -24,6 +24,7 @@ import {
   searchListKeyboardDismiss,
 } from "@/components/ui/screen-header";
 import { UIText } from "@/components/ui/text";
+import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
 import { formatDeckName } from "@/lib/deck-name";
 import {
   deckMetaLine,
@@ -93,6 +94,9 @@ export default function StudyHubScreen() {
       void load();
     }, [load]),
   );
+  // Also after a night in the background, at the day's rollover and when
+  // another device's changes sync in.
+  useRefreshOnResume(load);
 
   const rows = useMemo(() => toDeckRows(decks, stats), [decks, stats]);
   const visible = useMemo(
@@ -112,10 +116,13 @@ export default function StudyHubScreen() {
     onDeleted: (deckId) => setDecks((prev) => prev.filter((d) => d.id !== deckId)),
     onPublishedChange: (deck, published) =>
       setDecks((prev) => prev.map((d) => (d.id === deck.id ? { ...d, is_published: published } : d))),
-    onPausedChange: (deck, paused) => {
-      setDecks((prev) => prev.map((d) => (d.id === deck.id ? { ...d, paused } : d)));
-      void load();
-    },
+    // No reload here: with uploads still queued the list is read from this
+    // device, which hasn't heard of the pause yet, and the row would snap
+    // back. The reload after the next sync brings the new totals.
+    onPausedChange: (deck, paused) =>
+      setDecks((prev) => prev.map((d) => (d.id === deck.id ? { ...d, paused } : d))),
+    // New limits change what is left to study today.
+    onSettingsSaved: () => void load(),
   });
 
   return (

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { cache } from "react";
-import { unstable_cache } from "next/cache";
+import { cachedNoOlderThan } from "@/lib/cache/fresh-cache";
 import { canUseServiceClient } from "@/lib/cache/stats-client";
 import { getUserStudyCacheEpoch } from "@/lib/cache/study-cache-epoch";
 import { dashboardStatsTag } from "@/lib/cache/tags";
@@ -40,16 +40,16 @@ export async function getCachedDashboardStats(userId: string): Promise<Dashboard
   }
 
   const epoch = getUserStudyCacheEpoch(userId);
-  return unstable_cache(
+  return cachedNoOlderThan(
     async () => {
       const supabase = createServiceClient();
       return getDashboardStats(supabase, userId);
     },
-    ["dashboard-stats", userId, String(epoch)],
+    ["dashboard-stats-v2", userId, String(epoch)],
     {
       revalidate: DASHBOARD_STATS_TTL_SECONDS,
       tags: [dashboardStatsTag(userId)],
     },
-  )();
+  );
 }
 

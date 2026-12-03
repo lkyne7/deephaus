@@ -32,6 +32,7 @@ import { deckDisplayName } from "@/lib/deck-name";
 import { useHeaderInset } from "@/lib/header-inset";
 import { goBackOrReplace } from "@/lib/navigation";
 import { offlineData } from "@/lib/offline-data";
+import { restoredTagsInput } from "@/lib/card-draft";
 import {
   buildCardUpdateBody,
   cardUpdateSnapshot,
@@ -230,7 +231,9 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
     enabled: Boolean(card && draft),
     onRestore: (value) => {
       const restored = JSON.parse(value);
-      setDraft((previous) => ({ ...previous!, type: restored.type, front: restored.front ?? "", back: restored.back ?? "", clozeText: restored.cloze_text ?? "", extra: restored.extra ?? "", tagsInput: (restored.tags ?? []).join(", "), oneByOne: typeof restored.one_by_one === "boolean" ? restored.one_by_one : previous!.oneByOne }));
+      // A draft left by the study panel has no tags: keep the card's, or the
+      // next autosave would save it with none.
+      setDraft((previous) => ({ ...previous!, type: restored.type, front: restored.front ?? "", back: restored.back ?? "", clozeText: restored.cloze_text ?? "", extra: restored.extra ?? "", tagsInput: restoredTagsInput(restored.tags, previous!.tagsInput), oneByOne: typeof restored.one_by_one === "boolean" ? restored.one_by_one : previous!.oneByOne }));
       setOcclusionData(restored.occlusion_data ?? null); setOcclusionFront(restored.front); setOcclusionBack(restored.back);
     },
     save: persist,

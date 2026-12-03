@@ -7,7 +7,7 @@ import {
   type EasyDays,
   type ReviewOrderSettings,
 } from "@deephaus/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -24,10 +24,13 @@ import {
   type BillingPeriod,
   type BillingPlan,
 } from "@/lib/billing";
+import { friendlyError, isApiFailure, UNREACHABLE_MESSAGE } from "@/lib/friendly-error";
 import { haptics } from "@/lib/haptics";
+import { readLocalStudySettings } from "@/lib/local-study-settings";
 import { offlineData } from "@/lib/offline-data";
 import { useCardFont } from "@/lib/study/card-font";
 import { useTheme } from "@/lib/theme-context";
+import { useOnline } from "@/lib/use-online";
 
 /** The saved review order, with defaults for anything a server before it left out. */
 function savedReviewOrder(settings: { reviewOrder?: Partial<ReviewOrderSettings> }): ReviewOrderSettings {
@@ -48,6 +51,8 @@ function titleCase(value: string): string {
 }
 
 function extractOptimizeError(e: unknown): string {
+  // No answer from the server: one plain line, not "Network request failed".
+  if (!isApiFailure(e)) return UNREACHABLE_MESSAGE;
   if (e instanceof Error) {
     // ApiError carries the raw response body; surface the JSON `error` field.
     try {
@@ -87,6 +92,11 @@ export function useSettingsModel() {
   const [dayStartHour, setDayStartHour] = useState(4);
   const [reviewOrder, setReviewOrder] = useState<ReviewOrderSettings>(DEFAULT_REVIEW_ORDER);
   const [savedGlobalFsrs, setSavedGlobalFsrs] = useState<FsrsSettingsResponse | null>(null);
+  // Set while the saved study defaults could not be loaded: the fields then
+  // show this device's copy and are locked, with this line saying why.
+  const [studyDefaultsNotice, setStudyDefaultsNotice] = useState<string | null>(null);
+  const fsrsLoaded = useRef(false);
+  const online = useOnline();
   const [savingFsrs, setSavingFsrs] = useState(false);
   const [fsrsSaveError, setFsrsSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -118,6 +128,8 @@ export function useSettingsModel() {
     setStats(statsResult.status === "fulfilled" ? statsResult.value : null);
     if (fsrsResult.status === "fulfilled") {
       const nextFsrs = fsrsResult.value;
+      fsrsLoaded.current = true;
+      setStudyDefaultsNotice(null);
       setGlobalFsrs(nextFsrs);
       setSavedGlobalFsrs(nextFsrs);
       setRetentionPct(Math.round(nextFsrs.desiredRetention * 100));
@@ -127,6 +139,30 @@ export function useSettingsModel() {
       setReviewOrder(savedReviewOrder(nextFsrs));
     } else {
       setGlobalFsrs(null);
+      // Nothing loaded this visit: the fields still hold factory defaults.
+      // Show what this device last synced instead, and keep them locked, so
+      // nobody takes 90% / 10 / 4 AM for their settings or edits what can't
+      // be saved. Settings loaded earlier this visit stay as they are.
+      if (!fsrsLoaded.current) {
+        const local = await Promise.race([
+          readLocalStudySettings().catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2_000)),
+        ]);
+        if (local && !fsrsLoaded.current) {
+          setRetentionPct(Math.round(local.desired_retention * 100));
+          setNewCardsPerDay(local.new_cards_per_day);
+          setDayStartHour(local.day_start_hour);
+          setEasyDays(local.easy_days ?? normalEasyDays());
+          setReviewOrder(local.review_order);
+        }
+        if (!fsrsLoaded.current) {
+          setStudyDefaultsNotice(
+            local
+              ? "Study settings need a connection to change."
+              : "Study settings couldn't load. Connect to see and change them.",
+          );
+        }
+      }
     }
     if (profileResult.status === "fulfilled") {
       const nextProfile = profileResult.value;
@@ -189,6 +225,14 @@ export function useSettingsModel() {
     void loadBilling();
   }, [loadBilling]);
 
+  // Locked study defaults unlock by themselves once there is a connection.
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    const cameOnline = online && !wasOnline.current;
+    wasOnline.current = online;
+    if (cameOnline && !fsrsLoaded.current) void load();
+  }, [online, load]);
+
   useEffect(() => {
     const query = universityQuery.trim();
     if (query.length < 2 || query === profile?.university_name) {
@@ -216,6 +260,9 @@ export function useSettingsModel() {
     };
   }, [profile?.university_name, universityQuery]);
 
+  // Until the saved defaults load there is nothing to compare an edit with,
+  // so no Save button could appear: the fields stay locked instead.
+  const studyDefaultsLocked = savedGlobalFsrs == null;
   const globalFsrsDirty =
     savedGlobalFsrs != null &&
     (Math.round(savedGlobalFsrs.desiredRetention * 100) !== retentionPct ||
@@ -258,7 +305,7 @@ export function useSettingsModel() {
       // account's uploads, so nothing waits for unsynced changes.
       await signOut({ discardUnsynced: true });
     } catch (e) {
-      setDeleteError(e instanceof Error ? e.message : "Failed to delete account");
+      setDeleteError(friendlyError(e, "Failed to delete account"));
     } finally {
       // Also after a sign-out that failed, so the sheet can still be closed.
       setDeletingAccount(false);
@@ -526,6 +573,8 @@ export function useSettingsModel() {
     load,
     loadBilling,
     globalFsrsDirty,
+    studyDefaultsLocked,
+    studyDefaultsNotice,
     handleSaveGlobalFsrs,
     handleDeleteAccount,
     handleOptimize,

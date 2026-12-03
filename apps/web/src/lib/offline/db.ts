@@ -26,7 +26,14 @@ export const offlineEnabled =
 
 let db: PowerSyncDatabase | null = null;
 let activeUserId: string | null = null;
-let latestServerWriteAt = 0;
+// Opened online, the replica is as old as the last time this browser synced,
+// and PowerSync reports it "synced" from disk before it has caught up. Until
+// this session's first checkpoint lands, answers go to the server, which holds
+// what the phone did meanwhile; graded from the old rows they were scheduled
+// from a state the card had already left. Opened offline there is no server
+// to prefer, so the replica is used as it is.
+let latestServerWriteAt =
+  typeof navigator !== "undefined" && navigator.onLine ? Date.now() : 0;
 let lifecycleOperation: Promise<void> = Promise.resolve();
 let pendingConnect: Promise<void> | null = null;
 

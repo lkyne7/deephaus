@@ -110,7 +110,8 @@ const TOP_ROWS = 10;
 
 type Styles = ReturnType<typeof createStyles>;
 
-export function LeaderboardPanel() {
+/** `refreshKey` changes when Insights is shown again or pulled down: load again. */
+export function LeaderboardPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [period, setPeriod] = useState<LeaderboardPeriod>("week");
@@ -119,30 +120,38 @@ export function LeaderboardPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const online = useOnline();
-  const latest = useRef(0);
+  // The board (period and category) the rows on screen belong to; null when there are none.
+  const shownBoard = useRef<string | null>(null);
+  const request = useRef(0);
   // Streaks are current runs, so the period does not apply to them.
   const effectivePeriod: LeaderboardPeriod = category === "streak" ? "all" : period;
 
   const load = useCallback(
     async (targetPeriod: LeaderboardPeriod, targetCategory: LeaderboardCategory) => {
-      const request = ++latest.current;
+      const asked = ++request.current;
+      const board = `${targetPeriod}:${targetCategory}`;
+      // A refresh of the board on screen keeps its rows up meanwhile, and
+      // keeps them if it fails.
+      const refreshing = shownBoard.current === board;
       if (!online) {
         setLoading(false);
-        setError("The leaderboard needs an internet connection.");
+        if (!refreshing) setError("The leaderboard needs an internet connection.");
         return;
       }
-      setLoading(true);
+      if (!refreshing) setLoading(true);
       setError(null);
       try {
         const next = await api.getLeaderboard(targetPeriod, targetCategory);
-        if (request === latest.current) setData(next);
+        if (asked !== request.current) return;
+        shownBoard.current = board;
+        setData(next);
       } catch {
-        if (request === latest.current) {
-          setError("Could not load the leaderboard.");
-          setData(null);
-        }
+        if (asked !== request.current || refreshing) return;
+        shownBoard.current = null;
+        setError("Could not load the leaderboard.");
+        setData(null);
       } finally {
-        if (request === latest.current) setLoading(false);
+        if (asked === request.current) setLoading(false);
       }
     },
     [online],
@@ -150,7 +159,7 @@ export function LeaderboardPanel() {
 
   useEffect(() => {
     void load(effectivePeriod, category);
-  }, [load, effectivePeriod, category]);
+  }, [load, effectivePeriod, category, refreshKey]);
 
   const phrase = PERIODS.find((option) => option.value === period)?.phrase ?? "";
   // While the next board loads the previous one stays, dimmed, in its own units.

@@ -3,6 +3,16 @@
 import { useRouter } from "next/navigation";
 import {cardCountBucket,applyReviewToCounts,revertReviewFromCounts,removeCardFromCounts} from "@deephaus/scheduling";
 import {
+  applySessionQueueChange,
+  getLocalSessionCardStates,
+  reconcileSessionQueue,
+  SESSION_WATCH_TABLES,
+  type SessionCardBaseline,
+  type UndoneSessionAnswer,
+  undoneSessionKeysToSkip,
+  type SessionRemovalReason,
+} from "@deephaus/local-db";
+import {
   examStudyOverlap,
   parseStudyQueueOptions,
   responseMsSince,
@@ -21,6 +31,7 @@ import Link from "next/link";
 import posthog from "posthog-js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api/fetch";
+import { getPowerSync, offlineEnabled } from "@/lib/offline/db";
 import { DeckSubscriptionSync } from "@/components/deck-subscription-sync";
 import { StudyCardPanel, type StudyCardData } from "@/components/study-card-panel";
 import { STUDY_GRADES } from "@/components/study-review-chrome";
@@ -227,6 +238,14 @@ class RequestError extends Error {
 }
 
 const CARD_GONE_NOTICE = "This card was deleted, so it was skipped.";
+
+/** Said when the card on screen leaves because of a change made on another device. */
+const CHANGED_ELSEWHERE_NOTICE: Record<SessionRemovalReason, string> = {
+  deleted: CARD_GONE_NOTICE,
+  suspended: "This card was suspended on another device, so it was skipped.",
+  answered: "You answered this card on another device, so it was skipped.",
+  edited: "This card was changed on another device, so it was skipped.",
+};
 
 async function fetchQueueFromNetwork(
   sourceId: string,
@@ -452,6 +471,8 @@ export function StudyMode({
   doneRef.current = done;
   const refillingRef = useRef(refilling);
   refillingRef.current = refilling;
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
   const { textScaleIndex, setTextScale, audioAutoplay, setAudioAutoplay } = useStudyPreferences();
   /** Decks subscribed from the community, kept up to date during a combined session. */
   const [communityDeckIds, setCommunityDeckIds] = useState<string[]>([]);
@@ -475,6 +496,10 @@ export function StudyMode({
   );
 
   const chain = useRef<StudyQueueChain<QueueResponse> | null>(null);
+  /** What the replica said about each queued card when the session first looked. */
+  const replicaBaselines = useRef(new Map<string, SessionCardBaseline>());
+  // Answers taken back here that the replica may still count (see undoneSessionKeysToSkip).
+  const undoneAnswers = useRef(new Map<string, UndoneSessionAnswer>());
   const pendingRefill = useRef<PendingRefill | null>(null);
   const savingQueueKeys = useRef(new Set<string>());
   const gradeSeq = useRef(0);
@@ -512,6 +537,8 @@ export function StudyMode({
 
   const loadQueue = useCallback(async () => {
     pendingRefill.current = null;
+    replicaBaselines.current.clear();
+    undoneAnswers.current.clear();
     setLoading(true);
     setError(null);
     try {
@@ -718,6 +745,7 @@ export function StudyMode({
       const answer = sittingAnswer(mutationId, sessionKeyRef.current, gradedCard, g, responseMs);
       studySitting.add(answer);
       savingQueueKeys.current.add(gradedCard.queue_key);
+      undoneAnswers.current.delete(gradedCard.queue_key);
       // Refill from the server: remaining due cards past the session page
       // size, learning cards that came due mid-session, and (when nothing
       // else is left) learning cards pulled ahead by the learn-ahead window.
@@ -876,6 +904,11 @@ export function StudyMode({
       pendingRefill.current = null;
       const restored = await restoreReviewState(entry, "undo");
       if (!restored) return;
+      undoneAnswers.current.set(entry.card.queue_key, {
+        id: entry.card.id,
+        ord: entry.card.cloze_ord ?? 0,
+        reps: entry.nextState.reps,
+      });
       setUndoStack((stack) => stack.slice(0, -1));
       setRedoStack((stack) => [...stack, entry]);
       studySitting.remove(entry.answer.id);
@@ -922,6 +955,7 @@ export function StudyMode({
     try {
       const restored = await restoreReviewState(entry, "redo");
       if (!restored) return;
+      undoneAnswers.current.delete(entry.card.queue_key);
       setRedoStack((stack) => stack.slice(0, -1));
       setUndoStack((stack) => [...stack, entry]);
       studySitting.add({ ...entry.answer, at: Date.now() });
@@ -1012,6 +1046,113 @@ export function StudyMode({
       setSubmitting(false);
     }
   }, [card, idx, updateCounts]);
+
+  // Another device can answer, suspend, delete or edit a card while this
+  // session is open. The queue was read once, so it is checked against the
+  // replica whenever the replica's cards change: cards dealt with elsewhere
+  // leave the queue, and edits show on the cards still to come.
+  const replicaSync = useRef<{ timer: ReturnType<typeof setTimeout> | null; running: boolean }>({
+    timer: null,
+    running: false,
+  });
+  const syncWithReplica = useCallback(async () => {
+    const sync = replicaSync.current;
+    const again = (ms: number) => {
+      if (sync.timer) clearTimeout(sync.timer);
+      sync.timer = setTimeout(() => void syncWithReplicaRef.current(), ms);
+    };
+    // Not while an answer, undo or page load is changing the queue: it is looked at once that settles.
+    const busy = () =>
+      loadingRef.current ||
+      refillingRef.current ||
+      submittingRef.current ||
+      gradesInFlightRef.current > 0;
+    if (sync.running || doneRef.current) return;
+    if (busy()) return again(500);
+    const queueNow = queueRef.current;
+    const from = idxRef.current;
+    if (queueNow.length === 0) return;
+    sync.running = true;
+    try {
+      const states = await getLocalSessionCardStates(
+        getPowerSync(),
+        queueNow.map((c) => c.id),
+      );
+      // The session moved on while the replica was read: look again rather than act on an old picture.
+      if (busy() || doneRef.current || queueRef.current !== queueNow || idxRef.current !== from) {
+        return again(300);
+      }
+      const change = reconcileSessionQueue(
+        queueNow,
+        from,
+        states,
+        replicaBaselines.current,
+        new Set([
+          ...savingQueueKeys.current,
+          ...undoneSessionKeysToSkip(undoneAnswers.current, states),
+        ]),
+      );
+      if (change.removed.length === 0 && change.content.size === 0) return;
+      setQueue((prev) => applySessionQueueChange(prev, change));
+      if (change.removed.length === 0) return;
+      for (const { card: removed } of change.removed) {
+        updateCounts(removed.source_id, (prev) =>
+          removeCardFromCounts(prev, cardCountBucket(removed)),
+        );
+      }
+      // A page fetched earlier may hold the same cards, and the cards after
+      // these move up, so a redo would land on the wrong one.
+      pendingRefill.current = null;
+      setRedoStack([]);
+      const shown = change.removed.find((entry) => entry.index === from);
+      if (shown) setRevealed(false);
+      if (from < change.queue.length) {
+        if (shown) setError(CHANGED_ELSEWHERE_NOTICE[shown.reason]);
+        return;
+      }
+      // Nothing is left on this page: carry on with whatever else is ready.
+      setRefilling(true);
+      try {
+        const more = await chain.current?.next(new Set(savingQueueKeys.current)).catch(() => null);
+        if (more) {
+          setQueue((prev) => [...prev, ...sessionCards(more)]);
+          updateCounts(more.deckId, () => normalizeQueueCounts(more.queue.counts));
+        } else {
+          setDone(true);
+          invalidateStudyCaches();
+        }
+      } finally {
+        setRefilling(false);
+      }
+    } catch {
+      // Best effort: the session carries on as it was.
+    } finally {
+      sync.running = false;
+    }
+  }, [updateCounts]);
+  const syncWithReplicaRef = useRef(syncWithReplica);
+  syncWithReplicaRef.current = syncWithReplica;
+  useEffect(() => {
+    if (!offlineEnabled) return;
+    const sync = replicaSync.current;
+    const schedule = () => {
+      if (sync.timer) clearTimeout(sync.timer);
+      sync.timer = setTimeout(() => void syncWithReplicaRef.current(), 150);
+    };
+    const dispose = getPowerSync().onChange(
+      { onChange: schedule },
+      { tables: SESSION_WATCH_TABLES, throttleMs: 300 },
+    );
+    return () => {
+      dispose();
+      if (sync.timer) clearTimeout(sync.timer);
+    };
+  }, []);
+  // A new page of cards is noted as the replica has it now, so later changes show against it.
+  useEffect(() => {
+    if (!offlineEnabled || loading || queue.length === 0) return;
+    void syncWithReplicaRef.current();
+  }, [queue.length, loading]);
 
   const reviewedThisSession = stats.again + stats.hard + stats.good + stats.easy;
   // One event per finished run of cards: the activation and retention metrics

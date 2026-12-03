@@ -119,13 +119,21 @@ export async function gradeCardLocally(
         ],
       );
     } else {
+      // A card whose rows are all suspended is suspended as a whole. A first
+      // answer to another of its ordinals (a session opened before the card
+      // was suspended elsewhere) is recorded but must not bring the card
+      // back, so the new row is suspended too, as apply_card_review_legacy
+      // creates it. No rows yet: not suspended.
       await tx.execute(
         `INSERT INTO card_reviews (
            id, card_id, user_id, cloze_ord, due, stability, difficulty,
            elapsed_days, scheduled_days, learning_steps, reps, lapses, state,
            last_review, stability_fast, fsrs_version, suspended, version,
            created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           COALESCE((SELECT MIN(COALESCE(sr.suspended, 0) != 0)
+                     FROM card_reviews sr WHERE sr.card_id = ?), 0),
+           1, ?, ?)`,
         [
           reviewId,
           input.cardId,
@@ -143,6 +151,7 @@ export async function gradeCardLocally(
           next.last_review,
           next.stability_fast,
           next.fsrs_version,
+          input.cardId,
           nowIso,
           nowIso,
         ],
