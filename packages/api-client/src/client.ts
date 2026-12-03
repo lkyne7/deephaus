@@ -40,8 +40,12 @@ import type {
   LeaderboardPeriod,
   TopicSuggestionsResponse,
   DashboardStats,
+  DeckForecast,
   DeckOverview,
   DeckStats,
+  DeckSummary,
+  SourceDocument,
+  SourceFileLink,
   AutoDetectOcclusionResponse,
   ApplyExplainSuggestionResponse,
   CardExplainKind,
@@ -109,6 +113,29 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
       apiRequest<DeckOverview>(c, `/api/decks/${deckId}/overview`),
     getDeckStats: (deckId: string) =>
       apiRequest<DeckStats>(c, `/api/decks/${deckId}/stats`),
+    /** Short-lived signed URL for a source's uploaded file (PDF, Office, video). */
+    getSourceFile: (sourceId: string, opts: { variant?: "original" | "preview" } = {}) =>
+      apiRequest<SourceFileLink>(
+        c,
+        `/api/sources/${sourceId}/file${opts.variant === "preview" ? "?variant=preview" : ""}`,
+      ),
+    /** A source's extracted document as a ProseMirror doc (text, websites, transcripts). */
+    getSourceDocument: (sourceId: string) =>
+      apiRequest<SourceDocument>(c, `/api/sources/${sourceId}/document`),
+    getDeckSummary: (deckId: string) =>
+      apiRequest<DeckSummary>(c, `/api/decks/${deckId}/summary`),
+    /** Reviews the deck is expected to ask for each day, from the FSRS simulator. */
+    getDeckForecast: (
+      deckId: string,
+      opts: { days: number; newPerDay?: number; retention?: number },
+    ) => {
+      const params = new URLSearchParams({ days: String(opts.days) });
+      if (opts.newPerDay != null) params.set("newPerDay", String(Math.max(0, opts.newPerDay)));
+      if (opts.retention != null) {
+        params.set("retention", String(Math.min(0.99, Math.max(0.7, opts.retention))));
+      }
+      return apiRequest<DeckForecast>(c, `/api/decks/${deckId}/simulate?${params}`);
+    },
     getDeck: (deckId: string) =>
       apiRequest<Project>(c, `/api/projects/${deckId}`),
     updateDeck: (deckId: string, body: UpdateDeckBody) =>
