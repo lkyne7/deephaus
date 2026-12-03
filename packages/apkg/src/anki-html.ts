@@ -9,8 +9,10 @@
  * Anki fields are HTML, so we down-convert: block tags become newlines, <img>
  * and `[sound:...]` refs are kept as canonical markers (so media can be
  * rewritten to hosted URLs later), remaining tags are stripped, and entities
- * decoded. Video is dropped.
+ * decoded. Video is dropped. Links to web pages and email addresses become
+ * Markdown links (`[text](url)`); any other anchor keeps only its text.
  */
+import { escapeMarkdownLinkText, markdownLinkDestination, safeLinkHref } from "@deephaus/shared";
 
 /** Anki media files are often UUIDs (with or without an image extension). */
 const UUID_MEDIA_FILENAME =
@@ -189,6 +191,62 @@ const ITEM_END = "\u0008";
 const ITEM_WITH_TEXT = /(\u0007(?:-|\d+\.))\s*(?=[^\s\u0007\u0008])/g;
 const ITEM_WITHOUT_TEXT = /\u0007(?:-|\d+\.)\s*(?=[\u0007\u0008]|$)/g;
 
+const LINK_OPEN = "\u000e";
+const LINK_MID = "\u000f";
+const LINK_SKIP = "\u0010";
+const LINK_CLOSE = "\u0011";
+
+/**
+ * Anchors marked while the tags were stripped, written back as Markdown links.
+ * A link with no text, or whose text is only a formula or media, keeps only
+ * its contents; an anchor with no address leaves its text alone.
+ */
+function restoreLinks(text: string): string {
+  let out = "";
+  const stack: Array<{ href: string | null; start: number }> = [];
+  // Walk the markers in order so nested or unclosed anchors cannot pair up wrongly.
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === LINK_OPEN) {
+      const mid = text.indexOf(LINK_MID, i);
+      if (mid < 0) {
+        i += 1;
+        continue;
+      }
+      stack.push({ href: decodeURIComponent(text.slice(i + 1, mid)), start: out.length });
+      i = mid + 1;
+      continue;
+    }
+    if (ch === LINK_SKIP) {
+      stack.push({ href: null, start: out.length });
+      i += 1;
+      continue;
+    }
+    if (ch === LINK_CLOSE) {
+      const open = stack.pop();
+      if (open?.href && stack.every((outer) => !outer.href)) {
+        const inner = out.slice(open.start);
+        const label = inner.trim();
+        // Media and formulas are not link text; a cloze marker inside a link
+        // would be split by the link syntax.
+        if (label && !/\u0001|<(img|audio)\b|\$|\{\{c\d+::|\}\}|\n/.test(label)) {
+          const lead = inner.slice(0, inner.length - inner.trimStart().length);
+          const trail = inner.slice(inner.trimEnd().length);
+          out =
+            out.slice(0, open.start) +
+            `${lead}[${escapeMarkdownLinkText(label)}](${markdownLinkDestination(open.href)})${trail}`;
+        }
+      }
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 /** Pull the `src` filename out of an <img>, <audio> or <source> tag. */
 function imgSrc(tag: string): string | null {
   const match = tag.match(/\bsrc\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i);
@@ -266,7 +324,16 @@ export function ankiFieldToText(html: string | null | undefined): string {
   out = out.replace(/<\/(p|div|li|tr|h[1-6]|blockquote)\s*>/gi, "\n");
   out = out.replace(/<\s*(p|div|li|tr|h[1-6]|blockquote)\b[^>]*>/gi, "\n");
 
-  // Strip every remaining tag (styling, spans, anchors, tables …).
+  // A link keeps its address when it goes to a web page or an email address;
+  // any other anchor (javascript:, Anki's own links, …) keeps only its text.
+  out = out.replace(/<a\b([^>]*)>/gi, (_m, attrs: string) => {
+    const href = attrs.match(/\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const url = safeLinkHref(decodeEntities((href?.[2] ?? href?.[3] ?? href?.[4] ?? "").trim()));
+    return url ? `${LINK_OPEN}${encodeURIComponent(url)}${LINK_MID}` : LINK_SKIP;
+  });
+  out = out.replace(/<\/a\s*>/gi, LINK_CLOSE);
+
+  // Strip every remaining tag (styling, spans, tables …).
   out = out.replace(/<[^>]+>/g, "");
 
   out = decodeEntities(out);
@@ -295,6 +362,8 @@ export function ankiFieldToText(html: string | null | undefined): string {
   out = out.replace(ITEM_WITH_TEXT, "$1 ").replace(ITEM_WITHOUT_TEXT, "").replace(/[\u0007\u0008]/g, "");
 
   out = out.replace(FORMULA_SPAN, (_m, index: string) => formulas[Number(index)] ?? "");
+
+  out = restoreLinks(out);
 
   // Restore media markers as canonical tags.
   out = out.replace(/\u0001IMG:([^\u0001]*)\u0001/g, (_m, src: string) => `<img src="${src}">`);

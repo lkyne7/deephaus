@@ -1,11 +1,13 @@
 "use dom";
 
 import {
+  applyLinkMark,
   getCardEditorExtensions,
   markdownToRichTextJson,
   richTextToMarkdown,
+  safeCardLinkHref,
 } from "@deephaus/rich-text";
-import { Editor, type Extensions } from "@tiptap/core";
+import { Editor, getMarkRange, type Extensions } from "@tiptap/core";
 import { useDOMImperativeHandle, type DOMImperativeFactory, type DOMProps } from "expo/dom";
 import { Newsreader_400Regular } from "@expo-google-fonts/newsreader/400Regular";
 import { Newsreader_400Regular_Italic } from "@expo-google-fonts/newsreader/400Regular_Italic";
@@ -47,6 +49,7 @@ function snapshot(editor: Editor): RichFieldState {
     caret = null;
   }
   const clozeAttrs = editor.isActive("cloze") ? editor.getAttributes("cloze") : null;
+  const linkHref = editor.isActive("link") ? safeCardLinkHref(editor.getAttributes("link").href) : null;
   return {
     focused: editor.isFocused,
     empty: editor.isEmpty,
@@ -63,6 +66,7 @@ function snapshot(editor: Editor): RichFieldState {
           hint: clozeAttrs.hint ? String(clozeAttrs.hint) : null,
         }
       : null,
+    link: linkHref,
     canUndo: (editor.can() as unknown as Record<string, () => boolean>).undo(),
     canRedo: (editor.can() as unknown as Record<string, () => boolean>).redo(),
     caret,
@@ -97,6 +101,13 @@ function selectWordAtCursor(editor: Editor): boolean {
   if (start === end) return false;
   const base = $from.start();
   return editor.commands.setTextSelection({ from: base + start, to: base + end });
+}
+
+/** The whole link around a collapsed cursor, or null. */
+function linkRangeAtCursor(editor: Editor): { from: number; to: number } | null {
+  const linkType = editor.schema.marks.link;
+  if (!linkType || !editor.isActive("link")) return null;
+  return getMarkRange(editor.state.selection.$from, linkType) ?? null;
 }
 
 /** Stacks for the card font setting; mirrors lib/study/card-font.ts. */
@@ -231,6 +242,9 @@ const RichField = forwardRef<RichFieldHandle, Props>(function RichField(props, r
     // Tapping a formula opens the native prompt; the node itself is not editable.
     const handleClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
+      // A link in the editor is edited, never followed: following it would load
+      // the page inside the editor's web view.
+      if (target?.closest("a")) event.preventDefault();
       const element = target?.closest<HTMLElement>(
         '[data-type="latex-inline"], [data-type="latex-block"]',
       );
@@ -309,6 +323,20 @@ const RichField = forwardRef<RichFieldHandle, Props>(function RichField(props, r
         setClozeHint: (hint) =>
           run((e) => e.chain().updateCloze({ hint: hint ? String(hint) : null }).run()),
         removeCloze: () => run((e) => e.chain().removeCloze().run()),
+        setLink: (href) =>
+          run((e) => {
+            const { from, to } = e.state.selection;
+            let range: { from: number; to: number } | null = from < to ? { from, to } : linkRangeAtCursor(e);
+            if (!range && selectWordAtCursor(e)) range = { from: e.state.selection.from, to: e.state.selection.to };
+            applyLinkMark(e, String(href), range ?? { from, to: from });
+          }),
+        removeLink: () =>
+          run((e) => {
+            const range = e.state.selection.empty ? linkRangeAtCursor(e) : null;
+            const chained = e.chain().focus();
+            if (range) chained.setTextSelection(range);
+            chained.unsetMark("link").run();
+          }),
         insertLatex: (formula, display) =>
           run((e) =>
             display

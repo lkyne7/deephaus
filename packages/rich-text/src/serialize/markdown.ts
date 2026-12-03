@@ -1,7 +1,10 @@
 import {
   MAX_IMAGE_DISPLAY_WIDTH,
   clampImageDisplayWidth,
+  escapeMarkdownLinkText,
+  markdownLinkDestination,
   normalizeImageAspectRatio,
+  safeLinkHref,
 } from "@deephaus/shared";
 import type { JSONContent } from "@tiptap/core";
 import { clozeToMarkdown } from "../extensions/cloze.js";
@@ -40,8 +43,9 @@ function applyMarks(text: string, marks: JSONContent["marks"] = []): string {
     out = `<span style="color:${color}">${out}</span>`;
   }
   if (has("link")) {
-    const href = marks.find((mark) => mark.type === "link")?.attrs?.href ?? "";
-    out = `[${out}](${href})`;
+    // An unsafe address (javascript:, data:, …) is dropped and the text kept.
+    const href = safeLinkHref(marks.find((mark) => mark.type === "link")?.attrs?.href);
+    if (href) out = `[${escapeMarkdownLinkText(out)}](${markdownLinkDestination(href)})`;
   }
 
   return out;

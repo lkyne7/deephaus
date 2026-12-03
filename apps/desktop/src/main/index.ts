@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import type { DesktopNotification } from "@deephaus/shared" with { "resolution-mode": "import" };
 import { loadConfig, safeAppPath, type DesktopConfig } from "./config";
+import { isExternalLinkUrl } from "./external-links";
 import { IPC, type BootstrapInfo } from "./ipc";
 import { findDeepLinkArgument, registerScheme, resolveDeepLink } from "./links";
 import { cancelAllLocalAi, cancelLocalAi, generateLocalAi, localAiStatus, parseLocalAiRequest } from "./local-ai";
@@ -98,7 +99,7 @@ function main(): void {
     event.returnValue = info;
   });
   ipcMain.handle(IPC.openExternal, async (_event, url: unknown) => {
-    if (typeof url !== "string" || !/^(https?|mailto):/i.test(url)) {
+    if (!isExternalLinkUrl(url)) {
       throw new Error("Only http(s) and mailto links can be opened externally.");
     }
     await shell.openExternal(url);

@@ -17,6 +17,7 @@ type Props = {
   clearLabel?: string;
   accessibilityLabel?: string;
   autoCapitalize?: "none" | "sentences" | "words" | "characters";
+  keyboardType?: "default" | "url" | "email-address";
   onSubmit: (value: string) => void;
   onClear?: () => void;
   onClose: () => void;
@@ -37,6 +38,7 @@ export function TextPromptModal({
   clearLabel,
   accessibilityLabel,
   autoCapitalize = "sentences",
+  keyboardType = "default",
   onSubmit,
   onClear,
   onClose,
@@ -136,6 +138,7 @@ export function TextPromptModal({
           autoFocus
           autoCapitalize={autoCapitalize}
           autoCorrect={autoCapitalize !== "none"}
+          keyboardType={keyboardType}
           returnKeyType="done"
           onSubmitEditing={submit}
         />

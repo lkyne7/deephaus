@@ -95,6 +95,25 @@ it("does not grade while grading is blocked", () => {
   expect(props.onGrade).not.toHaveBeenCalled();
 });
 
+it("lets Enter on a focused card link open the link instead of grading", () => {
+  const link = document.createElement("a");
+  link.href = "https://example.com";
+  document.body.appendChild(link);
+  const shown = render({ revealed: true });
+  const event = new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true });
+  act(() => {
+    link.dispatchEvent(event);
+  });
+  expect(shown.onGrade).not.toHaveBeenCalled();
+  expect(event.defaultPrevented).toBe(false);
+  // Space still reveals or grades from a focused link, as from anywhere on the card.
+  act(() => {
+    link.dispatchEvent(new KeyboardEvent("keydown", { key: " ", cancelable: true, bubbles: true }));
+  });
+  expect(shown.onGrade).toHaveBeenCalledWith("good");
+  link.remove();
+});
+
 it("shows a one-by-one card's blanks all at once with a comma, before the answer only", () => {
   const props = render({ onRevealAll: vi.fn() });
   press(",");

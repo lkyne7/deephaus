@@ -4,6 +4,7 @@ import {
   applyLinkMark,
   applyTextColor,
   CLOZE_IDS,
+  normalizeLinkHref,
   RICH_TEXT_REQUEST_LINK_EVENT,
   TEXT_COLORS,
   unsetLinkMark,
@@ -67,7 +68,10 @@ const BUBBLE_TIPPY_OPTIONS = {
   },
 };
 
-type LinkDraft = { from: number; to: number; url: string };
+const LINK_ERROR = "Use a web address (https://…) or an email";
+
+/** `invalid`: the last address tried was not a web page or email address. */
+type LinkDraft = { from: number; to: number; url: string; invalid?: boolean };
 
 type TippyRootElement = HTMLElement & {
   _tippy?: {
@@ -431,6 +435,12 @@ export function RichTextBubbleToolbar({
   const applyLinkDraft = useCallback(() => {
     const draft = linkDraftRef.current;
     if (!draft) return;
+    if (!normalizeLinkHref(draft.url)) {
+      // Only web pages and email addresses can be linked.
+      setLinkDraft({ ...draft, invalid: true });
+      linkInputRef.current?.focus();
+      return;
+    }
     markEdit();
     if (applyLinkMark(editor, draft.url, { from: draft.from, to: draft.to })) {
       setLinkDraft(null);
@@ -651,7 +661,7 @@ export function RichTextBubbleToolbar({
             placeholder="https://example.com"
             value={linkDraft.url}
             onChange={(e) =>
-              setLinkDraft((prev) => (prev ? { ...prev, url: e.target.value } : prev))
+              setLinkDraft((prev) => (prev ? { ...prev, url: e.target.value, invalid: false } : prev))
             }
             onKeyDown={(e) => {
               if (e.key === "Escape") {
@@ -661,7 +671,15 @@ export function RichTextBubbleToolbar({
               }
             }}
             aria-label="Link URL"
+            aria-invalid={linkDraft.invalid || undefined}
+            aria-describedby={linkDraft.invalid ? "dh-rt-link-error" : undefined}
+            title={linkDraft.invalid ? LINK_ERROR : undefined}
           />
+          {linkDraft.invalid ? (
+            <span id="dh-rt-link-error" role="alert" className="dh-rt-link-error">
+              {LINK_ERROR}
+            </span>
+          ) : null}
           <button
             type="submit"
             className="dh-rt-btn is-active"

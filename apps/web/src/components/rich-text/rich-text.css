@@ -409,6 +409,26 @@
   display: none;
 }
 
+/* Card links: the card's own colour, underlined so they read as links. */
+.dh-card-content-renderer a[href] {
+  color: var(--brand-700);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.dh-card-content-renderer a[href]:hover {
+  text-decoration-thickness: 2px;
+}
+
+.dh-card-content-renderer a[href]:focus-visible {
+  outline: 2px solid var(--brand-500, currentColor);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 .dh-card-content-renderer__image {
   display: block;
   max-width: 100%;

@@ -30,7 +30,8 @@ export type ActiveToolbarField = ToolbarField & { state: RichFieldState };
 
 export type EditorPrompt =
   | { kind: "latex"; fieldId: string; formula: string; display: boolean; pos: number | null }
-  | { kind: "hint"; fieldId: string; hint: string };
+  | { kind: "hint"; fieldId: string; hint: string }
+  | { kind: "link"; fieldId: string; href: string };
 
 type EditorToolbarValue = {
   /** The focused field, or null while no editor has the keyboard. */

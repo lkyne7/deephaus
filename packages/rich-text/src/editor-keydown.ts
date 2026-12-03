@@ -1,4 +1,4 @@
-import type { Editor } from "@tiptap/core";
+import { getMarkRange, type Editor } from "@tiptap/core";
 import { RICH_TEXT_REQUEST_LINK_EVENT } from "./link.js";
 import { applyLastTextColor } from "./text-color.js";
 
@@ -42,8 +42,13 @@ export function handleRichTextKeydown(
     else if (key === "z") handled = chain().undo().run();
     else if (key === "y") handled = chain().redo().run();
     else if (options.link && key === "k") {
-      // Selection → hyperlink UI. Collapsed caret → let global search handle Mod+K.
-      const { from, to } = editor.state.selection;
+      // Selection, or a caret inside a link → hyperlink UI. Any other caret →
+      // let global search handle Mod+K.
+      let { from, to } = editor.state.selection;
+      if (from === to && editor.isActive("link")) {
+        const range = getMarkRange(editor.state.selection.$from, editor.schema.marks.link!);
+        if (range) ({ from, to } = range);
+      }
       if (from !== to) {
         editor.view.dom.dispatchEvent(
           new CustomEvent(RICH_TEXT_REQUEST_LINK_EVENT, {
