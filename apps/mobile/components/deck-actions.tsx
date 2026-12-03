@@ -38,7 +38,7 @@ import { clampRetentionPct, NEW_CARDS_PER_DAY_MAX, RECOMMENDED_RETENTION_PCT } f
 import { haptics } from "@/lib/haptics";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
-import { openDeck, openSection } from "@/lib/sections";
+import { openDeck, openDeckCards, openSection } from "@/lib/sections";
 
 /** FSRS-7 weights have 34 entries; anything else stored on a deck is an older (FSRS-6) preset. */
 const FSRS7_WEIGHT_COUNT = 34;
@@ -413,7 +413,7 @@ export function useDeckActions({
           key: "browse",
           label: "Browse cards",
           sfIcon: "square.stack.3d.up",
-          onPress: () => router.push({ pathname: "/cards", params: { deck: deck.id } }),
+          onPress: () => openDeckCards(deck.id),
         },
         {
           key: "exam",

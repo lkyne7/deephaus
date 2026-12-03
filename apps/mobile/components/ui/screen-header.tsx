@@ -55,6 +55,13 @@ export type ScreenHeaderSearch = {
   onChangeText: (text: string) => void;
   onCancel?: () => void;
   autoFocus?: boolean;
+  /**
+   * Changing this empties and closes the bar, for a screen whose query is
+   * reset from outside (a link that opens it with new filters). The iOS bar
+   * keeps its own text, so clearing the screen's state alone would leave the
+   * old words showing.
+   */
+  resetKey?: string;
 };
 
 type Props = {
@@ -125,6 +132,31 @@ export function ScreenHeader({ title, backFallback, actions, search, sidebar }: 
   const searchFocusedRef = useRef(false);
   // The keyboard's Search key also blurs the field; that blur keeps the query.
   const searchSubmittedRef = useRef(false);
+
+  const resetKey = search?.resetKey;
+  const lastResetKeyRef = useRef(resetKey);
+  useEffect(() => {
+    if (resetKey === lastResetKeyRef.current) return;
+    lastResetKeyRef.current = resetKey;
+    const reset = () => {
+      searchSubmittedRef.current = false;
+      searchRef.current?.clearText();
+      searchRef.current?.blur();
+      searchRef.current?.cancelSearch();
+      setSearchPresented(false);
+    };
+    // A link usually changes the key while this screen is still being shown,
+    // and UIKit ignores a cancel before then, so wait for focus.
+    if (navigation.isFocused()) {
+      reset();
+      return;
+    }
+    const unsubscribe = navigation.addListener("focus", () => {
+      unsubscribe();
+      setTimeout(reset, 50);
+    });
+    return unsubscribe;
+  }, [resetKey, navigation]);
 
   // autoFocus alone is unreliable (the bar attaches to the nav item after
   // React commits), so retry until UIKit reports focus and the keyboard is up.
