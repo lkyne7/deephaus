@@ -2360,3 +2360,28 @@ Release source: `566c077` on `main` (#167, on top of #166's release `74c1fca`). 
 **Not tested:** a signed-in agent run on production; the outline checklist, style guide and leech doctor on hosted builds; the phone on a TestFlight build.
 
 Rollback reference: web `dpl_B4AJDct1jUks4KMkcR1vk3wJ9vfM` (source `74c1fca`, the #166 release). The migration is additive and can stay in place on rollback.
+
+## Web release — December 3, 2026: collapsing bench titles, Insights scroll fix
+
+Release source: `025e5efa` on `main` (#168, merged on top of #167's release `566c077`, so it carries #167 unchanged). Web only. No migration, no PowerSync change, no worker change, no environment change. Released after #167's session confirmed its production deploy and pushed its record (agreed by message).
+
+- **What changes (web and desktop):**
+  - **Collapsing title row:** on Cards, Decks and Community, scrolling the list down folds the serif title row away, including New deck / Publish a deck, leaving search and filters above the list with a hairline under them. Back at the top it reopens. The list gains about 76px (header 174px → 98px). `useCollapsingHead` (`components/workbench`) folds the row past 24px and reopens it at 4px or less. It only folds when the list overflows by more than 120px, so a short list never flickers. The fold is scoped to `.dh-bench-top[data-head]`, so other bench pages (Inbox, shared deck) are unchanged. The heading stays readable to screen readers, and the button leaves the tab order while folded.
+  - **Cards bulk-action spinner:** the progress spinner was matched by `.dh-bench-notice > span { flex: 1 }` and spun as a flat, stretched ellipse. It is a 13px ring again.
+  - **Insights scroll:** the page scrolled about 400px past its last chart (more on 1y). The hidden screen-reader chart tables use 1px width/height with `overflow: hidden`, which tables ignore, so they kept their full height. The hiding styles now sit on a wrapper `<div>`.
+
+**Validation:** web vitest 191 files and 1,210 tests passed on the branch merged with `566c077`. That covers the new hook tests and the motion-token test. Web `tsc` and `eslint` were clean. On the local dev site (against staging), the row folded and reopened with real wheel scrolling on Cards and Community, and Insights ended at its 96px bottom padding on 30d and 1y.
+
+**Staging:** `dpl_2GbphDxx7hFD6P4FcoUKFdgbxZcd`, release ID `025e5efa` found in the served chunks. `/` and `/login` returned 200. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac) was down; the database and extraction worker were ok. Signed in as Luke on staging:
+- Cards and Decks folded the header from 174px to 98px and reopened it at the top.
+- On Decks, the New deck button was hidden while folded.
+- The progress spinner measured 13×13px.
+- Insights ended at its bottom padding on 30d and 1y, with every chart table 1px tall.
+
+The built-in browser's background tab delivered no scroll events and did not run transitions, so the Decks check fired the scroll event by hand and read the end state with transitions off.
+
+**Production:** `dpl_9hdQdzcum2Q142n3aJM3gVzziNWh`, release ID `025e5efa` found in the served chunks, alias `www.deephaus.ai`. `/`, `/login` and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `566c077` was confirmed to be an ancestor of `025e5ef`.
+
+**Not tested:** signed-in checks on production (same build as staging); Safari, where `transition-behavior: allow-discrete` falls back to flipping `overflow` at once; narrow windows under 900px.
+
+Rollback reference: web `dpl_2sUFEbzCzHai4pRmSkJjTa2SS2aA` (source `566c077`, the #167 release).
