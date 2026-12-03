@@ -2339,3 +2339,24 @@ Release source: `74c1fca` on `main` (#166, on top of #164's release `1f70d23`). 
 **Not tested:** skeletons against real slow loads while signed in; Android; the phone on a TestFlight build.
 
 Rollback reference: web `dpl_vjzWcwnyZtTaYkbzEu1x7TgRstit` (source `1f70d23`, the #164 release).
+
+## Web release — December 3, 2026: Create agent chat on web and phone
+
+Release source: `566c077` on `main` (#167, on top of #166's release `74c1fca`). One additive migration (`20261226120000_reply_feedback`, applied to staging and then production before each deploy). No PowerSync change, no worker change, no environment change. The phone side needs a TestFlight or local build, which includes a native patch.
+
+- **What changes:**
+  - **Create agent (web):** a plain-language chat with a per-deck style guide, plus audit, leech doctor, outline checklist, reply chips, researched cards and Ask on selection. Each reply shows a steps line and has Stop, Undo, copy and thumbs up/down. A thumbs down asks what went wrong.
+  - **Web search:** Create chat and Explain follow-ups can search the web (at most 3 searches per reply, $0.01 each) and show a sources pill. Explain follow-ups now return a suggested card change through a tool call, because citations can't be combined with structured output.
+  - **Thumbs feed adaptive generation:** a rating is stored in `card_style_signals` with the new kind `feedback`.
+  - **Phone Create:** the same agent chat as the web: a shared conversation, streamed replies, Stop, Undo, copy, thumbs, a progress card, sidebar Recents, and it reopens the last deck. An expo-ui `TextField` patch (`patches/@expo__ui@57.0.26.patch`) stops fast typing from dropping the last letter.
+- **Migration:** `reply_feedback` widens the `card_style_signals_kind_check` constraint to `('edited', 'deleted', 'instruction', 'feedback')`. Before applying, both databases had the expected constraint without `feedback`.
+
+**Validation:** every Launch checks step was run locally on the merged branch: install, package build, typecheck (web, mobile, desktop, extraction worker, e2e), web lint, and the web, extraction worker, local-db and launch tests (598). Phone tests passed (372). `tests/launch/card-tutor.test.ts` was updated for the follow-up's beta call with the suggestion tool. A merge conflict with #166 in the phone Explain sheet kept #166's skeleton loading together with this branch's scroll pinning and Thinking row. A local Release Staging build with this code (`test/phone-integration-1203-chat`) is on Luke's iPhone.
+
+**Staging:** `dpl_DSg7pJAWG7t8JoGE2TCNWVkrFLKb`, release ID `566c0777` found in the served chunks. Signed-in bearer check on the test account's psych deck: one agent question answered from a web search, with a source, suggestion chips and no card changes, in about 5 s; a thumbs up and then taking it back both returned `recorded: true`. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac) was down.
+
+**Production:** `dpl_2sUFEbzCzHai4pRmSkJjTa2SS2aA`, release ID `566c0777` found in the served chunks, alias `www.deephaus.ai`. `/` and `/login` returned 200, and `/api/health` returned 200 (database, extraction and Anki workers ok). All 49 requests to the new deployment in its first minutes returned 200. Before deploying, the live release `74c1fca` was confirmed to be an ancestor of `566c077`. #168 (`025e5efa`) merged on top during the release and is released separately by its own session.
+
+**Not tested:** a signed-in agent run on production; the outline checklist, style guide and leech doctor on hosted builds; the phone on a TestFlight build.
+
+Rollback reference: web `dpl_B4AJDct1jUks4KMkcR1vk3wJ9vfM` (source `74c1fca`, the #166 release). The migration is additive and can stay in place on rollback.
