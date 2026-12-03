@@ -674,18 +674,37 @@ export type BillingStatus = {
 
 export type LeaderboardPeriod = "week" | "month" | "all";
 
+export type LeaderboardCategory = "reviews" | "streak" | "retention" | "learned";
+
 export type LeaderboardEntry = {
   rank: number;
   username: string;
+  /** Same as value; the only number on servers older than categories. */
   reviews: number;
+  /** Reviews, days, a 0-1 share or cards, by category. */
+  value?: number;
   isMe: boolean;
 };
 
+export type LeaderboardRival = { rank: number; username: string; value: number };
+
 export type LeaderboardData = {
   period: LeaderboardPeriod;
+  category?: LeaderboardCategory;
+  /** People ranked; null when unknown. */
+  total?: number | null;
+  /** The top of the board. */
   entries: LeaderboardEntry[];
-  /** Caller's own standing; null when they have no reviews in the period. */
-  me: { rank: number; reviews: number } | null;
+  /** Rows around the caller when they sit below the top. */
+  around?: LeaderboardEntry[];
+  /** Caller's own standing; null when they are not ranked. */
+  me: { rank: number; reviews: number; value?: number; percentile?: number | null } | null;
+  /** Number one, unless that is the caller. */
+  leader?: LeaderboardRival | null;
+  /** The person just above the caller. */
+  ahead?: LeaderboardRival | null;
+  /** The person just below the caller. */
+  behind?: LeaderboardRival | null;
 };
 
 export type GlobalSearchKind = "deck" | "card" | "community";
