@@ -73,6 +73,7 @@ export {
 export {
   RICH_TEXT_REQUEST_LINK_EVENT,
   normalizeLinkHref,
+  safeCardLinkHref,
   applyLinkMark,
   unsetLinkMark,
 } from "./link.js";

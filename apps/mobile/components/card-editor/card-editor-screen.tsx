@@ -3,7 +3,6 @@ import { router, useLocalSearchParams, useNavigation, usePathname, type Href } f
 import { usePreventRemove } from "expo-router/react-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   ScrollView,
   StyleSheet,
@@ -25,6 +24,7 @@ import { EditorKeyboardToolbar } from "@/components/card-editor/editor-keyboard-
 import { EditorToolbarProvider } from "@/components/card-editor/editor-toolbar-context";
 import type { RichFieldCaret } from "@/components/card-editor/rich-field-types";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { FormFieldsSkeleton } from "@/components/ui/skeleton-patterns";
 import { ImageOcclusionCardSection } from "@/components/image-occlusion/image-occlusion-card-section";
 import { useAutoSaveCard } from "@/hooks/use-auto-save-card";
 import { KeyboardScreen } from "@/components/ui/keyboard-screen";
@@ -385,9 +385,13 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
     return (
       <View style={styles.root}>
         <ScreenHeader title={title} backFallback={fallbackHref} />
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={[styles.content, styles.skeleton]}
+          scrollEnabled={false}
+        >
+          <FormFieldsSkeleton fields={2} />
+        </ScrollView>
       </View>
     );
   }
@@ -532,6 +536,7 @@ function createStyles(colors: ThemeColors) {
     root: { flex: 1, backgroundColor: colors.bgCanvas },
     center: { flex: 1, justifyContent: "center", alignItems: "center" },
     content: { paddingHorizontal: 16, paddingBottom: 40 },
+    skeleton: { paddingTop: 12 },
     status: { minHeight: 20, alignItems: "center" },
     notFound: { color: colors.fgTertiary },
   });

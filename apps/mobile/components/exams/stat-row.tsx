@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Card } from "@/components/ui/card";
+import { SkeletonGroup, SkeletonLine } from "@/components/ui/skeleton";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 
@@ -39,6 +40,24 @@ export function ExamStatRow({
         </View>
       ))}
     </Card>
+  );
+}
+
+/** The same row while its figures load. */
+export function ExamStatRowSkeleton({ count = 4 }: { count?: number }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  return (
+    <SkeletonGroup label="Working out the plan">
+      <Card style={styles.row}>
+        {Array.from({ length: count }, (_, index) => (
+          <View key={index} style={[styles.box, index > 0 && styles.boxDivider]}>
+            <SkeletonLine width="60%" fontSize={22} lineHeight={28} />
+            <SkeletonLine width="80%" fontSize={12} lineHeight={16} />
+          </View>
+        ))}
+      </Card>
+    </SkeletonGroup>
   );
 }
 

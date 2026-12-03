@@ -65,6 +65,7 @@ import { invalidateDeckCaches } from "@/lib/client-cache/prefetch";
 import "@/components/workbench/workbench.css";
 import "@/components/browse/cards.css";
 import { BenchPanelClose, BenchPanelProvider, BenchResizer, useBenchPanel } from "@/components/workbench/bench-resizer";
+import { useCollapsingHead } from "@/components/workbench/use-collapsing-head";
 
 type DeckOption = { id: string; name: string };
 
@@ -160,6 +161,7 @@ export function CardBrowseView({ initialDecks }: Props) {
   const [batchBusy, setBatchBusy] = useState(false);
 
   const listRef = useRef<HTMLDivElement>(null);
+  const headCollapsed = useCollapsingHead(listRef);
   const searchRef = useRef<HTMLInputElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -732,7 +734,7 @@ export function CardBrowseView({ initialDecks }: Props) {
     <div className="dh-bench dh-cards" {...benchPanel.benchProps}>
       <BenchResizer panel={benchPanel} />
       <div className="dh-bench-main">
-        <div className="dh-bench-top">
+        <div className="dh-bench-top" data-head={headCollapsed ? "collapsed" : "open"}>
           <h1 className="dh-title dh-bench-title">Cards</h1>
           <label className="untitled-search dh-bench-search">
             <i className="ri-search-line" aria-hidden />

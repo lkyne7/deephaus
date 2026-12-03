@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import type {
   LeaderboardCategory,
   LeaderboardData,
@@ -9,6 +9,7 @@ import type {
 import { Card } from "@/components/ui/card";
 import { DeckSelect } from "@/components/ui/deck-select";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { LeaderboardRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import { api } from "@/lib/api";
 import { peekInsights, readInsights, saveInsights } from "@/lib/insights-cache";
 import { radius, type ThemeColors } from "@/lib/theme";
@@ -226,9 +227,7 @@ export function LeaderboardPanel({ refreshKey = 0 }: { refreshKey?: number }) {
           <Text style={styles.stateText}>{error}</Text>
         </View>
       ) : !board ? (
-        <View style={styles.stateBox}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
+        <LeaderboardRowsSkeleton />
       ) : top.length === 0 ? (
         <View style={styles.stateBox}>
           <Text style={styles.stateText}>{info.empty(phrase)}</Text>

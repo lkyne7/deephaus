@@ -16,6 +16,8 @@ export type RichFieldState = {
   bulletList: boolean;
   orderedList: boolean;
   cloze: RichFieldCloze | null;
+  /** The address of the link under the cursor, if any. */
+  link: string | null;
   canUndo: boolean;
   canRedo: boolean;
   caret: RichFieldCaret | null;
@@ -32,6 +34,7 @@ export const EMPTY_RICH_FIELD_STATE: RichFieldState = {
   bulletList: false,
   orderedList: false,
   cloze: null,
+  link: null,
   canUndo: false,
   canRedo: false,
   caret: null,
@@ -90,6 +93,15 @@ export interface RichFieldHandle {
   setClozeId(id: string): void;
   setClozeHint(hint: string | null): void;
   removeCloze(): void;
+  /**
+   * Link the selection (or the word at the cursor, or the whole link the
+   * cursor is in) to `href`; with nothing to link, the address is inserted as
+   * linked text. The address is checked again in the editor: only http(s) and
+   * mailto links are kept.
+   */
+  setLink(href: string): void;
+  /** Remove the link the cursor is in. */
+  removeLink(): void;
   insertLatex(formula: string, display: boolean): void;
   setLatexFormula(pos: number, formula: string): void;
   insertImage(src: string, alt: string): void;

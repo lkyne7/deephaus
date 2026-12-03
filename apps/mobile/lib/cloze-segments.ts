@@ -1,9 +1,17 @@
-import { parseInlineMarkup, type InlineMarks } from "./inline-markup";
+import { LINK_DESTINATION, parseInlineMarkup, type InlineMarks } from "./inline-markup";
 
 // `$…$` and `$$…$$` mirror @deephaus/rich-text's markdown parser. RichCardContent lifts
 // `$$…$$` onto its own line first; anywhere else (list rows) it renders inline.
-const TOKEN_PATTERN =
-  /\{\{c(\d+)::([^:}]*)(?:::([^}]*))?\}\}|(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)|\$\$([\s\S]+?)\$\$/g;
+// A deletion's answer may hold whole `[text](url)` links, whose address has a colon.
+const ANSWER_LINK = String.raw`\[(?:\\.|[^\]\\\n])+\]\(${LINK_DESTINATION}\)`;
+const TOKEN_PATTERN = new RegExp(
+  [
+    String.raw`\{\{c(\d+)::((?:${ANSWER_LINK}|[^:}])*)(?:::([^}]*))?\}\}`,
+    String.raw`(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)`,
+    String.raw`\$\$([\s\S]+?)\$\$`,
+  ].join("|"),
+  "g",
+);
 
 /** Stands in for a deletion or formula while the inline markup around it is read. */
 const PLACEHOLDER = /\uE000(\d+)\uE001/g;
@@ -58,7 +66,7 @@ export function parseSegments(text: string): ClozeSegment[] {
 
 export function hasMarks(marks: InlineMarks): boolean {
   return Boolean(
-    marks.bold || marks.italic || marks.underline || marks.strike || marks.sup || marks.sub || marks.color,
+    marks.bold || marks.italic || marks.underline || marks.strike || marks.sup || marks.sub || marks.color || marks.link,
   );
 }
 
@@ -71,6 +79,7 @@ export function mergeMarks(outer: InlineMarks, inner: InlineMarks): InlineMarks 
     sup: outer.sup || inner.sup,
     sub: outer.sub || inner.sub,
     color: inner.color ?? outer.color,
+    link: inner.link ?? outer.link,
   };
 }
 

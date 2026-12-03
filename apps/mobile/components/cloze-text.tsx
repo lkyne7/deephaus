@@ -14,6 +14,7 @@ import {
   type InlineMarks,
 } from "@/lib/inline-markup";
 import { hasMarks, mergeMarks, parseSegments } from "@/lib/cloze-segments";
+import { openCardLink } from "@/lib/open-card-link";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 
@@ -37,6 +38,11 @@ type Props = {
   studyView?: boolean;
   textStyle?: StyleProp<TextStyle>;
   numberOfLines?: number;
+  /**
+   * Whether a tap on a link opens it. Defaults to on, except in truncated list
+   * rows (`numberOfLines`), where a tap opens the card.
+   */
+  linksPressable?: boolean;
 };
 
 /** The style a formatted run adds to the text around it. */
@@ -170,6 +176,7 @@ export function ClozeText({
   studyView = false,
   textStyle,
   numberOfLines,
+  linksPressable = numberOfLines == null,
 }: Props) {
   const { colors } = useTheme();
 
@@ -195,6 +202,11 @@ export function ClozeText({
           textDecorationLine: "underline",
           textDecorationColor: colors.accent,
         },
+        link: {
+          color: colors.accentInk,
+          textDecorationLine: "underline",
+          textDecorationColor: colors.accent,
+        },
       }),
     [metrics.fontSize, metrics.lineHeight, metrics.fontFamily, colors],
   );
@@ -208,6 +220,38 @@ export function ClozeText({
     mode === "list" &&
     new Set(segments.flatMap((segment) => (segment.kind === "cloze" ? [segment.ord] : []))).size > 1;
 
+  /** One run of text with its formatting; a link is drawn underlined and opens on tap. */
+  const runNode = (
+    value: string,
+    marks: InlineMarks,
+    key: string,
+    base: { bold?: boolean; underline?: boolean } = {},
+  ): ReactNode => {
+    if (!hasMarks(marks)) return value;
+    const href = marks.link;
+    if (!href) {
+      return (
+        <Text key={key} style={marksStyle(marks, metrics, base)}>
+          {value}
+        </Text>
+      );
+    }
+    return (
+      <Text
+        key={key}
+        style={[styles.link, marksStyle(marks, metrics, { ...base, underline: true })]}
+        // A pressable Text takes the touch, so tapping a link on a study card
+        // opens it without revealing or grading the card.
+        onPress={linksPressable ? () => void openCardLink(href) : undefined}
+        suppressHighlighting={!linksPressable}
+        accessibilityRole={linksPressable ? "link" : undefined}
+        accessibilityHint={linksPressable ? "Opens in the browser" : undefined}
+      >
+        {value}
+      </Text>
+    );
+  };
+
   /** A deletion's answer, with the formatting written inside it. */
   const answerNodes = (answer: string, outer: InlineMarks, asAnswer: boolean, key: string) => {
     const runs = parseInlineMarkup(answer);
@@ -216,16 +260,8 @@ export function ClozeText({
     return runs.map((run, runIndex) => {
       const marks = mergeMarks(outer, run.marks);
       const value = keepTogether ? run.text.replace(/ /g, "\u00A0") : run.text;
-      if (!hasMarks(marks)) return value;
-      return (
-        <Text
-          key={`${key}-${runIndex}`}
-          // Inside an answer the enclosing Text already draws it bold and underlined.
-          style={marksStyle(marks, metrics, asAnswer ? { bold: true, underline: true } : {})}
-        >
-          {value}
-        </Text>
-      );
+      // Inside an answer the enclosing Text already draws it bold and underlined.
+      return runNode(value, marks, `${key}-${runIndex}`, asAnswer ? { bold: true, underline: true } : {});
     });
   };
 
@@ -233,14 +269,7 @@ export function ClozeText({
   let step = clozeStepOffset;
 
   const nodes: ReactNode[] = segments.map((segment, index) => {
-    if (segment.kind === "text") {
-      if (!hasMarks(segment.marks)) return segment.value;
-      return (
-        <Text key={`t-${index}`} style={marksStyle(segment.marks, metrics)}>
-          {segment.value}
-        </Text>
-      );
-    }
+    if (segment.kind === "text") return runNode(segment.value, segment.marks, `t-${index}`);
 
     if (segment.kind === "math") {
       return (

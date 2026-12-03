@@ -1,17 +1,21 @@
 import type { Editor } from "@tiptap/core";
+import { normalizeUserLinkInput, safeLinkHref } from "@deephaus/shared";
 
 /** Dispatched on the editor DOM when Mod+K requests a new hyperlink. */
 export const RICH_TEXT_REQUEST_LINK_EVENT = "dh-rich-text-request-link";
 
-/** Normalize a user-entered URL; returns null when empty. */
+/**
+ * Normalize a user-entered URL: a bare domain gets `https://`, an email
+ * address becomes `mailto:`. Returns null when empty or when the address is
+ * not an http(s) or mailto link (`javascript:`, `data:`, relative paths, …).
+ */
 export function normalizeLinkHref(raw: string): string | null {
-  const url = raw.trim();
-  if (!url) return null;
-  // Already has a scheme (https:, mailto:, tel:, …).
-  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
-  // Site-relative / in-page targets.
-  if (url.startsWith("/") || url.startsWith("#") || url.startsWith("?")) return url;
-  return `https://${url}`;
+  return normalizeUserLinkInput(raw);
+}
+
+/** The href a stored link may keep, or null when it is not http(s) or mailto. */
+export function safeCardLinkHref(raw: unknown): string | null {
+  return safeLinkHref(raw);
 }
 
 /**
@@ -29,7 +33,16 @@ export function applyLinkMark(
 
   const from = range?.from ?? editor.state.selection.from;
   const to = range?.to ?? editor.state.selection.to;
-  if (from >= to) return false;
+  if (from >= to) {
+    // Nothing selected: put the address itself in as linked text.
+    return editor
+      .chain()
+      .focus()
+      .setTextSelection(from)
+      .insertContent({ type: "text", text: normalized.replace(/^mailto:/i, ""), marks: [{ type: "link", attrs: { href: normalized } }] })
+      .unsetMark("link")
+      .run();
+  }
 
   return editor
     .chain()

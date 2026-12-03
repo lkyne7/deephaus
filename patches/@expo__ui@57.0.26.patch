@@ -1,0 +1,115 @@
+diff --git a/ios/TextFieldView.swift b/ios/TextFieldView.swift
+index ec381d1ac16a287283d1a0e116cc91018c7ba070..2d34a09ec5e9d043dd2521923fbef4040087f817 100644
+--- a/ios/TextFieldView.swift
++++ b/ios/TextFieldView.swift
+@@ -116,6 +116,32 @@ private func extractInt(_ raw: Any?, _ key: String) -> Int? {
+   return value.intValue
+ }
+ 
++/// Text the user typed that `onChange(of: state.value)` hasn't handled yet.
++/// A single Bool flag lost quick edits: the first edit's onChange cleared the
++/// flag after a second edit had already set it, so the second edit (often the
++/// last letter typed) was never sent to JS. A class changes synchronously,
++/// unlike @State, and remembers each edit separately.
++private final class UserEdits {
++  private var pending: [String] = []
++
++  func record(_ value: String) {
++    pending.append(value)
++    if pending.count > 64 { pending.removeFirst(pending.count - 64) }
++  }
++
++  /// Whether `value` came from the user's typing. onChange sees edits in
++  /// order and may skip some, so it forgets this edit and every older one.
++  /// A value the user never typed came from JS, and nothing older is pending.
++  func consume(_ value: String?) -> Bool {
++    guard let value, let index = pending.firstIndex(of: value) else {
++      pending.removeAll()
++      return false
++    }
++    pending.removeFirst(index + 1)
++    return true
++  }
++}
++
+ private struct StatefulTextField: View {
+   @ObservedObject var state: ObservableState
+   @ObservedObject var props: TextFieldProps
+@@ -123,8 +149,8 @@ private struct StatefulTextField: View {
+   @FocusState.Binding var isFocused: Bool
+   let promptText: Text?
+ 
+-  // True only while the current `state.value` change came from the user typing.
+-  @State private var userMutatingState = false
++  // Which `state.value` changes came from the user typing.
++  @State private var userEdits = UserEdits()
+ 
+   private var swiftUIAxis: Axis {
+     props.axis == .vertical ? .vertical : .horizontal
+@@ -136,7 +162,7 @@ private struct StatefulTextField: View {
+       set: { newValue in
+         let current = (state.value as? String) ?? ""
+         guard newValue != current else { return }
+-        userMutatingState = true
++        userEdits.record(newValue)
+         state.value = newValue
+       }
+     )
+@@ -170,12 +196,13 @@ private struct StatefulTextField: View {
+         }
+       }
+       .onChange(of: state.value as? String) { newValue in
+-        guard userMutatingState else { return }
++        guard userEdits.consume(newValue) else { return }
+         if let max = props.maxLength, let str = newValue, str.count > max {
+-          state.value = String(str.prefix(max))
++          let clamped = String(str.prefix(max))
++          userEdits.record(clamped)
++          state.value = clamped
+           return
+         }
+-        userMutatingState = false
+         props.onTextChange(["value": newValue])
+         props.onTextChangeSync?.invoke(arguments: [newValue])
+       }
+@@ -200,8 +227,8 @@ private struct StatefulSelectableTextField: View {
+   let promptText: Text?
+ 
+   @State private var localSelection: SwiftUI.TextSelection?
+-  // See `StatefulTextField.userMutatingState`.
+-  @State private var userMutatingState = false
++  // See `StatefulTextField.userEdits`.
++  @State private var userEdits = UserEdits()
+ 
+   private var swiftUIAxis: Axis {
+     props.axis == .vertical ? .vertical : .horizontal
+@@ -213,7 +240,7 @@ private struct StatefulSelectableTextField: View {
+       set: { newValue in
+         let current = (state.value as? String) ?? ""
+         guard newValue != current else { return }
+-        userMutatingState = true
++        userEdits.record(newValue)
+         state.value = newValue
+       }
+     )
+@@ -272,16 +299,17 @@ private struct StatefulSelectableTextField: View {
+       props.onSelectionChange(["start": start, "end": end])
+     }
+     .onChange(of: state.value as? String) { newValue in
+-      guard userMutatingState else {
++      guard userEdits.consume(newValue) else {
+         // The text was replaced from JS; drop the selection so indices built for the old string are never validated against the new one.
+         localSelection = nil
+         return
+       }
+       if let max = props.maxLength, let str = newValue, str.count > max {
+-        state.value = String(str.prefix(max))
++        let clamped = String(str.prefix(max))
++        userEdits.record(clamped)
++        state.value = clamped
+         return
+       }
+-      userMutatingState = false
+       props.onTextChange(["value": newValue])
+       props.onTextChangeSync?.invoke(arguments: [newValue])
+     }

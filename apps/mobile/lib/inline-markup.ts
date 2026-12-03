@@ -7,7 +7,13 @@
  * `<b>`, `<i>`, `<br>` and friends, often inside a deletion
  * (`{{c1::<u>**P**</u>urkinje}}`). The web runs all of this through `marked`;
  * this covers the inline subset so none of it shows as raw markup.
+ *
+ * Links (`[text](url)`, or `<a href>` from older imports) become a `link` mark
+ * carrying the address, but only a safe http(s) or mailto one: anything else
+ * shows as its text.
  */
+
+import { safeLinkHref } from "@deephaus/shared";
 
 export type InlineMarks = {
   bold?: boolean;
@@ -17,6 +23,8 @@ export type InlineMarks = {
   sup?: boolean;
   sub?: boolean;
   color?: string;
+  /** A safe http(s) or mailto address the text links to. */
+  link?: string;
 };
 
 export type InlineRun = { text: string; marks: InlineMarks };
@@ -79,6 +87,17 @@ type Match = { index: number; length: number; inner: string; marks: InlineMarks 
 
 const OPEN_TAG = /<([a-z][a-z0-9]*)\b([^<>]*)>/gi;
 
+/** An address may hold one level of balanced parentheses, as older cards wrote `Set_(mathematics)`. */
+export const LINK_DESTINATION = String.raw`[^()\s]*(?:\([^()\s]*\)[^()\s]*)*`;
+/** `[text](url)`, text with `\[`, `\]`, `\\` escaped (see @deephaus/shared escapeMarkdownLinkText). */
+export const MARKDOWN_LINK = String.raw`\[((?:\\.|[^\]\\\n])+)\]\((${LINK_DESTINATION})\)`;
+
+function hrefFromAttributes(attributes: string): string | undefined {
+  const raw = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(attributes);
+  const href = raw ? decodeEntities(raw[1] ?? raw[2] ?? raw[3] ?? "") : "";
+  return safeLinkHref(href) ?? undefined;
+}
+
 /** The closing tag that matches the open tag ending at `from`, minding nesting. */
 function findClose(text: string, tag: string, from: number): { start: number; end: number } | null {
   const pattern = new RegExp(`<(/?)${tag}\\b[^<>]*>`, "gi");
@@ -107,6 +126,20 @@ function nextMatch(text: string, from: number): Match | null {
     if (match) candidates.push({ index: match.index, length: match[0].length, inner: match[1] ?? "", marks });
   }
 
+  // Not an image (`![…](…)`) and not an escaped bracket.
+  const link = new RegExp(String.raw`(?<![!\\])${MARKDOWN_LINK}`, "g");
+  link.lastIndex = from;
+  const linkMatch = link.exec(text);
+  if (linkMatch) {
+    const href = safeLinkHref(linkMatch[2]);
+    candidates.push({
+      index: linkMatch.index,
+      length: linkMatch[0].length,
+      inner: linkMatch[1] ?? "",
+      marks: href ? { link: href } : {},
+    });
+  }
+
   const br = /<br\s*\/?>/gi;
   br.lastIndex = from;
   const brMatch = br.exec(text);
@@ -124,16 +157,21 @@ function nextMatch(text: string, from: number): Match | null {
   for (let open = OPEN_TAG.exec(text); open && open.index < before; open = OPEN_TAG.exec(text)) {
     const tag = open[1]!.toLowerCase();
     const mark = HTML_MARKS[tag];
-    if (!mark && !PASS_THROUGH_TAGS.has(tag)) continue;
+    if (!mark && tag !== "a" && !PASS_THROUGH_TAGS.has(tag)) continue;
     const openEnd = open.index + open[0].length;
     const close = findClose(text, tag, openEnd);
     if (!close) continue;
     const color = colorFromAttributes(open[2] ?? "");
+    const href = tag === "a" ? hrefFromAttributes(open[2] ?? "") : undefined;
     candidates.push({
       index: open.index,
       length: close.end - open.index,
       inner: text.slice(openEnd, close.start),
-      marks: { ...(mark ? { [mark]: true } : null), ...(color ? { color } : null) },
+      marks: {
+        ...(mark ? { [mark]: true } : null),
+        ...(color ? { color } : null),
+        ...(href ? { link: href } : null),
+      },
     });
     break;
   }
@@ -174,7 +212,8 @@ function sameMarks(a: InlineMarks, b: InlineMarks): boolean {
     !!a.strike === !!b.strike &&
     !!a.sup === !!b.sup &&
     !!a.sub === !!b.sub &&
-    a.color === b.color
+    a.color === b.color &&
+    a.link === b.link
   );
 }
 

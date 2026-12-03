@@ -6,11 +6,25 @@
  * Cloze deletions keep their `{{cN::answer::hint}}` markers (the answer itself
  * is converted) and formulas become MathJax: `$…$` to `\(…\)`, `$$…$$` to
  * `\[…\]`. Media is already `<img>` / `[sound:…]` by the time this runs.
+ * Links become `<a href>`; one to anything but a web page or an email address
+ * keeps only its text.
  */
+import { safeLinkHref } from "@deephaus/shared";
 import { Marked } from "marked";
 
-// Line breaks count, as they do where the app shows a card.
-const markdown = new Marked({ gfm: true, breaks: true });
+// Line breaks count, as they do where the app shows a card. A link keeps its
+// address only when it goes to a web page or an email address.
+const markdown = new Marked({
+  gfm: true,
+  breaks: true,
+  renderer: {
+    link({ href, tokens }) {
+      const text = this.parser.parseInline(tokens);
+      const safe = safeLinkHref(href);
+      return safe ? `<a href="${escapeHtml(safe).replace(/"/g, "&quot;")}">${text}</a>` : text;
+    },
+  },
+});
 
 /** A protected stretch: what it becomes, and the text it was (used where code is literal). */
 type Protected = { html: string; raw: string };

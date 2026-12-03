@@ -7,6 +7,7 @@ import { CardPreviewText } from "@/components/create/card-preview-text";
 import { MakingRing } from "@/components/home/up-next";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { ShimmerText } from "@/components/ui/shimmer-text";
 import { taskPhaseLabel, type BackgroundTask } from "@/lib/background-tasks-context";
 import type { CreateRun } from "@/lib/create-runs";
 import { haptics } from "@/lib/haptics";
@@ -123,7 +124,7 @@ export function CreateRunView({
           // Sent, and the deck or upload is still being set up.
           <View style={styles.status}>
             <ActivityIndicator color={colors.accent} />
-            <Text style={styles.statusDetail}>Starting…</Text>
+            <ShimmerText style={styles.statusDetail}>Starting…</ShimmerText>
           </View>
         ) : null}
       </Animated.View>
@@ -132,7 +133,7 @@ export function CreateRunView({
 }
 
 /** What a finished run made: a line, its first cards, and what to do next. */
-function ReadyBlock({
+export function ReadyBlock({
   deckId,
   deckTitle,
   jobId,

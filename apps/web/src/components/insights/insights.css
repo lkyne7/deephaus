@@ -48,7 +48,7 @@
 .dh-chart-tip b { color: var(--fg-primary); font-weight: 500; font-variant-numeric: tabular-nums lining-nums; }
 .dh-chart-tip span { color: var(--fg-quaternary); }
 
-.dh-chart-table { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.dh-chart-table { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Columns: each slot is the hit target, the mark is capped and rounded at the top */
 .dh-chart-cols { display: flex; align-items: flex-end; height: 112px; }

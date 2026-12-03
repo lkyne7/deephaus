@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/components/ui/icon";
+import { SkeletonGroup, SkeletonLine } from "@/components/ui/skeleton";
+import { ShimmerText } from "@/components/ui/shimmer-text";
 import { serifFont } from "@/lib/fonts";
 import { haptics } from "@/lib/haptics";
 import {
@@ -79,9 +81,12 @@ export function HintCard({
         )}
       </View>
       {loading ? (
-        <View style={styles.loadingRow}>
-          <ActivityIndicator color={colors.accent} />
-          <Text style={styles.muted}>Writing hints…</Text>
+        <View style={styles.loading}>
+          <ShimmerText style={styles.muted}>Writing hints…</ShimmerText>
+          <SkeletonGroup label={null} style={styles.loadingLines}>
+            <SkeletonLine width="86%" fontSize={15} lineHeight={21} />
+            <SkeletonLine width="58%" fontSize={15} lineHeight={21} />
+          </SkeletonGroup>
         </View>
       ) : error ? (
         <Text style={styles.error}>{error}</Text>
@@ -142,7 +147,8 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.bgSunken,
     },
     moreText: { fontSize: 14, fontWeight: "500", color: colors.fgPrimary },
-    loadingRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
+    loading: { gap: 8, paddingVertical: 6 },
+    loadingLines: { gap: 2 },
     muted: { fontSize: 13, lineHeight: 18, color: colors.fgTertiary },
     error: { fontSize: 13, lineHeight: 18, color: colors.fgError },
   });

@@ -8,7 +8,6 @@ import { useRefreshOnResume } from "@/hooks/use-refresh-on-resume";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Platform,
   Pressable,
@@ -27,6 +26,7 @@ import { FeaturedIcon } from "@/components/ui/featured-icon";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScreenHeader } from "@/components/ui/screen-header";
+import { DeckPageSkeleton, ForecastBarsSkeleton } from "@/components/ui/skeleton-patterns";
 import { useFollowSync } from "@/components/shared-deck/follow-sync";
 import { LoadError } from "@/components/load-error";
 import { api } from "@/lib/api";
@@ -528,7 +528,7 @@ export default function DeckScreen() {
             <Text style={styles.emptyBody}>It may have been deleted on another device.</Text>
           </View>
         ) : waiting ? (
-          <ActivityIndicator color={colors.accent} style={{ marginTop: 24 }} />
+          <DeckPageSkeleton />
         ) : failed ? (
           <LoadError title="Couldn't load this deck" onRetry={() => void loadCards()} />
         ) : (
@@ -585,7 +585,7 @@ export default function DeckScreen() {
                       Next 30 days
                     </Text>
                     <View style={[styles.group, styles.groupPadded]}>
-                      <ForecastBars days={forecast?.days ?? []} />
+                      {forecast ? <ForecastBars days={forecast.days} /> : <ForecastBarsSkeleton />}
                       <Text style={styles.groupNote}>
                         {!forecast
                           ? "Working out what’s due…"
