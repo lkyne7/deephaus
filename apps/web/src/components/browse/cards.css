@@ -59,7 +59,7 @@
   font-weight: 600;
 }
 
-/* Clozes keep the shared tint (rich-text.css), tightened for a list row. */
+/* Shown answers are underlined, not tinted (rich-text.css); no extra space in a list row. */
 .dh-cards-row__question .dh-cloze,
 .dh-cards-row__answer .dh-cloze {
   margin: 0;

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, m, useReducedMotion } from "motion/react";
 import { parseCardContent, parseImageOcclusionData } from "@deephaus/shared";
 import { FadeIn } from "@/components/motion/fade-in";
@@ -13,7 +13,8 @@ import {
   type StudyGradeId,
 } from "@/components/study-review-chrome";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
-import { motionTransition, studyCardSwap } from "@/lib/motion";
+import { BenchResizer, usePanelWidth } from "@/components/workbench/bench-resizer";
+import { motionTransition } from "@/lib/motion";
 import {
   clampStudyTextScaleIndex,
   STUDY_TEXT_SCALE_STEPS,
@@ -32,6 +33,7 @@ export function StudyFrame({
   dock,
   meta,
   panel,
+  busy = false,
 }: {
   header: ReactNode;
   notices?: ReactNode;
@@ -39,9 +41,18 @@ export function StudyFrame({
   dock: ReactNode;
   meta: ReactNode;
   panel?: ReactNode;
+  /** Cards are still loading. */
+  busy?: boolean;
 }) {
+  // Hint, Explain and Edit share one width, dragged from the panel's left edge like
+  // the Cards and Decks panels, and kept for every session in this browser.
+  const panelWidth = usePanelWidth("dh.study-panel-width");
+  const style =
+    panelWidth.width != null
+      ? ({ "--dh-study-panel-width": `${panelWidth.width}px` } as CSSProperties)
+      : undefined;
   return (
-    <div className="dh-study" data-panel={panel ? "open" : undefined}>
+    <div className="dh-study" data-panel={panel ? "open" : undefined} style={style} aria-busy={busy || undefined}>
       <div className="dh-study__main">
         {header}
         {notices}
@@ -52,6 +63,7 @@ export function StudyFrame({
         </div>
       </div>
       {panel}
+      {panel ? <BenchResizer panel={panelWidth} className="dh-study__resizer" /> : null}
     </div>
   );
 }
@@ -387,39 +399,32 @@ export function StudyCardFace({
   const answerIsExtra = card.type === "cloze" || !card.back;
 
   return (
-    // popLayout: the next card slides in while the graded one fades out, so the
-    // canvas is never empty between reviews.
-    <AnimatePresence mode="popLayout">
-      <m.div
-        key={cardKey}
-        className="dh-study__card"
-        style={studySessionTextVars(STUDY_TEXT_SCALE_STEPS[textScaleIndex])}
-        variants={studyCardSwap(reducedMotion ?? false)}
-        initial="initial"
-        animate="animate"
-        exit="exit"
-      >
-        <div className="dh-study__question">
-          <StudyQuestion card={card} revealed={revealed} />
-        </div>
-        <AnimatePresence>
-          {revealed && answer ? (
-            <m.div
-              key="answer"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={transition}
-            >
-              <div className="dh-study__rule" />
-              <div className={answerIsExtra ? "dh-study__extra" : "dh-study__answer"}>
-                <CardContentRenderer content={answer} studyView />
-              </div>
-            </m.div>
-          ) : null}
-        </AnimatePresence>
-      </m.div>
-    </AnimatePresence>
+    // The next card replaces the graded one at once, with no slide or fade between them.
+    <div
+      key={cardKey}
+      className="dh-study__card"
+      style={studySessionTextVars(STUDY_TEXT_SCALE_STEPS[textScaleIndex])}
+    >
+      <div className="dh-study__question">
+        <StudyQuestion card={card} revealed={revealed} />
+      </div>
+      <AnimatePresence>
+        {revealed && answer ? (
+          <m.div
+            key="answer"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={transition}
+          >
+            <div className="dh-study__rule" />
+            <div className={answerIsExtra ? "dh-study__extra" : "dh-study__answer"}>
+              <CardContentRenderer content={answer} studyView />
+            </div>
+          </m.div>
+        ) : null}
+      </AnimatePresence>
+    </div>
   );
 }
 
@@ -515,30 +520,37 @@ export function StudyError({ message }: { message: string | null }) {
   );
 }
 
-export function StudySkeleton() {
+/**
+ * The session while cards load. With `panelOpen` (more cards loading mid-session
+ * with Hint, Explain or Edit open) the panel's column and frame stay where they
+ * are, at the dragged width, so nothing jumps before the next card fills it.
+ */
+export function StudySkeleton({ panelOpen = false }: { panelOpen?: boolean } = {}) {
   return (
-    <div className="dh-study" aria-busy>
-      <div className="dh-study__main">
+    <StudyFrame
+      busy
+      header={
         <div className="dh-study__top">
           <div className="dh-study__bar">
             <SkeletonBar width={180} height={12} />
             <div className="dh-study__progress" />
           </div>
         </div>
-        <div className="dh-study__mid">
-          <div className="dh-study__card dh-study__card--skeleton">
-            <SkeletonBar width="72%" height={26} radius={8} />
-            <SkeletonBar width="48%" height={26} radius={8} />
-          </div>
+      }
+      card={
+        <div className="dh-study__card dh-study__card--skeleton">
+          <SkeletonBar width="72%" height={26} radius={8} />
+          <SkeletonBar width="48%" height={26} radius={8} />
         </div>
-        <div className="dh-study__dock-wrap">
-          <div className="dh-study__dock">
-            <SkeletonBar width="100%" height={56} radius={13} />
-          </div>
-          <div className="dh-study__meta" />
-        </div>
-      </div>
-    </div>
+      }
+      dock={<SkeletonBar width="100%" height={56} radius={13} />}
+      meta={<div className="dh-study__meta" />}
+      panel={
+        panelOpen ? (
+          <aside className="dh-panel dh-panel--float dh-study__panel" data-carried aria-hidden />
+        ) : undefined
+      }
+    />
   );
 }
 

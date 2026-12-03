@@ -556,6 +556,7 @@ export async function getExamQueue(
     day_start_hour: student.global.dayStartHour,
     timezone: studyTimezone(student, exam.timezone),
     learn_ahead: queue.learnAhead,
+    new_card_position: student.global.reviewOrder.newCardPosition,
     exam: summary,
     skipped: queue.skipped,
     next_ready_at: queue.nextReadyAt ? queue.nextReadyAt.toISOString() : null,

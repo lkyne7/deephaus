@@ -43,16 +43,15 @@ export type BenchPanel = {
 const BenchPanelContext = createContext<BenchPanel | null>(null);
 export const BenchPanelProvider = BenchPanelContext.Provider;
 
-/**
- * The workbench panel for one page: its width, remembered in this browser, and
- * whether it is open. It opens every time the page does; Escape or its X closes it.
- */
-export function useBenchPanel(page: string): BenchPanel {
-  const storageKey = `dh.bench-panel-width.${page}`;
+/** A side panel's dragged width, remembered in this browser under `storageKey`. */
+export type PanelWidth = {
+  width: number | null;
+  setWidth: (next: number, persist?: boolean) => void;
+  reset: () => void;
+};
+
+export function usePanelWidth(storageKey: string): PanelWidth {
   const [width, setWidthState] = useState<number | null>(null);
-  const [open, setOpen] = useState(true);
-  const [moving, setMoving] = useState(false);
-  const movingTimer = useRef<number | null>(null);
 
   // Read the stored width after mount, so the first render matches the server's,
   // but before paint, so the panel doesn't visibly jump.
@@ -87,6 +86,19 @@ export function useBenchPanel(page: string): BenchPanel {
       // Ignore storage access issues.
     }
   }, [storageKey]);
+
+  return { width, setWidth, reset };
+}
+
+/**
+ * The workbench panel for one page: its width, remembered in this browser, and
+ * whether it is open. It opens every time the page does; Escape or its X closes it.
+ */
+export function useBenchPanel(page: string): BenchPanel {
+  const { width, setWidth, reset } = usePanelWidth(`dh.bench-panel-width.${page}`);
+  const [open, setOpen] = useState(true);
+  const [moving, setMoving] = useState(false);
+  const movingTimer = useRef<number | null>(null);
 
   // The column only animates while it opens or shuts, never while it is dragged.
   const openRef = useRef(true);
@@ -181,11 +193,12 @@ function renderedPanelWidth(handle: HTMLElement): number {
 }
 
 /**
- * An invisible handle on the left edge of the workbench panel: drag it, or use the
+ * An invisible handle on the left edge of a right-hand panel: drag it, or use the
  * arrow keys, to change the panel's width; double-click puts the default back.
- * Render it as a direct child of `.dh-bench`.
+ * Render it as a direct child of the grid whose last column is the panel
+ * (`.dh-bench`, or `.dh-study` in a study session).
  */
-export function BenchResizer({ panel }: { panel: BenchPanel }) {
+export function BenchResizer({ panel, className = "dh-bench-resizer" }: { panel: PanelWidth; className?: string }) {
   const startRef = useRef<{ x: number; width: number } | null>(null);
   // Pointer moves arrive faster than frames; apply at most one width per frame.
   const pendingRef = useRef<number | null>(null);
@@ -216,7 +229,7 @@ export function BenchResizer({ panel }: { panel: BenchPanel }) {
       aria-valuemin={MIN_PX}
       aria-valuemax={MAX_PX}
       tabIndex={0}
-      className="dh-bench-resizer"
+      className={className}
       data-dragging={dragging}
       onPointerDown={(e) => {
         if (e.button !== 0) return;

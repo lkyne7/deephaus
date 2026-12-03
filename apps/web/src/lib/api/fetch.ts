@@ -2,6 +2,7 @@ import { fetchWithDeadline, observeServerClock } from "@deephaus/shared";
 import { markPowerSyncServerWrite } from "@/lib/offline/db";
 import { tryLocalApi } from "@/lib/offline/local-api";
 import { createClient } from "@/lib/supabase/client";
+import { noteUnauthorizedResponse } from "@/lib/auth/session-ended";
 
 /**
  * Browser fetch to app API routes with session cookies and Supabase access token.
@@ -44,6 +45,7 @@ export async function apiFetch(
       headers,
     });
     observeServerClock(response.headers.get("date"), sentAt);
+    if (response.status === 401) noteUnauthorizedResponse();
     if (response.ok && (init?.method ?? "GET").toUpperCase() !== "GET") {
       markPowerSyncServerWrite();
     }

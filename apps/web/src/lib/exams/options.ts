@@ -6,7 +6,7 @@ export async function loadExamSelectorOptions(
   supabase: SupabaseClient,
   userId: string,
 ): Promise<ExamSelectorOptions> {
-  const [projectsResult, sourcesResult, suspendedResult, cardRows] = await Promise.all([
+  const [projectsResult, sourcesResult, suspendedCardIds, cardRows] = await Promise.all([
     supabase
       .from("projects")
       .select("id, name, deck_name")
@@ -17,14 +17,10 @@ export async function loadExamSelectorOptions(
       .select("id, project_id, type, title, storage_path, created_at, projects!inner(user_id)")
       .eq("projects.user_id", userId)
       .order("created_at", { ascending: false }),
-    supabase
-      .from("card_reviews")
-      .select("card_id")
-      .eq("user_id", userId)
-      .eq("suspended", true),
+    loadSuspendedCardIds(supabase, userId),
     loadAllOptionCardRows(supabase, userId),
   ]);
-  for (const result of [projectsResult, sourcesResult, suspendedResult]) {
+  for (const result of [projectsResult, sourcesResult]) {
     if (result.error) throw new ExamServiceError(result.error.message);
   }
 
@@ -34,9 +30,7 @@ export async function loadExamSelectorOptions(
   }));
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
   // Counts match what an exam will cover: suspended cards are never selected.
-  const suspended = new Set(
-    (suspendedResult.data ?? []).map((row) => row.card_id as string),
-  );
+  const suspended = new Set(suspendedCardIds);
   const cards = cardRows
     .flatMap(normalizeOptionCard)
     .filter((card) => !suspended.has(card.id));
@@ -68,6 +62,31 @@ export async function loadExamSelectorOptions(
         .map(([tag, count]) => ({ tag, count })),
     },
   };
+}
+
+/**
+ * Every suspended card, page by page: one request stops at the API's row cap
+ * (1,000), and an imported Anki collection can have tens of thousands, which
+ * left most of them in the counts. A cloze card has a review row per blank.
+ */
+export async function loadSuspendedCardIds(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<string[]> {
+  const ids: string[] = [];
+  const pageSize = 1_000;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase
+      .from("card_reviews")
+      .select("card_id")
+      .eq("user_id", userId)
+      .eq("suspended", true)
+      .order("id")
+      .range(offset, offset + pageSize - 1);
+    if (error) throw new ExamServiceError(error.message);
+    for (const row of data ?? []) ids.push((row as { card_id: string }).card_id);
+    if ((data ?? []).length < pageSize) return ids;
+  }
 }
 
 async function loadAllOptionCardRows(

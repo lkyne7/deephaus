@@ -2083,3 +2083,67 @@ Release source: `d381d91` on `main` (#151, on top of #149's release `81d5273`; #
 **Not tested:** signed in on production; the phone picker on a device beyond install and launch.
 
 Rollback reference: web `dpl_FmCnLmM9ZM2nfjZQixEbN5nJmanj` (source `81d5273`, the #149 release).
+
+## Web release — December 2, 2026: exam picker counts leave out every suspended card
+
+Release source: `3844ed9` on `main` (#153, on top of #151's release `d381d91`). Server only: no migration, worker, PowerSync or environment change; no phone build needed (the phone reads the same counts). #152, merged after, is phone-only and not part of this deploy.
+
+- **What changes:** `/api/exams/options` reads the suspended list page by page. One request stopped at the API's 1,000-row cap, so in accounts with more suspended review rows (the AnKing test account has 30,307) most suspended cards were still in the deck, source and tag counts, and a tag could show "7 cards" while the exam found none.
+
+**Validation:** web typecheck; exam tests including new `options.test.ts` (reads 2,500 rows over three requests; one request when there are few).
+
+**Staging:** `dpl_PfTwDEomnwDhaD4VYr2br4xD2o4i`, release ID `3844ed9`. As the staging test account: offered tags went from 48,844 to 28,318 (tags whose cards are all suspended are gone, e.g. the `*Metachromatic_Leukodystrophy` subtags); `#AK_Step1_v12` shows 3,325 cards, and `exam_units` for it has exactly 3,325 distinct cards (4,122 units: the preview's "Cards" counts cloze blanks one by one, so it reads higher than the picker).
+
+**Production:** `dpl_AS6v5NhbpcpJkzTTyoFzH3KHwfoB`, release ID `3844ed9` found in `main-app-*.js`. `/api/health` ok, database and both workers ok; `/`, `/login`, `/pricing`, `/download` return 200; `/api/exams/options` signed out returns 401. The live release `d381d91` was an ancestor of `3844ed9` before deploying.
+
+**Not tested:** signed in on production.
+
+Rollback reference: web `dpl_EJgKN3DaM35SsNk8dyq9MPxCJxFJ` (source `d381d91`, the #151 release).
+
+## Web release — December 2, 2026: study and card polish
+
+Release source: `21d5207` on `main` (#155, on top of #153's release `3844ed9`; #152 phone-only came with it). No migration, worker, PowerSync or environment change. The phone side of #155 (inline cloze blanks, upright hints, new cards after reviews) needs a TestFlight or local build.
+
+- **What changes:** reviews come before new cards in combined and exam sessions; undo returns to the question without a stutter; study view centred with edge blur on the bars; the Edit/Explain/Hint panel can be resized (width kept per browser) and stays open across a batch refill; "Study both" on the finish page studies exactly those decks (`/review?decks=a,b`); revealed cloze answers bold and underlined like the phone, hints on blanks upright; card menu changes; the top Select all buttons removed; the sidebar opens in the study view; a 401 with an ended session sends the person to `/login?next=…` instead of "couldn't load".
+
+**Validation:** at the merge commit in a clean worktree: web typecheck, 1,123 web tests (179 files). Earlier on the branch: 245 phone tests, 90 local-db tests, phone typecheck. GitHub Launch checks passed on the PR head.
+
+**Staging:** `dpl_9xkzs3jFSfAw5UTtRyTh7WcXPoxL`, release ID `21d5207` found in `app/error-*.js`. Signed in (built-in browser): `/review` loads a card, the new cloze and resizer CSS is served, opening Edit shows the panel (408 px) with the "Resize panel" handle at 1440 px.
+
+**Production:** `dpl_jmLe7vN3RxcHu8ic5ddaNdbkhZLs`, release ID `21d5207` found in `app/error-*.js`, alias `www.deephaus.ai`. `/api/health` and `/login` 200; 76 requests on the new deployment in the first minutes, all 200. The live release `3844ed9` was an ancestor of `21d5207` before deploying.
+
+**Not tested:** signed in on production; the panel surviving a real batch boundary and "Study both" on a real finish page (both need grading).
+
+Rollback reference: web `dpl_AS6v5NhbpcpJkzTTyoFzH3KHwfoB` (source `3844ed9`, the #153 release).
+
+## Web release — December 2, 2026: web mic voice prompts
+
+Release source: `7ae09ed` on `main` (#157, on top of #155's release `21d5207`). No migration, worker, PowerSync or environment change; web only (the phone records through its own path). #154, merged after as `274e509`, is not part of this deploy.
+
+- **What changes:** voice prompts on Home and Create kept failing with "We couldn't hear anything". The mic dot now scales with the live input level (Web Audio meter, `lib/voice/level-meter.ts`); a recording whose loudest moment stays below about -66 dBFS is not uploaded, and the message names the input device; `transcribeDictation` retries once without the spelling prompt when the first pass is empty; the transcribe route logs `[voice transcribe] empty transcript` (type, bytes, extension) before its 422.
+
+**Validation:** at the PR head, the Launch checks steps run locally (GitHub skipped the PR run): package build, web/mobile/desktop/extraction-worker typecheck, web lint, 1,128 web tests (180 files, including 5 new level-meter tests; the motion-token test caught a hardcoded transition duration, fixed in `eebe605`), extraction-worker and local-db tests, `test:launch`, `typecheck:e2e`. Desktop tests skipped (no desktop change). Local dev against staging: Playwright with fake-audio speech clips transcribed on Home and Create; Luke's real mic in Chrome transcribed on the first try.
+
+**Staging:** `dpl_2haBB627ymKKPUiEszmFQGXNVMew`, release ID `7ae09ed` found in `main-app-*.js`; the `--dh-voice-level` CSS is served. Signed in (built-in browser), a spoken m4a clip sent to `/api/voice/transcribe` returned 200 `"Krebs cycle cards."` in 1.5 s.
+
+**Production:** `dpl_9L9RfPWZkfByfLpdos3KbZDcECoz`, release ID `7ae09ed` found in the served chunks, alias `www.deephaus.ai`; the mic CSS is served. `/api/health` 200; `/api/voice/transcribe` signed out returns 401. The live release `21d5207` was an ancestor of `7ae09ed` before deploying.
+
+**Not tested:** a signed-in voice prompt on production. If one still comes back empty, the new log line shows what the server received.
+
+Rollback reference: web `dpl_jmLe7vN3RxcHu8ic5ddaNdbkhZLs` (source `21d5207`, the #155 release).
+
+## Web release — December 2, 2026: offline Cards tag cap
+
+Release source: `274e509` on `main` (#154, on top of #157's release `7ae09ed`). No migration, worker, PowerSync or environment change. The phone side (the fix for the Cards screen wedging and crashing offline) needs a TestFlight or local build.
+
+- **What changes:** the on-device filter list (`getLocalBrowseFilters` in `packages/local-db`) returns at most 1,000 tags, the same as the server's `browse_card_tags`. Before, it returned all of them (45,478 in the AnKing test account), and the phone Tag menu built about 60,000 native views, then hung and crashed. On web this only affects the offline `/api/browse/filters` (desktop app and offline browsers). The phone filter pill and native menu are also memoized.
+
+**Validation:** at the merge commit in a clean worktree: web typecheck, 1,128 web tests (180 files), 92 local-db tests. On the branch: mobile typecheck, plus an offline simulator run on the staging test account (Cards loads in about 1 s, 1,000 tags in the menu, "Purkinje" search returns 41 cards, no crash reports in a 7-minute watch). GitHub `checks` passed on the PR.
+
+**Staging:** `dpl_Dxyn2kz6hgKxyyhkoEid2Y9NxNev`, release ID `274e509` found in `main-app-*.js` and `app/error-*.js`. Signed in (built-in browser): `/cards` loads on the new deployment with its deck, tag and state filters. `/api/health` 503 as usual on staging (no Anki worker).
+
+**Production:** `dpl_8damtUA5TDq1G8iMNEnv55msaCwo`, release ID `274e509` found in `main-app-*.js` and `app/error-*.js`, alias `www.deephaus.ai`. `/api/health` 200 (database and both workers ok); `/`, `/login`, `/pricing` 200; `/api/browse/filters` signed out returns 401. The live release `7ae09ed` was an ancestor of `274e509` before deploying.
+
+**Not tested:** signed in on production; the web offline Tag filter with more than 1,000 tags.
+
+Rollback reference: web `dpl_9L9RfPWZkfByfLpdos3KbZDcECoz` (source `7ae09ed`, the #157 release).

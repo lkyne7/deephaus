@@ -41,10 +41,16 @@ export function useStudyPreferences() {
  * The open side panel. It stays open from card to card until the student
  * closes it; the third value says whether it was opened on this card.
  */
-export function useStudyPanel(cardKey: string) {
+export type StudyPanelState = readonly [
+  mode: StudyPanelMode | null,
+  setMode: (mode: StudyPanelMode | null) => void,
+  openedHere: boolean,
+];
+
+export function useStudyPanel(cardKey: string | undefined): StudyPanelState {
   const [panel, setPanel] = useState<{ mode: StudyPanelMode; cardKey: string } | null>(null);
   const setPanelMode = useCallback(
-    (mode: StudyPanelMode | null) => setPanel(mode ? { mode, cardKey } : null),
+    (mode: StudyPanelMode | null) => setPanel(mode && cardKey ? { mode, cardKey } : null),
     [cardKey],
   );
   return [panel?.mode ?? null, setPanelMode, panel?.cardKey === cardKey] as const;

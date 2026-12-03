@@ -131,6 +131,8 @@ export const GET = withApiTiming(async function GET(
     day_start_hour: global.dayStartHour,
     timezone: global.timezone,
     learn_ahead: session.usedLearnAhead,
+    // A combined session holds "after" decks' new cards until every deck's reviews are done.
+    new_card_position: settings.reviewOrder.newCardPosition,
     counts: {
       due: session.due.length,
       new: session.newTotal,

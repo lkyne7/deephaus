@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import {
   Pressable,
   ScrollView,
@@ -49,8 +49,12 @@ function PillBody({
   );
 }
 
-/** A pill that opens a choice menu, for filters with too many values to list. */
-export function FilterMenuPill({
+/**
+ * A pill that opens a choice menu, for filters with too many values to list.
+ * Memoized: its menu can hold a native view per tag, so it should only render
+ * again when its own props change, not on every keystroke in the screen's search.
+ */
+export const FilterMenuPill = memo(function FilterMenuPill({
   label,
   active,
   entries,
@@ -69,7 +73,7 @@ export function FilterMenuPill({
       <PillBody label={label} active={active} chevron icon={icon} />
     </NativeMenu>
   );
-}
+});
 
 /** Horizontally scrolling filter pills with counts; the selected pill is soft-filled. */
 export function FilterPills<T extends string>({

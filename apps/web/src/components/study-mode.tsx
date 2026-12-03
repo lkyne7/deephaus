@@ -37,6 +37,7 @@ import {
 } from "@/components/study/study-chrome";
 import {
   useStudyPanel,
+  type StudyPanelState,
   useStudyPreferences,
   useStudyShortcuts,
 } from "@/components/study/use-study-session-controls";
@@ -120,6 +121,8 @@ interface QueueResponse {
   timezone?: string | null;
   /** True when the queue was filled by pulling learning cards ahead of time. */
   learn_ahead?: boolean;
+  /** Deck queues only: where the deck puts new cards (see chainStudyQueues). */
+  new_card_position?: string;
   offline_media_deferred?: number;
   counts: QueueCounts & {
     new_today_remaining?: number;
@@ -418,11 +421,23 @@ export function StudyMode({
   /** When the first review of the current run happened, for session duration. */
   const sessionStartedAt = useRef<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [undoStack, setUndoStack] = useState<ReviewHistoryEntry[]>([]);
+  const [undoStack, setUndoStackState] = useState<ReviewHistoryEntry[]>([]);
+  // Mirrored in a ref, so an undo that waited for a grade to save reads the stack
+  // as that save left it rather than as it was when Undo was pressed.
+  const undoStackRef = useRef<ReviewHistoryEntry[]>([]);
+  const setUndoStack = useCallback(
+    (next: ReviewHistoryEntry[] | ((stack: ReviewHistoryEntry[]) => ReviewHistoryEntry[])) => {
+      undoStackRef.current = typeof next === "function" ? next(undoStackRef.current) : next;
+      setUndoStackState(undoStackRef.current);
+    },
+    [],
+  );
   const [redoStack, setRedoStack] = useState<ReviewHistoryEntry[]>([]);
   /** Grades still being saved. Undo, redo and suspend wait for them. */
   const [gradesInFlight, setGradesInFlight] = useState(0);
   const gradesInFlightRef = useRef(0);
+  /** Settles as each grade's save finishes, so Undo can wait for it instead of being disabled. */
+  const gradeSavesRef = useRef(new Set<Promise<void>>());
   /** Set the moment an undo, redo or suspend starts, before the render that disables the dock. */
   const submittingRef = useRef(false);
   // Read by work that finishes after later renders: a failed save, a suspend.
@@ -573,7 +588,7 @@ export function StudyMode({
     } finally {
       setLoading(false);
     }
-  }, [deckId, examId, finishSession, optionsKey, pickedKey, recordPage]);
+  }, [deckId, examId, finishSession, optionsKey, pickedKey, recordPage, setUndoStack]);
 
   useEffect(() => {
     void loadQueue();
@@ -601,6 +616,15 @@ export function StudyMode({
   }, [queue, idx, loading, done]);
 
   const card = queue[idx];
+
+  // Held here, not in the card view, so an open Hint, Explain or Edit panel stays
+  // open while the next batch of cards loads (the card view is swapped for the
+  // loading frame then). It closes when the session finishes.
+  const studyPanel = useStudyPanel(card?.queue_key);
+  const setStudyPanelMode = studyPanel[1];
+  useEffect(() => {
+    if (done) setStudyPanelMode(null);
+  }, [done, setStudyPanelMode]);
 
   // Time each answer from when its card came on screen, including a card
   // brought back by undo or by a failed save.
@@ -656,6 +680,11 @@ export function StudyMode({
       setRedoStack([]);
       gradesInFlightRef.current += 1;
       setGradesInFlight((n) => n + 1);
+      let settleSave = () => {};
+      const saved = new Promise<void>((resolve) => {
+        settleSave = resolve;
+      });
+      gradeSavesRef.current.add(saved);
       if (prefetched) {
         setQueue((prev) => [...prev, ...sessionCards(prefetched)]);
         // A new deck's counts are fresh; this deck's were adjusted as cards were graded.
@@ -820,21 +849,28 @@ export function StudyMode({
         savingQueueKeys.current.delete(gradedCard.queue_key);
         gradesInFlightRef.current -= 1;
         setGradesInFlight((n) => n - 1);
+        gradeSavesRef.current.delete(saved);
+        settleSave();
       }
     },
-    [card, idx, queue.length, dayStartHour, dayTimeZone, updateCounts],
+    [card, idx, queue.length, dayStartHour, dayTimeZone, updateCounts, setUndoStack],
   );
 
   const undoReview = useCallback(async () => {
-    // Not while a grade is saving: its entry isn't on the stack yet, so this
-    // would take back the card before it.
-    if (submittingRef.current || gradesInFlightRef.current > 0 || undoStack.length === 0) return;
-    const entry = undoStack[undoStack.length - 1];
-    pendingRefill.current = null;
+    if (submittingRef.current) return;
+    if (undoStackRef.current.length === 0 && gradesInFlightRef.current === 0) return;
     submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
+      // Pressed while a grade is still saving: its entry isn't on the stack yet,
+      // so wait for it, or this would take back the card before it.
+      while (gradeSavesRef.current.size > 0) {
+        await Promise.all([...gradeSavesRef.current]);
+      }
+      const entry = undoStackRef.current[undoStackRef.current.length - 1];
+      if (!entry) return;
+      pendingRefill.current = null;
       const restored = await restoreReviewState(entry, "undo");
       if (!restored) return;
       setUndoStack((stack) => stack.slice(0, -1));
@@ -863,14 +899,15 @@ export function StudyMode({
       );
       setDone(false);
       setIdx(entry.cardIndex);
-      setRevealed(true);
+      // Back to the question, so the card is answered again from recall.
+      setRevealed(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to undo review");
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [restoreReviewState, undoStack, dayStartHour, dayTimeZone, updateCounts]);
+  }, [restoreReviewState, dayStartHour, dayTimeZone, updateCounts, setUndoStack]);
 
   const redoReview = useCallback(async () => {
     if (submittingRef.current || gradesInFlightRef.current > 0 || redoStack.length === 0) return;
@@ -911,7 +948,7 @@ export function StudyMode({
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [queue.length, restoreReviewState, redoStack, dayStartHour, dayTimeZone, updateCounts]);
+  }, [queue.length, restoreReviewState, redoStack, dayStartHour, dayTimeZone, updateCounts, setUndoStack]);
 
   const suspendCurrentCard = useCallback(async () => {
     const suspendedCard = card;
@@ -994,7 +1031,7 @@ export function StudyMode({
     });
   }, [done, reviewedThisSession, examId, deckId, pickedKey]);
 
-  if (loading || refilling) return <StudySkeleton />;
+  if (loading || refilling) return <StudySkeleton panelOpen={studyPanel[0] != null} />;
 
   if (error && queue.length === 0) {
     return (
@@ -1037,7 +1074,7 @@ export function StudyMode({
           backHref={backHref}
           backLabel={backLabel}
           onUndo={
-            undoStack.length > 0 && !submitting && gradesInFlight === 0
+            (undoStack.length > 0 || gradesInFlight > 0) && !submitting
               ? () => void undoReview()
               : undefined
           }
@@ -1054,6 +1091,7 @@ export function StudyMode({
       ))}
       <StudyCardView
         card={card}
+        studyPanel={studyPanel}
         title={
           examId
             ? [examName ?? card.deck_name, examWhen].filter(Boolean).join(" · ")
@@ -1073,7 +1111,8 @@ export function StudyMode({
         grade={grade}
         undoReview={undoReview}
         redoReview={redoReview}
-        canUndo={undoStack.length > 0}
+        // A grade still saving can be taken back: Undo waits for the save.
+        canUndo={undoStack.length > 0 || gradesInFlight > 0}
         canRedo={redoStack.length > 0}
         setRevealed={setRevealed}
         textScaleIndex={textScaleIndex}
@@ -1099,6 +1138,7 @@ export function StudyMode({
 
 function StudyCardView({
   card,
+  studyPanel,
   title,
   backHref,
   backLabel,
@@ -1123,6 +1163,8 @@ function StudyCardView({
   onSuspendCard,
 }: {
   card: SessionCard;
+  /** The open panel, kept by the session (useStudyPanel) so it outlives this view. */
+  studyPanel: StudyPanelState;
   title: string;
   backHref: string;
   backLabel: string;
@@ -1150,7 +1192,7 @@ function StudyCardView({
   onSuspendCard: () => void;
 }) {
   // The panel stays open from card to card until the student closes it.
-  const [panelMode, setPanelMode, panelOpenedHere] = useStudyPanel(card.queue_key);
+  const [panelMode, setPanelMode, panelOpenedHere] = studyPanel;
   const [editPrefill, setEditPrefill] = useState<CardFieldFix | null>(null);
   const [flagOpen, setFlagOpen] = useState(false);
   const deckShared = useDeckShared(card.deck_id);
@@ -1194,8 +1236,10 @@ function StudyCardView({
     onGrade: grade,
     // The dock is disabled while an undo, redo or suspend is in flight; so are the keys.
     gradingBlocked: submitting,
+    // Undo waits for a grade still saving itself, and ignores presses while
+    // another undo, redo or suspend runs.
     onUndo: () => {
-      if (canUndo && !busy) undoReview();
+      if (canUndo) undoReview();
     },
     onRedo: () => {
       if (canRedo && !busy) redoReview();
@@ -1284,7 +1328,9 @@ function StudyCardView({
             <button
               type="button"
               onClick={undoReview}
-              disabled={!canUndo || busy}
+              // Not disabled while a grade saves or an undo runs: it would flash
+              // grey on every card. undoReview waits or ignores the press instead.
+              disabled={!canUndo}
               title="Undo (←)"
               aria-label="Undo (←)"
             >
@@ -1311,7 +1357,7 @@ function StudyCardView({
             <button
               type="button"
               onClick={redoReview}
-              disabled={!canRedo || busy}
+              disabled={!canRedo}
               title="Redo (→)"
               aria-label="Redo (→)"
             >

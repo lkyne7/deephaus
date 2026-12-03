@@ -275,26 +275,45 @@
   color: var(--fg-tertiary);
 }
 
-/* The asked blank: the same width whatever the answer, so it gives nothing away. */
+/* A shown answer is bold and underlined in the accent, with no tint, as on the phone
+ * (cloze-text.tsx `answer`). The editor keeps the tint to mark what is a blank. */
+.dh-card-content-renderer:not(.is-hidden) .dh-cloze {
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  text-decoration-line: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.15em;
+}
+
+/* The asked blank and a hint share one box, so they sit on the same line at the
+ * same height. A blank is always the same width, whatever the answer, so its
+ * size gives nothing away. */
 .dh-card-content-renderer.is-hidden .dh-cloze {
   display: inline-block;
-  min-width: 2.4em;
   padding: 0 6px;
   box-sizing: border-box;
+  font-size: 0.8em;
   line-height: 1.25;
-  vertical-align: -0.12em;
+  vertical-align: 0.06em;
   text-align: center;
 }
 
 .dh-card-content-renderer.is-hidden .dh-cloze:not([data-cloze-hint]) {
+  width: 3.5em;
+  /* One line, never clipped: overflow other than visible would move the box's
+   * baseline to its bottom edge and lift it off the line. */
+  white-space: nowrap;
   color: transparent;
 }
 
 .dh-card-content-renderer.is-hidden .dh-cloze[data-cloze-hint] {
-  font-size: 0.8em;
-  font-style: italic;
-  font-weight: 500;
-  vertical-align: 0.06em;
+  min-width: 3.5em;
+  font-style: normal;
+  font-weight: 400;
 }
 
 .dh-card-content-renderer.is-hidden .dh-cloze {
