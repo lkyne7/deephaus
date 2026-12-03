@@ -2262,3 +2262,23 @@ Release source: `29227ed` on `main` (#162, on top of #159's release `db14f73`). 
 **Not tested:** signed in on production; pasting into Quizlet itself (needs a Quizlet login); the phone screens on a TestFlight build. Production's "AnKing 2" deck predates the One by one import and needs a re-import to pick up the flag.
 
 Rollback reference: web `dpl_Bbj1zC74PpY2WapsPQuUTcvdfiCr` (source `db14f73`, the #159 release).
+
+## Web release — December 3, 2026: cross-device sync and offline fixes
+
+Release source: `48d1a74` on `main` (#163, on top of #162's release `29227ed`). Migration `20261224120000_review_suspend_and_clock_fixes.sql` (create or replace of `apply_card_review`, `apply_card_review_legacy` and `restore_card_review`, same signatures, grants unchanged) was applied to staging (`20261203060737`) and production (`20261203061332`) before this release. Before each apply, the three functions' `md5(prosrc)` on that database was checked against the repo migrations replayed in PGlite without this file: both databases matched, so the migration changes only what was tested. Afterwards both matched the replay with it. No PowerSync change, no worker change, no environment change. The phone side needs a TestFlight or local build.
+
+- **What changes:**
+  - **Syncing:** writes the server will never accept no longer freeze the upload queue. An undone answer no longer makes the open session skip the card. Server deck stats and study decks are recomputed once older than their TTL instead of being served stale. Raw `fetch` writes mark a server write.
+  - **Review functions:** undoing a first review keeps a suspended card suspended; new cloze rows inherit an all-suspended card; a first review dated in the future is clamped to server time, with its due moved back by the same amount.
+  - **Offline (web and desktop):** `/review?decks=`, study ahead and learning-only links start the right session from cached HTML. The service worker keeps one copy per page and refreshes saved pages after an update. The deck pane works offline. "Sync failed" no longer shows just for being offline. Sign-out clears saved pages and the media manifest. The desktop warm-up retries when the connection returns.
+  - **Phone:** an open study session follows other devices (answered, deleted, suspended, edited, deck deleted). Deck and exam pages refresh on synced data, on resume and at rollover. Job retries check for a finished job first.
+
+**Validation:** with main merged into the branch, every Launch checks step ran locally: web 1148 tests, launch 582, phone 356, local-db 125, extraction worker, desktop (Electron), all typechecks, lint and e2e types. GitHub skipped the PR Launch checks run. Live suites before the merge, on a production-mode staging build: review sync 67/68 (the open case is a same-field offline edit conflict), study screen 9/9, local versus server routing 25/25, desktop shell 26/26, offline pages 15/15 rendered. Phone simulator checks against a second device also passed. After the staging migration: stuck-queue suite 22/22 (the 3 suspend cases that failed before now pass), and a first review dated tomorrow sent through `apply_card_review` was stored at server time.
+
+**Staging:** `dpl_CEFZ7xNJkWFjdPUYE5XwRNgBoPT9`, release ID `48d1a74` found in the served chunks. As the staging test account, all of these returned 200: tokens, search, browse, study decks, dashboard stats, advanced stats, notifications, FSRS settings, and the heatmap (with `today`). Session cookie in headless Chrome: 13 signed-in pages loaded with no page errors or hydration warnings, including `/review`, `/review?ahead=1` and `/settings/downloads`. The new service worker was registered and in control. With the browser then offline, `/decks`, `/cards`, `/review`, `/review?ahead=1` and `/insights` opened from saved pages. The login redirect guard stayed on the host.
+
+**Production:** `dpl_CfkgCHLkPKg9kytnTqGeFwHN9xAs`, release ID `48d1a74` found in the served chunks, alias `www.deephaus.ai`. `/api/health` returned 200 (database, extraction and Anki workers ok). Request logs for the new deployment over its first minutes: 72 × 200 and one expected 401, no 5xx. No Postgres errors since the migration. Before deploying, the live release `29227ed` was confirmed to be an ancestor of `48d1a74`.
+
+**Not tested:** signed in on production; the new review functions under production traffic (no reviews had happened there yet when this was written); the phone on a TestFlight build; real airplane mode on a device.
+
+Rollback reference: web `dpl_BfSMVHtizAaLefzVy6UAFGvFWq4N` (source `29227ed`, the #162 release). The migration is backward compatible with that build: same signatures, and older clients send the same payloads.
