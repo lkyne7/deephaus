@@ -77,7 +77,8 @@
     },
     "patchedDependencies": {
       "react-native-drawer-layout@4.2.12": "patches/react-native-drawer-layout@4.2.12.patch",
-      "react-native-screens@4.26.2": "patches/react-native-screens@4.26.2.patch"
+      "react-native-screens@4.26.2": "patches/react-native-screens@4.26.2.patch",
+      "@expo/ui@57.0.26": "patches/@expo__ui@57.0.26.patch"
     }
   }
 }

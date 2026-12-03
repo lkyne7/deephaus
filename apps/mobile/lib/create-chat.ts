@@ -1,0 +1,258 @@
+import {
+  MAX_CUSTOM_INSTRUCTIONS_CHARS,
+  agentChangesText,
+  feedbackHistoryNote,
+  type AgentHistoryTurn,
+  type CreateAgentMessage,
+  type CreateThreadMessage,
+  type SavedCreateConversation,
+  type SavedCreateTask,
+} from "@deephaus/shared";
+
+/**
+ * The phone's Create chat, the same conversation as the web's Create page:
+ * the same saved shape (so a chat started on one opens on the other), the
+ * same routing of what's sent, and the same history the assistant reads.
+ * Pure, so it is easy to test.
+ */
+
+export type ChatMessage = CreateThreadMessage;
+export type AgentMessage = CreateAgentMessage;
+
+/**
+ * A run the chat reports on: a live background task while the app follows it,
+ * else what the saved conversation kept.
+ */
+export type ChatTask = SavedCreateTask & {
+  progress?: number;
+  phase?: string;
+  jobId?: string;
+  createdAt?: number;
+  projectId?: string;
+};
+
+const YOUTUBE_URL = /^(https?:\/\/)?(www\.|m\.|music\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be)\/\S+$/i;
+const WEB_URL = /^(https?:\/\/\S+|www\.\S+\.\S+)$/i;
+
+/** Where a message goes: the assistant, or (for a link or long notes) a source to make cards from. */
+export type ChatRoute = "message" | "notes" | "youtube" | "website";
+
+/**
+ * As on the web: a link becomes a source; text too long to be an instruction
+ * is study material in its own right; everything else goes to the assistant,
+ * which works out what was meant.
+ */
+export function classifyChatInput(input: string): ChatRoute | null {
+  const text = input.trim();
+  if (!text) return null;
+  if (YOUTUBE_URL.test(text)) return "youtube";
+  if (WEB_URL.test(text)) return "website";
+  if (text.length > MAX_CUSTOM_INSTRUCTIONS_CHARS) return "notes";
+  return "message";
+}
+
+let counter = 0;
+export function messageId(): string {
+  counter += 1;
+  return `m-${Date.now().toString(36)}-${counter.toString(36)}`;
+}
+
+function cardsText(count: number): string {
+  return `${count} ${count === 1 ? "card" : "cards"}`;
+}
+
+export type TaskLine = { text: string; working: boolean; error: boolean };
+
+/** A run as one line: what it's doing, or what it came to. Mirrors the web's wording. */
+export function taskLine(task: ChatTask, label?: string, topic?: boolean): TaskLine {
+  const title = (label ?? task.title).trim().replace(/[.…\s]+$/, "");
+  if (task.status === "running") {
+    const soFar = task.cardsAdded ? ` · ${task.cardsAdded} so far` : "";
+    return { text: `${generationPhaseText(task)}${soFar}`, working: true, error: false };
+  }
+  if (task.status === "failed") {
+    return { text: task.error?.trim() || `${title} failed. Please try again.`, working: false, error: true };
+  }
+  if (task.kind === "source") return { text: `Added ${title} to this deck's sources`, working: false, error: false };
+  const count = task.cardsAdded ?? 0;
+  if (task.stopped) {
+    return {
+      text: count > 0 ? `Stopped. Kept ${cardsText(count)}` : "Stopped. No cards were added",
+      working: false,
+      error: false,
+    };
+  }
+  if (count === 0) return { text: "No new cards. This deck already covers it", working: false, error: false };
+  return {
+    text: `Added ${cardsText(count)}${title ? `${topic ? " on " : " from "}${title}` : ""}`,
+    working: false,
+    error: false,
+  };
+}
+
+/** What a run is doing, in words: reading, then writing once cards arrive. */
+export function generationPhaseText(task: Pick<ChatTask, "phase" | "cardsAdded" | "kind">): string {
+  switch (task.phase) {
+    case "uploading":
+      return "Uploading";
+    case "extracting":
+      return "Reading the source";
+    case "chunking":
+      return "Preparing the source";
+    default:
+      return (task.cardsAdded ?? 0) > 0 ? "Writing cards" : "Planning cards";
+  }
+}
+
+/** "42s", "1m 05s": how long a run has been going, like Claude's timers. */
+export function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  if (total < 60) return `${total}s`;
+  const min = Math.floor(total / 60);
+  const sec = total % 60;
+  return `${min}m ${String(sec).padStart(2, "0")}s`;
+}
+
+const HISTORY_TURNS = 24;
+const TURN_CHARS = 3000;
+
+function clip(text: string): string {
+  return text.length > TURN_CHARS ? `${text.slice(0, TURN_CHARS - 1)}…` : text;
+}
+
+/**
+ * The visible conversation as plain turns for the assistant, so "undo that"
+ * or "now do the same for the others" has something to refer to.
+ */
+export function agentHistory(messages: ChatMessage[], tasks: ReadonlyMap<string, ChatTask>): AgentHistoryTurn[] {
+  const turns: AgentHistoryTurn[] = [];
+  for (const message of messages) {
+    if (message.role === "user") {
+      const refs = [
+        message.scope ? `about ${message.scope}` : "",
+        message.sources.length ? `attached ${message.sources.map((source) => source.label).join(", ")}` : "",
+      ].filter(Boolean);
+      const text = [refs.length ? `(${refs.join("; ")})` : "", message.text].filter(Boolean).join(" ");
+      if (text) turns.push({ role: "user", text: clip(text) });
+      continue;
+    }
+    let text = "";
+    let note = "";
+    if (message.kind === "agent") {
+      const changes = agentChangesText(message.changes);
+      text = message.text.trim();
+      note = [
+        changes ? `${changes}.` : "",
+        message.undone ? "The person pressed Undo, so those changes were reversed." : "",
+        message.stopped ? "The person stopped this reply partway." : "",
+        message.status === "error" ? `It failed: ${message.error ?? "error"}.` : "",
+        feedbackHistoryNote(message.feedback),
+      ]
+        .filter(Boolean)
+        .join(" ");
+    } else if (message.kind === "edit") {
+      text = message.status === "done" ? `Updated ${message.updated ?? 0} cards. ${message.summary ?? ""}`.trim() : "";
+    } else if (message.kind === "note") {
+      text = message.text;
+    } else {
+      text = message.taskIds
+        .map((id) => tasks.get(id))
+        .filter((task): task is ChatTask => Boolean(task))
+        .map((task) => taskLine(task, message.labels?.[task.id], message.topic).text)
+        .join(". ");
+    }
+    if (text || note) turns.push({ role: "assistant", text: clip(text), ...(note ? { note } : {}) });
+  }
+  return turns.slice(-HISTORY_TURNS);
+}
+
+/** Oldest messages drop off past this, as on the web. */
+export const MAX_SAVED_MESSAGES = 200;
+
+const INTERRUPTED_NOTE = "This was still running when you left. Any cards it finished are in the deck.";
+const AGENT_INTERRUPTED_NOTE = "This was still running when you left. Any changes it finished are in the deck.";
+
+/** The stored form, the same as the web saves. */
+export function serializeChat(messages: ChatMessage[], tasks: ReadonlyMap<string, ChatTask>): SavedCreateConversation {
+  const kept = messages.slice(-MAX_SAVED_MESSAGES).map((message) =>
+    // Undo depends on snapshots held in memory for this session.
+    message.role === "assistant" && (message.kind === "edit" || message.kind === "agent")
+      ? { ...message, canUndo: false }
+      : message,
+  );
+  const taskIds = new Set(
+    kept.flatMap((message) => (message.role === "assistant" && message.kind === "tasks" ? message.taskIds : [])),
+  );
+  const saved: SavedCreateTask[] = [...tasks.values()]
+    .filter((task) => taskIds.has(task.id))
+    .map(({ id, kind, title, status, cardsAdded, error, stopped, note }) => ({
+      id,
+      kind,
+      title,
+      status,
+      cardsAdded,
+      error,
+      stopped,
+      note,
+    }));
+  return { version: 1, messages: kept, tasks: saved };
+}
+
+/**
+ * A saved conversation, ready to show. Runs still followed by the app (`live`)
+ * show their real progress or result; work nobody follows any more becomes a note.
+ */
+export function restoreChat(
+  saved: unknown,
+  live: ReadonlyMap<string, ChatTask> = new Map(),
+): { messages: ChatMessage[]; tasks: Map<string, ChatTask> } | null {
+  const value = saved as Partial<SavedCreateConversation> | null;
+  if (value?.version !== 1 || !Array.isArray(value.messages) || !Array.isArray(value.tasks)) return null;
+
+  const tasks = new Map<string, ChatTask>();
+  for (const task of value.tasks) {
+    const current = live.get(task.id);
+    if (current) tasks.set(task.id, current);
+    else if (task.status !== "running") tasks.set(task.id, task);
+  }
+
+  const messages = value.messages.flatMap((message): ChatMessage[] => {
+    if (message.role !== "assistant") return [message];
+    if (message.kind === "edit" && message.status === "running") {
+      return [{ id: message.id, role: "assistant", kind: "note", text: INTERRUPTED_NOTE }];
+    }
+    if (message.kind === "agent" && message.status === "running") {
+      return [{ ...message, status: "error", error: AGENT_INTERRUPTED_NOTE, canUndo: false }];
+    }
+    if (message.kind !== "tasks") return [message];
+    const finished = message.taskIds.filter((id) => tasks.has(id));
+    if (finished.length === message.taskIds.length && !message.pendingGeneration) return [message];
+    return [
+      ...(finished.length > 0 ? [{ ...message, taskIds: finished, pendingGeneration: false }] : []),
+      { id: `${message.id}-interrupted`, role: "assistant", kind: "note", text: INTERRUPTED_NOTE },
+    ];
+  });
+  return { messages, tasks };
+}
+
+/**
+ * Which deck Create opens on: the one last open there if it still exists,
+ * else the newest deck with a Create conversation.
+ */
+export function pickResumeDeck(
+  last: string | null,
+  deckIds: ReadonlySet<string>,
+  recentIds: readonly string[],
+): string | null {
+  if (last && deckIds.has(last)) return last;
+  return recentIds.find((id) => deckIds.has(id)) ?? null;
+}
+
+/** The newest reply, for the sidebar's preview and the latest-message checks. */
+export function latestAgentMessage(messages: ChatMessage[]): AgentMessage | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.role === "assistant" && message.kind === "agent") return message;
+  }
+  return null;
+}

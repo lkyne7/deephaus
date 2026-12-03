@@ -103,7 +103,7 @@ const NEW_DECK_ITEM: TopbarMenuItem = {
   id: "new-deck",
   label: "New deck",
   icon: "ri-add-line",
-  href: "/create",
+  href: "/create?new=1",
 };
 
 const IMPORT_ANKI_ITEM: TopbarMenuItem = {

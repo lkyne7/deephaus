@@ -132,7 +132,7 @@ export function CreateRunView({
 }
 
 /** What a finished run made: a line, its first cards, and what to do next. */
-function ReadyBlock({
+export function ReadyBlock({
   deckId,
   deckTitle,
   jobId,

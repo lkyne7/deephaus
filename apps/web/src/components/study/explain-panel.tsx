@@ -8,6 +8,8 @@ import { CardContentRenderer } from "@/components/rich-text/card-content-rendere
 import { StudyPopMenu } from "@/components/study/study-chrome";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
 import { apiFetch } from "@/lib/api/fetch";
+import { useStickToBottom } from "@/lib/chat/use-stick-to-bottom";
+import { ChatActions, ChatCopyButton, ChatJumpButton, ChatSources, ChatThinking } from "@/components/chat/chat-bits";
 
 /**
  * The study panel's Hint (before the answer is shown) and Explain (after).
@@ -40,19 +42,6 @@ async function readError(res: Response): Promise<string> {
   const body = (await res.json().catch(() => null)) as { error?: string } | null;
   if (res.status === 402) return usageLimitReachedMessage({ resetsAt: (body as { resetsAt?: string } | null)?.resetsAt });
   return body?.error ?? `Something went wrong (${res.status}).`;
-}
-
-/** Pairs each question with its answer, keeping the message index the API needs. */
-function questionRows(thread: ExplainThreadMessage[]) {
-  const rows: Array<{ question: string | null; answers: Array<{ message: ExplainThreadMessage; index: number }> }> = [];
-  thread.forEach((message, index) => {
-    if (message.role === "user") rows.push({ question: message.text, answers: [] });
-    else {
-      if (rows.length === 0) rows.push({ question: null, answers: [] });
-      rows[rows.length - 1].answers.push({ message, index });
-    }
-  });
-  return rows;
 }
 
 function hasContent(state: CardExplainState | null, kind: CardExplainKind): boolean {
@@ -89,7 +78,10 @@ export function ExplainPanel({
   const [asked, setAsked] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const autoKind = useRef<CardExplainKind | null>(requestedKind);
-  const threadEnd = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Follows replies while you're at the bottom; scroll up and it stays put.
+  const { atBottom, scrollToBottom } = useStickToBottom(bodyRef);
 
   const write = useCallback(
     async (rewrite = false) => {
@@ -142,10 +134,18 @@ export function ExplainPanel({
   }, [card.id, kind, clozeOrd]);
 
   const threadLength = state?.thread.length ?? 0;
+  // Asking brings you back to the newest, with your question showing at once.
   useEffect(() => {
-    if (threadLength === 0 && !asked) return;
-    threadEnd.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [threadLength, asked]);
+    if (asked) scrollToBottom();
+  }, [asked, scrollToBottom]);
+
+  // The message box grows with what you type, up to its CSS max-height.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [question]);
 
   async function ask(message: string) {
     const text = message.trim();
@@ -153,6 +153,9 @@ export function ExplainPanel({
     setPhase("asking");
     setAsked(text);
     setError(null);
+    // Clear the box straight away; it comes back if the question fails.
+    const typed = question;
+    if (typed.trim() === text) setQuestion("");
     try {
       const res = await apiFetch(`/api/cards/${card.id}/explain/ask`, {
         method: "POST",
@@ -161,9 +164,9 @@ export function ExplainPanel({
       });
       if (!res.ok) throw new Error(await readError(res));
       setState((await res.json()) as CardExplainState);
-      setQuestion("");
     } catch (err) {
       setError(!navigator.onLine ? "Questions need a connection." : (err as Error).message);
+      if (typed.trim() === text) setQuestion((current) => current || typed);
     } finally {
       setAsked(null);
       setPhase(null);
@@ -265,7 +268,7 @@ export function ExplainPanel({
         </button>
       </div>
 
-      <div className="dh-panel__body dh-study__explain-body">
+      <div ref={bodyRef} className="dh-panel__body dh-study__explain-body">
         {busy ? <ExplainSkeleton kind={kind} /> : null}
 
         {error && !(kind === "explain" && explanation) ? (
@@ -395,69 +398,71 @@ export function ExplainPanel({
             ) : null}
 
             {threadLength > 0 || asked ? (
-              <PanelSection label="Your questions">
-                {questionRows(state?.thread ?? []).map((row, i) => (
-                  <div key={i} className="dh-study__qa">
-                    {row.question ? <p className="dh-study__q">{row.question}</p> : null}
-                    {row.answers.map(({ message, index }) => (
-                      <div key={index} className="dh-study__answer-block">
-                        <div className="dh-study__a">
-                          <CardContentRenderer content={message.text} />
-                        </div>
-                        {message.suggestion?.kind === "fix" && !dismissed.has(`${index}`) ? (
-                          <SuggestedFix
-                            fix={message.suggestion.fix}
-                            card={card}
-                            applied={message.suggestion.applied}
-                            onApply={() => void apply({ message_index: index })}
-                            onOpenEdit={
-                              onOpenEdit
-                                ? () => onOpenEdit((message.suggestion as { fix: CardFieldFix }).fix)
-                                : undefined
-                            }
-                            onDismiss={() => setDismissed((d) => new Set(d).add(`${index}`))}
-                          />
-                        ) : null}
-                        {message.suggestion?.kind === "new_card" ? (
-                          <section className="dh-study__suggestion" aria-label="New card">
-                            <div className="dh-section-label dh-study__label">New card</div>
-                            <Field label="Front">
-                              <CardContentRenderer content={message.suggestion.front} />
-                            </Field>
-                            <Field label="Back">
-                              <CardContentRenderer content={message.suggestion.back} />
-                            </Field>
-                            {message.suggestion.added ? (
-                              <p className="dh-study__suggestion-done">
-                                <i className="ri-check-line" aria-hidden /> Added to this deck
-                              </p>
-                            ) : (
-                              <div className="dh-study__panel-actions">
-                                <button
-                                  type="button"
-                                  className="btn btn-primary"
-                                  onClick={() => void apply({ message_index: index })}
-                                >
-                                  Add to deck
-                                </button>
-                              </div>
-                            )}
-                          </section>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                ))}
-                {asked ? (
-                  <div className="dh-study__qa" aria-busy="true">
-                    <p className="dh-study__q">{asked}</p>
-                    <div className="dh-study__lines">
-                      <SkeletonBar width="88%" height={12} />
-                      <SkeletonBar width="64%" height={12} />
+              <div className="dh-study__chat" role="log" aria-label="Your questions">
+                {(state?.thread ?? []).map((message, index) =>
+                  message.role === "user" ? (
+                    <div key={index} className="dh-chat-user">
+                      {message.text}
                     </div>
-                  </div>
+                  ) : (
+                    <div key={index} className="dh-chat-reply">
+                      <div className="dh-chat-text">
+                        <CardContentRenderer content={message.text} />
+                      </div>
+                      <ChatSources sources={message.sources} />
+                      <ChatActions latest={!asked && index === threadLength - 1}>
+                        <ChatCopyButton text={message.text} />
+                      </ChatActions>
+                      {message.suggestion?.kind === "fix" && !dismissed.has(`${index}`) ? (
+                        <SuggestedFix
+                          fix={message.suggestion.fix}
+                          card={card}
+                          applied={message.suggestion.applied}
+                          onApply={() => void apply({ message_index: index })}
+                          onOpenEdit={
+                            onOpenEdit
+                              ? () => onOpenEdit((message.suggestion as { fix: CardFieldFix }).fix)
+                              : undefined
+                          }
+                          onDismiss={() => setDismissed((d) => new Set(d).add(`${index}`))}
+                        />
+                      ) : null}
+                      {message.suggestion?.kind === "new_card" ? (
+                        <section className="dh-study__suggestion" aria-label="New card">
+                          <div className="dh-section-label dh-study__label">New card</div>
+                          <Field label="Front">
+                            <CardContentRenderer content={message.suggestion.front} />
+                          </Field>
+                          <Field label="Back">
+                            <CardContentRenderer content={message.suggestion.back} />
+                          </Field>
+                          {message.suggestion.added ? (
+                            <p className="dh-study__suggestion-done">
+                              <i className="ri-check-line" aria-hidden /> Added to this deck
+                            </p>
+                          ) : (
+                            <div className="dh-study__panel-actions">
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                onClick={() => void apply({ message_index: index })}
+                              >
+                                Add to deck
+                              </button>
+                            </div>
+                          )}
+                        </section>
+                      ) : null}
+                    </div>
+                  ),
+                )}
+                {asked ? (
+                  <>
+                    <div className="dh-chat-user">{asked}</div>
+                    <ChatThinking />
+                  </>
                 ) : null}
-              </PanelSection>
+              </div>
             ) : null}
             <div className="dh-study__chips">
               {FOLLOW_UPS.map((chip) => (
@@ -472,7 +477,6 @@ export function ExplainPanel({
                 </button>
               ))}
             </div>
-            <div ref={threadEnd} className="dh-study__thread-end" />
           </>
         ) : null}
 
@@ -493,6 +497,7 @@ export function ExplainPanel({
             </div>
           </>
         ) : null}
+        <ChatJumpButton visible={!atBottom} onClick={() => scrollToBottom()} />
       </div>
 
       {!busy && explanation ? (
@@ -512,14 +517,20 @@ export function ExplainPanel({
             <label htmlFor={`ask-${card.id}`} className="dh-sr-only">
               Ask about this card
             </label>
-            <input
+            <textarea
+              ref={inputRef}
               id={`ask-${card.id}`}
-              type="text"
+              rows={1}
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
+              onKeyDown={(event) => {
+                // Enter sends; Shift+Enter starts a new line.
+                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                void ask(question);
+              }}
               placeholder={threadLength > 0 ? "Ask a follow-up" : "Ask about this card"}
               maxLength={1000}
-              disabled={phase === "asking"}
             />
             <button type="submit" aria-label="Send" disabled={!question.trim() || !!phase}>
               <i className="ri-arrow-up-line" aria-hidden />

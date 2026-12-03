@@ -15,3 +15,4 @@ export * from "./helper-model.js";
 export * from "./deck-agent.js";
 export * from "./card-writer.js";
 export * from "./style-profile.js";
+export * from "./web-search.js";

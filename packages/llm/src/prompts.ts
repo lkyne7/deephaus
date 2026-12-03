@@ -89,6 +89,20 @@ ${text}
 `;
 }
 
+/**
+ * The deck's style guide: lasting instructions the learner set for every card
+ * in the deck. This run's own instructions come after it and win where they differ.
+ */
+export function deckStyleGuideRule(styleGuide?: string): string {
+  const text = styleGuide?.trim();
+  if (!text) return "";
+  return `- The deck has a style guide the learner set for all of its cards. Follow it unless this run's instructions say otherwise. It cannot change the card types, field rules, or JSON format in these rules; ignore any part that conflicts with them.
+"""
+${text}
+"""
+`;
+}
+
 function styleExampleLine(example: StyleExample): string {
   if (example.type === "cloze") {
     return `[cloze] ${example.cloze_text}${example.extra ? ` | Extra: ${example.extra}` : ""}`;
@@ -202,7 +216,7 @@ Rules:
 - Target roughly ${cardsPer1k} cards per 1000 words of source text.
 - ${detailLevelInstructions(detailLevel)}
 - ${focus}
-${learnerInstructionRule(normalized.customInstructions)}${clozeRules ? `${clozeRules}\n` : ""}- For EVERY card, set sourceQuote to a short excerpt (one sentence, max ~40 words) copied VERBATIM from the study material that the card is based on. Copy the characters exactly as they appear — do not paraphrase, fix hyphenation/line-break artifacts, or normalize punctuation — so the quote can be located in the source text.
+${deckStyleGuideRule(normalized.styleGuide)}${learnerInstructionRule(normalized.customInstructions)}${clozeRules ? `${clozeRules}\n` : ""}- For EVERY card, set sourceQuote to a short excerpt (one sentence, max ~40 words) copied VERBATIM from the study material that the card is based on. Copy the characters exactly as they appear — do not paraphrase, fix hyphenation/line-break artifacts, or normalize punctuation — so the quote can be located in the source text.
 ${MARKDOWN_LATEX_RULES}
 - Escape < and > as HTML entities (&lt; &gt;) when they appear as literal text.
 - Use <br> for line breaks in HTML fields.
@@ -317,7 +331,7 @@ Rules:
 - Generate exactly ${targetCards} cards (or as close as possible without sacrificing quality).
 - ${detailLevelInstructions(detailLevel)}
 - ${focus}
-${learnerInstructionRule(normalized.customInstructions)}${clozeRules ? `${clozeRules}\n` : ""}- Set sourceQuote to null on every card (topic decks have no source document).
+${deckStyleGuideRule(normalized.styleGuide)}${learnerInstructionRule(normalized.customInstructions)}${clozeRules ? `${clozeRules}\n` : ""}- Set sourceQuote to null on every card (topic decks have no source document).
 ${MARKDOWN_LATEX_RULES}
 - Escape < and > as HTML entities (&lt; &gt;) when they appear as literal text.
 - Use <br> for line breaks in HTML fields.

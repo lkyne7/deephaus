@@ -18,6 +18,7 @@ type Props = {
   initialImportMode?: DeckImportMode | null;
   initialPrompt?: string | null;
   initialComposer?: CreateComposerParams;
+  initialNew?: boolean;
   greetingName?: string | null;
 };
 
@@ -28,6 +29,7 @@ export function CreateDeckPageClient({
   initialImportMode,
   initialPrompt,
   initialComposer,
+  initialNew,
   greetingName,
 }: Props) {
   const online = useOnline();
@@ -45,6 +47,7 @@ export function CreateDeckPageClient({
         initialImportMode={initialImportMode}
         initialPrompt={initialPrompt}
         initialComposer={initialComposer}
+        initialNew={initialNew}
         greetingName={greetingName}
       />
     </>

@@ -12,8 +12,9 @@ import {
   type StyleCard,
   type StyleSignal,
 } from "@deephaus/shared";
-import { distillStylePreferences } from "@deephaus/llm";
+import { distillStylePreferences, type RatedReply } from "@deephaus/llm";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { FEEDBACK_SAMPLE_CARDS, replyFeedbackReasonLabel } from "@/lib/create-agent/feedback";
 
 /**
  * Adaptive generation on the server: reads what a person did to earlier cards,
@@ -90,6 +91,35 @@ function toSignal(row: SignalRow): StyleSignal | null {
   };
 }
 
+function toRatedReply(row: SignalRow): RatedReply | null {
+  if (row.kind !== "feedback" || !row.after || typeof row.after !== "object") return null;
+  const data = row.after as Record<string, unknown>;
+  if (data.rating !== "up" && data.rating !== "down") return null;
+  const reasons = Array.isArray(data.reasons)
+    ? data.reasons.filter((reason): reason is string => typeof reason === "string").map(replyFeedbackReasonLabel)
+    : [];
+  const cards = Array.isArray(data.cards) ? data.cards.map(styleCard).filter((card): card is StyleCard => Boolean(card)) : [];
+  return {
+    projectId: row.project_id,
+    rating: data.rating,
+    reasons,
+    comment: row.note,
+    request: typeof data.request === "string" ? data.request : null,
+    cards,
+    at: row.updated_at,
+  };
+}
+
+/**
+ * How much a piece of evidence counts towards learning again. A thumbs down
+ * that says what was wrong is the person telling us outright, so it alone is
+ * enough to relearn the deck's preferences before the next run there.
+ */
+function evidenceWeight(rated?: RatedReply): number {
+  if (rated?.rating === "down" && (rated.reasons.length > 0 || Boolean(rated.comment))) return DECK_RELEARN_AFTER;
+  return 1;
+}
+
 /** Whether the person has adaptive generation on. It is on unless they turned it off. */
 export async function isAdaptiveGenerationEnabled(
   supabase: SupabaseClient,
@@ -144,6 +174,78 @@ export async function recordRunInstruction(
   } catch {
     // Learning is best effort; the run itself already has the instruction.
   }
+}
+
+export interface ReplyFeedbackInput {
+  userId: string;
+  projectId: string;
+  /** The rating's own id, made by the page, so a changed vote updates the same row. */
+  feedbackId: string;
+  /** Null clears the rating. */
+  rating: "up" | "down" | null;
+  reasons?: string[];
+  comment?: string;
+  /** What the person asked for, and what the assistant answered. */
+  request?: string;
+  reply?: string;
+  /** Cards that reply wrote or changed. */
+  cardIds?: string[];
+}
+
+/**
+ * Save a thumbs up or down on a Create assistant reply as evidence for the
+ * next learning pass, with a few of the cards it was about as they stood when
+ * rated. Returns false when adaptive generation is off (nothing is kept).
+ */
+export async function recordReplyFeedback(supabase: SupabaseClient, input: ReplyFeedbackInput): Promise<boolean> {
+  if (input.rating === null) {
+    const { error } = await supabase
+      .from("card_style_signals")
+      .delete()
+      .eq("id", input.feedbackId)
+      .eq("user_id", input.userId);
+    if (error) throw new Error(error.message);
+    return true;
+  }
+  if (!(await isAdaptiveGenerationEnabled(supabase, input.userId))) return false;
+
+  let cards: StyleCard[] = [];
+  const ids = [...new Set(input.cardIds ?? [])].slice(0, 50);
+  if (ids.length) {
+    const { data } = await supabase
+      .from("cards")
+      .select(`id, ${CARD_FIELDS}, generation_jobs!inner(sources!inner(project_id))`)
+      .eq("generation_jobs.sources.project_id", input.projectId)
+      .in("id", ids)
+      .neq("type", "image-occlusion")
+      .limit(FEEDBACK_SAMPLE_CARDS);
+    cards = ((data ?? []) as unknown as Array<StyleCard>).map((row) => styleCard(row)).filter((card): card is StyleCard => Boolean(card));
+  }
+  const clipText = (text: string | undefined, max: number) => {
+    const clean = text?.replace(/\s+/g, " ").trim() ?? "";
+    return clean ? clean.slice(0, max) : null;
+  };
+  const now = new Date().toISOString();
+  const { error } = await supabase.from("card_style_signals").upsert(
+    {
+      id: input.feedbackId,
+      user_id: input.userId,
+      project_id: input.projectId,
+      kind: "feedback",
+      after: {
+        rating: input.rating,
+        reasons: (input.reasons ?? []).slice(0, 8),
+        request: clipText(input.request, 600),
+        reply: clipText(input.reply, 800),
+        cards,
+      },
+      note: clipText(input.comment, 1000),
+      updated_at: now,
+    },
+    { onConflict: "id" },
+  );
+  if (error) throw new Error(error.message);
+  return true;
 }
 
 export interface LearnedStyleSummary {
@@ -348,16 +450,19 @@ export async function loadGenerationStyle(
 
     const signals = usableStyleSignals(signalRows.flatMap((row) => toSignal(row) ?? []));
     const instructions = signalRows.filter((row) => row.kind === "instruction" && row.note);
+    const feedback = signalRows.flatMap((row) => toRatedReply(row) ?? []);
     const isNew = (at: string, profile: ProfileRow | undefined) =>
       !profile?.signals_through || at > profile.signals_through;
     const evidenceTimes = [
-      ...signals.map((signal) => ({ at: signal.at, projectId: signal.projectId })),
-      ...instructions.map((row) => ({ at: row.updated_at, projectId: row.project_id })),
+      ...signals.map((signal) => ({ at: signal.at, projectId: signal.projectId, weight: evidenceWeight() })),
+      ...instructions.map((row) => ({ at: row.updated_at, projectId: row.project_id, weight: evidenceWeight() })),
+      ...feedback.map((rated) => ({ at: rated.at, projectId: rated.projectId, weight: evidenceWeight(rated) })),
     ];
-    const newInDeck = evidenceTimes.filter(
-      (item) => item.projectId === input.projectId && isNew(item.at, deckProfile),
-    ).length;
-    const newAnywhere = evidenceTimes.filter((item) => isNew(item.at, learnerProfile)).length;
+    const weigh = (items: typeof evidenceTimes) => items.reduce((sum, item) => sum + item.weight, 0);
+    const newInDeck = weigh(
+      evidenceTimes.filter((item) => item.projectId === input.projectId && isNew(item.at, deckProfile)),
+    );
+    const newAnywhere = weigh(evidenceTimes.filter((item) => isNew(item.at, learnerProfile)));
     const neverLearned = !learnerProfile && evidenceTimes.length >= MIN_STYLE_SIGNALS;
     const shouldLearn =
       !profileResult.error &&
@@ -366,7 +471,11 @@ export async function loadGenerationStyle(
 
     if (shouldLearn) {
       const otherDeckIds = [
-        ...new Set(signals.map((signal) => signal.projectId).filter((id): id is string => Boolean(id) && id !== input.projectId)),
+        ...new Set(
+          [...signals, ...feedback]
+            .map((item) => item.projectId)
+            .filter((id): id is string => Boolean(id) && id !== input.projectId),
+        ),
       ];
       const deckNames: Record<string, string> = {};
       if (otherDeckIds.length) {
@@ -382,6 +491,7 @@ export async function loadGenerationStyle(
             handWritten: cards.handWritten,
             deckInstructions: instructions.filter((row) => row.project_id === input.projectId).map((row) => row.note!),
             otherInstructions: instructions.filter((row) => row.project_id !== input.projectId).map((row) => row.note!),
+            feedback,
             previous: { learner, deck: deckLearned },
           },
           llmConfig(),

@@ -139,6 +139,8 @@ type Props = {
   onGenerateFromSelection?: (text: string) => void;
   /** Disable the selection Generate action while a job is already running. */
   generateFromSelectionDisabled?: boolean;
+  /** Attach the selected passage to the chat composer, to ask about it (Create page). */
+  onAskAboutSelection?: (text: string) => void;
   /** Starts reviewed image-occlusion creation from the selected source image. */
   onCreateOcclusionFromImage?: (selection: SourceImageSelection) => void | Promise<void>;
   createOcclusionDisabled?: boolean;
@@ -159,6 +161,7 @@ export const SourceDocumentEditor = memo(function SourceDocumentEditor({
   showToolbar = true,
   onGenerateFromSelection,
   generateFromSelectionDisabled = false,
+  onAskAboutSelection,
   onCreateOcclusionFromImage,
   createOcclusionDisabled = false,
 }: Props) {
@@ -297,6 +300,7 @@ export const SourceDocumentEditor = memo(function SourceDocumentEditor({
       showToolbar={showToolbar}
       onGenerateFromSelection={onGenerateFromSelection}
       generateFromSelectionDisabled={generateFromSelectionDisabled}
+      onAskAboutSelection={onAskAboutSelection}
       onCreateOcclusionFromImage={onCreateOcclusionFromImage}
       createOcclusionDisabled={createOcclusionDisabled}
     />
@@ -316,6 +320,7 @@ function SourceDocumentEditorInner({
   showToolbar = true,
   onGenerateFromSelection,
   generateFromSelectionDisabled = false,
+  onAskAboutSelection,
   onCreateOcclusionFromImage,
   createOcclusionDisabled = false,
 }: {
@@ -331,6 +336,7 @@ function SourceDocumentEditorInner({
   showToolbar?: boolean;
   onGenerateFromSelection?: (text: string) => void;
   generateFromSelectionDisabled?: boolean;
+  onAskAboutSelection?: (text: string) => void;
   onCreateOcclusionFromImage?: (selection: SourceImageSelection) => void | Promise<void>;
   createOcclusionDisabled?: boolean;
 }) {
@@ -588,6 +594,12 @@ function SourceDocumentEditorInner({
         // block of a few characters (a page number, a lone word) would otherwise
         // match almost any quote and win before the real passage.
         if (text && (text.includes(needle) || (text.length >= 24 && needle.includes(text.slice(0, 48))))) {
+          // In a list or table, the item that holds it, not the whole list.
+          for (const inner of Array.from(el.querySelectorAll<HTMLElement>("li, td, th, p"))) {
+            if (inner.querySelector("li")) continue;
+            const innerText = (inner.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+            if (innerText.includes(needle)) return inner;
+          }
           return el;
         }
       }
@@ -785,6 +797,7 @@ function SourceDocumentEditorInner({
             onEdit={markEdited}
             onGenerateFromSelection={onGenerateFromSelection}
             generateFromSelectionDisabled={generateFromSelectionDisabled}
+            onAskAboutSelection={onAskAboutSelection}
             headingLevels={[1, 2, 3]}
             showCode
             showBlockquote

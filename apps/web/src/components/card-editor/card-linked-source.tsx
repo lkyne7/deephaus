@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { CardSourceLocation } from "@deephaus/shared";
 import { unlinkCardFromSourceApi } from "@/lib/cards/update";
-import { formatSegmentLabel } from "@/lib/sources/chunks";
+import { webSourceUrl } from "@/lib/sources/chunks";
+import { describeSection, isBlockRef, sectionLabel } from "@/lib/sources/section-names";
 
 function truncate(text: string, max = 200): string {
   const t = (text ?? "").replace(/\s+/g, " ").trim();
@@ -75,7 +76,11 @@ export function CardLinkedSource({
 
   // Prefer the card's exact evidence quote; fall back to the chunk excerpt.
   const snippet = (quote ?? "").trim() || (data?.quote ?? "").trim() || chunkExcerpt(data?.content);
-  const ref = (sourceRef ?? "").trim() ? formatSegmentLabel(sourceRef!) : data?.label;
+  // A numbered block ("Section 3") is named by its heading or opening words.
+  const refValue = (sourceRef ?? "").trim() || data?.sourceRef || "";
+  const ref = refValue
+    ? sectionLabel(refValue, isBlockRef(refValue) && data?.content ? describeSection(refValue, data.content) : null)
+    : data?.label;
   const hasLink = Boolean(snippet || ref);
 
   if (cleared || !hasLink) return null;
@@ -96,8 +101,17 @@ export function CardLinkedSource({
   }
 
   const sourceId = data?.sourceId;
+  // Cards researched on the web keep the page they came from.
+  const webUrl = webSourceUrl((sourceRef ?? "").trim() || data?.sourceRef || "");
   let view: React.ReactNode = null;
-  if (sourceId && onViewSource) {
+  if (webUrl) {
+    view = (
+      <a href={webUrl} target="_blank" rel="noopener noreferrer nofollow">
+        Open page
+        <i className="ri-external-link-line" aria-hidden />
+      </a>
+    );
+  } else if (sourceId && onViewSource) {
     view = (
       <button type="button" onClick={() => onViewSource({ sourceId, snippet })}>
         View in source

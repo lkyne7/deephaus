@@ -93,6 +93,8 @@ export type BackgroundTask = {
   exportLocalUri?: string;
   /** Deck a generation task adds to, named in the finished banner. */
   deckName?: string;
+  /** The person stopped this run; the cards it had made stay. */
+  stopped?: boolean;
   /**
    * On a failed task: the phone stopped waiting, but the server job had not ended.
    * It is still looked at now and then, so the row can put itself right if the job
@@ -189,6 +191,19 @@ type BackgroundTasksContextValue = {
     settings?: Partial<GenerationSettings>,
     meta?: GenerationTaskMeta,
   ) => string;
+  /**
+   * Makes cards from a source already in the deck, or just some of its
+   * sections (chunk indices), as Create's outline checklist does.
+   */
+  startGenerationFromSource: (
+    projectId: string,
+    sourceId: string,
+    title: string,
+    settings?: Partial<GenerationSettings>,
+    meta?: GenerationTaskMeta & { chunkIndices?: number[] },
+  ) => string;
+  /** Stops a running generation; the cards it already made stay. */
+  stopGeneration: (taskId: string) => Promise<void>;
   startAnkiImport: (
     uri: string,
     filename: string,
@@ -975,6 +990,62 @@ function AccountBackgroundTasks({
     [appendTask, handleGenerationJob, updateTask],
   );
 
+  const startGenerationFromSource = useCallback(
+    (
+      projectId: string,
+      sourceId: string,
+      title: string,
+      settings?: Partial<GenerationSettings>,
+      meta?: GenerationTaskMeta & { chunkIndices?: number[] },
+    ) => {
+      const taskId = createTaskId();
+      appendTask({
+        id: taskId,
+        kind: "generation",
+        title,
+        phase: "generating",
+        status: "running",
+        progress: 8,
+        projectId,
+        deckName: meta?.deckName,
+        createdAt: Date.now(),
+      });
+
+      void (async () => {
+        try {
+          const result = await api.startGeneration(sourceId, settings, { chunkIndices: meta?.chunkIndices });
+          handleGenerationJob(taskId, result.job);
+        } catch (error) {
+          updateTask(taskId, {
+            status: "failed",
+            error: error instanceof Error ? error.message : "Generation failed",
+          });
+        }
+      })();
+
+      return taskId;
+    },
+    [appendTask, handleGenerationJob, updateTask],
+  );
+
+  const stopGeneration = useCallback(
+    async (taskId: string) => {
+      const jobId = tasksRef.current.find((task) => task.id === taskId)?.jobId;
+      if (!jobId) return;
+      const result = (await api.cancelJob(jobId)) as { card_count?: number } | undefined;
+      stopPolling(taskId);
+      updateTask(taskId, {
+        status: "ready",
+        phase: "generating",
+        progress: 100,
+        cardsAdded: result?.card_count ?? tasksRef.current.find((task) => task.id === taskId)?.cardsAdded ?? 0,
+        stopped: true,
+        error: null,
+      });
+    },
+    [stopPolling, updateTask],
+  );
+
   const startAnkiExportPolling = useCallback(
     (taskId: string, jobId: string, options?: PollOptions) => {
       const stall = createStallTracker();
@@ -1387,6 +1458,8 @@ function AccountBackgroundTasks({
       startGenerationFromYoutube,
       startGenerationFromWebsite,
       startGenerationFromTopic,
+      startGenerationFromSource,
+      stopGeneration,
       startAnkiImport,
       startAnkiExport,
     }),
@@ -1403,6 +1476,8 @@ function AccountBackgroundTasks({
       startGenerationFromYoutube,
       startGenerationFromWebsite,
       startGenerationFromTopic,
+      startGenerationFromSource,
+      stopGeneration,
       startAnkiImport,
       startAnkiExport,
     ],
