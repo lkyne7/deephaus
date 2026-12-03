@@ -2385,3 +2385,19 @@ The built-in browser's background tab delivered no scroll events and did not run
 **Not tested:** signed-in checks on production (same build as staging); Safari, where `transition-behavior: allow-discrete` falls back to flipping `overflow` at once; narrow windows under 900px.
 
 Rollback reference: web `dpl_2sUFEbzCzHai4pRmSkJjTa2SS2aA` (source `566c077`, the #167 release).
+
+## Web release — December 3, 2026: study top bar without the "1 of 10" counter
+
+Release source: `ab1e31c8` on `main` (#169, merged on top of #168's release `025e5efa`, so it carries #167 and #168 unchanged). Web only. No migration, no PowerSync change, no worker change, no environment change. Peer sessions were told before the deploy and held theirs.
+
+- **What changes (web and desktop):** the study header no longer shows the "N of M" position under the deck title. The progress bar stays, and the counts under the grades already show what is left. `StudyHeader` lost its `position` prop. The missed-card look-over screen keeps its own counter.
+
+**Validation:** web vitest 191 files and 1,210 tests passed; web `tsc` and `eslint` clean; PR CI passed.
+
+**Staging:** `dpl_BgSogFYsRcPSyUAmnCG1QFB3mpaR`, release ID `ab1e31c8` found in the served chunks. `/api/health` returned 503 only because the staging Anki worker (run on Luke's Mac) was down; the database and extraction worker were ok.
+
+**Production:** `dpl_7hfnTftcemoEVM8Eqzzdzsxbx9Sg`, release ID `ab1e31c8` found in the served chunks, alias `www.deephaus.ai`. `/`, `/login` and `/api/health` returned 200 (database, extraction and Anki workers ok). Before deploying, the live release `025e5efa` was confirmed to be an ancestor of `ab1e31c8`, and no deployment was building.
+
+**Not tested:** a signed-in study session on staging or production (the change only removes one line of text).
+
+Rollback reference: web `dpl_9hdQdzcum2Q142n3aJM3gVzziNWh` (source `025e5efa`, the #168 release).
