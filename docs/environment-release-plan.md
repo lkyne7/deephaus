@@ -2115,3 +2115,19 @@ Release source: `21d5207` on `main` (#155, on top of #153's release `3844ed9`; #
 **Not tested:** signed in on production; the panel surviving a real batch boundary and "Study both" on a real finish page (both need grading).
 
 Rollback reference: web `dpl_AS6v5NhbpcpJkzTTyoFzH3KHwfoB` (source `3844ed9`, the #153 release).
+
+## Web release — December 2, 2026: web mic voice prompts
+
+Release source: `7ae09ed` on `main` (#157, on top of #155's release `21d5207`). No migration, worker, PowerSync or environment change; web only (the phone records through its own path). #154, merged after as `274e509`, is not part of this deploy.
+
+- **What changes:** voice prompts on Home and Create kept failing with "We couldn't hear anything". The mic dot now scales with the live input level (Web Audio meter, `lib/voice/level-meter.ts`); a recording whose loudest moment stays below about -66 dBFS is not uploaded, and the message names the input device; `transcribeDictation` retries once without the spelling prompt when the first pass is empty; the transcribe route logs `[voice transcribe] empty transcript` (type, bytes, extension) before its 422.
+
+**Validation:** at the PR head, the Launch checks steps run locally (GitHub skipped the PR run): package build, web/mobile/desktop/extraction-worker typecheck, web lint, 1,128 web tests (180 files, including 5 new level-meter tests; the motion-token test caught a hardcoded transition duration, fixed in `eebe605`), extraction-worker and local-db tests, `test:launch`, `typecheck:e2e`. Desktop tests skipped (no desktop change). Local dev against staging: Playwright with fake-audio speech clips transcribed on Home and Create; Luke's real mic in Chrome transcribed on the first try.
+
+**Staging:** `dpl_2haBB627ymKKPUiEszmFQGXNVMew`, release ID `7ae09ed` found in `main-app-*.js`; the `--dh-voice-level` CSS is served. Signed in (built-in browser), a spoken m4a clip sent to `/api/voice/transcribe` returned 200 `"Krebs cycle cards."` in 1.5 s.
+
+**Production:** `dpl_9L9RfPWZkfByfLpdos3KbZDcECoz`, release ID `7ae09ed` found in the served chunks, alias `www.deephaus.ai`; the mic CSS is served. `/api/health` 200; `/api/voice/transcribe` signed out returns 401. The live release `21d5207` was an ancestor of `7ae09ed` before deploying.
+
+**Not tested:** a signed-in voice prompt on production. If one still comes back empty, the new log line shows what the server received.
+
+Rollback reference: web `dpl_jmLe7vN3RxcHu8ic5ddaNdbkhZLs` (source `21d5207`, the #155 release).
