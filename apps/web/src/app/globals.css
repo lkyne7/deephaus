@@ -1206,6 +1206,14 @@ button.notion-sidebar-item:focus-visible {
 a { color: inherit; text-decoration: none; }
 button { font-family: inherit; cursor: pointer; }
 input, textarea, select { font-family: inherit; }
+/* Text boxes grow with what's typed in them and have no handle to drag them
+   taller. Browsers without field-sizing get the same from TextareaAutoGrow. */
+textarea {
+  resize: none;
+  field-sizing: content;
+  max-height: 60vh;
+  overflow-y: auto;
+}
 
 /* Kill the browser’s default orange/gold focus outline (esp. on buttons).
    Controls that need a ring use .btn:focus-visible, inputs, etc. instead. */
@@ -1408,7 +1416,9 @@ input[type="radio"] {
   transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
 .input { padding: 10px 14px; }
-.textarea { padding: 12px 14px; line-height: 22px; resize: vertical; min-height: 200px; }
+.textarea { padding: 12px 14px; line-height: 22px; min-height: 70px; }
+/* Two lines when empty, so a multi-line box doesn't read as a one-line field. */
+textarea.input { min-height: 62px; }
 .input:focus, .textarea:focus {
   border-color: var(--fg-quaternary);
 }
@@ -1644,31 +1654,6 @@ input[type="radio"] {
   font: 400 13px/16px var(--font-sans);
   color: var(--fg-quaternary);
   white-space: nowrap;
-}
-
-.dh-create-cards-header__selected {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font: 500 13px/18px var(--font-sans);
-  color: var(--accent-ink);
-  white-space: nowrap;
-}
-
-.dh-create-cards-header__selected-link {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  font: 400 12.5px/16px var(--font-sans);
-  color: var(--accent-ink);
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.dh-create-cards-header__selected-link:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .dh-create-cards-header__actions {
@@ -2490,3 +2475,23 @@ input[type="radio"] {
 .dh-empty { padding: 40px 20px; text-align: center; }
 .dh-empty h2 { margin: 0 0 2px; font: 400 21px/27px var(--font-serif); color: var(--fg-primary); }
 .dh-empty p { margin: 0 0 12px; font: 400 13.5px/20px var(--font-sans); color: var(--fg-quaternary); }
+
+/* Recents rows with Create work in flight: a spinner while generating, a dot for
+   cards not opened yet, a warning when a run failed (like Claude's chat list). */
+.notion-sidebar-recent-status { display: inline-flex; flex: none; align-items: center; gap: 6px; }
+.notion-sidebar-recent-spinner { flex: none; font-size: 12px; color: var(--fg-tertiary); }
+.notion-sidebar-recent-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.notion-sidebar-recent-failed { flex: none; font-size: 14px; color: var(--danger); }
+.notion-sidebar-recent.is-ready .notion-sidebar-recent-name { color: var(--fg-primary); font-weight: 500; }
+
+/* The small card beside a count of cards (lib/card-icon.ts). */
+.dh-card-icon {
+  flex: none;
+  width: 11px;
+  height: 9px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

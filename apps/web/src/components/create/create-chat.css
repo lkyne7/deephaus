@@ -61,7 +61,6 @@
 .dhc-composer--docked {
   padding: 10px 10px 8px;
   border-radius: 16px;
-  box-shadow: var(--shadow-sm);
 }
 
 .dhc-composer--drop {
@@ -245,8 +244,23 @@
   transition: background var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease);
 }
 
-.dhc-send:hover:not(:disabled) {
+.dhc-send:hover:not(:disabled):not(.dhc-working) {
   background: var(--accent-hover);
+}
+
+/* Under a reply the person stopped. */
+.dhc-agent__stopped {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--fg-tertiary);
+}
+
+/* Stop, in the send slot while a reply or generation runs: a small square, like Claude. */
+.dhc-stop__square {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: currentColor;
 }
 
 .dhc-send:disabled {
@@ -794,28 +808,36 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding-bottom: 12px;
+  /* Room at the sides, so replies don't sit on the pane's edges and their
+     actions (which hang slightly left of the text) aren't clipped. */
+  padding: 0 12px 12px;
 }
 
 .dhc-msg {
   overflow-wrap: anywhere;
 }
 
+/* Claude-style: your message in a soft bubble, replies as plain sans-serif text. */
 .dhc-msg--user {
   align-self: flex-end;
   max-width: 85%;
   padding: 9px 14px;
-  border-radius: 14px;
+  border-radius: 18px;
   background: var(--bg-surface-2);
   color: var(--fg-primary);
-  font: 400 14px/21px var(--font-sans);
+  font: 400 15px/22px var(--font-sans);
   white-space: pre-wrap;
 }
 
 .dhc-msg--assistant,
 .dhc-intro {
-  font: 400 16px/1.5 var(--font-serif);
+  font: 400 15px/24px var(--font-sans);
   color: var(--fg-primary);
+}
+
+/* The jump button takes no room; cancel the thread's gap before it. */
+.dhc-thread > .dh-chat-jump {
+  margin-top: -14px;
 }
 
 .dhc-msg--assistant {
@@ -1255,43 +1277,20 @@
   background: var(--accent);
 }
 
+/* The app's search box (.untitled-search), sized to the header's 32px controls. */
 .dhc-search {
   flex: 1;
+  flex-shrink: 1;
   min-width: 60px;
   max-width: 260px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
+  height: 32px;
   padding: 0 10px;
-  border-radius: 8px;
-  background: var(--hover);
-  color: var(--fg-quaternary);
-  font-size: 14px;
+  border-radius: 9px;
   cursor: text;
 }
 
-.dhc-search:focus-within {
-  box-shadow: var(--focus-ring);
-}
-
-.dhc-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--fg-primary);
-  font: 400 13px/1 var(--font-sans);
-}
-
-.dhc-search input::placeholder {
-  color: var(--fg-quaternary);
-  opacity: 1;
-}
-
-.dhc-search input::-webkit-search-cancel-button {
-  cursor: pointer;
+.dhc-search > i {
+  font-size: 15px;
 }
 
 .dhc-filterbar {
@@ -1301,76 +1300,49 @@
   padding: 0 16px 8px;
 }
 
-.dhc-fchip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
+/* Sort and filter pills: the Cards page's, a size down to suit the narrower column. */
+.dhc-filterbar.dh-bench-filters {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dhc-filterbar .dh-bench-filter {
+  max-width: 200px;
+}
+
+.dhc-filterbar .dh-bench-filter .untitled-menu-select__trigger {
   height: 28px;
-  padding: 0 4px 0 10px;
-  border-radius: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--border-secondary);
+  font-size: 12.5px;
+}
+
+.dhc-filterbar .dh-bench-filter[data-active] .untitled-menu-select__trigger {
+  border-color: var(--accent-soft);
   background: var(--accent-soft);
   color: var(--accent-ink);
-  font: 500 12.5px/1 var(--font-sans);
 }
 
-.dhc-fchip__label {
-  overflow: hidden;
+.dhc-filterbar__clear {
+  height: 28px;
+}
+
+/* Room under the last row for the floating selection bar. */
+.dhc-rows.dh-create-cards-list[data-selecting] {
+  padding-bottom: 76px;
+}
+
+/* The selection bar's actions keep their icon and label on one line. */
+.dh-create-cards-pane .dh-bench-bulk__bar .btn-sm {
+  gap: 6px;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
-.dhc-fchip button {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.dhc-fchip button:hover {
-  background: var(--accent-soft);
-}
-
-/* --- Compact card rows, grouped by source -------------------------------- */
+/* --- Compact card rows ------------------------------------------------------ */
 
 .dhc-rows.dh-create-cards-list {
   gap: 0;
   padding: 0 8px 24px 10px;
-}
-
-.dhc-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  margin-top: 6px;
-  padding: 0 12px;
-  font: 500 13px/18px var(--font-sans);
-  color: var(--fg-secondary);
-}
-
-.dhc-group > i {
-  color: var(--fg-quaternary);
-  font-size: 14px;
-}
-
-.dhc-group__title {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.dhc-group__count {
-  margin-left: auto;
-  flex-shrink: 0;
-  font: 400 12.5px/18px var(--font-sans);
-  color: var(--fg-quaternary);
 }
 
 /* Rows reuse the Cards browser's .dh-bench-row / .dh-cards-row styles
@@ -1474,7 +1446,7 @@
 }
 
 /* A narrow side panel keeps the card heading readable: Preview shows as its icon. */
-@container dhc-side (max-width: 520px) {
+@container dhc-side (max-width: 320px) {
   .dhc-side .card-study-preview-trigger-label {
     gap: 0;
     font-size: 0;
@@ -1682,7 +1654,8 @@
   box-sizing: border-box;
 }
 
-.dhc-left .dhc-chat__header .dh-seg > :is(button, a) {
+.dhc-left .dhc-chat__header .dh-seg > :is(button, a),
+.dhc-left .dhc-chat__header .dh-seg > .dh-hint > :is(button, a) {
   flex: 1 1 0;
   min-width: 0;
   justify-content: center;
@@ -1713,7 +1686,8 @@
   max-width: 220px;
 }
 
-.dhc-left .dhc-chat__header[data-crumb] > .dhc-menu-root--shrink:first-child {
+.dhc-left .dhc-chat__header[data-crumb] > .dhc-menu-root--shrink:first-child,
+.dhc-left .dhc-chat__header[data-crumb] > .dh-hint:first-child > .dhc-menu-root--shrink {
   flex: 0 1 auto;
   min-width: 34px;
 }
@@ -1832,7 +1806,8 @@ a.dhc-icon-btn {
   container: dhc-left / inline-size;
 }
 
-.dhc-left .dhc-chat__header > .dhc-menu-root--shrink:first-child {
+.dhc-left .dhc-chat__header > .dhc-menu-root--shrink:first-child,
+.dhc-left .dhc-chat__header > .dh-hint:first-child > .dhc-menu-root--shrink {
   min-width: 112px;
 }
 
@@ -1865,7 +1840,8 @@ a.dhc-icon-btn {
   .dhc-left .dhc-chat__header .dh-seg.dhc-left-tabs {
     width: auto;
   }
-  .dhc-left .dhc-chat__header .dhc-left-tabs > button {
+  .dhc-left .dhc-chat__header .dhc-left-tabs > button,
+  .dhc-left .dhc-chat__header .dhc-left-tabs > .dh-hint > button {
     width: 32px;
     padding: 0;
   }
@@ -1881,7 +1857,8 @@ a.dhc-icon-btn {
     right: 4px;
     margin: 0;
   }
-  .dhc-left-tabs > button {
+  .dhc-left-tabs > button,
+  .dhc-left-tabs > .dh-hint > button {
     position: relative;
   }
 }
@@ -1894,7 +1871,8 @@ a.dhc-icon-btn {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  padding: 28px 6px 16px;
+  /* Same side room as the chat thread (.dhc-thread). */
+  padding: 28px 12px 16px;
 }
 
 .dhc-welcome__head {
@@ -2167,6 +2145,80 @@ a.dhc-icon-btn {
   gap: 8px;
 }
 
+.dhc-agent__activity {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dhc-agent__activity-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-tertiary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dhc-agent__activity-toggle:hover {
+  color: var(--fg-secondary);
+  background: var(--bg-surface-2);
+}
+
+.dhc-agent__activity-toggle:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+  outline-offset: 1px;
+}
+
+.dhc-agent__activity-toggle > span:not(.dh-spinner) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhc-agent__activity-toggle > .dh-spinner {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.dhc-agent__activity-chevron {
+  flex-shrink: 0;
+  font-size: 14px;
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+
+.dhc-agent__activity[data-open] .dhc-agent__activity-chevron {
+  transform: rotate(180deg);
+}
+
+.dhc-agent__activity .dhc-agent__steps {
+  padding-left: 8px;
+  border-left: 1px solid var(--border-secondary);
+  animation: dhc-steps-in var(--motion-fast) var(--motion-ease);
+}
+
+@keyframes dhc-steps-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dhc-agent__activity .dhc-agent__steps { animation: none; }
+  .dhc-agent__activity-chevron { transition: none; }
+}
+
 .dhc-agent__steps {
   display: flex;
   flex-direction: column;
@@ -2207,11 +2259,6 @@ a.dhc-icon-btn {
   color: var(--fg-tertiary);
 }
 
-.dhc-agent__text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .dhc-agent__changes {
   display: flex;
   flex-wrap: wrap;
@@ -2224,4 +2271,1093 @@ a.dhc-icon-btn {
 .dhc-agent__changes .is-undone {
   text-decoration: line-through;
   color: var(--fg-quaternary);
+}
+
+/* --- Suggested replies: tappable next steps under the newest reply ------ */
+
+.dhc-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.dhc-suggestion {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  font: 500 13px/18px var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+
+.dhc-suggestion:hover {
+  background: var(--hover);
+  border-color: var(--border-primary);
+  color: var(--fg-primary);
+}
+
+.dhc-suggestion:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* --- Source outline: sections to pick before generating ----------------- */
+
+.dhc-outline {
+  margin-top: 10px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.dhc-outline__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-tertiary);
+  font: 500 13px/18px var(--font-sans);
+  color: var(--fg-primary);
+}
+
+.dhc-outline__head > i {
+  color: var(--fg-tertiary);
+}
+
+.dhc-outline__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhc-outline__list {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.dhc-outline__list li {
+  display: flex;
+  align-items: center;
+}
+
+.dhc-outline__list li > label {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Show a section in the source: quiet until the row is hovered or focused. */
+.dhc-outline__show {
+  flex: none;
+  margin-right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-size: 14px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.dhc-outline__list li:hover .dhc-outline__show,
+.dhc-outline__show:focus-visible {
+  opacity: 1;
+}
+
+.dhc-outline__show:hover {
+  color: var(--fg-primary);
+  background: var(--bg-surface-2);
+}
+
+.dhc-outline__show:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (hover: none) {
+  .dhc-outline__show { opacity: 1; }
+}
+
+.dhc-outline__list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  font: 400 13px/18px var(--font-sans);
+  color: var(--fg-primary);
+  cursor: pointer;
+}
+
+.dhc-outline__list label:hover {
+  background: var(--hover);
+}
+
+.dhc-outline__list label.is-done {
+  color: var(--fg-tertiary);
+  cursor: default;
+}
+
+.dhc-outline__list input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--action-primary-bg);
+}
+
+.dhc-outline__name {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.dhc-outline__name > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhc-outline__where {
+  color: var(--fg-tertiary);
+  font-size: 12px;
+}
+
+.dhc-outline__cards {
+  flex: none;
+  color: var(--fg-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dhc-outline__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-tertiary);
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-tertiary);
+}
+
+/* --- Reply feedback: what went wrong after a thumbs down ----------------- */
+
+.dhc-feedback__reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dhc-feedback__reason {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  font: 500 13px/18px var(--font-sans);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+
+.dhc-feedback__reason:hover {
+  background: var(--hover);
+  border-color: var(--border-primary);
+  color: var(--fg-primary);
+}
+
+.dhc-feedback__reason[aria-pressed="true"] {
+  border-color: var(--fg-primary);
+  background: var(--bg-surface-2);
+  color: var(--fg-primary);
+}
+
+.dhc-feedback__reason:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* A card row's section: names where in the source it came from; click to go there. */
+.dhc-row__section {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.dhc-row__section:hover {
+  color: var(--fg-secondary);
+  text-decoration-color: currentColor;
+}
+
+.dhc-row__section:focus-visible {
+  outline: none;
+  border-radius: 3px;
+  box-shadow: var(--focus-ring);
+}
+
+/* ---------------------------------------------------------------------------
+   A running generation, after Claude's research and artifact cards: a calm
+   surface with the phase shimmering, a timer, a hairline bar, and the newest
+   cards fading in underneath.
+   ------------------------------------------------------------------------- */
+.dhc-gen {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  animation: dhc-gen-in var(--motion-slow) var(--motion-ease-out);
+}
+
+@keyframes dhc-gen-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.dhc-gen__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Three small cards: the top one lifts off and slides to the back, over and over. */
+.dhc-gen__mark {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
+
+.dhc-gen__mark > span {
+  position: absolute;
+  left: 6px;
+  top: 7px;
+  width: 18px;
+  height: 14px;
+  border: 1.5px solid var(--fg-tertiary);
+  border-radius: 3.5px;
+  background: var(--bg-surface);
+  animation: dhc-gen-shuffle 2.4s var(--motion-ease) infinite;
+}
+
+.dhc-gen__mark > span:nth-child(1) { animation-delay: 0s; }
+.dhc-gen__mark > span:nth-child(2) { animation-delay: -0.8s; }
+.dhc-gen__mark > span:nth-child(3) { animation-delay: -1.6s; }
+
+@keyframes dhc-gen-shuffle {
+  0% { transform: translate(-3px, 3px); opacity: 0.45; z-index: 1; }
+  30% { transform: translate(0, 0); opacity: 0.75; z-index: 2; }
+  60% { transform: translate(3px, -3px); opacity: 1; z-index: 3; border-color: var(--fg-primary); }
+  80% { transform: translate(7px, -7px) rotate(8deg); opacity: 0; z-index: 3; }
+  81% { transform: translate(-3px, 3px); opacity: 0; z-index: 0; }
+  100% { transform: translate(-3px, 3px); opacity: 0.45; z-index: 1; }
+}
+
+.dhc-gen__titles {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.dhc-gen__phase {
+  font: 500 14px/20px var(--font-sans);
+}
+
+.dhc-gen__sub {
+  overflow: hidden;
+  font: 400 12.5px/17px var(--font-sans);
+  color: var(--fg-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhc-gen__time {
+  flex: none;
+  align-self: flex-start;
+  padding-top: 2px;
+  font: 400 12px/17px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-quaternary);
+}
+
+.dhc-gen__bar {
+  position: relative;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--hover);
+}
+
+.dhc-gen__bar > span {
+  position: relative;
+  display: block;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--fg-primary);
+  transition: width var(--motion-slow) var(--motion-ease);
+}
+
+/* A soft sheen travelling along the filled part, so a slow stretch still looks alive. */
+.dhc-gen__bar > span::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  transform: translateX(-100%);
+  animation: dhc-gen-sheen 1.8s var(--motion-ease) infinite;
+}
+
+.dhc-gen__bar.is-indeterminate > span {
+  width: 30%;
+  animation: dhc-gen-slide 1.4s var(--motion-ease) infinite;
+}
+
+@keyframes dhc-gen-sheen {
+  to { transform: translateX(100%); }
+}
+
+@keyframes dhc-gen-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(340%); }
+}
+
+.dhc-gen__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-tertiary);
+}
+
+.dhc-gen__stats {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhc-gen__count {
+  display: inline-block;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-primary);
+}
+
+.dhc-gen__eta {
+  color: var(--fg-quaternary);
+}
+
+.dhc-gen__stop {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 999px;
+  background: transparent;
+  font: 500 12px/16px var(--font-sans);
+  color: var(--fg-secondary);
+  cursor: pointer;
+}
+
+.dhc-gen__stop:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+.dhc-gen__stop:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.dhc-gen__stop:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.dhc-gen__stop > i {
+  font-size: 12px;
+}
+
+.dhc-gen__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--border-secondary);
+  list-style: none;
+}
+
+.dhc-gen__cards li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 0;
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-secondary);
+}
+
+.dhc-gen__cards li:not(:first-child) {
+  color: var(--fg-tertiary);
+}
+
+.dhc-gen__cards li > i {
+  flex: none;
+  font-size: 13px;
+  color: var(--fg-quaternary);
+}
+
+.dhc-gen__cards li > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A finished run's line settles in rather than snapping. */
+.dhc-gen-done {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  animation: dhc-gen-in var(--motion-slow) var(--motion-ease-out);
+}
+
+/* The check sits in the text's own line box, so it centres on the first line
+   whatever the message's font size, in Dekki teal. */
+.dhc-gen-done > i {
+  flex: none;
+  font-size: 17px;
+  line-height: inherit;
+  color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dhc-gen,
+  .dhc-gen-done,
+  .dhc-gen__mark > span,
+  .dhc-gen__bar > span::after { animation: none; }
+  .dhc-gen__bar.is-indeterminate > span { animation: none; width: 100%; opacity: 0.35; }
+}
+
+/* ==========================================================================
+   Assistant cards (agent-cards.tsx): a question's answers, a pick list,
+   proposed changes to review, and the plan of a long job. Siblings of the
+   source outline above, so they share its box, header and footer.
+   ========================================================================== */
+
+.dhc-ask,
+.dhc-picklist,
+.dhc-review {
+  margin-top: 10px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.dhc-picklist__head,
+.dhc-review__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-tertiary);
+  font: 500 13px/18px var(--font-sans);
+  color: var(--fg-primary);
+}
+
+.dhc-picklist__head > i,
+.dhc-review__head > i {
+  flex: none;
+  color: var(--fg-tertiary);
+}
+
+.dhc-picklist__title,
+.dhc-review__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhc-ask__foot,
+.dhc-picklist__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-tertiary);
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-tertiary);
+}
+
+.dhc-ask__foot > .btn,
+.dhc-picklist__foot > .btn,
+.dhc-review__head > .btn {
+  flex: none;
+}
+
+/* --- Question: tappable answers ------------------------------------------ */
+
+/* Rows sit 4px inside the box, so a focus ring is never clipped by it. */
+.dhc-ask__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+}
+
+.dhc-ask__option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-primary);
+  font: 400 13px/18px var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease);
+}
+
+.dhc-ask__option:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+button.dhc-ask__option:focus-visible,
+label.dhc-ask__option:has(input:focus-visible) {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+button.dhc-ask__option:disabled,
+label.dhc-ask__option:has(input:disabled) {
+  opacity: 0.6;
+  cursor: default;
+  background: transparent;
+}
+
+.dhc-ask__option input {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--action-primary-bg);
+}
+
+.dhc-ask__option input:focus-visible {
+  outline: none;
+}
+
+.dhc-ask__text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.dhc-ask__label {
+  font-weight: 500;
+}
+
+.dhc-ask__detail {
+  color: var(--fg-tertiary);
+  font-size: 12.5px;
+}
+
+/* --- Pick list: terms, objectives or topics to make cards for ------------- */
+
+.dhc-picklist__note,
+.dhc-picklist__summary {
+  margin: 0;
+  padding: 8px 12px 0;
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.dhc-picklist__summary {
+  font-variant-numeric: tabular-nums;
+}
+
+.dhc-picklist__list {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.dhc-picklist__list label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 12px;
+  font: 400 13px/18px var(--font-sans);
+  color: var(--fg-primary);
+  cursor: pointer;
+}
+
+.dhc-picklist__list label:hover {
+  background: var(--hover);
+}
+
+.dhc-picklist__list label:has(input:disabled) {
+  cursor: default;
+  background: transparent;
+}
+
+.dhc-picklist__list input {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--action-primary-bg);
+}
+
+.dhc-picklist__list input:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.dhc-picklist__status {
+  flex: none;
+  margin-right: -4px;
+  font-size: 15px;
+  line-height: 18px;
+}
+
+.dhc-picklist__status.is-covered { color: var(--success); }
+.dhc-picklist__status.is-partial { color: var(--orange-500); }
+.dhc-picklist__status.is-missing { color: var(--danger); }
+
+.dhc-picklist__name {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.dhc-picklist__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhc-picklist__detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  color: var(--fg-tertiary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.dhc-picklist__count {
+  flex: none;
+  color: var(--fg-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Review: proposed changes to accept or skip --------------------------- */
+
+/* As tall as the Accept all button, so the header keeps its height when the
+   button gives way to the summary. */
+.dhc-review__title {
+  line-height: 28px;
+}
+
+.dhc-review__done {
+  flex: none;
+  font-weight: 400;
+  font-size: 12.5px;
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dhc-review__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.dhc-review__item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  font: 400 13px/18px var(--font-sans);
+  color: var(--fg-primary);
+  overflow-wrap: anywhere;
+}
+
+.dhc-review__item + .dhc-review__item {
+  border-top: 1px solid var(--border-tertiary);
+}
+
+.dhc-review__item.is-decided {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block: 7px;
+  color: var(--fg-tertiary);
+}
+
+.dhc-review__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.dhc-review__summary {
+  min-width: 0;
+}
+
+.dhc-review__item.is-decided .dhc-review__summary {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhc-review__target {
+  font-weight: 500;
+}
+
+.dhc-review__label,
+.dhc-review__tag {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-surface-2);
+  color: var(--fg-tertiary);
+  font: 500 11.5px/16px var(--font-sans);
+}
+
+.dhc-review__reason {
+  margin: 0;
+  color: var(--fg-tertiary);
+  font-size: 12.5px;
+}
+
+.dhc-review__change {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-surface-2);
+}
+
+.dhc-review__change--tagged {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.dhc-review__change--tagged .dhc-review__tag {
+  background: var(--bg-elevated);
+  margin-top: 1px;
+}
+
+.dhc-review__diff {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dhc-review__field {
+  color: var(--fg-tertiary);
+  font-size: 12px;
+}
+
+.dhc-review__old {
+  color: var(--fg-tertiary);
+  text-decoration: line-through;
+}
+
+.dhc-review__new {
+  color: var(--fg-primary);
+  text-decoration: none;
+}
+
+.dhc-review__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.dhc-review__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dhc-review__cards li {
+  display: flex;
+  flex-direction: column;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-secondary);
+}
+
+.dhc-review__second {
+  color: var(--fg-secondary);
+  font-size: 12.5px;
+}
+
+.dhc-review__evidence {
+  margin: 0;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--border-secondary);
+  color: var(--fg-tertiary);
+  font-size: 12.5px;
+}
+
+/* As tall as its buttons, so swapping them for the spinner moves nothing. */
+.dhc-review__actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 30px;
+}
+
+.dhc-review__applying,
+.dhc-review__state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--fg-tertiary);
+}
+
+.dhc-review__applying > .dh-spinner {
+  font-size: 12px;
+}
+
+.dhc-review__state > i {
+  font-size: 14px;
+}
+
+.dhc-review__state.is-accepted {
+  color: var(--success);
+}
+
+.dhc-review__state.is-failed {
+  color: var(--danger);
+}
+
+/* --- Plan: the stages of a long job, above the reply ---------------------- */
+
+.dhc-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 400 12.5px/18px var(--font-sans);
+  color: var(--fg-tertiary);
+}
+
+.dhc-tasks li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Every mark fills the same 13px column, so labels line up and a stage
+   changing state moves nothing. */
+.dhc-tasks li > i {
+  flex: none;
+  width: 13px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.dhc-tasks li > .dh-spinner {
+  margin: 3px 0.5px;
+  font-size: 12px;
+}
+
+.dhc-tasks__dot {
+  flex: none;
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  margin: 5.5px 3px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.dhc-tasks li > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dhc-tasks li.is-done {
+  color: var(--fg-secondary);
+}
+
+.dhc-tasks li.is-done > i {
+  color: var(--fg-tertiary);
+}
+
+/* The current stage reads in the primary colour, with a quieter band sweeping it. */
+.dhc-tasks li.is-active {
+  color: var(--fg-primary);
+}
+
+.dhc-tasks li.is-active .dh-shimmer-text {
+  --shimmer-base: var(--fg-primary);
+  --shimmer-peak: var(--fg-quaternary);
+}
+
+/* Your newest message: a pencil beside it to reword it and send it again. */
+.dhc-msg-row--user {
+  align-self: flex-end;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 85%;
+  min-width: 0;
+}
+
+.dhc-msg-row--user > .dhc-msg--user {
+  align-self: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.dhc-msg__edit-button {
+  flex: none;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}
+
+.dhc-msg-row--user:hover > .dhc-msg__edit-button,
+.dhc-msg__edit-button:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .dhc-msg__edit-button {
+    opacity: 1;
+  }
+}
+
+.dhc-msg--editing {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(100%, 560px);
+  max-width: 100%;
+  white-space: normal;
+}
+
+.dhc-msg__edit {
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  resize: none;
+  outline: none;
+}
+
+.dhc-msg__edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* The exam a reply set up, as a link to its page. */
+.dhc-agent__exam {
+  align-self: flex-start;
+  text-decoration: none;
+}
+
+/* The sources a reply found and added, each opening in the source pane. */
+.dhc-agent__added {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dhc-agent__source {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.dhc-agent__source > i,
+.dhc-agent__source > .dhc-chip__hint {
+  flex-shrink: 0;
+}
+
+.dhc-agent__source-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

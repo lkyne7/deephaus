@@ -255,13 +255,25 @@ describe("POST /api/cards/[id]/explain/ask", () => {
     mocks.answerFollowUp.mockResolvedValue({
       text: "Usually the left side.",
       suggestion: { kind: "new_card", front: "Which hemisphere?", back: "Left" },
+      sources: [],
       model: "m",
     });
     const res = await ASK(post({ message: "Always the left?" }), ctx);
     const body = await res.json();
     expect(body.thread).toHaveLength(2);
     expect(body.thread[1].suggestion.kind).toBe("new_card");
+    // No search ran, so no empty sources list is stored.
+    expect(body.thread[1]).not.toHaveProperty("sources");
     expect(mocks.reserveAiCredits).toHaveBeenCalledWith(expect.objectContaining({ action: "card-explain-ask" }));
+  });
+
+  it("keeps the web pages an answer cited", async () => {
+    mocks.loadStoredExplanation.mockResolvedValue(savedRow({ explanation }));
+    const sources = [{ url: "https://www.ncbi.nlm.nih.gov/books/NBK526096/", title: "Broca Aphasia - StatPearls" }];
+    mocks.answerFollowUp.mockResolvedValue({ text: "In most people, yes.", suggestion: null, sources, model: "m" });
+    const res = await ASK(post({ message: "Is it always left?" }), ctx);
+    const body = await res.json();
+    expect(body.thread[1].sources).toEqual(sources);
   });
 
   it("refuses once the conversation is full", async () => {

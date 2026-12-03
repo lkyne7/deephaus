@@ -471,7 +471,7 @@
 }
 
 .dh-sd-textarea {
-  resize: vertical;
+  min-height: 58px;
 }
 
 .dh-sd-input:focus,

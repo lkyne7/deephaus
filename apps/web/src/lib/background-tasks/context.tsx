@@ -34,12 +34,14 @@ import {
   type GenerateResponse,
 } from "@/lib/background-tasks/api";
 import { goneAware, JOB_GONE_MESSAGE, jobGoneTracker } from "@/lib/background-tasks/job-gone";
+import { notifyTaskFinished } from "@/lib/background-tasks/notify";
 import { fitDeckName } from "@/lib/projects/deck-name";
 import { isAiCreditsExhaustedMessage } from "@/lib/credits/exhausted-message";
 import { selectedLocalEngine } from "@/lib/local-ai/preference";
 import { runLocalGeneration } from "@/lib/local-ai/run";
 import { ANKG_IMPORTS_BUCKET } from "@/lib/import/apkg-import-constants";
-import { DIRECT_UPLOAD_MAX_BYTES } from "@/lib/sources/file-types";
+import { DIRECT_UPLOAD_MAX_BYTES, detectSourceFileKind } from "@/lib/sources/file-types";
+import { prepareImageForUpload } from "@/lib/sources/prepare-image";
 import { fileSha256 } from "@/lib/sources/file-sha256";
 import { SLIM_UPLOAD_MIN_BYTES } from "@/lib/import/apkg-slim/constants";
 import { createClient } from "@/lib/supabase/client";
@@ -51,6 +53,13 @@ const SOURCE_FILES_BUCKET = "pdfs";
 // Hybrid OCR is the production PDF path. It preserves equations as LaTeX;
 // explicitly set the flag to "false" only for emergency rollback.
 const PDF_EXTRACTION_V2 = process.env.NEXT_PUBLIC_PDF_EXTRACTION_V2 !== "false";
+/** Reading a photo takes the vision model up to a minute or two. */
+const IMAGE_SOURCE_TIMEOUT_MS = 120_000;
+/**
+ * Transcribing an uploaded video or recording runs inside the request, and a
+ * full lecture takes minutes: wait as long as the route may run.
+ */
+const TRANSCRIPTION_TIMEOUT_MS = 300_000;
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const SUPABASE_PROJECT_REF =
   SUPABASE_URL.match(/https:\/\/([^.]+)\.supabase\.co/)?.[1] ?? "_";
@@ -88,6 +97,8 @@ export type BackgroundTask = {
   id: string;
   kind: BackgroundTaskKind;
   title: string;
+  /** The deck a generation or add-source task belongs to, when it has a name. */
+  deckName?: string;
   phase: BackgroundTaskPhase;
   status: BackgroundTaskStatus;
   progress: number;
@@ -136,6 +147,8 @@ export type StartDeckGenerationInput = {
     | "website"
     | "google-drive"
     | "video"
+    /** A photo or screenshot, read into a text source by a vision model. */
+    | "image"
     | "topic"
     | "notion";
   videoInputMode?: "upload" | "youtube";
@@ -472,6 +485,24 @@ function AccountBackgroundTasks({
     [],
   );
 
+  // Every change of status lands in `tasks`, whichever path made it (a poll,
+  // a failed request, Stop), so this is where a task is seen to finish. A
+  // generation that ends while the tab is hidden gets a browser notification.
+  const seenStatuses = useRef(new Map<string, BackgroundTaskStatus>());
+  useEffect(() => {
+    const seen = seenStatuses.current;
+    for (const task of tasks) {
+      const previous = seen.get(task.id);
+      if (previous === task.status) continue;
+      seen.set(task.id, task.status);
+      if (previous) notifyTaskFinished(previous, task);
+    }
+    if (seen.size > tasks.length) {
+      const current = new Set(tasks.map((task) => task.id));
+      for (const id of seen.keys()) if (!current.has(id)) seen.delete(id);
+    }
+  }, [tasks]);
+
   const appendTask = useCallback((task: BackgroundTask) => {
     if (!active.current) return;
     setTasks((prev) => [task, ...prev]);
@@ -763,6 +794,7 @@ function AccountBackgroundTasks({
         id: taskId,
         kind: shouldGenerate ? "generation" : "source",
         title,
+        deckName: input.deckName.trim() || undefined,
         phase: input.projectId ? "generating" : "creating",
         status: "running",
         progress: input.projectId ? 12 : 6,
@@ -1010,9 +1042,63 @@ function AccountBackgroundTasks({
             return;
           }
 
+          // A photo or screenshot: the server reads it into a text source, and
+          // cards then come from that source as they would from pasted text.
+          if (input.sourceMode === "image") {
+            if (!input.file) {
+              throw new Error("Choose a photo or screenshot to add.");
+            }
+            updateTask(taskId, {
+              phase: "uploading",
+              progress: 20,
+              title: input.file.name,
+            });
+            const picture = await prepareImageForUpload(input.file);
+            const form = new FormData();
+            form.append("project_id", activeProjectId!);
+            form.append("file", picture, picture.name);
+            updateTask(taskId, { phase: "extracting", progress: 30 });
+            const sourceRes = await fetchWithDeadline(
+              "/api/sources/image",
+              { method: "POST", credentials: "include", body: form },
+              IMAGE_SOURCE_TIMEOUT_MS,
+            );
+            const source = await readJson<{ id?: string }>(sourceRes);
+            if (!shouldGenerate) {
+              finishSourceAdd(taskId, source);
+              return;
+            }
+            if (typeof source.id !== "string") {
+              throw new Error("The image could not be saved as a source.");
+            }
+            updateTask(taskId, {
+              phase: "generating",
+              progress: 40,
+              sourceId: source.id,
+            });
+            const genRes = await fetchWithDeadline("/api/generate", {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ source_id: source.id, ...payload }),
+            });
+            handleGenerationResponse(
+              taskId,
+              await readJson<GenerateResponse>(genRes),
+            );
+            return;
+          }
+
           if (!input.file) {
             throw new Error("Choose a file to upload.");
           }
+
+          // Speech is transcribed inside the request that stores the file.
+          const fileKind = detectSourceFileKind(input.file.name, input.file.type);
+          const sourceTimeoutMs =
+            fileKind === "video" || fileKind === "audio"
+              ? TRANSCRIPTION_TIMEOUT_MS
+              : undefined;
 
           const isPdf =
             input.file.type === "application/pdf" ||
@@ -1156,6 +1242,7 @@ function AccountBackgroundTasks({
                   local_engine: localEngine,
                 }),
               },
+              sourceTimeoutMs,
             );
             if (!shouldGenerate) {
               finishSourceAdd(
@@ -1195,11 +1282,11 @@ function AccountBackgroundTasks({
             phase: shouldGenerate ? "generating" : "uploading",
             progress: 35,
           });
-          const sourceRes = await fetchWithDeadline("/api/sources/file", {
-            method: "POST",
-            credentials: "include",
-            body: form,
-          });
+          const sourceRes = await fetchWithDeadline(
+            "/api/sources/file",
+            { method: "POST", credentials: "include", body: form },
+            sourceTimeoutMs,
+          );
           if (!shouldGenerate) {
             finishSourceAdd(taskId, await readJson<{ id?: string }>(sourceRes));
             return;
@@ -1326,6 +1413,7 @@ function AccountBackgroundTasks({
         id: taskId,
         kind: "generation",
         title: input.deckName.trim() || "Generating cards",
+        deckName: input.deckName.trim() || undefined,
         phase: "generating",
         status: "running",
         progress: 4,

@@ -2,6 +2,7 @@ import { Extension, type Editor } from "@tiptap/core";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { Node as PmNode } from "@tiptap/pm/model";
+import { cardIconElement } from "@/lib/card-icon";
 
 /** A card's evidence quote to highlight inside the source document. */
 export type SourceCardLink = {
@@ -576,7 +577,6 @@ function linkDecoration(from: number, to: number, cardId: string, active: boolea
     {
       class: `dh-source-cardlink${active ? " is-active" : ""}`,
       "data-card-id": cardId,
-      title: "Open this card",
     },
     { cardId },
   );
@@ -683,10 +683,69 @@ function replacesWholeDoc(tr: Transaction): boolean {
   return false;
 }
 
+/** A small button at the end of a passage that cards were made from. */
+export type CardLinkBadge = { pos: number; cardIds: string[]; active: boolean };
+
 /**
- * Decorates the source document with clickable highlights for every card that
- * carries a verbatim `source_quote`. Highlights are updated when the link
- * list changes (via `setSourceCardLinks`) and re-mapped cheaply while typing.
+ * One badge per passage, at the end of its last highlighted stretch. Cards
+ * whose quotes end at the same place share a badge, which counts them.
+ */
+export function cardLinkBadges(decorations: DecorationSet, activeId: string | null): CardLinkBadge[] {
+  const ends = new Map<string, number>();
+  for (const decoration of decorations.find()) {
+    const cardId = (decoration.spec as { cardId?: string }).cardId;
+    if (cardId && (ends.get(cardId) ?? -1) < decoration.to) ends.set(cardId, decoration.to);
+  }
+  const byPos = new Map<number, string[]>();
+  for (const [cardId, pos] of ends) {
+    const list = byPos.get(pos);
+    if (list) list.push(cardId);
+    else byPos.set(pos, [cardId]);
+  }
+  return [...byPos]
+    .sort(([a], [b]) => a - b)
+    .map(([pos, cardIds]) => ({ pos, cardIds, active: activeId !== null && cardIds.includes(activeId) }));
+}
+
+function badgeWidget(badge: CardLinkBadge): Decoration {
+  const count = badge.cardIds.length;
+  const label =
+    count === 1 ? "Open the card made from this passage" : `Open the ${count} cards made from this passage, one after another`;
+  return Decoration.widget(
+    badge.pos,
+    () => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `dh-source-cardlink-badge${badge.active ? " is-active" : ""}`;
+      button.contentEditable = "false";
+      button.dataset.cardIds = badge.cardIds.join(",");
+      button.setAttribute("aria-label", label);
+      button.title = label;
+      // Always the count, beside a small card so it isn't taken for a cloze number.
+      button.append(cardIconElement(), String(count));
+      return button;
+    },
+    {
+      // Drawn before the cursor, so typing at the end of a passage goes after the badge.
+      side: -1,
+      ignoreSelection: true,
+      // The same badge keeps its element while the text around it is edited.
+      key: `${badge.cardIds.join(",")}|${badge.active ? 1 : 0}`,
+      cardIds: badge.cardIds,
+    },
+  );
+}
+
+type BadgeState = { source: DecorationSet | null; activeId: string | null; badges: DecorationSet };
+
+export const sourceCardBadgesKey = new PluginKey<BadgeState>("sourceCardBadges");
+
+/**
+ * Decorates the source document with a highlight for every card that carries
+ * a verbatim `source_quote`, and a small badge at the end of each passage
+ * that opens its cards. The highlight itself takes no clicks, so the text
+ * under it is edited like any other. Highlights are updated when the link list
+ * changes (via `setSourceCardLinks`) and re-mapped cheaply while typing.
  */
 export const SourceCardLinks = Extension.create({
   name: "sourceCardLinks",
@@ -729,6 +788,28 @@ export const SourceCardLinks = Extension.create({
         props: {
           decorations(state) {
             return sourceCardLinksKey.getState(state)?.decorations ?? null;
+          },
+        },
+      }),
+      new Plugin<BadgeState>({
+        key: sourceCardBadgesKey,
+        state: {
+          init: () => ({ source: null, activeId: null, badges: DecorationSet.empty }),
+          apply(_tr, prev, _oldState, newState) {
+            const links = sourceCardLinksKey.getState(newState);
+            if (!links) return prev;
+            if (links.decorations === prev.source && links.activeId === prev.activeId) return prev;
+            const badges = cardLinkBadges(links.decorations, links.activeId);
+            return {
+              source: links.decorations,
+              activeId: links.activeId,
+              badges: badges.length > 0 ? DecorationSet.create(newState.doc, badges.map(badgeWidget)) : DecorationSet.empty,
+            };
+          },
+        },
+        props: {
+          decorations(state) {
+            return sourceCardBadgesKey.getState(state)?.badges ?? null;
           },
         },
       }),

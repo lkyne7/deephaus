@@ -44,3 +44,4 @@ export * from "./quizlet-export.js";
 export * from "./anki-media.js";
 export * from "./usage-limits.js";
 export * from "./controller.js";
+export * from "./create-agent.js";

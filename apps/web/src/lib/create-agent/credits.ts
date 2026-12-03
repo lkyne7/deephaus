@@ -28,3 +28,49 @@ export function rewriteCredits(cards: number, level: QualityLevel): number {
   if (cards <= 0) return 0;
   return Math.ceil(cards * QUALITY_LEVEL_CREDITS_PER_CARD[level] * REWRITE_RATE_FACTOR);
 }
+
+/**
+ * Checking a card costs this share of writing one: the writer reads it (and
+ * its source passage) and returns a short verdict, not new card text.
+ */
+export const AUDIT_RATE_FACTOR = 0.2;
+
+/** Credits for cards the card writer checks in an audit. */
+export function auditCredits(cards: number, level: QualityLevel): number {
+  if (cards <= 0) return 0;
+  return Math.ceil(cards * QUALITY_LEVEL_CREDITS_PER_CARD[level] * AUDIT_RATE_FACTOR);
+}
+
+/**
+ * Reading one stretch of a source for terms, exam topics, tables or worked
+ * examples costs about what writing two cards does.
+ */
+export const SCAN_CARDS_PER_WINDOW = 2;
+
+/** Credits for scanning `windows` stretches of a source. */
+export function scanCredits(windows: number, level: QualityLevel): number {
+  if (windows <= 0) return 0;
+  return Math.ceil(windows * SCAN_CARDS_PER_WINDOW * QUALITY_LEVEL_CREDITS_PER_CARD[level]);
+}
+
+/** Credits for judging syllabus objectives against the deck: a short verdict each, like a card check. */
+export function coverageCredits(objectives: number, level: QualityLevel): number {
+  return auditCredits(objectives, level);
+}
+
+/**
+ * Filing a card under a tag costs this share of writing one: the model reads
+ * a line of the card and answers with a number.
+ */
+export const CLASSIFY_RATE_FACTOR = 0.05;
+
+/** Credits for filing cards under tags (or study levels), plus planning the tree when asked. */
+export function classifyCredits(cards: number, level: QualityLevel): number {
+  if (cards <= 0) return 0;
+  return Math.ceil(cards * QUALITY_LEVEL_CREDITS_PER_CARD[level] * CLASSIFY_RATE_FACTOR);
+}
+
+/** Credits for proposing a tag tree from a sample of the deck. */
+export function tagTreeCredits(level: QualityLevel): number {
+  return scanCredits(1, level);
+}

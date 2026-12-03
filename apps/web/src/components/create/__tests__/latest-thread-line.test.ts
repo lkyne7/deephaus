@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BackgroundTask } from "@/lib/background-tasks/context";
-import { latestThreadLine, type ThreadMessage } from "@/components/create/create-thread";
+import { latestThreadLine, usageShareText, type ThreadMessage } from "@/components/create/create-thread";
 
 const task = (patch: Partial<BackgroundTask> & { id: string }): BackgroundTask => ({
   kind: "generation",
@@ -51,5 +51,14 @@ describe("latestThreadLine", () => {
     const messages: ThreadMessage[] = [{ id: "a1", role: "assistant", kind: "tasks", taskIds: ["t1"] }];
     const line = latestThreadLine(messages, tasksOf(task({ id: "t1", status: "failed", error: "Timed out." })));
     expect(line).toEqual({ text: "Timed out.", working: false, error: true });
+  });
+});
+
+describe("usageShareText", () => {
+  it("says how much of the month a job takes, in words", () => {
+    expect(usageShareText(0, "medium", 3000)).toBe("");
+    expect(usageShareText(1, "low", 7500)).toBe("under 1% of your monthly usage");
+    expect(usageShareText(100000, "high", 150)).toBe("more than your monthly usage");
+    expect(usageShareText(120, "medium", 3000)).toMatch(/^about \d+% of your monthly usage$/);
   });
 });

@@ -3,6 +3,7 @@ import type { BackgroundTask } from "@/lib/background-tasks/context";
 import type { ThreadMessage } from "@/components/create/create-thread";
 import {
   MAX_SAVED_MESSAGES,
+  SAVED_MESSAGES_BUDGET,
   restoreConversation,
   serializeConversation,
 } from "@/components/create/thread-storage";
@@ -85,5 +86,39 @@ describe("conversation storage", () => {
   it("ignores anything it doesn't recognise", () => {
     expect(restoreConversation(null)).toBeNull();
     expect(restoreConversation({ version: 2, messages: [], tasks: [] })).toBeNull();
+  });
+});
+
+describe("large conversations", () => {
+  const reply = (id: string, used: boolean): ThreadMessage => ({
+    id,
+    role: "assistant",
+    kind: "agent",
+    status: "done",
+    text: "Found the key terms.",
+    steps: [],
+    picklist: {
+      kind: "glossary",
+      title: "Key terms",
+      sourceId: null,
+      items: Array.from({ length: 80 }, (_, index) => ({ label: `Term ${index}`, detail: "x".repeat(400) })),
+      action: "Make cards",
+    },
+    picklistUsed: used,
+  });
+
+  it("keeps every card while the conversation is small", () => {
+    const saved = serializeConversation([reply("a", true), reply("b", false)], new Map());
+    expect(saved.messages.every((message) => "picklist" in message && message.picklist)).toBe(true);
+  });
+
+  it("drops the oldest used tick lists first to stay under the save limit, never the newest replies'", () => {
+    const messages = Array.from({ length: 20 }, (_, index) => reply(`m${index}`, index < 16));
+    const saved = serializeConversation(messages, new Map());
+    expect(JSON.stringify(saved.messages).length).toBeLessThanOrEqual(SAVED_MESSAGES_BUDGET);
+    const kept = saved.messages.map((message) => "picklist" in message && Boolean(message.picklist));
+    expect(kept[0]).toBe(false);
+    expect(kept.slice(-4)).toEqual([true, true, true, true]);
+    expect(saved.messages).toHaveLength(20);
   });
 });

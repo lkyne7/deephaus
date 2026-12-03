@@ -27,6 +27,8 @@ import {
   GENERATION_CARD_TYPE_OPTIONS,
   cardTypeLabel,
   type CardType,
+  type CardSort,
+  isCardSort,
 } from "@deephaus/shared";
 import { AnkiImportOverlay } from "@/components/anki-import-overlay";
 import type { DeckImportMode } from "@/components/deck-import-view";
@@ -44,6 +46,7 @@ import {
   type SourceImageSelection,
 } from "@/components/source-document-editor";
 import { SourceFileViewer } from "@/components/source-file-viewer";
+import type { PageCardMark } from "@/components/source-viewer/pdf-document-viewer";
 import { SourcePicker } from "@/components/create/source-picker";
 import { PaneSplitter, usePaneWidth } from "@/components/create/pane-splitter";
 import { createDraftStore, type DraftStore } from "@/components/create/draft-store";
@@ -52,7 +55,6 @@ import {
   type CardAiAction,
   type CardListFilter,
   type CreateListCard,
-  type SourceHeading,
 } from "@/components/create/create-cards-pane";
 import {
   CreateComposer,
@@ -65,8 +67,12 @@ import {
   type AgentChanges,
   type AgentThreadMessage,
   type ThreadMessage,
+  type ThreadSourceRef,
 } from "@/components/create/create-thread";
 import { DeckMenu } from "@/components/create/deck-menu";
+import { StyleGuideDialog } from "@/components/create/style-guide-dialog";
+import { ReplyFeedbackDialog } from "@/components/create/reply-feedback-dialog";
+import type { ReplyRating } from "@/lib/create-agent/feedback";
 import { restoreConversation, serializeConversation } from "@/components/create/thread-storage";
 import {
   attachmentIcon,
@@ -77,16 +83,18 @@ import {
 } from "@/components/create/composer-sources";
 import { ASSISTANT_EDIT_SUGGESTIONS } from "@/lib/cards/assistant-edit";
 import { agentHistory, streamAgentTurn } from "@/lib/create-agent/client";
-import type { AgentView } from "@/lib/create-agent/events";
+import type { AgentAddedSource, AgentEvent, AgentView } from "@/lib/create-agent/events";
+import type { AgentApplyResponse, AgentPickItem } from "@deephaus/shared";
 import { generateCardMnemonicApi, regenerateCardApi } from "@/lib/cards/card-ai-actions-client";
 import { updateCardApi } from "@/lib/cards/update";
 import { deleteSourceApi } from "@/lib/sources/delete-source-client";
 import { DeckActionsMenu } from "@/components/deck-actions-menu";
+import { Hint } from "@/components/ui/hover-hint";
 import type { SourceCardLink } from "@/components/source-card-links";
 import { PageHeaderSlot } from "@/components/page-header-context";
 import type { TopbarMenuItem } from "@/components/topbar-more-menu";
 import { useAiContext } from "@/lib/ai-assistant/context";
-import { cardPreviewText, type BrowseCardRow } from "@/lib/browse/cards";
+import { cardPreviewText, type BrowseCardRow, type BrowseCardState } from "@/lib/browse/cards";
 import {
   fetchDeckSources,
   sourceHasOriginal,
@@ -100,9 +108,13 @@ import { useUsageLimitCopy } from "@/lib/credits/use-usage-limit";
 import { useSettings } from "@/components/settings/settings-context";
 import { prefetchSourceDocument } from "@/lib/sources/source-document-cache";
 import { sourceTypeIconClass, sourceTypeLabel } from "@/lib/sources/file-types";
-import { taskJobIds, useNewCardReview } from "@/lib/create/new-card-review";
+import { hasBatch, taskJobIds, useNewCardReview } from "@/lib/create/new-card-review";
+import { forgetCreateDeck, pickResumeDeck, readLastCreateDeck, rememberCreateDeck } from "@/lib/create/last-deck";
 import { cardEditorKey, mergeRefreshedPage, withBumpedRevisions } from "@/lib/create/card-list";
 import { apiFetch } from "@/lib/api/fetch";
+import { cacheKeys } from "@/lib/client-cache/keys";
+import { mutate as mutateSwr } from "swr";
+import { isBlockRef, type SourceSection } from "@/lib/sources/section-names";
 import { isAuthNetworkError } from "@/lib/auth-errors";
 import "@/components/rich-text/rich-text.css";
 import "@/components/create/create-chat.css";
@@ -111,6 +123,17 @@ type DeckOption = { id: string; name: string };
 type SourceViewTab = "notes" | "original";
 
 const NEW_DECK_VALUE = "__new__";
+
+/** Decks with a Create conversation, newest first: where a bare /create resumes without a stored deck. */
+async function fetchCreateRecentIds(): Promise<string[]> {
+  try {
+    const res = await apiFetch(cacheKeys.createRecents, { credentials: "include" });
+    const data = await readJson<{ decks?: Array<{ id: string }> }>(res);
+    return (data.decks ?? []).map((deck) => deck.id);
+  } catch {
+    return [];
+  }
+}
 const CARD_PAGE_SIZE = 50;
 
 /** Column widths in px, remembered in this browser. The card list takes what's left. */
@@ -133,6 +156,18 @@ const BATCH_CARD_LIMIT = 200;
 const UNDO_WINDOW_MS = 8000;
 /** Most cards the batch delete endpoint takes at once. */
 const DELETE_BATCH_SIZE = 500;
+
+/** What one assistant reply (and the suggestions accepted from it) changed, for its Undo. */
+type AgentChangeRecord = {
+  before: Map<string, AssistantSnapshot>;
+  created: string[];
+  editedIds: Set<string>;
+  suspended: Set<string>;
+  moved: Set<string>;
+  changes: AgentChanges;
+  /** When set, deleted cards are collected here instead of going to the undo toast one event at a time. */
+  deferredDeletes?: string[];
+};
 /** Settle time before a conversation change is saved. */
 const CONVERSATION_SAVE_DELAY_MS = 800;
 /** Generation control changes settle before they're saved to the deck. */
@@ -143,6 +178,12 @@ const DEFAULT_CHOICE = DEFAULT_GENERATION_CHOICE;
 const HIGHLIGHTS_STORAGE_KEY = "dh-create-show-card-highlights";
 /** Suggested edits offered above the composer once a deck has cards. */
 const EDIT_SUGGESTION_COUNT = 3;
+/** Most selected card ids sent with a chat message (the agent route takes 500). */
+const MAX_VIEW_SELECTED_IDS = 500;
+/** The card list's sort, remembered across decks and visits. */
+const CARD_SORT_STORAGE_KEY = "dh-create-card-sort";
+/** Newest first, so what was just made is at the top of the list. */
+const DEFAULT_CREATE_CARD_SORT: CardSort = "newest";
 
 /** What the left pane shows: the source being read, or the conversation. */
 type LeftTab = "source" | "chat";
@@ -150,8 +191,45 @@ type LeftTab = "source" | "chat";
 type NarrowPane = "left" | "cards" | "card";
 
 /** Which cards the middle column asks the server for. */
-type CardQuery = { filter: CardListFilter; search: string; sourceId: string | null; jobIds: string[] };
-const DEFAULT_CARD_QUERY: CardQuery = { filter: "all", search: "", sourceId: null, jobIds: [] };
+type CardQuery = {
+  filter: CardListFilter;
+  search: string;
+  sort: CardSort;
+  /** Only cards with this tag or its subtags. */
+  tag: string;
+  /** Only active or only suspended cards. */
+  state: BrowseCardState | "";
+  sourceId: string | null;
+  jobIds: string[];
+  /** Cards the assistant wrote, which the New list shows with the runs' cards. */
+  cardIds: string[];
+  /**
+   * The New list leaves out cards already opened when it was switched to.
+   * Cards opened while it's showing stay put, so the list doesn't jump.
+   */
+  seenIds: string[];
+};
+const DEFAULT_CARD_QUERY: CardQuery = {
+  filter: "all",
+  search: "",
+  sort: DEFAULT_CREATE_CARD_SORT,
+  tag: "",
+  state: "",
+  sourceId: null,
+  jobIds: [],
+  cardIds: [],
+  seenIds: [],
+};
+
+/** The sort the list was last left on, if one was saved. */
+function storedCardSort(): CardSort | null {
+  try {
+    const stored = window.localStorage.getItem(CARD_SORT_STORAGE_KEY);
+    return isCardSort(stored) ? stored : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Sources sent together that wait to finish processing before one generation run. */
 type PendingGeneration = {
@@ -164,6 +242,12 @@ type PendingGeneration = {
 
 function messageId(): string {
   return `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** A selected passage as a short chip label. */
+function quotePreview(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > 60 ? `“${flat.slice(0, 59)}…”` : `“${flat}”`;
 }
 
 function plural(count: number, noun: string): string {
@@ -308,6 +392,8 @@ type Props = {
   greetingName?: string | null;
   /** From Explain's "Show in source": focus this card and scroll to its quote. */
   initialCardId?: string | null;
+  /** From `/create?new=1`: a "New deck" link, so don't reopen the last deck. */
+  initialNew?: boolean;
 };
 
 export function CreateDeckView({
@@ -317,6 +403,7 @@ export function CreateDeckView({
   initialImportMode = null,
   initialPrompt = null,
   initialComposer,
+  initialNew = false,
 }: Props) {
   const router = useRouter();
   const {
@@ -330,6 +417,18 @@ export function CreateDeckView({
   } = useBackgroundTasks();
   const { openSettings } = useSettings();
   const [deckName, setDeckName] = useState("");
+  /** The deck's lasting card-writing instructions (its style guide). */
+  const [styleGuide, setStyleGuide] = useState("");
+  const [styleGuideOpen, setStyleGuideOpen] = useState(false);
+  /** The reply whose thumbs-down is being explained, and whether ratings are being learned from. */
+  const [feedbackFor, setFeedbackFor] = useState<string | null>(null);
+  const [feedbackLearningOff, setFeedbackLearningOff] = useState(false);
+  /** A passage selected in a source and attached to the next message. */
+  const [quotedPassage, setQuotedPassage] = useState<{
+    sourceId: string | null;
+    sourceTitle: string | null;
+    text: string;
+  } | null>(null);
   const [detailLevel, setDetailLevel] = useState<DetailLevel>(initialComposer?.detail ?? "medium");
   const [qualityLevel, setQualityLevel] = useState<QualityLevel>("medium");
   const [selectedTypes, setSelectedTypes] = useState<Set<GenerationCardType>>(
@@ -343,6 +442,20 @@ export function CreateDeckView({
   const [autoTags, setAutoTags] = useState(true);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [existingDecks, setExistingDecks] = useState<DeckOption[]>([]);
+  /**
+   * A bare /create (the sidebar, a back link) reopens the deck last open here.
+   * Links that start something (a prompt, an import, a source, "New deck")
+   * keep their own start.
+   */
+  const resumeOnLoadRef = useRef(
+    !initialDeckId &&
+      !initialNew &&
+      !initialPrompt &&
+      !initialImportMode &&
+      !initialSourceId &&
+      !initialComposer?.intent,
+  );
+  const [resuming, setResuming] = useState(resumeOnLoadRef.current);
   /** Cards matching the list's current filter (paging). */
   const [totalCards, setTotalCards] = useState(0);
   /** Every card in the deck, whatever the list shows. */
@@ -373,6 +486,9 @@ export function CreateDeckView({
   const setDraftText = draft.set;
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [thread, setThread] = useState<ThreadMessage[]>([]);
+  /** The thread as last rendered, for callbacks that shouldn't re-create on every message. */
+  const threadRef = useRef(thread);
+  threadRef.current = thread;
   /** Last seen state of every task the thread reports on (outlives toast dismissal). */
   const [threadTasks, setThreadTasks] = useState<Map<string, BackgroundTask>>(() => new Map());
   const pendingGenerationsRef = useRef<PendingGeneration[]>([]);
@@ -390,6 +506,19 @@ export function CreateDeckView({
   /** What the card list asks the server for; the ref is read inside loadDeckCards. */
   const [cardQuery, setCardQuery] = useState<CardQuery>(DEFAULT_CARD_QUERY);
   const cardQueryRef = useRef<CardQuery>(DEFAULT_CARD_QUERY);
+  // The saved sort is read before the first load asks for cards; the state
+  // (which the pane draws from) catches up after hydration, below.
+  const sortRestoredRef = useRef(false);
+  if (!sortRestoredRef.current && typeof window !== "undefined") {
+    sortRestoredRef.current = true;
+    const sort = storedCardSort();
+    if (sort) cardQueryRef.current = { ...cardQueryRef.current, sort };
+  }
+  useEffect(() => {
+    if (cardQueryRef.current.sort !== DEFAULT_CREATE_CARD_SORT) {
+      setCardQuery((prev) => ({ ...prev, sort: cardQueryRef.current.sort }));
+    }
+  }, []);
   const [searchInput, setSearchInput] = useState("");
   /** The last card shown in the side panel, kept while a filter hides it from the list. */
   const [panelCard, setPanelCard] = useState<CreateListCard | null>(null);
@@ -417,6 +546,8 @@ export function CreateDeckView({
   const cardLoadSeqRef = useRef(0);
   /** The card assistant's reply in flight, aborted when the conversation is reset. */
   const agentTurnRef = useRef<AbortController | null>(null);
+  /** The turn the person stopped: it finishes as "stopped", unlike one cut off by a deck switch. */
+  const stoppedTurnRef = useRef<AbortController | null>(null);
   /** A send in progress, including creating the deck, so a second Enter doesn't repeat it. */
   const sendingRef = useRef(false);
   /** Per-card one-click AI actions in flight (tile lightbulb / refresh buttons). */
@@ -465,6 +596,7 @@ export function CreateDeckView({
   const workspaceRef = useRef<HTMLDivElement>(null);
   const newReview = useNewCardReview(projectId);
   const addBatchJobs = newReview.addJobs;
+  const addBatchCards = newReview.addCards;
   const [error, setError] = useState<string | null>(null);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [deckImportOpen, setDeckImportOpen] = useState(Boolean(initialImportMode));
@@ -587,6 +719,16 @@ export function CreateDeckView({
             .map((c) => ({ cardId: c.id, quote: c.source_quote as string }))
         : [],
     [cards, showCardHighlights],
+  );
+  /** The same cards for the original file, which also needs the page each one names. */
+  const cardMarks = useMemo<PageCardMark[]>(
+    () =>
+      showCardHighlights && activeSourceId
+        ? cards
+            .filter((c) => c.source_id === activeSourceId && (c.source_quote ?? "").trim().length > 0)
+            .map((c) => ({ cardId: c.id, quote: c.source_quote as string, ref: c.source_ref ?? null }))
+        : [],
+    [activeSourceId, cards, showCardHighlights],
   );
 
   useAiContext({
@@ -771,7 +913,7 @@ export function CreateDeckView({
       setError(null);
       try {
         const query = cardQueryRef.current;
-        if (query.filter === "new" && query.jobIds.length === 0) {
+        if (query.filter === "new" && query.jobIds.length === 0 && query.cardIds.length === 0) {
           // Nothing waits for review: the New list is empty without asking.
           if (!append) {
             setCards([]);
@@ -779,17 +921,22 @@ export function CreateDeckView({
           }
           return [] as CreateListCard[];
         }
+        const newList = query.filter === "new";
         const params = new URLSearchParams({
           deck_id: deckId,
-          limit: String(CARD_PAGE_SIZE),
+          // The New list is one batch (at most BATCH_CARD_LIMIT cards), fetched
+          // whole so leaving out opened cards can't leave a page looking empty.
+          limit: String(newList ? BATCH_CARD_LIMIT : CARD_PAGE_SIZE),
           offset: String(append ? cardsLengthRef.current : 0),
           origin: "1",
-          // Newest first, so what was just added is at the top of the list.
-          sort: "newest",
+          sort: query.sort,
         });
         if (query.search.trim()) params.set("q", query.search.trim());
+        if (query.tag) params.set("tag", query.tag);
+        if (query.state) params.set("state", query.state);
         if (query.sourceId) params.set("source_id", query.sourceId);
-        if (query.filter === "new") params.set("job_ids", query.jobIds.join(","));
+        if (query.filter === "new" && query.jobIds.length > 0) params.set("job_ids", query.jobIds.join(","));
+        if (query.filter === "new" && query.cardIds.length > 0) params.set("card_ids", query.cardIds.join(","));
         const res = await apiFetch(`/api/browse/cards?${params}`, {
           credentials: "include",
         });
@@ -797,7 +944,10 @@ export function CreateDeckView({
         // Another deck opened, or a newer search or filter, while this was loading.
         if (stale()) return [] as CreateListCard[];
         const hidden = hiddenCardIdsRef.current;
-        const nextCards = data.cards.map(browseRowToDraft).filter((card) => !hidden.has(card.id));
+        const seenAtStart = newList ? new Set(query.seenIds) : null;
+        const fetched = data.cards.map(browseRowToDraft).filter((card) => !hidden.has(card.id));
+        const nextCards = seenAtStart ? fetched.filter((card) => !seenAtStart.has(card.id)) : fetched;
+        const leftOut = fetched.length - nextCards.length;
         // A next page with nothing new means the list already holds every card
         // it can reach. Without saying so, the list would ask for that page
         // again and again for as long as its end is on screen.
@@ -817,8 +967,10 @@ export function CreateDeckView({
           setCards(nextCards);
         }
         if (!append) setCardsLoadedFor(deckId);
-        setTotalCards(pagingDone ? cardsLengthRef.current : Math.max(0, data.total - hidden.size));
-        if (query.filter === "all" && !query.search.trim() && !query.sourceId) {
+        setTotalCards(
+          pagingDone ? cardsLengthRef.current : Math.max(0, data.total - hidden.size - leftOut),
+        );
+        if (query.filter === "all" && !query.search.trim() && !query.sourceId && !query.tag && !query.state) {
           setDeckTotal(Math.max(0, data.total - hidden.size));
         }
         return nextCards;
@@ -884,7 +1036,9 @@ export function CreateDeckView({
       // A deck still opens without its history.
     }
     if (projectIdRef.current !== deckId) return;
-    const restored = restoreConversation(saved);
+    // Runs that kept going after the page was left are still followed by the
+    // background tasks: show where they are, not "still running when you left".
+    const restored = restoreConversation(saved, new Map(tasksRef.current.map((task) => [task.id, task])));
     if (restored) {
       lastSavedConversationRef.current = JSON.stringify(saved);
       setThreadTasks(restored.tasks);
@@ -923,8 +1077,10 @@ export function CreateDeckView({
 
   /** Back to every card, nothing open in the side panel (deck switch / new deck). */
   const resetCardView = useCallback(() => {
-    cardQueryRef.current = DEFAULT_CARD_QUERY;
-    setCardQuery(DEFAULT_CARD_QUERY);
+    // Filters belong to a deck; the sort is how the list is read, so it stays.
+    const next = { ...DEFAULT_CARD_QUERY, sort: cardQueryRef.current.sort };
+    cardQueryRef.current = next;
+    setCardQuery(next);
     setSearchInput("");
     setPanelCard(null);
     setLeftTabChoice(null);
@@ -936,6 +1092,10 @@ export function CreateDeckView({
       setProjectId(deckId);
       const deck = decks.find((d) => d.id === deckId);
       setDeckName(deck?.name ?? "");
+      if (projectIdRef.current !== deckId) {
+        setStyleGuide("");
+        setQuotedPassage(null);
+      }
       setFocusedId(null);
       setOverlayOpen(false);
       resetCardView();
@@ -966,6 +1126,8 @@ export function CreateDeckView({
           // Another deck opened while this was loading: its settings aren't this deck's.
           if (projectIdRef.current !== deckId) return;
           setDeckName(project.deck_name ?? project.name ?? "");
+          const storedGuide = (project.settings as { styleGuide?: unknown } | null)?.styleGuide;
+          setStyleGuide(typeof storedGuide === "string" ? storedGuide : "");
           const saved = choiceFromSettings(project.settings, DEFAULT_FOCUS_PRESET);
           // Choices made on the deck page win over the deck's saved settings, once.
           const fromLink = linkedComposerRef.current;
@@ -995,6 +1157,8 @@ export function CreateDeckView({
   const startNewDeck = useCallback(() => {
     setProjectId(null);
     setDeckName("");
+    setStyleGuide("");
+    setQuotedPassage(null);
     setCards([]);
     setTotalCards(0);
     setDeckTotal(0);
@@ -1032,6 +1196,20 @@ export function CreateDeckView({
           decks.some((d) => d.id === initialDeckId)
         ) {
           await activateExistingDeck(initialDeckId, decks);
+        } else if (resumeOnLoadRef.current && !initialDeckId) {
+          const last = readLastCreateDeck();
+          const deckIds = new Set(decks.map((d) => d.id));
+          const needsRecents = !last || !deckIds.has(last);
+          const recentIds = needsRecents ? await fetchCreateRecentIds() : [];
+          if (cancelled) return;
+          resumeOnLoadRef.current = false;
+          const target = pickResumeDeck(last, deckIds, recentIds);
+          if (target && !projectIdRef.current) {
+            const opening = activateExistingDeck(target, decks);
+            router.replace(`/create?deck=${target}`);
+            setResuming(false);
+            await opening;
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -1040,26 +1218,36 @@ export function CreateDeckView({
       } finally {
         if (!cancelled) {
           setDecksLoading(false);
+          setResuming(false);
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [initialDeckId, activateExistingDeck]);
+  }, [initialDeckId, activateExistingDeck, router]);
 
-  // Sidebar "Create" lands here with no deck: go back to the start screen.
+  // Coming back to Create reopens this deck.
+  useEffect(() => {
+    if (projectId) rememberCreateDeck(projectId);
+  }, [projectId]);
+
+  // The deck left the URL: a "New deck" link starts one; Create in the sidebar
+  // (a bare /create) keeps the deck that's open.
   const previousDeckParamRef = useRef(initialDeckId);
   useEffect(() => {
     const previous = previousDeckParamRef.current;
     previousDeckParamRef.current = initialDeckId;
-    if (previous && !initialDeckId) startNewDeck();
-  }, [initialDeckId, startNewDeck]);
+    if (!previous || initialDeckId) return;
+    const open = projectIdRef.current;
+    if (initialNew || !open) startNewDeck();
+    else router.replace(`/create?deck=${open}`);
+  }, [initialDeckId, initialNew, startNewDeck, router]);
 
   async function handleDeckChange(value: string) {
     if (value === NEW_DECK_VALUE) {
       startNewDeck();
-      router.replace("/create");
+      router.replace("/create?new=1");
       return;
     }
     const opening = activateExistingDeck(value, existingDecks);
@@ -1164,6 +1352,20 @@ export function CreateDeckView({
     }),
     [textCardTypes, clozeSelected, clozeHints, clozeOneByOne, autoTags, detailLevel, qualityLevel, focusPreset],
   );
+
+  /** Saves the deck's style guide, which every later card in it follows. */
+  const saveStyleGuide = useCallback(async (next: string) => {
+    const deckId = projectIdRef.current;
+    if (!deckId) throw new Error("Open a deck first.");
+    const response = await apiFetch(`/api/projects/${deckId}`, {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings: { styleGuide: next.trim() } }),
+    });
+    if (!response.ok) throw new Error("Couldn't save the style guide. Try again.");
+    if (projectIdRef.current === deckId) setStyleGuide(next.trim());
+  }, []);
 
   const topbarDeckLabel = useMemo(() => {
     const fromList = existingDecks.find((d) => d.id === projectId)?.name;
@@ -1314,7 +1516,10 @@ export function CreateDeckView({
         keepalive: body.length < 60_000,
         headers: { "Content-Type": "application/json" },
         body: `{"conversation":${body}}`,
-      }).catch(() => {
+      })
+        // The sidebar's Recents lists decks by their latest Create activity.
+        .then(() => void mutateSwr(cacheKeys.createRecents))
+        .catch(() => {
         // The conversation is a convenience: losing a save never blocks the work.
       });
     };
@@ -1451,6 +1656,12 @@ export function CreateDeckView({
             videoInputMode: "upload",
             file: attachment.file,
           });
+        case "image":
+          return startDeckGeneration({
+            ...base,
+            sourceMode: "image",
+            file: attachment.file,
+          });
         case "youtube":
           return startDeckGeneration({
             ...base,
@@ -1564,11 +1775,17 @@ export function CreateDeckView({
    * haven't been used yet; an instruction can apply to any of them, so it covers all.
    */
   const generateFromDeckSources = useCallback(
-    (instructions: string, chosen?: DeckSource[], options: { quiet?: boolean; oneByOne?: boolean } = {}) => {
-      if (!projectId || sources.length === 0) return;
+    (
+      instructions: string,
+      chosen?: DeckSource[],
+      /** `deckSources`: the deck's sources when this render's list is behind (one was just added). */
+      options: { quiet?: boolean; oneByOne?: boolean; deckSources?: DeckSource[] } = {},
+    ) => {
+      const all = options.deckSources ?? sources;
+      if (!projectId || all.length === 0) return;
       setError(null);
-      const unused = sources.filter((source) => source.cardCount === 0);
-      const targets = chosen ?? (!instructions && unused.length > 0 ? unused : sources);
+      const unused = all.filter((source) => source.cardCount === 0);
+      const targets = chosen ?? (!instructions && unused.length > 0 ? unused : all);
       const label = targets.length === 1 ? targets[0]!.title : plural(targets.length, "source");
       const taskId = startMultiSourceGeneration({
         projectId,
@@ -1609,7 +1826,8 @@ export function CreateDeckView({
         return false;
       }
       const fallbackName = suggestDeckName([], topic);
-      let pid = projectId;
+      // A deck made earlier in this same send isn't in this render's state yet.
+      let pid = projectId ?? projectIdRef.current;
       try {
         if (!pid) pid = await createProject(fallbackName);
       } catch (err) {
@@ -1702,6 +1920,22 @@ export function CreateDeckView({
     ],
   );
 
+  /** Attach a selected passage to the next chat message, like quoting it to Claude. */
+  const handleAskAboutSelection = useCallback(
+    (selectedText: string) => {
+      const text = selectedText.trim();
+      if (!text) return;
+      setQuotedPassage({
+        sourceId: activeSource?.id ?? null,
+        sourceTitle: activeSource?.title ?? null,
+        text: text.slice(0, 20000),
+      });
+      // The composer sits under the source too, so the passage attaches in place.
+      window.setTimeout(() => composerRef.current?.focus(), 0);
+    },
+    [activeSource],
+  );
+
   const removeCardsLocally = useCallback((ids: Set<string>) => {
     setCards((prev) => prev.filter((c) => !ids.has(c.id)));
     setTotalCards((prev) => Math.max(0, prev - ids.size));
@@ -1721,7 +1955,7 @@ export function CreateDeckView({
    * server delete happens when the window closes.
    */
   const requestCardDelete = useCallback(
-    (ids: string[]) => {
+    (ids: string[], options: { label?: string; onUndo?: () => void } = {}) => {
       if (ids.length === 0) return;
       finishUndoWindow("commit");
       const idSet = new Set(ids);
@@ -1747,13 +1981,18 @@ export function CreateDeckView({
           for (const { card, index } of removed) next.splice(Math.min(index, next.length), 0, card);
           return next;
         });
-        setTotalCards((n) => n + removed.length);
-        setDeckTotal((n) => n + removed.length);
+        // Every deleted card comes back, loaded or not (removeCardsLocally counted them all).
+        setTotalCards((n) => n + ids.length);
+        setDeckTotal((n) => n + ids.length);
         flashCardIds(ids);
       };
 
-      offerUndo(ids.length === 1 ? "Card deleted" : `${ids.length} cards deleted`, {
-        undo: restore,
+      offerUndo(options.label ?? (ids.length === 1 ? "Card deleted" : `${ids.length} cards deleted`), {
+        undo: () => {
+          // First, so the cards go back to the places they held before anything replaced them.
+          options.onUndo?.();
+          restore();
+        },
         commit: () => {
           void (async () => {
             try {
@@ -1858,7 +2097,15 @@ export function CreateDeckView({
     messageId: string;
     before: Map<string, AssistantSnapshot>;
     created: string[];
+    /** Cards it suspended (undo puts them back into study). */
+    suspended: string[];
+    /** Cards it moved to another deck (undo brings them back). */
+    moved: string[];
+    /** Sources it found and added (undo removes them). */
+    sources?: string[];
   } | null>(null);
+  /** Suggested changes being applied right now, by proposal id. */
+  const [applyingProposals, setApplyingProposals] = useState<ReadonlySet<string>>(() => new Set());
 
   const patchAgentMessage = useCallback(
     (id: string, update: (message: AgentThreadMessage) => AgentThreadMessage) => {
@@ -1874,44 +2121,244 @@ export function CreateDeckView({
   );
 
   /**
+   * Put one change the assistant made into the list on screen, and note it in
+   * `record` for Undo. Used by a streamed reply and by accepted suggestions.
+   */
+  const applyAgentChange = useCallback(
+    (event: AgentEvent, record: AgentChangeRecord) => {
+      const { before, created, editedIds, changes } = record;
+      switch (event.type) {
+      case "edited": {
+        for (const card of event.before) {
+          // Keep the first version seen; cards it added are undone by deleting them.
+          if (!before.has(card.id) && !created.includes(card.id)) {
+            before.set(card.id, {
+              front: card.front,
+              back: card.back,
+              cloze_text: card.cloze_text,
+              extra: card.extra,
+              tags: [...card.tags],
+            });
+          }
+        }
+        for (const card of event.cards) {
+          if (!editedIds.has(card.id)) changes.edited += 1;
+          editedIds.add(card.id);
+        }
+        const byId = new Map(event.cards.map((card) => [card.id, card]));
+        const rewritten = (card: CreateListCard): CreateListCard => {
+          const row = byId.get(card.id);
+          return row
+            ? {
+                ...card,
+                front: row.front,
+                back: row.back,
+                cloze_text: row.cloze_text,
+                extra: row.extra,
+                tags: row.tags,
+                user_edited: true,
+                updated_at: row.updated_at,
+              }
+            : card;
+        };
+        setCards((prev) => prev.map(rewritten));
+        // The open card may be one a search or filter keeps out of the list.
+        setPanelCard((prev) => (prev ? rewritten(prev) : prev));
+        reloadCardEditors(byId.keys());
+        flashCardIds(event.cards.map((card) => card.id));
+        break;
+      }
+      case "added": {
+        const drafts: CreateListCard[] = event.cards.map((card) => ({
+          ...apiCardToDraft(card),
+          source_id: card.source_id,
+        }));
+        const ids = new Set(drafts.map((card) => card.id));
+        setCards((prev) => [...drafts, ...prev.filter((card) => !ids.has(card.id))]);
+        setTotalCards((n) => n + drafts.length);
+        setDeckTotal((n) => n + drafts.length);
+        created.push(...ids);
+        changes.added += drafts.length;
+        flashCardIds([...ids]);
+        // They stay marked as new, and in the New list, until each is opened.
+        addBatchCards([...ids]);
+        break;
+      }
+      case "deleted": {
+        // The usual undo window covers these; accepted suggestions delete theirs together.
+        if (record.deferredDeletes) record.deferredDeletes.push(...event.ids);
+        else requestCardDelete(event.ids);
+        for (const id of event.ids) {
+          before.delete(id);
+          const at = created.indexOf(id);
+          if (at >= 0) created.splice(at, 1);
+        }
+        changes.deleted += event.ids.length;
+        break;
+      }
+        case "suspended": {
+          for (const id of event.ids) {
+            if (event.suspended) record.suspended.add(id);
+            else record.suspended.delete(id);
+          }
+          if (event.suspended) changes.suspended = (changes.suspended ?? 0) + event.ids.length;
+          flashCardIds(event.ids);
+          break;
+        }
+        case "moved": {
+          // They live in another deck now.
+          removeCardsLocally(new Set(event.ids));
+          for (const id of event.ids) {
+            record.moved.add(id);
+            before.delete(id);
+          }
+          changes.moved = (changes.moved ?? 0) + event.ids.length;
+          break;
+        }
+        default:
+          break;
+      }
+    },
+    [addBatchCards, flashCardIds, reloadCardEditors, removeCardsLocally, requestCardDelete],
+  );
+
+  /**
    * One message to the card assistant. It works out what the person means and
    * acts through its tools; each change streams back and lands in the list as
    * it happens. A generation run it asks for starts once the reply is in.
    */
+  /** Send a reply's rating; null takes it back. Resolves to whether it will be learned from. */
+  const sendReplyFeedback = useCallback(
+    async (
+      message: AgentThreadMessage,
+      feedback: { id: string; rating: ReplyRating | null; reasons?: string[]; comment?: string },
+    ): Promise<boolean> => {
+      const deckId = projectIdRef.current;
+      if (!deckId) return false;
+      const messages = threadRef.current;
+      const index = messages.findIndex((item) => item.id === message.id);
+      const asked = messages
+        .slice(0, Math.max(0, index))
+        .reverse()
+        .find((item): item is Extract<ThreadMessage, { role: "user" }> => item.role === "user");
+      const response = await apiFetch(`/api/projects/${deckId}/agent/feedback`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          feedbackId: feedback.id,
+          rating: feedback.rating,
+          ...(feedback.reasons ? { reasons: feedback.reasons } : {}),
+          ...(feedback.comment ? { comment: feedback.comment } : {}),
+          ...(asked?.text ? { request: asked.text.slice(0, 4000) } : {}),
+          reply: message.text.slice(0, 8000),
+          cardIds: message.cardIds ?? [],
+        }),
+      });
+      if (!response.ok) throw new Error("Couldn't send your feedback. Try again.");
+      const json = (await response.json().catch(() => ({}))) as { recorded?: boolean };
+      return json.recorded !== false;
+    },
+    [],
+  );
+
+  /** Thumbs up or down on an assistant reply; pressing the same thumb again takes it back. */
+  const rateReply = useCallback(
+    (messageId: string, rating: ReplyRating) => {
+      const message = threadRef.current.find(
+        (item): item is AgentThreadMessage => item.id === messageId && item.role === "assistant" && item.kind === "agent",
+      );
+      if (!message) return;
+      const previous = message.feedback;
+      const id = previous?.id ?? crypto.randomUUID();
+      const next = previous?.rating === rating ? null : rating;
+      patchAgentMessage(messageId, (m) => ({ ...m, feedback: next ? { id, rating: next } : undefined }));
+      posthog.capture("card_agent_feedback", { rating: next ?? "cleared" });
+      if (next === "down") setFeedbackFor(messageId);
+      void sendReplyFeedback(message, { id, rating: next })
+        .then((recorded) => setFeedbackLearningOff(!recorded && next !== null))
+        .catch(() => {
+          // Put the thumbs back as they were; the person can press again.
+          patchAgentMessage(messageId, (m) => ({ ...m, feedback: previous }));
+        });
+    },
+    [patchAgentMessage, sendReplyFeedback],
+  );
+
+  const submitReplyFeedback = useCallback(
+    async ({ reasons, comment }: { reasons: string[]; comment: string }) => {
+      const message = threadRef.current.find(
+        (item): item is AgentThreadMessage => item.id === feedbackFor && item.role === "assistant" && item.kind === "agent",
+      );
+      if (!message) return;
+      // The thumbs down may not have saved; sending the reasons saves it too.
+      const feedback = {
+        id: message.feedback?.id ?? crypto.randomUUID(),
+        rating: "down" as const,
+        reasons,
+        comment: comment || undefined,
+      };
+      await sendReplyFeedback(message, feedback);
+      patchAgentMessage(message.id, (m) => ({ ...m, feedback }));
+    },
+    [feedbackFor, patchAgentMessage, sendReplyFeedback],
+  );
+
   const runAgent = useCallback(
-    async (message: string, view: AgentView, scopeLabel?: string) => {
-      const deckId = projectId;
+    async (
+      message: string,
+      view: AgentView,
+      scopeLabel?: string,
+      options: { deckId?: string; refs?: ThreadSourceRef[]; /** Replace the conversation from this message on (edit and resend, try again). */ restartFrom?: string } = {},
+    ) => {
+      // A deck made for this message isn't in this render's state yet.
+      const deckId = options.deckId ?? projectId;
       if (!deckId || editRunning) return;
       const replyId = messageId();
-      const history = agentHistory(thread, threadTasks);
-      setThread((prev) => [
-        // Only the most recent change can be undone from the chat.
-        ...prev.map((entry) =>
-          entry.role === "assistant" && (entry.kind === "edit" || entry.kind === "agent") && entry.canUndo
-            ? { ...entry, canUndo: false }
-            : entry,
-        ),
-        { id: messageId(), role: "user", text: message, sources: [], scope: scopeLabel },
-        { id: replyId, role: "assistant", kind: "agent", status: "running", text: "", steps: [] },
-      ]);
+      const restartAt = options.restartFrom ? thread.findIndex((entry) => entry.id === options.restartFrom) : -1;
+      const history = agentHistory(restartAt >= 0 ? thread.slice(0, restartAt) : thread, threadTasks);
+      setThread((prev) => {
+        const cut = options.restartFrom ? prev.findIndex((entry) => entry.id === options.restartFrom) : -1;
+        return [
+          // Only the most recent change can be undone from the chat.
+          ...(cut >= 0 ? prev.slice(0, cut) : prev).map((entry) =>
+            entry.role === "assistant" && (entry.kind === "edit" || entry.kind === "agent") && entry.canUndo
+              ? { ...entry, canUndo: false }
+              : entry,
+          ),
+          { id: messageId(), role: "user", text: message, sources: options.refs ?? [], scope: scopeLabel },
+          { id: replyId, role: "assistant", kind: "agent", status: "running", text: "", steps: [] },
+        ];
+      });
       setEditRunning(true);
       setError(null);
       agentTurnRef.current?.abort();
       const turn = new AbortController();
       agentTurnRef.current = turn;
+      // Stop ends the turn here; anything it already changed stays (and can be undone).
+      const stopped = () => stoppedTurnRef.current === turn;
       // Switching decks or starting over aborts the turn; nothing after that is this view's.
-      const stale = () => turn.signal.aborted || projectIdRef.current !== deckId;
+      const stale = () => (turn.signal.aborted && !stopped()) || projectIdRef.current !== deckId;
 
       const before = new Map<string, AssistantSnapshot>();
       const created: string[] = [];
       const editedIds = new Set<string>();
       const changes: AgentChanges = { edited: 0, added: 0, deleted: 0 };
+      const record: AgentChangeRecord = { before, created, editedIds, suspended: new Set(), moved: new Set(), changes };
+      let timezone: string | undefined;
+      try {
+        timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      } catch {
+        timezone = undefined;
+      }
       let generate: { instructions: string; sourceIds: string[]; oneByOne?: boolean } | null = null;
       let failure: string | null = null;
+      /** Sources the assistant found and added this turn. */
+      const addedSources: AgentAddedSource[] = [];
 
       try {
-        await streamAgentTurn(deckId, { message, history, view, qualityLevel }, (event) => {
-          if (stale()) return;
+        await streamAgentTurn(deckId, { message, history, view, qualityLevel, ...(timezone ? { timezone } : {}) }, (event) => {
+          if (stale() || stopped()) return;
           switch (event.type) {
             case "step":
               patchAgentMessage(replyId, (m) => ({ ...m, steps: [...m.steps, event.label] }));
@@ -1919,72 +2366,68 @@ export function CreateDeckView({
             case "text":
               patchAgentMessage(replyId, (m) => ({ ...m, text: m.text + event.delta }));
               break;
-            case "edited": {
-              for (const card of event.before) {
-                // Keep the first version seen; cards it added are undone by deleting them.
-                if (!before.has(card.id) && !created.includes(card.id)) {
-                  before.set(card.id, {
-                    front: card.front,
-                    back: card.back,
-                    cloze_text: card.cloze_text,
-                    extra: card.extra,
-                    tags: [...card.tags],
-                  });
-                }
-              }
-              for (const card of event.cards) editedIds.add(card.id);
-              changes.edited = editedIds.size;
-              const byId = new Map(event.cards.map((card) => [card.id, card]));
-              const rewritten = (card: CreateListCard): CreateListCard => {
-                const row = byId.get(card.id);
-                return row
-                  ? {
-                      ...card,
-                      front: row.front,
-                      back: row.back,
-                      cloze_text: row.cloze_text,
-                      extra: row.extra,
-                      tags: row.tags,
-                      user_edited: true,
-                      updated_at: row.updated_at,
-                    }
-                  : card;
-              };
-              setCards((prev) => prev.map(rewritten));
-              // The open card may be one a search or filter keeps out of the list.
-              setPanelCard((prev) => (prev ? rewritten(prev) : prev));
-              reloadCardEditors(byId.keys());
-              flashCardIds(event.cards.map((card) => card.id));
+            case "sources":
+              patchAgentMessage(replyId, (m) => ({ ...m, sources: event.sources }));
+              break;
+            case "suggestions":
+              patchAgentMessage(replyId, (m) => ({ ...m, suggestions: event.replies }));
+              break;
+            case "outline":
+              patchAgentMessage(replyId, (m) => ({ ...m, outline: event.outline, outlineGenerated: [] }));
+              break;
+            case "renamed":
+              setDeckName(event.name);
+              setExistingDecks((prev) =>
+                prev.some((deck) => deck.id === deckId)
+                  ? prev.map((deck) => (deck.id === deckId ? { ...deck, name: event.name } : deck))
+                  : [{ id: deckId, name: event.name }, ...prev],
+              );
+              break;
+            case "style_guide":
+              setStyleGuide(event.styleGuide);
+              break;
+            case "edited":
+            case "added":
+            case "deleted":
+            case "suspended":
+            case "moved":
+              applyAgentChange(event, record);
               patchAgentMessage(replyId, (m) => ({ ...m, changes: { ...changes } }));
               break;
-            }
-            case "added": {
-              const drafts: CreateListCard[] = event.cards.map((card) => ({
-                ...apiCardToDraft(card),
-                source_id: card.source_id,
+            case "refresh":
+              // A new study order or picture cards: the list can't be patched in place.
+              void loadDeckCards(deckId, { soft: true, preserveLoaded: true });
+              patchAgentMessage(replyId, (m) => ({ ...m, lasting: true }));
+              break;
+            case "picklist":
+              patchAgentMessage(replyId, (m) => ({ ...m, picklist: event.list, picklistUsed: false }));
+              break;
+            case "question":
+              patchAgentMessage(replyId, (m) => ({ ...m, question: event.question }));
+              break;
+            case "review":
+              // Several checks in one reply show as one list.
+              patchAgentMessage(replyId, (m) => ({
+                ...m,
+                review: m.review
+                  ? { title: m.review.title, proposals: [...m.review.proposals, ...event.review.proposals] }
+                  : event.review,
               }));
-              const ids = new Set(drafts.map((card) => card.id));
-              setCards((prev) => [...drafts, ...prev.filter((card) => !ids.has(card.id))]);
-              setTotalCards((n) => n + drafts.length);
-              setDeckTotal((n) => n + drafts.length);
-              created.push(...ids);
-              changes.added += drafts.length;
-              flashCardIds([...ids]);
-              patchAgentMessage(replyId, (m) => ({ ...m, changes: { ...changes } }));
               break;
-            }
-            case "deleted": {
-              // The usual undo window covers these.
-              requestCardDelete(event.ids);
-              for (const id of event.ids) {
-                before.delete(id);
-                const at = created.indexOf(id);
-                if (at >= 0) created.splice(at, 1);
-              }
-              changes.deleted += event.ids.length;
-              patchAgentMessage(replyId, (m) => ({ ...m, changes: { ...changes } }));
+            case "tasks":
+              patchAgentMessage(replyId, (m) => ({ ...m, tasks: event.tasks }));
               break;
-            }
+            case "exam":
+              patchAgentMessage(replyId, (m) => ({ ...m, exam: event.exam }));
+              break;
+            case "source_added":
+              addedSources.push(event.source);
+              patchAgentMessage(replyId, (m) => ({ ...m, addedSources: [...addedSources] }));
+              // It becomes the source the Source tab shows, but the chat stays in
+              // front: a deck's first source would otherwise swap the reply for it.
+              setLeftTabChoice((choice) => choice ?? "chat");
+              void loadProjectSources(deckId, { selectSourceId: event.source.id });
+              break;
             case "generate":
               generate = { instructions: event.instructions, sourceIds: event.sourceIds, oneByOne: event.oneByOne };
               changes.generated = true;
@@ -1997,20 +2440,40 @@ export function CreateDeckView({
           }
         }, turn.signal);
       } catch (err) {
-        failure = friendlyError(err, "The assistant couldn't be reached. Please try again.");
+        if (!stopped()) failure = friendlyError(err, "The assistant couldn't be reached. Please try again.");
       }
       if (agentTurnRef.current === turn) agentTurnRef.current = null;
       // The view has moved on (and may be running a newer turn): leave it alone.
       if (stale()) return;
+      const wasStopped = stopped();
+      if (wasStopped) {
+        stoppedTurnRef.current = null;
+        failure = null;
+        // Stopped before it could start generating: don't start it now.
+        generate = null;
+        changes.generated = false;
+      }
 
-      const canUndo = before.size > 0 || created.length > 0;
-      agentUndoRef.current = canUndo ? { messageId: replyId, before, created } : null;
+      // A generation run it started may be reading an added source, so Undo leaves those in place.
+      const undoSources = generate ? [] : addedSources.map((source) => source.id);
+      const canUndo =
+        before.size > 0 || created.length > 0 || record.suspended.size > 0 || record.moved.size > 0 || undoSources.length > 0;
+      agentUndoRef.current = canUndo
+        ? { messageId: replyId, before, created, suspended: [...record.suspended], moved: [...record.moved], sources: undoSources }
+        : null;
+      const touched = [...new Set([...created, ...editedIds])].slice(0, 200);
       patchAgentMessage(replyId, (m) => ({
         ...m,
         status: failure ? "error" : "done",
         error: failure ?? undefined,
         changes: { ...changes },
         canUndo,
+        // A finished reply has finished its plan; a stopped or failed one shows where it got to.
+        ...(m.tasks && !failure && !wasStopped
+          ? { tasks: m.tasks.map((task) => (task.status === "active" ? { ...task, status: "done" as const } : task)) }
+          : {}),
+        ...(wasStopped ? { stopped: true, suggestions: undefined, question: undefined } : {}),
+        ...(touched.length ? { cardIds: touched } : {}),
       }));
       setEditRunning(false);
       // A single-card scope is one-shot; a selection stays for follow-ups.
@@ -2022,28 +2485,39 @@ export function CreateDeckView({
         deleted: changes.deleted,
         generated: Boolean(changes.generated),
         failed: Boolean(failure),
+        stopped: wasStopped,
       });
 
       const run = generate as { instructions: string; sourceIds: string[]; oneByOne?: boolean } | null;
       if (run) {
-        const chosen = sources.filter((source) => run.sourceIds.includes(source.id));
-        if (sources.length > 0) {
-          generateFromDeckSources(run.instructions, chosen.length ? chosen : undefined, { quiet: true, oneByOne: run.oneByOne });
+        // This render's list predates any source the assistant just added.
+        const deckSources = addedSources.length > 0 ? await loadProjectSources(deckId) : sources;
+        if (stale()) return;
+        const chosen = deckSources.filter((source) => run.sourceIds.includes(source.id));
+        if (deckSources.length > 0) {
+          generateFromDeckSources(run.instructions, chosen.length ? chosen : undefined, {
+            quiet: true,
+            oneByOne: run.oneByOne,
+            deckSources,
+          });
         } else {
           void generateFromTopic(run.instructions, { quiet: true, oneByOne: run.oneByOne });
         }
+      } else if (addedSources.length > 0 || changes.added > 0 || changes.deleted > 0) {
+        // Each source's card count, shown over its cards, was read before this reply's changes.
+        void loadProjectSources(deckId);
       }
     },
     [
+      applyAgentChange,
       editRunning,
-      flashCardIds,
       generateFromDeckSources,
       generateFromTopic,
+      loadDeckCards,
+      loadProjectSources,
       patchAgentMessage,
       projectId,
       qualityLevel,
-      reloadCardEditors,
-      requestCardDelete,
       sources,
       thread,
       threadTasks,
@@ -2097,13 +2571,200 @@ export function CreateDeckView({
           failed += record.created.length;
         }
       }
+      const batch = async (body: Record<string, unknown>, ids: string[]) => {
+        for (let i = 0; i < ids.length; i += DELETE_BATCH_SIZE) {
+          const res = await apiFetch("/api/browse/batch", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...body, card_ids: ids.slice(i, i + DELETE_BATCH_SIZE) }),
+          });
+          if (!res.ok) throw new Error(await res.text());
+        }
+      };
+      if (record.suspended.length > 0) {
+        try {
+          await batch({ action: "unsuspend" }, record.suspended);
+        } catch {
+          failed += record.suspended.length;
+        }
+      }
+      if (record.moved.length > 0 && projectId) {
+        try {
+          await batch({ action: "move", deck_id: projectId }, record.moved);
+          void loadDeckCards(projectId, { soft: true, preserveLoaded: true });
+        } catch {
+          failed += record.moved.length;
+        }
+      }
+      // Sources it added go last, once the cards written from them are gone.
+      const undoSources = record.sources ?? [];
+      if (undoSources.length > 0 && projectId) {
+        const results = await Promise.allSettled(undoSources.map((id) => deleteSourceApi(id)));
+        failed += results.filter((result) => result.status === "rejected").length;
+        if (undoSources.includes(cardQueryRef.current.sourceId ?? "")) {
+          cardQueryRef.current = { ...cardQueryRef.current, sourceId: null };
+          setCardQuery(cardQueryRef.current);
+        }
+        void loadProjectSources(projectId);
+      }
       if (restored.length > 0) flashCardIds(restored);
       agentUndoRef.current = null;
       setAssistantUndoing(false);
       if (failed > 0) setError(`${failed} ${failed === 1 ? "change" : "changes"} could not be undone.`);
-      patchAgentMessage(replyId, (m) => ({ ...m, canUndo: false, undone: true }));
+      patchAgentMessage(replyId, (m) => {
+        // Accepted rewrites and suspensions were put back with the rest, so they can be decided again.
+        const state = { ...(m.reviewState ?? {}) };
+        for (const proposal of m.review?.proposals ?? []) {
+          if (state[proposal.id] === "accepted" && (proposal.change.kind === "edit" || proposal.change.kind === "suspend")) {
+            delete state[proposal.id];
+          }
+        }
+        return { ...m, canUndo: false, undone: true, ...(m.review ? { reviewState: state } : {}) };
+      });
     },
-    [assistantUndoing, flashCardIds, patchAgentMessage, reloadCardEditors, removeCardsLocally],
+    [assistantUndoing, flashCardIds, loadDeckCards, loadProjectSources, patchAgentMessage, projectId, reloadCardEditors, removeCardsLocally],
+  );
+
+  /** Accept changes the assistant suggested under one of its replies. */
+  const acceptProposals = useCallback(
+    async (replyId: string, ids: string[]) => {
+      const reply = thread.find(
+        (entry): entry is AgentThreadMessage => entry.id === replyId && entry.role === "assistant" && entry.kind === "agent",
+      );
+      if (!projectId || !reply?.review) return;
+      const wanted = new Set(ids);
+      const proposals = reply.review.proposals.filter(
+        (proposal) => wanted.has(proposal.id) && reply.reviewState?.[proposal.id] !== "accepted",
+      );
+      if (proposals.length === 0) return;
+      const sent = proposals.map((proposal) => proposal.id);
+      setApplyingProposals((prev) => new Set([...prev, ...sent]));
+      setError(null);
+      const decided: Record<string, "accepted" | "failed"> = {};
+      // Accepted changes join the reply's own, so one Undo covers them all.
+      const undo = agentUndoRef.current?.messageId === replyId ? agentUndoRef.current : null;
+      const record: AgentChangeRecord = {
+        before: undo?.before ?? new Map(),
+        created: undo?.created ?? [],
+        editedIds: new Set(),
+        suspended: new Set(undo?.suspended ?? []),
+        moved: new Set(undo?.moved ?? []),
+        // After an Undo the reply's count starts again.
+        changes: { edited: 0, added: 0, deleted: 0, ...(reply.undone ? {} : (reply.changes ?? {})) },
+        deferredDeletes: [],
+      };
+      const createdBefore = record.created.length;
+      try {
+        const res = await apiFetch(`/api/projects/${projectId}/agent/apply`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ proposals, hiddenIds: [...hiddenCardIdsRef.current] }),
+        });
+        const result = await readJson<AgentApplyResponse>(res);
+        if (projectIdRef.current !== projectId) return;
+        for (const event of result.events) applyAgentChange(event, record);
+        for (const id of result.applied) decided[id] = "accepted";
+        for (const failure of result.failed) decided[failure.id] = "failed";
+        if (result.failed.length > 0) setError(result.failed[0]!.reason);
+      } catch (err) {
+        for (const id of sent) decided[id] = "failed";
+        setError(friendlyError(err, "Couldn't apply that change. Please try again."));
+      } finally {
+        setApplyingProposals((prev) => new Set([...prev].filter((id) => !sent.includes(id))));
+      }
+      // Cards an accepted suggestion deleted or replaced share one undo window, which also
+      // takes back the cards that replaced them. They stay out of the reply's own Undo, which
+      // could only remove the new cards and leave the old ones deleted.
+      const deleted = record.deferredDeletes ?? [];
+      if (deleted.length > 0) {
+        const replacements = record.created.splice(createdBefore);
+        const removing = new Set(deleted);
+        const reopened = proposals
+          .filter((proposal) => decided[proposal.id] === "accepted" && proposal.cardIds.some((id) => removing.has(id)))
+          .map((proposal) => proposal.id);
+        const deckId = projectId;
+        requestCardDelete(deleted, {
+          label:
+            replacements.length > 0
+              ? deleted.length === 1
+                ? "Card replaced"
+                : `${deleted.length} cards replaced`
+              : undefined,
+          onUndo: () => {
+            if (replacements.length > 0) {
+              removeCardsLocally(new Set(replacements));
+              void (async () => {
+                try {
+                  for (let i = 0; i < replacements.length; i += DELETE_BATCH_SIZE) {
+                    const res = await apiFetch("/api/browse/batch", {
+                      method: "POST",
+                      credentials: "include",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "delete", card_ids: replacements.slice(i, i + DELETE_BATCH_SIZE) }),
+                    });
+                    if (!res.ok) throw new Error(await res.text());
+                  }
+                } catch (err) {
+                  setError(friendlyError(err, "Could not remove the replacement cards."));
+                  if (projectIdRef.current === deckId) void loadDeckCards(deckId, { soft: true, preserveLoaded: true });
+                }
+              })();
+            }
+            // Back to undecided, so the suggestion can be accepted again.
+            patchAgentMessage(replyId, (m) => {
+              const state = { ...(m.reviewState ?? {}) };
+              for (const id of reopened) delete state[id];
+              const changes = m.changes
+                ? {
+                    ...m.changes,
+                    added: Math.max(0, m.changes.added - replacements.length),
+                    deleted: Math.max(0, m.changes.deleted - deleted.length),
+                  }
+                : m.changes;
+              return { ...m, reviewState: state, ...(changes ? { changes } : {}) };
+            });
+          },
+        });
+      }
+      const canUndo =
+        record.before.size > 0 || record.created.length > 0 || record.suspended.size > 0 || record.moved.size > 0;
+      if (canUndo) {
+        agentUndoRef.current = {
+          messageId: replyId,
+          before: record.before,
+          created: record.created,
+          suspended: [...record.suspended],
+          moved: [...record.moved],
+          sources: undo?.sources,
+        };
+      }
+      setThread((prev) =>
+        prev.map((entry) => {
+          if (entry.role !== "assistant" || (entry.kind !== "agent" && entry.kind !== "edit")) return entry;
+          if (entry.id !== replyId) return canUndo && entry.canUndo ? { ...entry, canUndo: false } : entry;
+          if (entry.kind !== "agent") return entry;
+          return {
+            ...entry,
+            reviewState: { ...(entry.reviewState ?? {}), ...decided },
+            changes: { ...record.changes },
+            ...(canUndo ? { canUndo: true, undone: false } : {}),
+          };
+        }),
+      );
+    },
+    [applyAgentChange, loadDeckCards, patchAgentMessage, projectId, removeCardsLocally, requestCardDelete, thread],
+  );
+
+  const skipProposals = useCallback(
+    (replyId: string, ids: string[]) => {
+      patchAgentMessage(replyId, (m) => ({
+        ...m,
+        reviewState: { ...(m.reviewState ?? {}), ...Object.fromEntries(ids.map((id) => [id, "skipped" as const])) },
+      }));
+    },
+    [patchAgentMessage],
   );
 
   const undoAssistant = useCallback(
@@ -2418,6 +3079,63 @@ export function CreateDeckView({
 
   const hasMoreCards = Boolean(projectId) && cards.length < totalCards;
 
+  // --- Selecting every card the list shows ---------------------------------------
+
+  const [selectingAll, setSelectingAll] = useState(false);
+  /** Bumped by each Select all and each change to the selection by hand; a stale answer is dropped. */
+  const selectAllRunRef = useRef(0);
+
+  /** A selection change from the list (a row, Clear, Esc) stops a Select all on its way. */
+  const changeSelection = useCallback((next: Set<string>) => {
+    selectAllRunRef.current++;
+    setSelectingAll(false);
+    setSelectedIds(next);
+  }, []);
+
+  /**
+   * Select all (and Mod+A): every card the list's search and filters match,
+   * not only the pages loaded so far, as on the Cards page. The loaded cards
+   * are checked at once; the rest come from the server.
+   */
+  const selectAllCards = useCallback(async () => {
+    const loaded = cardsRef.current.map((card) => card.id);
+    const run = ++selectAllRunRef.current;
+    setSelectedIds(new Set(loaded));
+    const deckId = projectIdRef.current;
+    if (!deckId || !hasMoreCards) {
+      setSelectingAll(false);
+      return;
+    }
+    const query = cardQueryRef.current;
+    setSelectingAll(true);
+    try {
+      const params = new URLSearchParams({ deck_id: deckId, select_all: "1" });
+      if (query.search.trim()) params.set("q", query.search.trim());
+      if (query.tag) params.set("tag", query.tag);
+      if (query.state) params.set("state", query.state);
+      if (query.sourceId) params.set("source_id", query.sourceId);
+      if (query.filter === "new" && query.jobIds.length > 0) params.set("job_ids", query.jobIds.join(","));
+      if (query.filter === "new" && query.cardIds.length > 0) params.set("card_ids", query.cardIds.join(","));
+      const res = await apiFetch(`/api/browse/cards?${params}`, { credentials: "include" });
+      const data = await readJson<{ ids?: unknown; truncated?: boolean }>(res);
+      // The selection, the list or the deck changed while this was loading.
+      if (run !== selectAllRunRef.current || cardQueryRef.current !== query || projectIdRef.current !== deckId) return;
+      if (!Array.isArray(data.ids)) throw new Error("the card list didn't come back");
+      const hidden = hiddenCardIdsRef.current;
+      // The New list leaves out cards opened before it was switched to, as its pages do.
+      const seen = query.filter === "new" ? new Set(query.seenIds) : null;
+      const ids = data.ids.filter(
+        (id): id is string => typeof id === "string" && !hidden.has(id) && !(seen?.has(id) ?? false),
+      );
+      setSelectedIds(new Set([...loaded, ...ids]));
+      if (data.truncated) setError(`Selected the first ${ids.length.toLocaleString()} cards, the most one selection can hold.`);
+    } catch (err) {
+      if (run === selectAllRunRef.current) setError(friendlyError(err, "Couldn't select every card"));
+    } finally {
+      if (run === selectAllRunRef.current) setSelectingAll(false);
+    }
+  }, [hasMoreCards]);
+
   useEffect(() => {
     const root = listScrollRef.current;
     const target = loadMoreRef.current;
@@ -2567,17 +3285,53 @@ export function CreateDeckView({
     return () => window.clearTimeout(timer);
   }, [searchInput, applyCardQuery]);
 
-  const sourceHeadings = useMemo(() => {
-    const map = new Map<string, SourceHeading>();
-    for (const source of sources) {
-      map.set(source.id, {
+  // Names for the blocks cards cite ("Website::Chunk3" → its heading or opening
+  // words), fetched once per source the first time a loaded card cites a block.
+  const [sourceSections, setSourceSections] = useState<ReadonlyMap<string, Readonly<Record<string, SourceSection>>>>(
+    () => new Map(),
+  );
+  const sectionsRequestedRef = useRef(new Set<string>());
+  useEffect(() => {
+    for (const card of cards) {
+      const sourceId = card.source_id;
+      if (!sourceId || !isBlockRef(card.source_ref) || sectionsRequestedRef.current.has(sourceId)) continue;
+      sectionsRequestedRef.current.add(sourceId);
+      void (async () => {
+        try {
+          const res = await apiFetch(`/api/sources/${sourceId}/sections`);
+          if (!res.ok) throw new Error(String(res.status));
+          const json = (await res.json()) as { sections?: Record<string, SourceSection> };
+          if (json.sections) setSourceSections((prev) => new Map(prev).set(sourceId, json.sections!));
+        } catch {
+          // Labels stay "Section N"; try again the next time the list changes.
+          sectionsRequestedRef.current.delete(sourceId);
+        }
+      })();
+    }
+  }, [cards]);
+
+  /** A card row's section label: open its source there (or at the card's quote). */
+  const showCardSource = useCallback(
+    (cardId: string) => {
+      const card = cardsRef.current.find((c) => c.id === cardId);
+      const sourceId = card?.source_id;
+      if (!card || !sourceId) return;
+      const section = card.source_ref ? sourceSections.get(sourceId)?.[card.source_ref] : undefined;
+      handleViewSource({ sourceId, snippet: section?.snippet || card.source_quote || "" });
+    },
+    [handleViewSource, sourceSections],
+  );
+
+  /** Sources the list can be narrowed to. */
+  const sourceOptions = useMemo(
+    () =>
+      sources.map((source) => ({
+        id: source.id,
         title: source.title,
         icon: sourceTypeIconClass(source.type),
-        cardCount: source.cardCount,
-      });
-    }
-    return map;
-  }, [sources]);
+      })),
+    [sources],
+  );
 
   const filterSource = cardQuery.sourceId
     ? (sources.find((source) => source.id === cardQuery.sourceId) ?? null)
@@ -2606,24 +3360,26 @@ export function CreateDeckView({
   // --- New cards waiting for review --------------------------------------------
 
   const batchJobsKey = newReview.jobs.join(",");
-  /** Ids of the batch's cards, tagged with the runs they were fetched for. */
+  const batchCardsKey = newReview.cards.join(",");
+  /** Runs and single cards in the batch, as one key the fetched ids are tagged with. */
+  const batchKey = `${batchJobsKey}|${batchCardsKey}`;
+  const batchOpen = hasBatch(newReview);
+  /** Ids of the batch's cards, tagged with the batch they were fetched for. */
   const [batch, setBatch] = useState<{ key: string; ids: string[] } | null>(null);
   useEffect(() => {
-    if (!projectId || !batchJobsKey) {
-      setBatch({ key: batchJobsKey, ids: [] });
+    if (!projectId || (!batchJobsKey && !batchCardsKey)) {
+      setBatch({ key: batchKey, ids: [] });
       return;
     }
     let cancelled = false;
     void (async () => {
       try {
-        const params = new URLSearchParams({
-          deck_id: projectId,
-          job_ids: batchJobsKey,
-          limit: String(BATCH_CARD_LIMIT),
-        });
+        const params = new URLSearchParams({ deck_id: projectId, limit: String(BATCH_CARD_LIMIT) });
+        if (batchJobsKey) params.set("job_ids", batchJobsKey);
+        if (batchCardsKey) params.set("card_ids", batchCardsKey);
         const res = await apiFetch(`/api/browse/cards?${params}`, { credentials: "include" });
         const data = await readJson<{ cards: BrowseCardRow[] }>(res);
-        if (!cancelled) setBatch({ key: batchJobsKey, ids: data.cards.map((card) => card.id) });
+        if (!cancelled) setBatch({ key: batchKey, ids: data.cards.map((card) => card.id) });
       } catch {
         // Counting can wait for the next change; the cards themselves are fine.
       }
@@ -2631,19 +3387,24 @@ export function CreateDeckView({
     return () => {
       cancelled = true;
     };
-  }, [projectId, batchJobsKey]);
+  }, [projectId, batchJobsKey, batchCardsKey, batchKey]);
 
+  // Read during render, not from the copy below: for one render after the batch
+  // grows, that copy still holds the old ids and the batch would look all seen.
+  const currentBatchIds = batch && batch.key === batchKey ? batch.ids : null;
   useEffect(() => {
-    setBatchCardIds(batch && batch.key === batchJobsKey ? batch.ids : null);
-  }, [batch, batchJobsKey]);
+    setBatchCardIds(currentBatchIds);
+  }, [currentBatchIds]);
 
-  // New runs finishing while the New list is open join it.
+  // New runs finishing, and cards the assistant writes, while the New list is open join it.
   useEffect(() => {
-    if (cardQueryRef.current.filter !== "new") return;
+    const query = cardQueryRef.current;
+    if (query.filter !== "new") return;
     const jobIds = batchJobsKey ? batchJobsKey.split(",") : [];
-    if (jobIds.join(",") === cardQueryRef.current.jobIds.join(",")) return;
-    applyCardQuery({ jobIds });
-  }, [batchJobsKey, applyCardQuery]);
+    const cardIds = batchCardsKey ? batchCardsKey.split(",") : [];
+    if (jobIds.join(",") === query.jobIds.join(",") && cardIds.join(",") === query.cardIds.join(",")) return;
+    applyCardQuery({ jobIds, cardIds });
+  }, [batchJobsKey, batchCardsKey, applyCardQuery]);
 
   const seenSet = useMemo(() => new Set(newReview.seen), [newReview.seen]);
   const reviewJobIds = useMemo(() => new Set(batchJobsKey ? batchJobsKey.split(",") : []), [batchJobsKey]);
@@ -2651,12 +3412,12 @@ export function CreateDeckView({
   const unseenIds = useMemo(
     () =>
       // A closed batch has nothing new, even before its card ids are cleared.
-      batchJobsKey
-        ? (batchCardIds ?? []).filter((id) => !seenSet.has(id) && !hiddenCardIdsRef.current.has(id))
+      batchOpen
+        ? (currentBatchIds ?? []).filter((id) => !seenSet.has(id) && !hiddenCardIdsRef.current.has(id))
         : [],
     // `cards` changes when a card is deleted (hidden), which this has to see.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [batchJobsKey, batchCardIds, seenSet, cards],
+    [batchOpen, currentBatchIds, seenSet, cards],
   );
   const unseenSet = useMemo(() => new Set(unseenIds), [unseenIds]);
 
@@ -2669,20 +3430,32 @@ export function CreateDeckView({
   const finishBatch = newReview.finish;
   // Every card in the batch has been seen: close it, once the New list isn't open.
   useEffect(() => {
-    if (!batchJobsKey || batchCardIds === null || unseenIds.length > 0) return;
+    if (!batchOpen || currentBatchIds === null || unseenIds.length > 0) return;
     if (cardQuery.filter === "new") return;
     finishBatch();
-  }, [batchJobsKey, batchCardIds, unseenIds.length, cardQuery.filter, finishBatch]);
+  }, [batchOpen, currentBatchIds, unseenIds.length, cardQuery.filter, finishBatch]);
 
   const setCardFilter = useCallback(
     (filter: CardListFilter) => {
       applyCardQuery(
         filter === "new"
-          ? { filter, jobIds: newReview.jobs, sourceId: null }
-          : { filter, jobIds: [] },
+          ? { filter, jobIds: newReview.jobs, cardIds: newReview.cards, sourceId: null, seenIds: newReview.seen }
+          : { filter, jobIds: [], cardIds: [], seenIds: [] },
       );
     },
-    [applyCardQuery, newReview.jobs],
+    [applyCardQuery, newReview.jobs, newReview.cards, newReview.seen],
+  );
+
+  const setCardSort = useCallback(
+    (sort: CardSort) => {
+      try {
+        window.localStorage.setItem(CARD_SORT_STORAGE_KEY, sort);
+      } catch {
+        // The sort still applies; it just isn't remembered.
+      }
+      applyCardQuery({ sort });
+    },
+    [applyCardQuery],
   );
 
   /** Deleted cards stop counting as new, even if the delete is undone. */
@@ -2743,6 +3516,42 @@ export function CreateDeckView({
       message.role === "assistant" && message.kind === "tasks" && message.pendingGeneration,
   );
 
+  /** The newest cards each running generation has saved, for its progress card. */
+  const taskPreviews = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const task of tasks) {
+      if (task.kind !== "generation" || task.status !== "running" || task.projectId !== projectId) continue;
+      const jobs = new Set(taskJobIds(task));
+      if (jobs.size === 0) continue;
+      const fronts = cards
+        .filter((card) => card.job_id && jobs.has(card.job_id))
+        .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))
+        .slice(0, 3)
+        .map((card) => cardScopePreview(card))
+        .filter(Boolean);
+      if (fronts.length) map.set(task.id, fronts);
+    }
+    return map;
+  }, [cards, projectId, tasks]);
+
+  const stopTask = useCallback(
+    (task: { id: string; jobId?: string }) => {
+      if (!task.jobId) return;
+      void stopGeneration(task.id, task.jobId).catch((err) =>
+        setError(friendlyError(err, "Could not stop generating. Please try again.")),
+      );
+    },
+    [stopGeneration],
+  );
+
+  /** Stop the assistant's reply, like Claude's stop button. */
+  function stopAgentTurn() {
+    const turn = agentTurnRef.current;
+    if (!turn) return;
+    stoppedTurnRef.current = turn;
+    turn.abort();
+  }
+
   async function handleStop() {
     setStopping(true);
     setError(null);
@@ -2775,9 +3584,27 @@ export function CreateDeckView({
     }
   }
 
-  async function sendMessage() {
+  /** What's on screen right now, as the assistant is told it. */
+  function currentAgentView(): AgentView {
+    return {
+      openCardId: assistantCardId ?? (overlayOpen ? focusedId : null),
+      // The model reads a few ids; past that, the count and the filters say which cards.
+      selectedIds: [...selectedIds].slice(0, MAX_VIEW_SELECTED_IDS),
+      selectedCount: selectedIds.size,
+      selectedAll: selectedIds.size > 0 && selectedIds.size >= totalCards,
+      tag: cardQuery.tag || null,
+      state: cardQuery.state || null,
+      readingSourceId: leftTab === "source" ? (activeSource?.id ?? null) : null,
+      filterSourceId: cardQuery.sourceId,
+      showingNew: cardQuery.filter === "new",
+      search: cardQuery.search.trim() || null,
+      hiddenIds: [...hiddenCardIdsRef.current],
+    };
+  }
+
+  async function sendMessage(typed?: string, extra: { view?: Partial<AgentView>; refs?: ThreadSourceRef[] } = {}) {
     setError(null);
-    const message = draft.get().trim();
+    const message = (typed ?? draft.get()).trim();
     // A message too long to be an instruction is study material in its own right.
     if (message.length > MAX_CUSTOM_INSTRUCTIONS_CHARS) {
       await sendSources(
@@ -2787,32 +3614,171 @@ export function CreateDeckView({
       );
       return;
     }
-    if (attachments.length > 0) {
+    if (attachments.length > 0 && typed === undefined) {
       await sendSources(attachments, message, true);
       return;
     }
     if (!message) return;
-    // Inside a deck, every message goes to the card assistant, which decides what to do.
-    if (projectId && (cardCount > 0 || sources.length > 0)) {
-      setDraftText("");
-      await runAgent(
-        message,
-        {
-          openCardId: assistantCardId ?? (overlayOpen ? focusedId : null),
-          selectedIds: [...selectedIds],
-          readingSourceId: leftTab === "source" ? (activeSource?.id ?? null) : null,
-          filterSourceId: cardQuery.sourceId,
-          showingNew: cardQuery.filter === "new",
-          search: cardQuery.search.trim() || null,
-          hiddenIds: [...hiddenCardIdsRef.current],
+    // Every message goes to the card assistant, which works out what was meant:
+    // "make 100 cards on the Krebs cycle" as much as "shorten cards 3 to 8".
+    // A first message with no deck yet gets one, which the assistant then names.
+    let deckId = projectId;
+    let newDeck = false;
+    if (!deckId) {
+      try {
+        deckId = await createProject(suggestDeckName([], message));
+        newDeck = true;
+      } catch (err) {
+        setError(friendlyError(err, "Could not create the deck"));
+        return;
+      }
+    }
+    const quote = quotedPassage;
+    if (typed === undefined) setDraftText("");
+    setQuotedPassage(null);
+    await runAgent(
+      message,
+      {
+        ...currentAgentView(),
+        ...(newDeck ? { newDeck: true } : {}),
+        ...(quote ? { selection: quote } : {}),
+        ...(extra.view ?? {}),
+      },
+      editScope.kind === "all" ? undefined : editScope.label,
+      {
+        deckId,
+        refs: [...(quote ? [{ icon: "ri-double-quotes-l", label: quotePreview(quote.text) }] : []), ...(extra.refs ?? [])],
+      },
+    );
+  }
+
+  /** Send the items ticked in a list the assistant showed, as the next message. */
+  function sendPicked(replyId: string, items: AgentPickItem[]) {
+    const reply = thread.find(
+      (message): message is AgentThreadMessage =>
+        message.id === replyId && message.role === "assistant" && message.kind === "agent",
+    );
+    const list = reply?.picklist;
+    if (!list || items.length === 0 || working || deckLoading || sendingRef.current) return;
+    const [one, many] = (
+      {
+        glossary: ["term", "terms"],
+        objectives: ["objective", "objectives"],
+        exam_topics: ["exam topic", "exam topics"],
+        tables: ["table", "tables"],
+        worked_examples: ["worked example", "worked examples"],
+      } as const
+    )[list.kind];
+    const count = `${items.length} ${items.length === 1 ? one : many}`;
+    const text =
+      list.kind === "objectives"
+        ? `Write cards for ${items.length === 1 ? "this objective" : `these ${count}`}.`
+        : `Make cards for ${items.length === 1 ? `this ${one}` : `these ${count}`}.`;
+    patchAgentMessage(replyId, (message) => ({ ...message, picklistUsed: true }));
+    sendingRef.current = true;
+    void sendMessage(text, {
+      view: {
+        picked: {
+          kind: list.kind,
+          sourceId: list.sourceId,
+          ...(list.note ? { note: list.note } : {}),
+          items: items.map((item) => ({ label: item.label, ...(item.detail ? { detail: item.detail } : {}) })),
         },
-        editScope.kind === "all" ? undefined : editScope.label,
-      );
-      return;
+      },
+      refs: [{ icon: "ri-list-check-2", label: count }],
+    }).finally(() => {
+      sendingRef.current = false;
+    });
+  }
+
+  /**
+   * The message that can be edited and sent again, or its reply tried again:
+   * the newest one, when it went to the assistant with nothing attached.
+   */
+  const resendable = (() => {
+    if (working || deckLoading) return null;
+    for (let index = thread.length - 1; index >= 0; index--) {
+      const entry = thread[index]!;
+      if (entry.role !== "user") continue;
+      const reply = thread[index + 1];
+      const last = index + 2 >= thread.length;
+      if (!last || entry.sources.length > 0 || !reply || reply.role !== "assistant" || reply.kind !== "agent") return null;
+      // Running it again would repeat what Undo can't put back: an exam, a generation run, deleted or reordered cards.
+      const lasting =
+        reply.lasting ||
+        Boolean(reply.exam) ||
+        Boolean(reply.changes?.generated) ||
+        (reply.changes?.deleted ?? 0) > 0 ||
+        (reply.outlineGenerated?.length ?? 0) > 0;
+      if (lasting) return null;
+      return { userId: entry.id, replyId: reply.id };
     }
-    if (await generateFromTopic(message)) {
-      setDraftText("");
+    return null;
+  })();
+
+  /** Send the newest message again, as it was or reworded, replacing its reply (whose changes are undone first). */
+  async function resendMessage(userMessageId: string, text?: string) {
+    if (!resendable || resendable.userId !== userMessageId || sendingRef.current) return;
+    const user = thread.find((entry) => entry.id === userMessageId);
+    const reply = thread.find((entry) => entry.id === resendable.replyId);
+    if (!user || user.role !== "user") return;
+    const message = (text ?? user.text).trim();
+    if (!message) return;
+    sendingRef.current = true;
+    try {
+      if (reply?.role === "assistant" && reply.kind === "agent" && reply.canUndo) await undoAgent(reply.id);
+      await runAgent(message, currentAgentView(), user.scope, { restartFrom: userMessageId });
+    } finally {
+      sendingRef.current = false;
     }
+  }
+
+  /** A suggested reply, sent as if typed. */
+  function sendSuggestion(text: string) {
+    if (working || deckLoading || sendingRef.current) return;
+    sendingRef.current = true;
+    void sendMessage(text).finally(() => {
+      sendingRef.current = false;
+    });
+  }
+
+  /** Generate from the sections picked in an outline the assistant showed. */
+  function generateFromOutline(replyId: string, picked: number[]) {
+    const reply = thread.find(
+      (message): message is AgentThreadMessage =>
+        message.id === replyId && message.role === "assistant" && message.kind === "agent",
+    );
+    const outline = reply?.outline;
+    if (!projectId || !outline || picked.length === 0 || working) return;
+    const sections = picked.map((index) => outline.sections[index]).filter(Boolean);
+    const chunkIndices = sections.flatMap((section) => section!.chunkIndices);
+    if (chunkIndices.length === 0) return;
+    setError(null);
+    const taskId = startDeckGeneration({
+      projectId,
+      deckName: topbarDeckLabel,
+      settings: runSettings(""),
+      existingSourceId: outline.sourceId,
+      chunkIndices,
+      sourceMode: "document",
+      file: null,
+    });
+    setActiveTaskId(taskId);
+    patchAgentMessage(replyId, (message) => ({
+      ...message,
+      outlineGenerated: [...new Set([...(message.outlineGenerated ?? []), ...picked])],
+    }));
+    const label =
+      sections.length === 1 ? sections[0]!.title : `${sections.length} sections of ${outline.sourceTitle}`;
+    appendThread(
+      {
+        id: messageId(),
+        role: "user",
+        text: `Generate cards from ${label}.`,
+        sources: [{ icon: "ri-list-check-2", label: outline.sourceTitle }],
+      },
+      { id: messageId(), role: "assistant", kind: "tasks", taskIds: [taskId], labels: { [taskId]: label } },
+    );
   }
 
   // A prompt sent from Home or a deck page runs as soon as the deck has loaded.
@@ -2855,6 +3821,7 @@ export function CreateDeckView({
       setAutoTags(value);
       rememberChoice({ autoTags: value });
     },
+    styleGuide: projectId ? { set: styleGuide.trim().length > 0, onEdit: () => setStyleGuideOpen(true) } : null,
   };
 
   const workingLabel = editRunning
@@ -2872,7 +3839,12 @@ export function CreateDeckView({
     canSend,
     working,
     workingLabel,
-    onStop: stoppableTasks.length > 0 || waitingToGenerate ? () => void handleStop() : undefined,
+    onStop: editRunning
+      ? stopAgentTurn
+      : stoppableTasks.length > 0 || waitingToGenerate
+        ? () => void handleStop()
+        : undefined,
+    stopLabel: editRunning ? "Stop the reply" : "Stop generating and keep the cards so far",
     stopping,
     returnTo: projectId ? `/create?deck=${projectId}` : "/create",
     onSend: () => void handleSend(),
@@ -2884,6 +3856,13 @@ export function CreateDeckView({
       });
     },
     onImport: openDeckImport,
+    quote: quotedPassage
+      ? {
+          label: quotePreview(quotedPassage.text),
+          title: quotedPassage.text,
+          onClear: () => setQuotedPassage(null),
+        }
+      : null,
   };
 
   const errorBanner = error ? (
@@ -2907,8 +3886,13 @@ export function CreateDeckView({
       </div>
     ) : null;
 
+  /** The assistant's last reply offered its own next steps; those replace the generic ones. */
+  const lastMessage = thread[thread.length - 1];
+  const replyHasSuggestions = Boolean(
+    lastMessage && lastMessage.role === "assistant" && "suggestions" in lastMessage && lastMessage.suggestions?.length,
+  );
   const showSuggestions =
-    canEditCards && !working && attachments.length === 0 && !draftHasText;
+    canEditCards && !working && attachments.length === 0 && !draftHasText && !replyHasSuggestions;
 
   const narrow = workspaceWidth > 0 && workspaceWidth <= NARROW_WIDTH;
   /** Too narrow for a card column: the open card floats over the list. */
@@ -2937,21 +3921,19 @@ export function CreateDeckView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [cardPanelOpen, narrow]);
 
-  /** The open card's passage, in the left pane. */
-  const showSourceOfFocus = () => {
-    const sourceId = focused?.source_id ?? null;
-    if (!sourceId) return;
-    handleViewSource({ sourceId, snippet: focused?.source_quote ?? "" });
-  };
-
   const focusedIndex = focused ? cards.findIndex((card) => card.id === focused.id) : -1;
   /**
-   * A search or filter shows part of the deck, where a card's place in the list
+   * A search, filter or other sort shows the deck differently, where a card's place in the list
    * is not its number in the deck (the one the assistant uses and answers
    * with), so the panel shows no number there.
    */
   const listNarrowed =
-    cardQuery.filter !== "all" || cardQuery.search.trim().length > 0 || Boolean(cardQuery.sourceId);
+    cardQuery.filter !== "all" ||
+    cardQuery.search.trim().length > 0 ||
+    Boolean(cardQuery.sourceId) ||
+    Boolean(cardQuery.tag) ||
+    Boolean(cardQuery.state) ||
+    cardQuery.sort !== DEFAULT_CREATE_CARD_SORT;
 
   const cardSide = focused ? (
     <CardEditorContent
@@ -2984,19 +3966,6 @@ export function CreateDeckView({
             <i className="ri-arrow-down-s-line" aria-hidden />
           </button>
         </div>
-      }
-      headerEnd={
-        focused.source_id ? (
-          <button
-            type="button"
-            className="dh-bench-iconbtn"
-            onClick={showSourceOfFocus}
-            aria-label="Show its passage in the source"
-            title="Show its passage in the source"
-          >
-            <i className="ri-focus-3-line" aria-hidden />
-          </button>
-        ) : null
       }
       onClose={narrow ? undefined : () => setOverlayOpen(false)}
       onSaved={handleCardSaved}
@@ -3036,55 +4005,60 @@ export function CreateDeckView({
       <span className="dhc-crumb-sep" aria-hidden>
         /
       </span>
-      <SourcePicker
-        sources={sources}
-        pending={pendingSources}
-        activeId={activeSource.id}
-        disabled={working}
-        onOpen={openSource}
-        onAdd={openSourceMenu}
-        onDelete={deleteSource}
-      />
+      <Hint label="Switch source, or add one">
+        <SourcePicker
+          sources={sources}
+          pending={pendingSources}
+          activeId={activeSource.id}
+          disabled={working}
+          onOpen={openSource}
+          onAdd={openSourceMenu}
+          onDelete={deleteSource}
+        />
+      </Hint>
     </>
   ) : null;
 
   /** How the open source is shown: linked passages, and the original file or page. */
   const sourceTools = activeSource ? (
     <>
-      {effectiveTab === "notes" ? (
-        <button
-          type="button"
-          className="dhc-icon-btn"
-          aria-pressed={showCardHighlights}
-          aria-label="Highlight passages linked to cards"
-          title={showCardHighlights ? "Hide passages linked to cards" : "Highlight passages linked to cards"}
-          onClick={() => setShowCardHighlightsPersisted(!showCardHighlights)}
-        >
-          <i className="ri-mark-pen-line" aria-hidden />
-        </button>
+      {effectiveTab === "notes" || activeSource.type === "pdf" || activeSource.type === "docx" || activeSource.type === "pptx" ? (
+        <Hint label={showCardHighlights ? "Hide the passages cards came from" : "Highlight the passages cards came from"}>
+          <button
+            type="button"
+            className="dhc-icon-btn"
+            aria-pressed={showCardHighlights}
+            aria-label="Highlight passages linked to cards"
+            onClick={() => setShowCardHighlightsPersisted(!showCardHighlights)}
+          >
+            <i className="ri-mark-pen-line" aria-hidden />
+          </button>
+        </Hint>
       ) : null}
       {originalAvailable ? (
-        <button
-          type="button"
-          className="dhc-icon-btn"
-          aria-pressed={effectiveTab === "original"}
-          aria-label="Show the original file"
-          title={effectiveTab === "original" ? "Back to the text" : "Show the original file"}
-          onClick={() => setViewTab(effectiveTab === "original" ? "notes" : "original")}
-        >
-          <i className="ri-pages-line" aria-hidden />
-        </button>
+        <Hint label={effectiveTab === "original" ? "Back to the text" : "Show the original file"}>
+          <button
+            type="button"
+            className="dhc-icon-btn"
+            aria-pressed={effectiveTab === "original"}
+            aria-label="Show the original file"
+            onClick={() => setViewTab(effectiveTab === "original" ? "notes" : "original")}
+          >
+            <i className="ri-pages-line" aria-hidden />
+          </button>
+        </Hint>
       ) : activeSource.externalUrl ? (
-        <a
-          href={activeSource.externalUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="dhc-icon-btn"
-          aria-label="Open the original page"
-          title="Open the original page"
-        >
-          <i className="ri-external-link-line" aria-hidden />
-        </a>
+        <Hint label="Open the original page in a new tab">
+          <a
+            href={activeSource.externalUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="dhc-icon-btn"
+            aria-label="Open the original page"
+          >
+            <i className="ri-external-link-line" aria-hidden />
+          </a>
+        </Hint>
       ) : null}
     </>
   ) : null;
@@ -3098,6 +4072,12 @@ export function CreateDeckView({
               key={activeSource.id}
               sourceId={activeSource.id}
               sourceType={activeSource.type}
+              onGenerateFromSelection={handleGenerateFromSelection}
+              onAskAboutSelection={handleAskAboutSelection}
+              onCreateOcclusionFromImage={beginSourceImageOcclusion}
+              cardMarks={cardMarks}
+              activeCardId={focusedId}
+              onOpenCard={openCard}
             />
           ) : (
             <SourceDocumentEditor
@@ -3110,6 +4090,7 @@ export function CreateDeckView({
               onCardLinkClick={openCard}
               onGenerateFromSelection={handleGenerateFromSelection}
               generateFromSelectionDisabled={generating}
+              onAskAboutSelection={handleAskAboutSelection}
               onCreateOcclusionFromImage={beginSourceImageOcclusion}
               createOcclusionDisabled={generating || sourceTaskRunning}
             />
@@ -3130,7 +4111,7 @@ export function CreateDeckView({
   );
 
   /** Opening a deck by URL: hold the start screen back until the deck resolves. */
-  const booting = Boolean(initialDeckId) && decksLoading && !projectId;
+  const booting = (Boolean(initialDeckId) && decksLoading && !projectId) || (resuming && !projectId);
   /** Nothing in the deck yet: the left pane offers ways to start. */
   const showWelcome =
     thread.length === 0 && !hasSources && cardCount === 0 && !deckLoading && !working;
@@ -3204,84 +4185,92 @@ export function CreateDeckView({
                   className="dhc-chat__header"
                   data-crumb={leftTab === "source" && activeSource ? true : undefined}
                 >
-                  <DeckSwitcher
-                    decks={existingDecks}
-                    currentId={projectId}
-                    label={topbarDeckLabel}
-                    disabled={decksLoading || generating}
-                    onSelect={(value) => void handleDeckChange(value)}
-                  />
+                  <Hint label="Switch deck">
+                    <DeckSwitcher
+                      decks={existingDecks}
+                      currentId={projectId}
+                      label={topbarDeckLabel}
+                      disabled={decksLoading || generating}
+                      onSelect={(value) => void handleDeckChange(value)}
+                    />
+                  </Hint>
                   {leftTab === "source" ? sourceCrumb : null}
                   <span className="dh-spacer" />
                   {leftTab === "source" ? sourceTools : null}
                   {leftTab === "chat" && !showWelcome && thread.length > 0 && !working ? (
-                    <button
-                      type="button"
-                      className="dhc-icon-btn"
-                      aria-label="Clear conversation"
-                      title="Clear conversation"
-                      onClick={clearConversation}
-                    >
-                      <i className="ri-eraser-line" aria-hidden />
-                    </button>
+                    <Hint label="Clear the conversation">
+                      <button
+                        type="button"
+                        className="dhc-icon-btn"
+                        aria-label="Clear conversation"
+                        onClick={clearConversation}
+                      >
+                        <i className="ri-eraser-line" aria-hidden />
+                      </button>
+                    </Hint>
                   ) : null}
                   {projectId ? (
-                    <DeckActionsMenu
-                      deck={{
-                        id: projectId,
-                        title: topbarDeckLabel,
-                        cardCount: deckTotal,
-                      }}
-                      omit={["create"]}
-                      variant="create-topbar"
-                      align="right"
-                      onRenamed={(name) => {
-                        setDeckName(name);
-                        setExistingDecks((prev) =>
-                          prev.map((deck) => (deck.id === projectId ? { ...deck, name } : deck)),
-                        );
-                      }}
-                      onDuplicated={(copy) => {
-                        const nextDecks = [
-                          { id: copy.id, name: copy.name },
-                          ...existingDecks.filter((d) => d.id !== copy.id),
-                        ];
-                        setExistingDecks(nextDecks);
-                        void activateExistingDeck(copy.id, nextDecks);
-                      }}
-                      onDeleted={(deletedId) => {
-                        setExistingDecks((prev) => prev.filter((d) => d.id !== deletedId));
-                        startNewDeck();
-                        router.replace("/create");
-                      }}
-                      onPublish={(deckId) => router.push(deckHref(deckId, "sharing"))}
-                    />
+                    <Hint label="Deck options: rename, export, share and more">
+                      <DeckActionsMenu
+                        deck={{
+                          id: projectId,
+                          title: topbarDeckLabel,
+                          cardCount: deckTotal,
+                        }}
+                        omit={["create"]}
+                        variant="create-topbar"
+                        align="right"
+                        onRenamed={(name) => {
+                          setDeckName(name);
+                          setExistingDecks((prev) =>
+                            prev.map((deck) => (deck.id === projectId ? { ...deck, name } : deck)),
+                          );
+                        }}
+                        onDuplicated={(copy) => {
+                          const nextDecks = [
+                            { id: copy.id, name: copy.name },
+                            ...existingDecks.filter((d) => d.id !== copy.id),
+                          ];
+                          setExistingDecks(nextDecks);
+                          void activateExistingDeck(copy.id, nextDecks);
+                        }}
+                        onDeleted={(deletedId) => {
+                          forgetCreateDeck(deletedId);
+                          setExistingDecks((prev) => prev.filter((d) => d.id !== deletedId));
+                          startNewDeck();
+                          router.replace("/create");
+                        }}
+                        onPublish={(deckId) => router.push(deckHref(deckId, "sharing"))}
+                      />
+                    </Hint>
                   ) : null}
                   {hasSources ? (
                     <div className="dh-seg dhc-left-tabs" role="group" aria-label="Left pane shows">
-                      <button
-                        type="button"
-                        aria-pressed={leftTab === "source"}
-                        aria-label="Source"
-                        title="Source"
-                        onClick={() => showLeftTab("source")}
-                      >
-                        <i className="ri-file-text-line dhc-left-tabs__icon" aria-hidden />
-                        <span className="dhc-left-tabs__label">Source</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={leftTab === "chat"}
-                        aria-label={chatUnread ? "Chat, new reply" : "Chat"}
-                        title="Chat"
-                        onClick={() => showLeftTab("chat")}
-                      >
-                        <i className="ri-chat-3-line dhc-left-tabs__icon" aria-hidden />
-                        <span className="dhc-left-tabs__label">Chat</span>
-                        {chatUnread ? (
-                          <span className="dhc-new-dot" role="img" aria-label="New reply" />
-                        ) : null}
-                      </button>
+                      <Hint label="Show the source">
+                        <button
+                          type="button"
+                          aria-pressed={leftTab === "source"}
+                          aria-label="Source"
+                          onClick={() => showLeftTab("source")}
+                        >
+                          <i className="ri-file-text-line dhc-left-tabs__icon" aria-hidden />
+                          <span className="dhc-left-tabs__label">Source</span>
+                        </button>
+                      </Hint>
+                      <Hint label="Show the chat">
+                        <button
+                          type="button"
+                          aria-pressed={leftTab === "chat"}
+                          aria-label={chatUnread ? "Chat, new reply" : "Chat"}
+                          onClick={() => showLeftTab("chat")}
+                        >
+                          <i className="ri-chat-3-line dhc-left-tabs__icon" aria-hidden />
+                          <span className="dhc-left-tabs__label">Chat</span>
+                          {chatUnread ? (
+                            <span className="dhc-new-dot" role="img" aria-label="New reply" />
+                          ) : null}
+                        </button>
+                      </Hint>
                     </div>
                   ) : projectId && !showWelcome ? (
                     <button
@@ -3318,10 +4307,25 @@ export function CreateDeckView({
                     }}
                     onOpenBilling={() => openSettings("billing")}
                     reviewJobIds={reviewJobIds}
+                    newCardCount={unseenIds.length}
                     onReviewNew={() => {
                       setCardFilter("new");
                       setNarrowPane("cards");
                     }}
+                    busy={working || deckLoading}
+                    onSuggestion={sendSuggestion}
+                    onGenerateOutline={generateFromOutline}
+                    onUsePickList={sendPicked}
+                    onAcceptProposals={(id, ids) => void acceptProposals(id, ids)}
+                    onSkipProposals={skipProposals}
+                    applyingProposals={applyingProposals}
+                    resendable={resendable}
+                    onResend={(id, text) => void resendMessage(id, text)}
+                    qualityLevel={qualityLevel}
+                    onRate={rateReply}
+                    onShowSource={(sourceId, snippet) => handleViewSource({ sourceId, snippet })}
+                    taskPreviews={taskPreviews}
+                    onStopTask={stopTask}
                   />
                   </>
                 )}
@@ -3376,11 +4380,13 @@ export function CreateDeckView({
                     placeholder={
                       scoped
                         ? `What should I do with ${editScope.kind === "card" ? "this card" : "these cards"}?`
-                        : showWelcome
-                          ? "Name a topic or paste your notes…"
-                          : !canEditCards
-                            ? "Name a topic, or add a source…"
-                            : "Ask me to change, add or find cards…"
+                        : quotedPassage
+                          ? "Ask about this passage, or make cards from it…"
+                          : showWelcome
+                            ? "What do you want to learn?"
+                            : !canEditCards
+                              ? "Ask for cards on anything, or add a source…"
+                              : "Ask for more cards, or to fix, find or check them…"
                     }
                     scope={
                       scoped
@@ -3458,15 +4464,27 @@ export function CreateDeckView({
                       }
                     : null
                 }
-                onClearSourceFilter={() => applyCardQuery({ sourceId: null })}
-                sourceHeadings={sourceHeadings}
+                sort={cardQuery.sort}
+                onSortChange={setCardSort}
+                sourceOptions={sourceOptions}
+                onSourceFilterChange={(sourceId) => applyCardQuery({ sourceId })}
+                tag={cardQuery.tag}
+                onTagChange={(tag) => applyCardQuery({ tag })}
+                cardState={cardQuery.state}
+                onCardStateChange={(state) => applyCardQuery({ state })}
+                onClearFilters={() => applyCardQuery({ sourceId: null, tag: "", state: "" })}
+                sourceSections={sourceSections}
+                onShowCardSource={showCardSource}
                 onShowChat={
                   !narrow && !layout.leftShown ? () => setLeftOpenPersisted(true) : undefined
                 }
                 listScrollRef={listScrollRef}
                 loadMoreRef={loadMoreRef}
                 cardRowRefs={cardRowRefs}
-                onSelectionChange={setSelectedIds}
+                onSelectionChange={changeSelection}
+                onSelectAll={() => void selectAllCards()}
+                selectingAll={selectingAll}
+                matchingCount={totalCards}
                 onOpenCard={openCard}
                 onCreateCard={(type) => void writeManualCard(type)}
                 onDeleteCard={(id) => deleteCards([id])}
@@ -3531,6 +4549,20 @@ export function CreateDeckView({
         onClose={() => setDeckImportOpen(false)}
       />
 
+      <ReplyFeedbackDialog
+        open={feedbackFor !== null}
+        learningOff={feedbackLearningOff}
+        onClose={() => setFeedbackFor(null)}
+        onSubmit={submitReplyFeedback}
+      />
+
+      <StyleGuideDialog
+        open={styleGuideOpen}
+        deckName={topbarDeckLabel}
+        value={styleGuide}
+        onClose={() => setStyleGuideOpen(false)}
+        onSave={saveStyleGuide}
+      />
     </div>
   );
 }
@@ -3629,7 +4661,6 @@ function DeckSwitcher({
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={label}
         onClick={() => setOpen((v) => !v)}
       >
         <i

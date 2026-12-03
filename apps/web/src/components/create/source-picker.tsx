@@ -27,7 +27,7 @@ function plural(count: number, noun: string): string {
 export function sourceMeta(source: DeckSource): string {
   const cards = plural(source.cardCount, "card");
   if (source.pageCount && source.pageCount > 1) return `${cards} · ${plural(source.pageCount, "page")}`;
-  return `${cards} · ${sourceTypeLabel(source.type)}`;
+  return `${cards} · ${sourceTypeLabel(source.type, source.title)}`;
 }
 
 /** Closes a popover on an outside click or Escape. */
@@ -92,11 +92,10 @@ export function SourcePicker({
           className="dhc-picker__btn"
           aria-haspopup="menu"
           aria-expanded={listOpen}
-          title={active ? `${active.title} · ${sourceMeta(active)}` : "Sources"}
           onClick={() => setListOpen((v) => !v)}
         >
           {active ? (
-            <i className={`${sourceTypeIconClass(active.type)} dhc-picker__icon`} aria-hidden />
+            <i className={`${sourceTypeIconClass(active.type, active.title)} dhc-picker__icon`} aria-hidden />
           ) : null}
           <span className="dhc-picker__title">{active?.title ?? "Sources"}</span>
           {sources.length + pending.length > 1 ? (
@@ -122,7 +121,7 @@ export function SourcePicker({
                       onOpen(source.id);
                     }}
                   >
-                    <i className={`${sourceTypeIconClass(source.type)} dh-menu-item__icon`} aria-hidden />
+                    <i className={`${sourceTypeIconClass(source.type, source.title)} dh-menu-item__icon`} aria-hidden />
                     <span className="dhc-menu__text">
                       <span className="dh-menu-item__label">{source.title}</span>
                       <span className="dhc-menu__desc">{sourceMeta(source)}</span>

@@ -1,0 +1,558 @@
+/* Source viewer: PDF pages drawn by PDF.js on a quiet well, with a floating
+   control pill, a find bar and menus for a text selection or a dragged area.
+   The first half styles our own parts (dsv-). The second half is the small
+   share of PDF.js's own stylesheet the page, text and link layers need, kept
+   under .dsv so its broad class names (.page, .dialog, .sidebar) stay out of
+   the rest of the app. */
+
+.dsv {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg-surface-2);
+  container-type: inline-size;
+  --dsv-select: rgb(44 122 123 / 0.26);
+}
+
+/* PDF.js needs its scroll box absolutely positioned. */
+.dsv-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  outline: none;
+  overscroll-behavior: contain;
+}
+
+.dsv-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--fg-quaternary);
+  font: 400 13px/20px var(--font-sans);
+  pointer-events: none;
+}
+.dsv-status i { font-size: 24px; }
+
+/* ── Control pill ─────────────────────────────────────────────────────── */
+
+.dsv-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  max-width: calc(100% - 20px);
+  padding: 4px 6px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  color: var(--fg-secondary, var(--fg-primary));
+  font: 400 12.5px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.dsv-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--fg-tertiary, var(--fg-primary));
+  font-size: 16px;
+  cursor: pointer;
+}
+.dsv-btn:hover:not(:disabled) { background: var(--hover); color: var(--fg-primary); }
+.dsv-btn:disabled { opacity: 0.38; cursor: default; }
+.dsv-btn[aria-pressed="true"] { background: var(--hover); color: var(--accent); }
+.dsv-btn:focus-visible,
+.dsv-pill__zoom:focus-visible,
+.dsv-menu__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.dsv-pill__sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 5px;
+  background: var(--border-secondary);
+}
+
+.dsv-pill__page {
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--fg-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+}
+.dsv-pill__page:focus { border-color: var(--accent); background: var(--bg-surface); }
+.dsv-pill__of { padding: 0 6px 0 5px; color: var(--fg-quaternary); }
+
+.dsv-pill__zoom {
+  min-width: 46px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.dsv-pill__zoom:hover { background: var(--hover); }
+.dsv-pill__zoom[aria-pressed="true"] { color: var(--fg-quaternary); }
+
+@container (max-width: 430px) {
+  .dsv-pill__zoom,
+  .dsv-pill__optional { display: none; }
+  .dsv-pill__sep { margin: 0 3px; }
+}
+
+/* ── Find bar ─────────────────────────────────────────────────────────── */
+
+.dsv-find {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 28px);
+  padding: 4px 5px 4px 10px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  font: 400 13px/20px var(--font-sans);
+}
+.dsv-find > i { flex: none; color: var(--fg-quaternary); font-size: 15px; }
+.dsv-find__input {
+  flex: 1;
+  width: 170px;
+  min-width: 60px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--fg-primary);
+  font: inherit;
+  outline: none;
+}
+.dsv-find__count {
+  flex: none;
+  padding: 0 6px;
+  color: var(--fg-quaternary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dsv-find__count[data-none="true"] { color: var(--danger, #b3261e); }
+
+/* ── Menus on a selection or an area ──────────────────────────────────── */
+
+.dsv-menu {
+  position: absolute;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  padding: 4px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  font: 400 13px/20px var(--font-sans);
+  user-select: none;
+}
+
+.dsv-menu__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.dsv-menu__btn i { font-size: 15px; color: var(--fg-tertiary, currentColor); }
+.dsv-menu__btn:hover:not(:disabled) { background: var(--hover); }
+.dsv-menu__btn:disabled { opacity: 0.45; cursor: default; }
+.dsv-menu__btn--primary {
+  background: var(--action-primary-bg);
+  color: var(--action-primary-fg);
+  font-weight: 500;
+}
+.dsv-menu__btn--primary i { color: inherit; }
+.dsv-menu__btn--primary:hover:not(:disabled) { background: var(--action-primary-bg-hover); }
+.dsv-menu__btn--icon { width: 28px; padding: 0; justify-content: center; }
+/* Make cards: teal, like the editor's toolbar, rather than a filled button. */
+.dsv-menu__btn--brand { color: var(--brand-700); font-weight: 500; }
+.dsv-menu__btn--brand i { color: inherit; }
+.dsv-menu__btn--brand:hover:not(:disabled) { background: var(--brand-25); }
+
+/* The dragged area. */
+.dsv-area {
+  position: absolute;
+  z-index: 6;
+  border: 1.5px solid var(--accent);
+  border-radius: 3px;
+  background: rgb(44 122 123 / 0.1);
+  pointer-events: none;
+}
+.dsv--area .dsv-scroll { cursor: crosshair; }
+.dsv--area .pdfViewer { user-select: none; -webkit-user-select: none; }
+.dsv--area .textLayer,
+.dsv--area .annotationLayer { pointer-events: none; }
+.dsv--area .annotationLayer section { pointer-events: none; }
+
+.dsv-hint {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 8;
+  max-width: calc(100% - 28px);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--fg-primary);
+  color: var(--bg-surface);
+  font: 400 12.5px/18px var(--font-sans);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+/* ── Contents ─────────────────────────────────────────────────────────── */
+
+.dsv-contents {
+  position: absolute;
+  left: 50%;
+  bottom: 60px;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  width: min(340px, calc(100% - 24px));
+  max-height: min(60%, 460px);
+  padding: 6px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  transform: translateX(-50%);
+  overflow: auto;
+}
+.dsv-contents__title {
+  padding: 6px 8px 4px;
+  color: var(--fg-quaternary);
+  font: 500 11.5px/16px var(--font-sans);
+}
+.dsv-contents__item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg-primary);
+  font: 400 13px/18px var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.dsv-contents__item:hover { background: var(--hover); }
+.dsv-contents__item[data-level="1"] { padding-left: 22px; color: var(--fg-secondary, var(--fg-primary)); }
+.dsv-contents__item[data-level="2"] { padding-left: 36px; color: var(--fg-tertiary, var(--fg-primary)); }
+.dsv-contents__item span:first-child { flex: 1; min-width: 0; }
+.dsv-contents__item span:last-child {
+  flex: none;
+  color: var(--fg-quaternary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Cards marked on their pages ──────────────────────────────────────── */
+
+/* One box per marked page, laid exactly over it. The strips let clicks and
+   text selection through; only the count buttons take them. */
+.dsv-marks {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.dsv-mark {
+  position: absolute;
+  border-bottom: 2px solid var(--brand-400);
+  border-radius: 3px 3px 0 0;
+  background: color-mix(in srgb, var(--brand-400) 16%, transparent);
+  mix-blend-mode: multiply;
+  transition: background var(--motion-fast) var(--motion-ease);
+}
+.dsv-mark.is-active {
+  border-bottom-color: var(--brand-500);
+  background: color-mix(in srgb, var(--brand-400) 34%, transparent);
+}
+
+.dsv-mark__count,
+.dsv-page-cards {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  font: 600 11px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* The count at the end of a passage. */
+.dsv-mark__count {
+  gap: 3px;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 3px;
+  padding: 0 6px 0 5px;
+  border-radius: 999px;
+  background: var(--brand-500);
+  color: #fff;
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.9);
+  transform: translateY(-50%);
+}
+.dsv-mark__count:hover,
+.dsv-mark__count.is-active { background: var(--brand-600, var(--brand-500)); }
+.dsv-mark__count:focus-visible,
+.dsv-page-cards:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* How many cards came from the page, hung on its top edge so it covers little of the page. */
+.dsv-page-cards {
+  top: -9px;
+  right: 12px;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  color: var(--fg-secondary, var(--fg-primary));
+  box-shadow: var(--shadow-sm, 0 1px 2px rgb(46 40 28 / 0.08));
+}
+.dsv-page-cards .dh-card-icon { width: 13px; height: 10px; color: var(--brand-500); }
+.dsv-page-cards:hover { background: var(--bg-surface); color: var(--fg-primary); }
+
+/* ── PDF.js: pages ────────────────────────────────────────────────────── */
+
+.dsv .pdfViewer {
+  --scale-factor: 1;
+  --page-bg-color: unset;
+  padding: 16px 0 72px;
+}
+
+.dsv .pdfViewer .page {
+  --user-unit: 1;
+  --total-scale-factor: calc(var(--scale-factor) * var(--user-unit));
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+
+  direction: ltr;
+  width: 816px;
+  height: 1056px;
+  margin: 0 auto 12px;
+  position: relative;
+  overflow: visible;
+  border: 0;
+  border-radius: 2px;
+  background-clip: content-box;
+  background-color: var(--page-bg-color, rgb(255 255 255));
+  box-shadow: 0 0 0 1px rgb(46 40 28 / 0.08), 0 1px 3px rgb(46 40 28 / 0.06), 0 6px 18px rgb(46 40 28 / 0.05);
+}
+
+.dsv .pdfViewer .dummyPage {
+  position: relative;
+  width: 0;
+  height: var(--viewer-container-height);
+}
+
+.dsv .pdfViewer .canvasWrapper {
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+}
+.dsv .pdfViewer .canvasWrapper canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  contain: content;
+}
+.dsv .pdfViewer .canvasWrapper canvas.detailView { image-rendering: pixelated; }
+
+/* PDF.js draws the selection itself, as one clipped sheet over the page. */
+.dsv .canvasWrapper .selection {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  background: var(--dsv-select);
+}
+
+.dsv [data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.dsv [data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.dsv [data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+
+/* ── PDF.js: text layer ───────────────────────────────────────────────── */
+
+.dsv .textLayer {
+  color-scheme: only light;
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.dsv .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.dsv .textLayer > :not(.markedContent),
+.dsv .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.dsv .textLayer .markedContent { display: contents; }
+.dsv .textLayer span[role="img"] {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+.dsv .textLayer ::selection { background: transparent; }
+.dsv .textLayer br::selection { background: transparent; }
+.dsv .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.dsv .textLayer.selecting .endOfContent { top: 0; }
+
+/* Find matches. */
+.dsv .textLayer .highlight {
+  margin: -1px;
+  padding: 1px;
+  border-radius: 3px;
+  background-color: rgb(245 190 60 / 0.42);
+}
+.dsv .textLayer .highlight.appended { position: initial; }
+.dsv .textLayer .highlight.begin { border-radius: 3px 0 0 3px; }
+.dsv .textLayer .highlight.end { border-radius: 0 3px 3px 0; }
+.dsv .textLayer .highlight.middle { border-radius: 0; }
+.dsv .textLayer .highlight.selected {
+  background-color: rgb(236 122 36 / 0.55);
+  scroll-margin-top: 60px;
+}
+
+.dsv .textLayerImages {
+  position: absolute;
+  inset: 0;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.dsv .textLayerImages canvas { position: absolute; transform-origin: 0% 0%; }
+
+/* ── PDF.js: links ────────────────────────────────────────────────────────
+   Annotations are painted on the page itself. Of the layer of live elements
+   PDF.js puts over it, only links are kept: pop-up notes and form fields would
+   need the rest of its stylesheet. */
+
+.dsv .annotationLayer {
+  color-scheme: only light;
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+  font-weight: 400;
+  line-height: normal;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.dsv .annotationLayer section { display: none; }
+.dsv .annotationLayer section.linkAnnotation {
+  display: block;
+  position: absolute;
+  box-sizing: border-box;
+  text-align: initial;
+  pointer-events: auto;
+  transform-origin: 0 0;
+}
+.dsv .annotationLayer .linkAnnotation > a {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  font-size: 1em;
+}
+.dsv .annotationLayer .linkAnnotation > a:hover {
+  background: rgb(44 122 123 / 0.12);
+  border-radius: 2px;
+}

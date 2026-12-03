@@ -16,6 +16,11 @@ export const TRANSCRIBE_MODEL = "gpt-transcribe";
  */
 export const MAX_TRANSCRIPTION_BYTES = 25 * 1024 * 1024;
 
+/** Sound-only uploads are called recordings in messages; everything else is a video. */
+function mediaNoun(filename: string): "recording" | "video" {
+  return /\.(mp3|m4a|wav|ogg|flac|mpga)$/i.test(filename) ? "recording" : "video";
+}
+
 export async function transcribeMedia(
   buffer: Buffer,
   filename: string,
@@ -27,14 +32,14 @@ export async function transcribeMedia(
     const mock = [
       "This is a mock transcript used when OpenAI is not configured.",
       "",
-      "Upload a video with OPENAI_API_KEY set to generate cards from real speech.",
+      "Upload a video or recording with OPENAI_API_KEY set to generate cards from real speech.",
     ].join("\n");
     return { text: mock, segmentCount: 0 };
   }
 
   if (buffer.length > MAX_TRANSCRIPTION_BYTES) {
     throw new Error(
-      `This video is too large to transcribe (max ${MAX_TRANSCRIPTION_BYTES / (1024 * 1024)} MB).`,
+      `This ${mediaNoun(filename)} is too large to transcribe (max ${MAX_TRANSCRIPTION_BYTES / (1024 * 1024)} MB).`,
     );
   }
 
@@ -49,7 +54,7 @@ export async function transcribeMedia(
 
   const text = response.text?.trim() ?? "";
   if (text.length < MIN_TEXT_CHARS) {
-    throw new Error("Could not transcribe enough speech from this video.");
+    throw new Error(`Could not transcribe enough speech from this ${mediaNoun(filename)}.`);
   }
   // gpt-transcribe has no segments, so a video source reports no page count.
   return { text, segmentCount: 0 };

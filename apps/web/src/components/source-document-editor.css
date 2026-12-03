@@ -290,6 +290,24 @@
   padding-left: 1.4em;
 }
 
+/* Each top-level block clips to its own box (content-visibility, above), and an
+   ordered list's numbers sit in its left padding. Long lists get room for two-
+   and three-digit numbers, or "145." loses its first digit. A list that starts
+   past 1 (continued numbering) gets the widest room, since its count can't be
+   read from CSS. */
+.dh-source-doc__content .ProseMirror ol:has(> li:nth-child(10)) {
+  padding-left: 1.9em;
+}
+
+.dh-source-doc__content .ProseMirror ol:has(> li:nth-child(100)),
+.dh-source-doc__content .ProseMirror ol[start]:not([start="1"]) {
+  padding-left: 2.7em;
+}
+
+.dh-source-doc__content .ProseMirror ol:has(> li:nth-child(1000)) {
+  padding-left: 3.4em;
+}
+
 .dh-source-doc__content .ProseMirror li {
   margin: 0.15em 0;
 }
@@ -379,24 +397,53 @@
   pointer-events: none;
 }
 
-/* Card-linked passages: clickable highlights that open the card's editor. */
+/* Card-linked passages: a highlight that is edited like any other text, with
+   a small badge at the end of the passage that opens its cards (the same
+   marks the original file's pages show). */
 .dh-source-doc__content .ProseMirror .dh-source-cardlink {
   background: color-mix(in srgb, var(--brand-400) 14%, transparent);
   border-bottom: 2px solid var(--brand-400);
   border-radius: 3px 3px 0 0;
-  cursor: pointer;
   transition: background var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
 
-.dh-source-doc__content .ProseMirror .dh-source-cardlink:hover {
-  background: color-mix(in srgb, var(--brand-400) 26%, transparent);
-}
-
 .dh-source-doc__content .ProseMirror .dh-source-cardlink.is-active {
   background: color-mix(in srgb, var(--brand-400) 30%, transparent);
   border-bottom-color: var(--brand-500);
+}
+
+.dh-source-doc__content .ProseMirror .dh-source-cardlink-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 18px;
+  height: 18px;
+  margin: 0 2px 0 3px;
+  padding: 0 6px 0 5px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--brand-500);
+  color: #fff;
+  font: 600 11px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-style: normal;
+  text-decoration: none;
+  vertical-align: 0.1em;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background var(--motion-fast) var(--motion-ease);
+}
+.dh-source-doc__content .ProseMirror .dh-source-cardlink-badge:hover,
+.dh-source-doc__content .ProseMirror .dh-source-cardlink-badge.is-active {
+  background: var(--brand-600);
+}
+.dh-source-doc__content .ProseMirror .dh-source-cardlink-badge:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* "View in source" flash highlight for the matched block. */

@@ -404,7 +404,8 @@ export function DeckActionsMenu({
               : { ...s.trigger, ...(size === "sm" ? s.triggerSm : null) }
         }
         aria-label={`Deck actions for ${deck.title}`}
-        title="Deck actions"
+        // The Create top bar gives it a hover label of its own.
+        title={variant === "create-topbar" ? undefined : "Deck actions"}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}

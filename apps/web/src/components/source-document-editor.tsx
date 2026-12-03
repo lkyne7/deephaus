@@ -139,6 +139,8 @@ type Props = {
   onGenerateFromSelection?: (text: string) => void;
   /** Disable the selection Generate action while a job is already running. */
   generateFromSelectionDisabled?: boolean;
+  /** Attach the selected passage to the chat composer, to ask about it (Create page). */
+  onAskAboutSelection?: (text: string) => void;
   /** Starts reviewed image-occlusion creation from the selected source image. */
   onCreateOcclusionFromImage?: (selection: SourceImageSelection) => void | Promise<void>;
   createOcclusionDisabled?: boolean;
@@ -159,6 +161,7 @@ export const SourceDocumentEditor = memo(function SourceDocumentEditor({
   showToolbar = true,
   onGenerateFromSelection,
   generateFromSelectionDisabled = false,
+  onAskAboutSelection,
   onCreateOcclusionFromImage,
   createOcclusionDisabled = false,
 }: Props) {
@@ -297,6 +300,7 @@ export const SourceDocumentEditor = memo(function SourceDocumentEditor({
       showToolbar={showToolbar}
       onGenerateFromSelection={onGenerateFromSelection}
       generateFromSelectionDisabled={generateFromSelectionDisabled}
+      onAskAboutSelection={onAskAboutSelection}
       onCreateOcclusionFromImage={onCreateOcclusionFromImage}
       createOcclusionDisabled={createOcclusionDisabled}
     />
@@ -316,6 +320,7 @@ function SourceDocumentEditorInner({
   showToolbar = true,
   onGenerateFromSelection,
   generateFromSelectionDisabled = false,
+  onAskAboutSelection,
   onCreateOcclusionFromImage,
   createOcclusionDisabled = false,
 }: {
@@ -331,6 +336,7 @@ function SourceDocumentEditorInner({
   showToolbar?: boolean;
   onGenerateFromSelection?: (text: string) => void;
   generateFromSelectionDisabled?: boolean;
+  onAskAboutSelection?: (text: string) => void;
   onCreateOcclusionFromImage?: (selection: SourceImageSelection) => void | Promise<void>;
   createOcclusionDisabled?: boolean;
 }) {
@@ -347,8 +353,12 @@ function SourceDocumentEditorInner({
   onSavedRef.current = onSaved;
   const onCardLinkClickRef = useRef(onCardLinkClick);
   onCardLinkClickRef.current = onCardLinkClick;
+  const activeCardIdRef = useRef(activeCardId);
+  activeCardIdRef.current = activeCardId;
   const onGenerateFromSelectionRef = useRef(onGenerateFromSelection);
   onGenerateFromSelectionRef.current = onGenerateFromSelection;
+  const onAskAboutSelectionRef = useRef(onAskAboutSelection);
+  onAskAboutSelectionRef.current = onAskAboutSelection;
   const generateFromSelectionDisabledRef = useRef(generateFromSelectionDisabled);
   generateFromSelectionDisabledRef.current = generateFromSelectionDisabled;
   const onCreateOcclusionFromImageRef = useRef(onCreateOcclusionFromImage);
@@ -437,16 +447,21 @@ function SourceDocumentEditorInner({
         ) {
           return true;
         }
-        // Mod+Shift+G — generate flashcards from the current selection.
         const mod = event.metaKey || event.ctrlKey;
-        if (
-          !mod ||
-          !event.shiftKey ||
-          event.altKey ||
-          event.key.toLowerCase() !== "g"
-        ) {
-          return false;
+        if (!mod || !event.shiftKey || event.altKey) return false;
+        // Mod+Shift+A: attach the current selection to the chat box, to ask about it.
+        if (event.key.toLowerCase() === "a") {
+          const askAbout = onAskAboutSelectionRef.current;
+          if (!askAbout) return false;
+          const { from, to } = active.state.selection;
+          const selected = from === to ? "" : active.state.doc.textBetween(from, to, "\n").trim();
+          if (!selected) return false;
+          event.preventDefault();
+          askAbout(selected);
+          return true;
         }
+        // Mod+Shift+G: generate flashcards from the current selection.
+        if (event.key.toLowerCase() !== "g") return false;
         const generate = onGenerateFromSelectionRef.current;
         if (!generate) return false;
         const { from, to } = active.state.selection;
@@ -512,10 +527,28 @@ function SourceDocumentEditorInner({
           if (target?.closest?.("[data-resize-handle]")) markEdited();
           return false;
         },
-        // Hyperlinks open in a new tab on click. Card-linked highlights open
-        // that card. Skip both when the user just finished selecting text.
+        // A card badge is a button: pressing it leaves the cursor and the selection where they are.
+        mousedown: (_view, event) => {
+          const target = event.target as HTMLElement | null;
+          if (!target?.closest?.(".dh-source-cardlink-badge")) return false;
+          event.preventDefault();
+          return true;
+        },
+        // A card badge opens its cards in turn, after the one that is open.
+        // Hyperlinks open in a new tab, unless the user just finished selecting text.
         click: (_view, event) => {
           const target = event.target as HTMLElement | null;
+          const badge = target?.closest?.(".dh-source-cardlink-badge") as HTMLElement | null;
+          if (badge) {
+            event.preventDefault();
+            const cardIds = (badge.dataset.cardIds ?? "").split(",").filter(Boolean);
+            const open = onCardLinkClickRef.current;
+            if (!open || cardIds.length === 0) return true;
+            const current = activeCardIdRef.current ? cardIds.indexOf(activeCardIdRef.current) : -1;
+            open(cardIds[(current + 1) % cardIds.length]!);
+            return true;
+          }
+
           const selection = window.getSelection();
           if (selection && !selection.isCollapsed) return false;
 
@@ -525,13 +558,7 @@ function SourceDocumentEditorInner({
             window.open(anchor.href, "_blank", "noopener,noreferrer");
             return true;
           }
-
-          const cardLink = target?.closest?.(".dh-source-cardlink");
-          if (!cardLink) return false;
-          const cardId = cardLink.getAttribute("data-card-id");
-          if (!cardId || !onCardLinkClickRef.current) return false;
-          onCardLinkClickRef.current(cardId);
-          return true;
+          return false;
         },
       },
     },
@@ -588,6 +615,12 @@ function SourceDocumentEditorInner({
         // block of a few characters (a page number, a lone word) would otherwise
         // match almost any quote and win before the real passage.
         if (text && (text.includes(needle) || (text.length >= 24 && needle.includes(text.slice(0, 48))))) {
+          // In a list or table, the item that holds it, not the whole list.
+          for (const inner of Array.from(el.querySelectorAll<HTMLElement>("li, td, th, p"))) {
+            if (inner.querySelector("li")) continue;
+            const innerText = (inner.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+            if (innerText.includes(needle)) return inner;
+          }
           return el;
         }
       }
@@ -785,6 +818,7 @@ function SourceDocumentEditorInner({
             onEdit={markEdited}
             onGenerateFromSelection={onGenerateFromSelection}
             generateFromSelectionDisabled={generateFromSelectionDisabled}
+            onAskAboutSelection={onAskAboutSelection}
             headingLevels={[1, 2, 3]}
             showCode
             showBlockquote

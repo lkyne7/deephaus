@@ -25,12 +25,26 @@ export const GET = withApiTiming(async function GET(request: Request) {
     .map((id) => uuidOrNull(id.trim()))
     .filter((id): id is string => Boolean(id))
     .slice(0, MAX_JOB_IDS);
+  const cardIds = (url.searchParams.get("card_ids") ?? "")
+    .split(",")
+    .map((id) => uuidOrNull(id.trim()))
+    .filter((id): id is string => Boolean(id))
+    .slice(0, MAX_CARD_IDS);
   const origin = url.searchParams.get("origin") === "1";
 
   // `?select_all=1`: every matching card's id, with what bulk actions need, for "Select all".
   if (url.searchParams.get("select_all") === "1") {
     try {
-      const result = await loadBrowseSelectAll(supabase, user!.id, { deckId, tag, search, state });
+      const result = await loadBrowseSelectAll(supabase, user!.id, {
+        deckId,
+        tag,
+        search,
+        state,
+        // The Create page's list can be one source, or its new cards.
+        sourceId,
+        jobIds,
+        cardIds,
+      });
       return NextResponse.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to select cards";
@@ -50,6 +64,7 @@ export const GET = withApiTiming(async function GET(request: Request) {
         offset,
         sourceId,
         jobIds,
+        cardIds,
         origin,
         updatedAt: true,
       }),
@@ -67,6 +82,8 @@ export const GET = withApiTiming(async function GET(request: Request) {
 
 /** Most generation runs one request can filter by (the Create page's new-card batches). */
 const MAX_JOB_IDS = 50;
+/** Most single cards one request can ask for (new cards the card assistant wrote). */
+const MAX_CARD_IDS = 200;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function uuidOrNull(value: string | null): string | null {

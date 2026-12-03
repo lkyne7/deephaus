@@ -28,6 +28,7 @@ import {
 } from "@/components/create/composer-source-dialog";
 import {
   DOCUMENT_SIZE_HINT,
+  IMAGE_SIZE_HINT,
   PASTE_AS_SOURCE_MIN_CHARS,
   VIDEO_SIZE_HINT,
   attachmentDetail,
@@ -38,7 +39,7 @@ import {
   newAttachmentId,
   type ComposerAttachment,
 } from "@/components/create/composer-sources";
-import { DOCUMENT_ACCEPT, VIDEO_ACCEPT } from "@/lib/sources/file-types";
+import { DOCUMENT_ACCEPT, IMAGE_ACCEPT, MEDIA_ACCEPT } from "@/lib/sources/file-types";
 import { appendTranscript, useVoicePrompt } from "@/lib/voice/use-voice-prompt";
 import { VoicePromptButton } from "@/components/voice-prompt-button";
 import "@/components/create/create-chat.css";
@@ -75,6 +76,8 @@ type Props = {
   hideSettings?: boolean;
   /** Cards a text-only message is scoped to (a selection or a single card). */
   scope?: { label: string; onClear: () => void } | null;
+  /** A passage selected in a source, attached to the next message. */
+  quote?: { label: string; title?: string; onClear: () => void } | null;
   /** Edit-vs-generate choice, shown only when both are possible. */
   intent?: {
     value: ComposerIntent;
@@ -92,8 +95,10 @@ type Props = {
   /** Generation or an edit is running: sending waits until it finishes. */
   working?: boolean;
   workingLabel?: string;
-  /** Ends the running generation; absent for work that can't be stopped. */
+  /** Ends the running reply or generation; absent for work that can't be stopped. */
   onStop?: () => void;
+  /** What Stop does, for its tooltip. */
+  stopLabel?: string;
   stopping?: boolean;
   /** Where OAuth connect flows (Notion, Drive) should return to. */
   returnTo: string;
@@ -105,13 +110,14 @@ type Props = {
 
 const SOURCE_SHORTCUTS: Array<{ id: SourceAction; label: string; icon: string }> = [
   { id: "document", label: "Document", icon: "ri-file-text-line" },
+  { id: "image", label: "Photo", icon: "ri-image-line" },
   { id: "website", label: "Website", icon: "ri-global-line" },
   { id: "youtube", label: "YouTube", icon: "ri-youtube-line" },
   { id: "notion", label: "Notion", icon: "ri-notion-line" },
   { id: "drive", label: "Drive", icon: "ri-drive-line" },
 ];
 
-type SourceAction = "document" | "video" | ComposerSourceDialogMode;
+type SourceAction = "document" | "video" | "image" | ComposerSourceDialogMode;
 export type ComposerSourceAction = SourceAction;
 
 /** Close a popover on outside click or Escape. */
@@ -150,11 +156,13 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
     deckPicker,
     hideSettings = false,
     scope,
+    quote,
     intent,
     canSend,
     working = false,
     workingLabel,
     onStop,
+    stopLabel = "Stop",
     stopping = false,
     returnTo,
     onSend,
@@ -168,6 +176,7 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const documentInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const [menu, setMenu] = useState<"sources" | "settings" | "deck" | "intent" | null>(null);
@@ -272,17 +281,26 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
     setError(null);
     if (action === "document") documentInputRef.current?.click();
     else if (action === "video") videoInputRef.current?.click();
+    else if (action === "image") imageInputRef.current?.click();
     else setDialogMode(action);
   }
 
   function handlePaste(e: ReactClipboardEvent<HTMLTextAreaElement>) {
     const files = Array.from(e.clipboardData.files ?? []);
-    if (files.length > 0) {
+    const pasted = e.clipboardData.getData("text/plain");
+    // Word and Excel put a picture of the copied text on the clipboard beside
+    // the text itself, as rich text. The text is what was meant. A screenshot
+    // comes alone, and a file copied from a folder brings only its plain name.
+    const types = Array.from(e.clipboardData.types ?? []);
+    const pictureOfText =
+      pasted.trim().length > 0 &&
+      (types.includes("text/html") || types.includes("text/rtf")) &&
+      files.every((file) => file.type.startsWith("image/"));
+    if (files.length > 0 && !pictureOfText) {
       e.preventDefault();
       addFiles(files);
       return;
     }
-    const pasted = e.clipboardData.getData("text/plain");
     const link = attachmentFromUrl(pasted);
     if (link) {
       e.preventDefault();
@@ -298,6 +316,12 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
   }
 
   function handleKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    // Escape stops the running reply, as in Claude.
+    if (e.key === "Escape" && working && onStop && !stopping) {
+      e.preventDefault();
+      onStop();
+      return;
+    }
     if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
     e.preventDefault();
     if (canSend && !working) onSend();
@@ -338,13 +362,19 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
         hint="PDF, Word, PPT, Excel"
         onClick={() => runSourceAction("document")}
       />
+      <MenuItem
+        icon="ri-image-line"
+        label="Photo or screenshot"
+        hint="PNG, JPG, WebP"
+        onClick={() => runSourceAction("image")}
+      />
       <MenuItem icon="ri-align-left" label="Paste text or notes" onClick={() => runSourceAction("text")} />
       <MenuItem icon="ri-global-line" label="Website link" onClick={() => runSourceAction("website")} />
       <MenuItem icon="ri-youtube-line" label="YouTube link" onClick={() => runSourceAction("youtube")} />
       <MenuItem
         icon="ri-video-line"
-        label="Upload a video"
-        hint="MP4, WebM, MOV"
+        label="Video or recording"
+        hint="MP4, MOV, MP3, M4A"
         onClick={() => runSourceAction("video")}
       />
       <MenuItem icon="ri-notion-line" label="Notion page" onClick={() => runSourceAction("notion")} />
@@ -400,7 +430,19 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
         <input
           ref={videoInputRef}
           type="file"
-          accept={VIDEO_ACCEPT}
+          accept={MEDIA_ACCEPT}
+          hidden
+          tabIndex={-1}
+          onChange={(e) => {
+            addFiles(Array.from(e.target.files ?? []));
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept={IMAGE_ACCEPT}
+          multiple
           hidden
           tabIndex={-1}
           onChange={(e) => {
@@ -409,8 +451,22 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
           }}
         />
 
-        {attachments.length > 0 || scope ? (
+        {attachments.length > 0 || scope || quote ? (
           <div className="dhc-atts">
+            {quote ? (
+              <span className="dhc-scope dhc-scope--quote" title={quote.title}>
+                <i className="ri-double-quotes-l" aria-hidden />
+                <span className="dhc-scope__label">{quote.label}</span>
+                <button
+                  type="button"
+                  className="dhc-att__remove"
+                  onClick={quote.onClear}
+                  aria-label="Remove the attached passage"
+                >
+                  <i className="ri-close-line" aria-hidden />
+                </button>
+              </span>
+            ) : null}
             {scope ? (
               <span className="dhc-scope">
                 <i className="ri-checkbox-multiple-line" aria-hidden />
@@ -513,7 +569,7 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
                 <i className="ri-arrow-down-s-line dhc-tool__caret" aria-hidden />
               </button>
               {menu === "settings" ? (
-                <CardSettingsMenu controls={controls} placement={menuPlacement} />
+                <CardSettingsMenu controls={controls} placement={menuPlacement} onClose={() => setMenu(null)} />
               ) : null}
             </div>
           )}
@@ -636,13 +692,16 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
           {working && onStop ? (
             <button
               type="button"
-              className="dhc-send"
+              className="dhc-send dhc-stop"
               disabled={stopping}
-              onClick={onStop}
-              aria-label="Stop generating"
-              title="Stop generating and keep the cards so far"
+              onClick={() => {
+                onStop();
+                inputRef.current?.focus();
+              }}
+              aria-label={stopping ? "Stopping…" : "Stop"}
+              title={stopping ? "Stopping…" : `${stopLabel} (Esc)`}
             >
-              <i className="ri-stop-fill" aria-hidden />
+              <span className="dhc-stop__square" aria-hidden />
             </button>
           ) : working ? (
             <span
@@ -691,7 +750,9 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
                   ? DOCUMENT_SIZE_HINT
                   : shortcut.id === "video"
                     ? VIDEO_SIZE_HINT
-                    : undefined
+                    : shortcut.id === "image"
+                      ? IMAGE_SIZE_HINT
+                      : undefined
               }
               onClick={() => runSourceAction(shortcut.id)}
             >

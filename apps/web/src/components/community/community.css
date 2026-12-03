@@ -83,7 +83,6 @@
 .dh-publish__label small { font: 400 12px/17px var(--font-sans); color: var(--fg-quaternary); font-variant-numeric: tabular-nums; }
 .dh-publish__label--quiet { font-weight: 400; color: var(--fg-quaternary); }
 .dh-publish__help { font: 400 12px/17px var(--font-sans); color: var(--fg-quaternary); }
-.textarea.dh-publish__textarea { min-height: 84px; height: 84px; resize: vertical; }
 .dh-publish__subjects { display: flex; flex-wrap: wrap; gap: 6px; }
 .dh-publish__subjects .dh-filter { height: 30px; padding: 0 11px; }
 .dh-publish__preview { padding: 12px; border: 1px solid var(--border-secondary); border-radius: 12px; background: var(--bg-canvas); }

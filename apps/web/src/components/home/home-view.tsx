@@ -398,11 +398,11 @@ function FirstRun() {
       <Greeting>What are we studying first?</Greeting>
       <HomeComposer variant="start" placeholder="Name a topic, paste your notes, or add a source…" />
       <div className="dh-home__chips">
-        <Link href="/create" className="dh-filter">
+        <Link href="/create?new=1" className="dh-filter">
           <i className="ri-file-text-line" aria-hidden />
           Document
         </Link>
-        <Link href="/create" className="dh-filter">
+        <Link href="/create?new=1" className="dh-filter">
           <i className="ri-youtube-line" aria-hidden />
           YouTube
         </Link>

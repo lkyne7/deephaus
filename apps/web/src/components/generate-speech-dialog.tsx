@@ -154,7 +154,7 @@ const s: Record<string, CSSProperties> = {
   header: { display: "flex", alignItems: "center", gap: 10 },
   title: { margin: 0, font: "600 16px/1.3 var(--font-sans)", color: "var(--ink-900)" },
   label: { display: "flex", flexDirection: "column", gap: 6, font: "500 12px/16px var(--font-sans)", color: "var(--ink-600)" },
-  textarea: { resize: "vertical", font: "400 14px/1.5 var(--font-sans)" },
+  textarea: { font: "400 14px/1.5 var(--font-sans)" },
   hint: { font: "400 12px/16px var(--font-sans)" },
   row: { display: "flex", gap: 12 },
   actions: { display: "flex", justifyContent: "flex-end", gap: 8 },

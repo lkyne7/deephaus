@@ -1,0 +1,37 @@
+/* The "Notify me when it's done" offer on a running generation card
+   (generation-progress.tsx). It sits beside Stop and stays quieter than it. */
+
+.dhc-gen__notify {
+  flex: none;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: 500 12px/16px var(--font-sans);
+  color: var(--fg-tertiary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dhc-gen__notify:hover {
+  color: var(--fg-primary);
+}
+
+.dhc-gen__notify:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.dhc-gen__notified {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  font: 400 12px/16px var(--font-sans);
+  color: var(--fg-tertiary);
+  white-space: nowrap;
+}
+
+.dhc-gen__notified > i {
+  font-size: 12px;
+}

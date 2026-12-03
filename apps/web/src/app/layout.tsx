@@ -4,6 +4,7 @@ import { ConsentBanner } from "@/components/consent-banner";
 import { DevServiceWorkerCleanup } from "@/components/dev-service-worker-cleanup";
 import { MotionProvider } from "@/components/motion/motion-provider";
 import { PostHogAuthSync } from "@/components/posthog-auth-sync";
+import { TextareaAutoGrow } from "@/components/textarea-auto-grow";
 import { ThemeProvider, themeInitScript } from "@/components/theme-provider";
 import { cardFontInitScript } from "@/lib/ui/card-font";
 import { SITE_URL } from "@/lib/site/url";
@@ -69,6 +70,7 @@ export default function RootLayout({
       <body>
         <DevServiceWorkerCleanup />
         <PostHogAuthSync />
+        <TextareaAutoGrow />
         <ThemeProvider>
           <MotionProvider>{children}</MotionProvider>
           <ConsentBanner />

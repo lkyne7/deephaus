@@ -163,8 +163,6 @@
 }
 
 .dhi-textarea {
-  min-height: 132px;
-  resize: vertical;
   font-family: var(--font-mono);
   font-size: 13px;
 }

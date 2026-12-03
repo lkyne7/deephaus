@@ -16,9 +16,10 @@ export default async function NewDeckPage({
     detail?: string;
     focus?: string;
     intent?: string;
+    new?: string;
   }>;
 }) {
-  const { deck, source, card, import: importParam, prompt, detail, focus, intent } = await searchParams;
+  const { deck, source, card, import: importParam, prompt, detail, focus, intent, new: newParam } = await searchParams;
   const initialImportMode: DeckImportMode | null =
     importParam === "anki" || importParam === "quizlet" ? importParam : null;
   const user = await getAuthUser();
@@ -31,6 +32,7 @@ export default async function NewDeckPage({
       initialImportMode={initialImportMode}
       initialPrompt={prompt ?? null}
       initialComposer={parseCreateParams({ detail, focus, intent })}
+      initialNew={newParam === "1"}
       greetingName={user && hasName ? getFirstName(getDisplayNameFromUser(user)) : null}
     />
   );

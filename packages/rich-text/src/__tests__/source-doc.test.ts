@@ -106,3 +106,18 @@ describe("notion-style blocks", () => {
     );
   });
 });
+
+describe("sourceDocToPlainText headings", () => {
+  it("keeps headings as markdown and page headings as markers", () => {
+    const text = sourceDocToPlainText({
+      type: "doc",
+      content: [
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Glycolysis" }] },
+        { type: "paragraph", content: [{ type: "text", text: "Glucose is split." }] },
+        { type: "heading", attrs: { level: 3 }, content: [{ type: "text", text: "Regulation" }] },
+        { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Page 4" }] },
+      ],
+    });
+    expect(text).toBe("## Glycolysis\n\nGlucose is split.\n\n### Regulation\n\n--- Page 4 ---");
+  });
+});

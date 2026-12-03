@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import withSerwistInit from "@serwist/next";
 import type { NextConfig } from "next";
@@ -18,6 +18,21 @@ for (const file of powerSyncFiles) {
   const destination = path.join(powerSyncAssets, powerSyncVersion, file);
   mkdirSync(path.dirname(destination), { recursive: true });
   copyFileSync(path.join(powerSyncAssets, file), destination);
+}
+
+// The source viewer draws PDFs with PDF.js in the browser. Its worker, and the
+// fonts, character maps and image decoders it fetches when a document needs
+// them, are served from a folder named after the installed version.
+const pdfjsRoot = path.dirname(require.resolve("pdfjs-dist/package.json"));
+const pdfjsVersion = (JSON.parse(readFileSync(path.join(pdfjsRoot, "package.json"), "utf8")) as { version: string }).version;
+const pdfjsAssets = path.join(__dirname, "public/pdfjs", pdfjsVersion);
+if (!existsSync(path.join(pdfjsAssets, "pdf.worker.min.mjs"))) {
+  mkdirSync(pdfjsAssets, { recursive: true });
+  for (const folder of ["cmaps", "standard_fonts", "wasm", "iccs"]) {
+    cpSync(path.join(pdfjsRoot, folder), path.join(pdfjsAssets, folder), { recursive: true });
+  }
+  // Last, so a copy that was cut short is made again.
+  copyFileSync(path.join(pdfjsRoot, "build/pdf.worker.min.mjs"), path.join(pdfjsAssets, "pdf.worker.min.mjs"));
 }
 
 const withSerwist = withSerwistInit({
@@ -90,11 +105,15 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  env: { NEXT_PUBLIC_POWERSYNC_WORKER_PATH: `/@powersync/${powerSyncVersion}/worker.js` },
+  env: {
+    NEXT_PUBLIC_POWERSYNC_WORKER_PATH: `/@powersync/${powerSyncVersion}/worker.js`,
+    NEXT_PUBLIC_PDFJS_ASSETS: `/pdfjs/${pdfjsVersion}`,
+  },
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },
       { source: "/@powersync/:version(v-[a-f0-9]+)/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
+      { source: "/pdfjs/:version/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
     ];
   },
   // Staging journeys and build checks must not overwrite the active simulator's
@@ -135,6 +154,8 @@ const nextConfig: NextConfig = {
       "../../node_modules/.pnpm/@open-spaced-repetition+binding-*@*/node_modules/@open-spaced-repetition/binding-*/**/*",
     ],
     "/api/sources/file": pdfRuntimeFiles,
+    // Only an image over the model's size limit loads the canvas, to shrink it.
+    "/api/sources/image": pdfRuntimeFiles,
     "/api/sources/file/from-storage": pdfRuntimeFiles,
     "/api/sources/pdf": pdfRuntimeFiles,
     "/api/sources/occlusion-scan": occlusionRuntimeFiles,

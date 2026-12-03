@@ -37,10 +37,18 @@ export type ExplainSuggestion =
   | { kind: "fix"; fix: CardFieldFix; applied?: boolean }
   | { kind: "new_card"; front: string; back: string; added?: boolean };
 
+/** A web page a chat reply drew on, from the model's web search. */
+export interface WebSource {
+  url: string;
+  title: string;
+}
+
 export interface ExplainThreadMessage {
   role: "user" | "assistant";
   text: string;
   suggestion?: ExplainSuggestion | null;
+  /** Pages the reply searched and cited, in the order it used them. */
+  sources?: WebSource[];
   created_at: string;
 }
 

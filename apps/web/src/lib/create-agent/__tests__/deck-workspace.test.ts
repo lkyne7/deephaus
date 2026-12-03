@@ -53,6 +53,8 @@ function deck(): DeckSnapshot {
       { id: "src-1", title: "Ch4.pdf", type: "pdf", cardCount: 2 },
       { id: "src-2", title: "Lecture 5", type: "pptx", cardCount: 1 },
     ],
+    styleGuide: "",
+    detailLevel: "medium",
   };
 }
 
@@ -101,6 +103,11 @@ function fakeWriter(overrides: Partial<AgentWriter> = {}) {
     write: async () => ({ cards: [], model: { provider: "openai", model: "test" }, tokenUsage: 0 }),
     rewrite: async ({ cards }) => ({
       cards: cards.map((card) => ({ ...card, back: card.back ? `${card.back} (revised)` : card.back })),
+      model: { provider: "openai", model: "test" },
+      tokenUsage: 0,
+    }),
+    audit: async ({ cards }) => ({
+      cards: cards.map((card) => ({ ref: card.ref, issues: [], fix: null })),
       model: { provider: "openai", model: "test" },
       tokenUsage: 0,
     }),
@@ -217,6 +224,21 @@ describe("describeContext", () => {
     expect(narrowed).toContain("the person sees no card numbers");
     expect(describeContext(snapshot, { showingNew: true })).toContain("the person sees no card numbers");
     expect(describeContext(snapshot, {})).not.toContain("no card numbers");
+  });
+
+  it("gives the whole count of a Select all, and the tag and state filters", () => {
+    const { snapshot } = workspace();
+    const text = describeContext(snapshot, {
+      selectedIds: ["a"],
+      selectedCount: 1200,
+      selectedAll: true,
+      tag: "Krebs",
+      state: "suspended",
+    });
+    expect(text).toContain("Selected in the list: every card it shows (1200 cards), e.g. 2 [a], …");
+    expect(text).toContain("The list shows only cards tagged “Krebs” (or a subtag of it)");
+    expect(text).toContain("The list shows only suspended cards");
+    expect(text).toContain("the person sees no card numbers");
   });
 });
 

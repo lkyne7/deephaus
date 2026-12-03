@@ -1,3 +1,4 @@
+import { feedbackHistoryNote } from "@/lib/create-agent/feedback";
 import type { BackgroundTask } from "@/lib/background-tasks/context";
 import { apiStream } from "@/lib/api/fetch";
 import { readJson as readApiJson } from "@/lib/background-tasks/api";
@@ -11,9 +12,38 @@ import type { AgentEvent, AgentHistoryTurn, AgentRequest } from "@/lib/create-ag
 /** Turns of earlier conversation sent with each message. */
 const HISTORY_TURNS = 24;
 const TURN_CHARS = 3000;
+/** The longest note the agent route takes. */
+const NOTE_CHARS = 1000;
 
 function clip(text: string): string {
   return text.length > TURN_CHARS ? `${text.slice(0, TURN_CHARS - 1)}…` : text;
+}
+
+/** What became of the changes a reply suggested, so "apply the rest" has an honest answer. */
+function reviewNote(message: Extract<ThreadMessage, { kind: "agent" }>): string {
+  const proposals = message.review?.proposals ?? [];
+  if (proposals.length === 0) return "";
+  const state = message.reviewState ?? {};
+  const count = (value: string) => proposals.filter((proposal) => state[proposal.id] === value).length;
+  const open = proposals.filter((proposal) => !state[proposal.id]).length;
+  return `It showed ${proposals.length} suggested ${proposals.length === 1 ? "change" : "changes"}: ${count("accepted")} accepted, ${count("skipped")} skipped, ${open} not decided. Only the person can accept them, with the buttons under that reply.`;
+}
+
+/**
+ * The web pages a reply cited, with their addresses, for as many as fit in
+ * `room` characters. The assistant may only add a source from a link it can
+ * see, so this is what lets "add that page as a source" work a message later.
+ */
+function citedPagesNote(message: Extract<ThreadMessage, { kind: "agent" }>, room: number): string {
+  const lead = "Pages it cited: ";
+  let note = "";
+  for (const source of message.sources ?? []) {
+    const entry = `${source.title ? `“${source.title.slice(0, 80)}” ` : ""}${source.url}`;
+    const next = note ? `${note}; ${entry}` : `${lead}${entry}`;
+    if (next.length + 1 > room) break;
+    note = next;
+  }
+  return note ? `${note}.` : "";
 }
 
 /**
@@ -46,9 +76,21 @@ export function agentHistory(
         // Without this, the assistant finds its own change gone and thinks it failed.
         message.undone ? "The person pressed Undo, so those changes were reversed." : "",
         message.status === "error" ? `It failed: ${message.error ?? "error"}.` : "",
+        reviewNote(message),
+        message.picklist
+          ? `It showed a tick list (“${message.picklist.title}”, ${message.picklist.items.length} items)${message.picklistUsed ? ", which the person used" : ", not used yet"}.`
+          : "",
+        message.exam ? `It set up the exam “${message.exam.name}”.` : "",
+        message.addedSources?.length && !message.undone
+          ? `It added ${message.addedSources.length === 1 ? "the source" : "the sources"} ${message.addedSources.map((source) => `“${source.title}” (${source.id})`).join(", ")}.`
+          : "",
+        feedbackHistoryNote(message.feedback),
       ]
         .filter(Boolean)
-        .join(" ");
+        .join(" ")
+        .slice(0, NOTE_CHARS);
+      const cited = citedPagesNote(message, NOTE_CHARS - note.length - 1);
+      if (cited) note = note ? `${note} ${cited}` : cited;
     } else if (message.kind === "edit") {
       text = message.status === "done" ? `Updated ${message.updated ?? 0} cards. ${message.summary ?? ""}`.trim() : "";
     } else if (message.kind === "note") {
