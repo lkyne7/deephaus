@@ -11,6 +11,7 @@ import { Icon, type IconName } from "@/components/ui/icon";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { api } from "@/lib/api";
+import { peekInsights, readInsights, saveInsights } from "@/lib/insights-cache";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 import { useOnline } from "@/lib/use-online";
@@ -110,12 +111,19 @@ const TOP_ROWS = 10;
 
 type Styles = ReturnType<typeof createStyles>;
 
+function leaderboardKey(period: LeaderboardPeriod, category: LeaderboardCategory): string {
+  return `leaderboard:${period}:${category}`;
+}
+
 export function LeaderboardPanel() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [period, setPeriod] = useState<LeaderboardPeriod>("week");
   const [category, setCategory] = useState<LeaderboardCategory>("reviews");
-  const [data, setData] = useState<LeaderboardData | null>(null);
+  // The last board seen opens at once; a fresh one replaces it when it comes.
+  const [data, setData] = useState<LeaderboardData | null>(
+    () => peekInsights<LeaderboardData>(leaderboardKey("week", "reviews")) ?? null,
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const online = useOnline();
@@ -126,9 +134,13 @@ export function LeaderboardPanel() {
   const load = useCallback(
     async (targetPeriod: LeaderboardPeriod, targetCategory: LeaderboardCategory) => {
       const request = ++latest.current;
+      const key = leaderboardKey(targetPeriod, targetCategory);
+      const saved = await readInsights<LeaderboardData>(key);
+      if (request !== latest.current) return;
+      if (saved) setData(saved);
       if (!online) {
         setLoading(false);
-        setError("The leaderboard needs an internet connection.");
+        setError(saved ? null : "The leaderboard needs an internet connection.");
         return;
       }
       setLoading(true);
@@ -136,8 +148,10 @@ export function LeaderboardPanel() {
       try {
         const next = await api.getLeaderboard(targetPeriod, targetCategory);
         if (request === latest.current) setData(next);
+        void saveInsights(key, next);
       } catch {
-        if (request === latest.current) {
+        // A saved board stays up; without one, say it couldn't load.
+        if (request === latest.current && !saved) {
           setError("Could not load the leaderboard.");
           setData(null);
         }
