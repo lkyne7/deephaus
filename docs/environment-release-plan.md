@@ -2131,3 +2131,19 @@ Release source: `7ae09ed` on `main` (#157, on top of #155's release `21d5207`). 
 **Not tested:** a signed-in voice prompt on production. If one still comes back empty, the new log line shows what the server received.
 
 Rollback reference: web `dpl_jmLe7vN3RxcHu8ic5ddaNdbkhZLs` (source `21d5207`, the #155 release).
+
+## Web release — December 2, 2026: offline Cards tag cap
+
+Release source: `274e509` on `main` (#154, on top of #157's release `7ae09ed`). No migration, worker, PowerSync or environment change. The phone side (the fix for the Cards screen wedging and crashing offline) needs a TestFlight or local build.
+
+- **What changes:** the on-device filter list (`getLocalBrowseFilters` in `packages/local-db`) returns at most 1,000 tags, the same as the server's `browse_card_tags`. Before, it returned all of them (45,478 in the AnKing test account), and the phone Tag menu built about 60,000 native views, then hung and crashed. On web this only affects the offline `/api/browse/filters` (desktop app and offline browsers). The phone filter pill and native menu are also memoized.
+
+**Validation:** at the merge commit in a clean worktree: web typecheck, 1,128 web tests (180 files), 92 local-db tests. On the branch: mobile typecheck, plus an offline simulator run on the staging test account (Cards loads in about 1 s, 1,000 tags in the menu, "Purkinje" search returns 41 cards, no crash reports in a 7-minute watch). GitHub `checks` passed on the PR.
+
+**Staging:** `dpl_Dxyn2kz6hgKxyyhkoEid2Y9NxNev`, release ID `274e509` found in `main-app-*.js` and `app/error-*.js`. Signed in (built-in browser): `/cards` loads on the new deployment with its deck, tag and state filters. `/api/health` 503 as usual on staging (no Anki worker).
+
+**Production:** `dpl_8damtUA5TDq1G8iMNEnv55msaCwo`, release ID `274e509` found in `main-app-*.js` and `app/error-*.js`, alias `www.deephaus.ai`. `/api/health` 200 (database and both workers ok); `/`, `/login`, `/pricing` 200; `/api/browse/filters` signed out returns 401. The live release `7ae09ed` was an ancestor of `274e509` before deploying.
+
+**Not tested:** signed in on production; the web offline Tag filter with more than 1,000 tags.
+
+Rollback reference: web `dpl_9L9RfPWZkfByfLpdos3KbZDcECoz` (source `7ae09ed`, the #157 release).
