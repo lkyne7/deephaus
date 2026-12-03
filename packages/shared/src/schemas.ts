@@ -70,6 +70,8 @@ export const DEFAULT_FOCUS_PRESET: FocusPreset = "balanced";
 
 /** Upper bound for free-text generation instructions typed in the Create composer. */
 export const MAX_CUSTOM_INSTRUCTIONS_CHARS = 2000;
+/** Longest deck style guide (lasting card-writing instructions). */
+export const MAX_STYLE_GUIDE_CHARS = 1500;
 
 export interface FocusPresetOption {
   value: FocusPreset;
@@ -183,6 +185,12 @@ const generationSettingsBaseSchema = z.object({
    * Applied on top of the focus preset; never inherited by later runs.
    */
   customInstructions: z.string().max(MAX_CUSTOM_INSTRUCTIONS_CHARS).optional(),
+  /**
+   * The deck's lasting card-writing instructions ("always cloze, British
+   * spelling"), set from the Create chat or its settings. Unlike
+   * customInstructions, every later run and chat write follows it.
+   */
+  styleGuide: z.string().max(MAX_STYLE_GUIDE_CHARS).optional(),
   desiredRetention: z.number().min(0.7).max(0.97).default(0.9),
   newCardsPerDay: z.number().int().min(0).max(200).default(10),
   /** Deck-level FSRS weights (e.g. imported from an Anki preset). */
@@ -218,6 +226,7 @@ export type GenerationSettings = {
   focusPreset?: FocusPreset;
   focusPrompt?: string;
   customInstructions?: string;
+  styleGuide?: string;
   desiredRetention: number;
   newCardsPerDay: number;
   fsrsParams?: number[];
@@ -289,6 +298,7 @@ export function parseGenerationSettings(raw: unknown): GenerationSettings {
     detailLevel,
     qualityLevel: data.qualityLevel ?? "medium",
     customInstructions: data.customInstructions?.trim() || undefined,
+    styleGuide: data.styleGuide?.trim() || undefined,
   };
 }
 

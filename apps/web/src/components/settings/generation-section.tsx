@@ -18,7 +18,7 @@ export type LearnedStyleDto = {
 export function emptyLearnedCopy(data: Pick<LearnedStyleDto, "enabled" | "signalCount">): string {
   if (!data.enabled) return "Nothing is being learned while this is off.";
   if (data.signalCount === 0) {
-    return "Nothing yet. Edit or delete a few generated cards and Dekki will pick up how you like them.";
+    return "Nothing yet. Edit or delete a few generated cards, or rate the Create assistant's replies, and Dekki will pick up how you like them.";
   }
   return "Dekki has seen some of your changes. What it learned from them shows here after your next generation.";
 }
@@ -86,8 +86,9 @@ export function GenerationSection() {
             <div className="dhs-row__title">Learn how I like my cards</div>
             <p className="dhs-muted">
               Dekki notices how you change the cards it writes: the cloze deletions you add or
-              remove, the answers you shorten, the cards you delete. It also looks at the cards
-              already in each deck. New cards are then written the same way.
+              remove, the answers you shorten, the cards you delete, and the replies you rate with a
+              thumbs up or down in Create. It also looks at the cards already in each deck. New
+              cards are then written the same way.
             </p>
           </div>
           <button
@@ -102,7 +103,7 @@ export function GenerationSection() {
         </div>
         <p className="dhs-help">
           The settings and instructions you choose for a run always come first. Turning this off
-          stops Dekki learning from your edits and stops it using what it has learned.
+          stops Dekki learning from your edits and ratings and stops it using what it has learned.
         </p>
       </section>
 

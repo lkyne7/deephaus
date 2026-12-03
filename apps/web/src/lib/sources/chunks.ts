@@ -21,6 +21,16 @@ export type SourceChunkPreview = {
 
 const PREVIEW_CHARS = 160;
 
+/** Cards written from web research keep their page as `Web::<url>`. */
+export const WEB_SOURCE_REF_PREFIX = "Web::";
+
+/** The page a web-researched card came from, or null for any other ref. */
+export function webSourceUrl(sourceRef: string | null | undefined): string | null {
+  if (!sourceRef?.startsWith(WEB_SOURCE_REF_PREFIX)) return null;
+  const url = sourceRef.slice(WEB_SOURCE_REF_PREFIX.length).trim();
+  return /^https?:\/\//i.test(url) ? url : null;
+}
+
 /** Parse `PDF::Page3` or `Slides::Page3-5` style refs from chunkPdfPages. */
 export function parseSegmentPageRange(
   sourceRef: string,
@@ -37,6 +47,14 @@ export function formatSegmentLabel(
   sourceRef: string,
   sourceType?: SourceType,
 ): string {
+  const web = webSourceUrl(sourceRef);
+  if (web) {
+    try {
+      return new URL(web).hostname.replace(/^www\./, "");
+    } catch {
+      return web;
+    }
+  }
   const range = parseSegmentPageRange(sourceRef);
   if (range) {
     const unit =

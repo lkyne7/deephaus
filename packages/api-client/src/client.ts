@@ -1,6 +1,8 @@
 import { studyNow, studyQueueQuery, type ImageOcclusionData } from "@deephaus/shared";
 import type {
   AdvancedStats,
+  AgentReplyFeedbackBody,
+  CreateRecentDeck,
   AnkiExportDownloadResponse,
   AnkiExportJobResponse,
   CardSpeechRequest,
@@ -167,6 +169,24 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
     duplicateProject: (id: string) =>
       apiRequest<Project>(c, `/api/projects/${id}/duplicate`, {
         method: "POST",
+      }),
+    /** The Create conversation saved for a deck (shared with the web app), or null. */
+    getDeckConversation: (id: string) =>
+      apiRequest<{ conversation: unknown | null }>(c, `/api/projects/${id}/conversation`),
+    /** Replace a deck's saved Create conversation. */
+    saveDeckConversation: (id: string, conversation: unknown) =>
+      apiRequest<void>(c, `/api/projects/${id}/conversation`, {
+        method: "PUT",
+        body: JSON.stringify({ conversation }),
+      }),
+    /** Decks most recently worked on in Create, newest first. */
+    getCreateRecents: () =>
+      apiRequest<{ decks: CreateRecentDeck[] }>(c, "/api/create/recents"),
+    /** Thumbs up or down on a Create assistant reply; rating null clears it. */
+    rateAgentReply: (deckId: string, body: AgentReplyFeedbackBody) =>
+      apiRequest<{ ok?: boolean }>(c, `/api/projects/${deckId}/agent/feedback`, {
+        method: "POST",
+        body: JSON.stringify(body),
       }),
     listCards: (jobId: string) =>
       apiRequest<DraftCard[]>(
@@ -400,11 +420,19 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
     startGeneration: (
       sourceId: string,
       settings?: Partial<GenerationSettings>,
+      options: { chunkIndices?: number[] } = {},
     ) =>
       apiRequest<StartGenerationResponse>(c, "/api/generate", {
         method: "POST",
-        body: JSON.stringify({ source_id: sourceId, settings }),
+        body: JSON.stringify({
+          source_id: sourceId,
+          settings,
+          ...(options.chunkIndices?.length ? { chunk_indices: options.chunkIndices } : {}),
+        }),
       }),
+    /** Stop a generation run; cards it already saved stay. */
+    cancelJob: (jobId: string) =>
+      apiRequest<{ ok?: boolean }>(c, `/api/jobs/${jobId}/cancel`, { method: "POST" }),
     getJob: (jobId: string) =>
       apiRequest<GenerationJob>(c, `/api/jobs/${jobId}`),
     getSourceExtractionJob: (jobId: string) =>

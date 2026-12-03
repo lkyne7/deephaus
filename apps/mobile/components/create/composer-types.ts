@@ -27,6 +27,9 @@ export type ComposerProps = {
   onSend: () => void;
   canSend: boolean;
   sending?: boolean;
+  /** While a reply or run is going: the send button becomes Stop, like Claude's. */
+  onStop?: () => void;
+  stopLabel?: string;
   onFocus?: () => void;
   onBlur?: () => void;
 };

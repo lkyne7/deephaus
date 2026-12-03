@@ -143,14 +143,14 @@
 .dh-study__lines { display: flex; flex-direction: column; gap: 10px; }
 .dh-study__intro { display: flex; flex-direction: column; gap: 8px; }
 .dh-study__intro[data-stale] { opacity: 0.75; }
-.dh-study__panel-title { margin: 0; color: var(--fg-primary); font: 400 22px/29px var(--font-serif); letter-spacing: -0.008em; text-wrap: pretty; overflow-wrap: anywhere; }
+.dh-study__panel-title { margin: 0; color: var(--fg-primary); font: 500 18px/26px var(--font-sans); letter-spacing: -0.006em; text-wrap: pretty; overflow-wrap: anywhere; }
 .dh-study__panel-meta { color: var(--fg-quaternary); font: 400 13px/19px var(--font-sans); overflow-wrap: anywhere; }
 .dh-study__panel-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .dh-study__panel-actions .btn { height: 40px; padding-top: 0; padding-bottom: 0; }
 .dh-study__panel-actions .btn-primary { flex: 1; }
 .dh-section-label.dh-study__label { margin: 0 0 6px; }
 .dh-study__label h3 { margin: 0; color: inherit; font: inherit; }
-.dh-study__text, .dh-study__rows li { color: var(--fg-secondary); font: 400 14px/21px var(--font-sans); text-wrap: pretty; overflow-wrap: anywhere; }
+.dh-study__text, .dh-study__rows li { color: var(--fg-secondary); font: 400 14.5px/22px var(--font-sans); text-wrap: pretty; overflow-wrap: anywhere; }
 .dh-study__rows { margin: 0; padding: 0; list-style: none; }
 .dh-study__rows li { padding: 8px 0; }
 .dh-study__rows li + li, .dh-study__qa + .dh-study__qa { border-top: 1px solid var(--border-secondary); }
@@ -188,13 +188,18 @@
 .dh-study__chip:hover:not(:disabled) { background: var(--hover); color: var(--fg-primary); }
 .dh-study__chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .dh-study__chip:disabled { opacity: 0.5; cursor: default; }
-.dh-study__thread-end { margin-top: -18px; scroll-margin-bottom: 18px; }
+/* Follow-up questions read like a Claude chat: your question in a bubble, the reply as plain text. */
+.dh-study__chat { display: flex; flex-direction: column; gap: 14px; padding-top: 4px; }
+.dh-chat-reply { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.dh-chat-reply .dh-chat-text p + p { margin-top: 10px; }
+.dh-study__explain-body > .dh-chat-jump { margin-top: -18px; }
 
 .dh-study__composer { display: flex; flex-direction: column; gap: 8px; flex: none; padding: 12px 12px 10px; }
-.dh-study__ask { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 4px 0 12px; border: 1px solid var(--border-primary); border-radius: 10px; background: var(--bg-surface); box-sizing: border-box; }
+.dh-study__ask { display: flex; align-items: flex-end; gap: 8px; min-height: 44px; padding: 5px 6px 5px 14px; border: 1px solid var(--border-primary); border-radius: 16px; background: var(--bg-surface); box-shadow: var(--shadow-sm); box-sizing: border-box; }
 .dh-study__ask:focus-within { box-shadow: var(--focus-ring); }
-.dh-study__ask input { flex: 1; min-width: 0; height: 32px; padding: 0; border: 0; outline: none; background: none; color: var(--fg-primary); font: 400 14px/20px var(--font-sans); }
-.dh-study__ask button { display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: var(--action-primary-bg); color: var(--action-primary-fg); font-size: 16px; cursor: pointer; }
+.dh-study__ask textarea { flex: 1; min-width: 0; max-height: 140px; margin: 0; padding: 6px 0; border: 0; outline: none; resize: none; background: none; color: var(--fg-primary); font: 400 14.5px/21px var(--font-sans); box-sizing: border-box; }
+.dh-study__ask textarea::placeholder { color: var(--fg-placeholder); }
+.dh-study__ask button { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 10px; background: var(--action-primary-bg); color: var(--action-primary-fg); font-size: 16px; cursor: pointer; }
 .dh-study__ask button:disabled { background: var(--bg-surface-2); color: var(--fg-quaternary); cursor: default; }
 .dh-study__foot-status { display: flex; align-items: center; gap: 5px; padding: 0 4px; color: var(--fg-quaternary); font: 400 13px/19px var(--font-sans); }
 

@@ -75,6 +75,8 @@ type Props = {
   hideSettings?: boolean;
   /** Cards a text-only message is scoped to (a selection or a single card). */
   scope?: { label: string; onClear: () => void } | null;
+  /** A passage selected in a source, attached to the next message. */
+  quote?: { label: string; title?: string; onClear: () => void } | null;
   /** Edit-vs-generate choice, shown only when both are possible. */
   intent?: {
     value: ComposerIntent;
@@ -92,8 +94,10 @@ type Props = {
   /** Generation or an edit is running: sending waits until it finishes. */
   working?: boolean;
   workingLabel?: string;
-  /** Ends the running generation; absent for work that can't be stopped. */
+  /** Ends the running reply or generation; absent for work that can't be stopped. */
   onStop?: () => void;
+  /** What Stop does, for its tooltip. */
+  stopLabel?: string;
   stopping?: boolean;
   /** Where OAuth connect flows (Notion, Drive) should return to. */
   returnTo: string;
@@ -150,11 +154,13 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
     deckPicker,
     hideSettings = false,
     scope,
+    quote,
     intent,
     canSend,
     working = false,
     workingLabel,
     onStop,
+    stopLabel = "Stop",
     stopping = false,
     returnTo,
     onSend,
@@ -298,6 +304,12 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
   }
 
   function handleKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    // Escape stops the running reply, as in Claude.
+    if (e.key === "Escape" && working && onStop && !stopping) {
+      e.preventDefault();
+      onStop();
+      return;
+    }
     if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
     e.preventDefault();
     if (canSend && !working) onSend();
@@ -409,8 +421,22 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
           }}
         />
 
-        {attachments.length > 0 || scope ? (
+        {attachments.length > 0 || scope || quote ? (
           <div className="dhc-atts">
+            {quote ? (
+              <span className="dhc-scope dhc-scope--quote" title={quote.title}>
+                <i className="ri-double-quotes-l" aria-hidden />
+                <span className="dhc-scope__label">{quote.label}</span>
+                <button
+                  type="button"
+                  className="dhc-att__remove"
+                  onClick={quote.onClear}
+                  aria-label="Remove the attached passage"
+                >
+                  <i className="ri-close-line" aria-hidden />
+                </button>
+              </span>
+            ) : null}
             {scope ? (
               <span className="dhc-scope">
                 <i className="ri-checkbox-multiple-line" aria-hidden />
@@ -513,7 +539,7 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
                 <i className="ri-arrow-down-s-line dhc-tool__caret" aria-hidden />
               </button>
               {menu === "settings" ? (
-                <CardSettingsMenu controls={controls} placement={menuPlacement} />
+                <CardSettingsMenu controls={controls} placement={menuPlacement} onClose={() => setMenu(null)} />
               ) : null}
             </div>
           )}
@@ -636,13 +662,16 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
           {working && onStop ? (
             <button
               type="button"
-              className="dhc-send"
+              className="dhc-send dhc-stop"
               disabled={stopping}
-              onClick={onStop}
-              aria-label="Stop generating"
-              title="Stop generating and keep the cards so far"
+              onClick={() => {
+                onStop();
+                inputRef.current?.focus();
+              }}
+              aria-label={stopping ? "Stopping…" : "Stop"}
+              title={stopping ? "Stopping…" : `${stopLabel} (Esc)`}
             >
-              <i className="ri-stop-fill" aria-hidden />
+              <span className="dhc-stop__square" aria-hidden />
             </button>
           ) : working ? (
             <span

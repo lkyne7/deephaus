@@ -1,53 +1,69 @@
-import { router, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { DrawerActions } from "expo-router/react-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  Keyboard,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { BackgroundTasksBanner } from "@/components/background-tasks-banner";
+import { ChatTasks } from "@/components/create/chat/chat-tasks";
+import { ChatThread } from "@/components/create/chat/chat-thread";
+import { FeedbackSheet } from "@/components/create/chat/feedback-sheet";
 import { ComposerDock, KeyboardContainer, useComposerLift } from "@/components/create/composer-dock";
 import { CreateComposer } from "@/components/create/create-composer";
-import { CreateRunView, type CreateThreadItem } from "@/components/create/create-run-view";
+import { useCreateChat } from "@/components/create/use-create-chat";
 import { MENU_DECK_NAME_CHARS, useCreateComposer } from "@/components/create/use-create-composer";
 import { OfflineNotice } from "@/components/offline-notice";
 import { BrandMark } from "@/components/ui/brand-mark";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { ScreenHeader, type ScreenHeaderAction } from "@/components/ui/screen-header";
+import { api } from "@/lib/api";
 import { useBackgroundTasks } from "@/lib/background-tasks-context";
-import { truncateTitle } from "@/lib/create-input";
+import { classifyChatInput, pickResumeDeck, type ChatTask } from "@/lib/create-chat";
+import { deckTitleFromInput, truncateTitle } from "@/lib/create-input";
+import { readLastCreateDeck, rememberCreateDeck } from "@/lib/create-last-deck";
 import {
   findRunByTask,
   removeCreateRun,
   takeCreateHandoff,
-  updateCreateRun,
   useCreateHandoffPending,
-  useCreateRuns,
   useStartCreateRun,
   type CreateHandoff,
 } from "@/lib/create-runs";
+import { deckDisplayName } from "@/lib/deck-name";
 import { serifFont } from "@/lib/fonts";
 import { friendlyError } from "@/lib/friendly-error";
 import { haptics } from "@/lib/haptics";
+import { offlineData } from "@/lib/offline-data";
 import { openDeck } from "@/lib/sections";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 
-/** A message that's been sent but whose run hasn't started yet. */
-type Pending = Pick<CreateHandoff, "text" | "file">;
+/** How close to the bottom still counts as following the newest message. */
+const FOLLOW_SLACK = 80;
+/** Pasted notes show this much in your message; the whole text is the source. */
+const NOTES_PREVIEW_CHARS = 280;
 
-function sourceCaption(label: string, finishedAt: number): string {
-  const made = new Date(finishedAt);
-  const when =
-    made.toDateString() === new Date().toDateString()
-      ? made.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-      : made.toLocaleDateString([], { month: "short", day: "numeric" });
-  return label ? `${label} · ${when}` : `Earlier · ${when}`;
+function notesPreview(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > NOTES_PREVIEW_CHARS ? `${flat.slice(0, NOTES_PREVIEW_CHARS - 1)}…` : flat;
 }
 
 /**
- * Create, its own area as on the web: a page per deck where you send a topic,
- * notes, a link or a file and watch the cards arrive, like a chat with
- * Claude. Home's composer hands its message here on send; the composer sits
- * in the same place on both pages, so only the page above it changes.
+ * Create, its own area as on the web: a chat with Dekki's card assistant for
+ * each deck, like Claude on iOS. Ask for cards on a topic, send notes, a link
+ * or a file, or ask for changes ("shorten cards 3 to 8"); replies stream in,
+ * with Stop, Undo and thumbs. The conversation is the web's, so a chat
+ * started on one opens on the other. Home's composer hands its message here.
  */
 export default function CreateScreen() {
   const { colors } = useTheme();
@@ -62,49 +78,127 @@ export default function CreateScreen() {
   const composer = useCreateComposer({ base: "/create" });
   const { composerRef, deck, setDeck, setDraft, setFile, clear } = composer;
   const { liftStyle, roomStyle, bottomRoom } = useComposerLift();
-  const runs = useCreateRuns();
   const startRun = useStartCreateRun();
   const handoffPending = useCreateHandoffPending();
-  const { tasks, recentRuns, dismissTask, recheckTask } = useBackgroundTasks();
-  const [pending, setPending] = useState<Pending | null>(null);
+  const { tasks: liveTasks, dismissTask, recheckTask, stopGeneration } = useBackgroundTasks();
   const [sending, setSending] = useState(false);
-  const focused = useRef(false);
-  // Messages already on the page when it opened don't animate in again.
-  const seenRuns = useRef(new Set(runs.map((run) => run.id)));
+  const [feedbackFor, setFeedbackFor] = useState<string | null>(null);
   const scroll = useRef<ScrollView>(null);
+  const following = useRef(true);
+  const deckRef = useRef(deck);
+  deckRef.current = deck;
 
-  useFocusEffect(
-    useCallback(() => {
-      focused.current = true;
-      return () => {
-        focused.current = false;
-      };
-    }, []),
+  const onRenamed = useCallback(
+    (deckId: string, name: string) => {
+      if (deckRef.current?.id === deckId) setDeck({ id: deckId, title: name });
+    },
+    [setDeck],
   );
 
+  const chat = useCreateChat({
+    deckId: deck?.id ?? null,
+    deckTitle: deck?.title ?? "New deck",
+    options: composer.options,
+    onRenamed,
+  });
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+
+  // The open deck is the one to come back to.
+  useEffect(() => {
+    if (deck) rememberCreateDeck(deck);
+  }, [deck]);
+
+  // Opening Create picks up the deck last open here, as on the web, unless a
+  // link or Home's composer said where to go.
+  const resumeChecked = useRef(false);
+  const [resuming, setResuming] = useState(
+    () => !params.fresh && !params.deck && !params.retry && !handoffPending,
+  );
+  useEffect(() => {
+    if (resumeChecked.current) return;
+    resumeChecked.current = true;
+    if (params.fresh || params.deck || params.retry || handoffPending) return;
+    void (async () => {
+      const [last, projects] = await Promise.all([
+        readLastCreateDeck(),
+        offlineData.listProjects().catch(() => []),
+      ]);
+      const ids = new Set(projects.map((project) => project.id));
+      const recentIds =
+        last && ids.has(last.id)
+          ? []
+          : await api
+              .getCreateRecents()
+              .then(({ decks }) => decks.map((item) => item.id))
+              .catch(() => []);
+      const pick = pickResumeDeck(last?.id ?? null, ids, recentIds);
+      setResuming(false);
+      // Something was picked meanwhile; that wins.
+      if (!pick || deckRef.current) return;
+      const project = projects.find((item) => item.id === pick);
+      setDeck({
+        id: pick,
+        title: project ? deckDisplayName(project.deck_name || project.name) : (last?.title ?? "Deck"),
+      });
+    })().catch(() => setResuming(false));
+    // Once, as the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * Send a message, routed as on the web: a file, link or long notes become
+   * a source and a run; anything else goes to the assistant. With no deck
+   * yet, one is made first and the assistant names it.
+   */
   const send = useCallback(
     async (message: CreateHandoff) => {
-      setPending({ text: message.text.trim(), file: message.file });
+      const text = message.text.trim();
+      const route = message.file ? null : classifyChatInput(text);
+      if (!message.file && !route) return;
       setSending(true);
       try {
-        const run = await startRun(message);
-        if (run) setDeck({ id: run.deckId, title: run.deckTitle });
+        if (message.file || route !== "message") {
+          const run = await startRun({ ...message, text });
+          if (!run) return;
+          setDeck({ id: run.deckId, title: run.deckTitle });
+          const user = message.file
+            ? { text, sources: [{ icon: "ri-file-text-line", label: message.file.name }] }
+            : route === "notes"
+              ? { text: notesPreview(text), sources: [{ icon: "ri-sticky-note-line", label: "Pasted notes" }] }
+              : { text: "", sources: [{ icon: route === "youtube" ? "ri-youtube-line" : "ri-global-line", label: text }] };
+          chatRef.current.whenLoaded(run.deckId, () => chatRef.current.addRun(user, run.taskId));
+          return;
+        }
+        let deckId = message.deck?.id;
+        let newDeck = false;
+        if (!deckId) {
+          const name = deckTitleFromInput("topic", text);
+          const project = await api.createProject({ name, deck_name: name });
+          deckId = project.id;
+          newDeck = true;
+          setDeck({ id: deckId, title: name });
+        } else if (deckRef.current?.id !== deckId && message.deck) {
+          setDeck(message.deck);
+        }
+        const target = deckId;
+        following.current = true;
+        chatRef.current.whenLoaded(target, () => {
+          void chatRef.current.send(text, target, newDeck ? { newDeck: true } : {});
+        });
       } catch (error) {
         // Put it back, so nothing typed is lost.
         setDraft(message.text);
         setFile(message.file);
-        Alert.alert("Could not start", friendlyError(error));
+        Alert.alert("Could not send", friendlyError(error));
       } finally {
-        setPending(null);
         setSending(false);
       }
     },
     [setDeck, setDraft, setFile, startRun],
   );
 
-  // Home sent a message: start it here, aimed where Home's composer was. The
-  // composer starts empty, as Home's is now, rather than showing a draft left
-  // here from before.
+  // Home sent a message: carry it on here, aimed where Home's composer was.
   useEffect(() => {
     if (!handoffPending) return;
     const handoff = takeCreateHandoff();
@@ -121,7 +215,7 @@ export default function CreateScreen() {
     async (taskId: string) => {
       if (await recheckTask(taskId).catch(() => false)) return;
       const run = findRunByTask(taskId);
-      const task = tasks.find((item) => item.id === taskId);
+      const task = liveTasks.find((item) => item.id === taskId);
       dismissTask(taskId);
       if (run) {
         removeCreateRun(run.id);
@@ -133,16 +227,16 @@ export default function CreateScreen() {
       }
       setTimeout(() => composerRef.current?.focus(), 250);
     },
-    [composerRef, dismissTask, recheckTask, setDeck, setDraft, setFile, tasks],
+    [composerRef, dismissTask, recheckTask, setDeck, setDraft, setFile, liveTasks],
   );
 
   // The sidebar, Home and deck pages link here: start fresh, open a deck's
-  // page, or retry a run. Each link is handled once, then cleared.
+  // chat, or retry a run. Each link is handled once, then cleared.
   useEffect(() => {
     if (!params.fresh && !params.deck && !params.retry) return;
     navigation.dispatch(DrawerActions.closeDrawer());
     if (params.retry) {
-      retry(params.retry);
+      void retry(params.retry);
     } else if (params.fresh) {
       setDeck(null);
       clear();
@@ -154,88 +248,47 @@ export default function CreateScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.fresh, params.deck, params.retry]);
 
-  // Keep each run's outcome once its task finishes, since Home clears
-  // finished tasks from the list once it has shown them.
-  useEffect(() => {
-    for (const run of runs) {
-      if (run.result) continue;
-      const task = tasks.find((item) => item.id === run.taskId);
-      if (task && (task.status === "ready" || task.status === "failed")) {
-        if (task.status === "ready" && (task.cardsAdded ?? 0) > 0 && focused.current) haptics.success();
-        updateCreateRun(run.id, {
-          result: {
-            status: task.status,
-            cardsAdded: task.cardsAdded ?? 0,
-            jobId: task.jobId,
-            error: task.error,
-          },
-        });
-      } else if (!task) {
-        const recent = recentRuns[run.deckId];
-        if (recent?.taskId === run.taskId) {
-          updateCreateRun(run.id, {
-            result: { status: "ready", cardsAdded: recent.cardsAdded, jobId: recent.jobId },
-          });
-        }
-      }
-    }
-  }, [recentRuns, runs, tasks]);
+  // Runs for this deck started elsewhere (its deck page, the share sheet)
+  // show live under the chat, so nothing running here is hidden.
+  const elsewhere = useMemo(() => {
+    if (!deck) return [] as ChatTask[];
+    return liveTasks
+      .filter(
+        (task) =>
+          task.kind === "generation" &&
+          task.status === "running" &&
+          task.projectId === deck.id &&
+          !chat.tasks.has(task.id),
+      )
+      .map(
+        (task): ChatTask => ({
+          id: task.id,
+          kind: task.kind,
+          title: task.title,
+          status: "running",
+          cardsAdded: task.cardsAdded,
+          progress: task.progress,
+          phase: task.phase,
+          jobId: task.jobId,
+          createdAt: task.createdAt,
+          projectId: task.projectId,
+        }),
+      );
+  }, [chat.tasks, deck, liveTasks]);
 
-  // The open deck's page: its last run made elsewhere, runs still going that
-  // were started elsewhere (a deck page, before a restart), then what was
-  // sent here, oldest first.
-  const thread = useMemo<CreateThreadItem[]>(() => {
-    if (!deck) return [];
-    const own = runs.filter((run) => run.deckId === deck.id);
-    const known = new Set(own.map((run) => run.taskId));
-    const elsewhere: CreateThreadItem[] = tasks
-      .filter((task) => task.kind === "generation" && task.projectId === deck.id && !known.has(task.id))
-      .map((task) => ({
-        id: task.id,
-        taskId: task.id,
-        deckId: deck.id,
-        deckTitle: task.deckName ?? deck.title,
-        text: "",
-        file: null,
-        sentAt: task.createdAt,
-        caption: task.title,
-      }));
-    for (const item of elsewhere) known.add(item.taskId);
-    const recent = recentRuns[deck.id];
-    const earlier: CreateThreadItem[] =
-      recent && !known.has(recent.taskId)
-        ? [
-            {
-              id: recent.taskId,
-              taskId: recent.taskId,
-              deckId: deck.id,
-              deckTitle: deck.title,
-              text: "",
-              file: null,
-              sentAt: recent.finishedAt,
-              caption: sourceCaption(recent.sourceLabel, recent.finishedAt),
-              result: { status: "ready", cardsAdded: recent.cardsAdded, jobId: recent.jobId },
-            },
-          ]
-        : [];
-    return [...earlier, ...elsewhere, ...own].sort((a, b) => a.sentAt - b.sentAt);
-  }, [deck, recentRuns, runs, tasks]);
-
+  // A conversation opens at its newest message, as Claude's do.
   useEffect(() => {
-    // Mark after the frame that drew them, so new ones animate once.
-    const id = requestAnimationFrame(() => {
-      for (const item of thread) seenRuns.current.add(item.id);
-    });
+    if (chat.loading) return;
+    following.current = true;
+    const id = requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: false }));
     return () => cancelAnimationFrame(id);
-  }, [thread]);
+  }, [chat.loading, deck?.id]);
 
-  function dismiss(item: CreateThreadItem) {
-    dismissTask(item.taskId);
-    removeCreateRun(item.id);
-  }
+  const working = chat.working || elsewhere.length > 0;
+  const stop = chat.stop ?? (elsewhere.length > 0 ? () => elsewhere.forEach((task) => void stopGeneration(task.id)) : undefined);
 
   function sendFromComposer() {
-    if (!composer.canSend || sending) return;
+    if (!composer.canSend || sending || chat.replying) return;
     if (!composer.ready) {
       haptics.light();
       return;
@@ -252,6 +305,11 @@ export default function CreateScreen() {
     void send(message);
   }
 
+  function sendSuggestion(text: string) {
+    if (sending || chat.working) return;
+    void send({ text, file: null, deck, options: composer.options });
+  }
+
   function startOver() {
     haptics.light();
     setDeck(null);
@@ -259,11 +317,26 @@ export default function CreateScreen() {
     setTimeout(() => composerRef.current?.focus(), 250);
   }
 
-  const empty = thread.length === 0 && !pending;
+  async function undo(replyId: string) {
+    const failed = await chat.undo(replyId);
+    if (failed) Alert.alert("Couldn't undo everything", `${failed} ${failed === 1 ? "change" : "changes"} couldn't be put back.`);
+  }
+
+  function rate(replyId: string, rating: "up" | "down") {
+    const next = chat.rate(replyId, rating);
+    if (next === "down") setFeedbackFor(replyId);
+  }
+
+  function onScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    following.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - FOLLOW_SLACK;
+  }
+
+  const empty = chat.messages.length === 0 && elsewhere.length === 0;
   const placeholder = composer.file
     ? "Anything to focus on? (optional)"
     : deck
-      ? `Add more to ${truncateTitle(deck.title, MENU_DECK_NAME_CHARS)}`
+      ? `Reply to Dekki about ${truncateTitle(deck.title, MENU_DECK_NAME_CHARS)}`
       : "Make cards from a topic, notes or a link";
 
   const actions: ScreenHeaderAction[] = [];
@@ -275,8 +348,6 @@ export default function CreateScreen() {
       label: "Open deck",
       onPress: () => openDeck(deck.id),
     });
-  }
-  if (deck || !empty) {
     actions.push({
       id: "new",
       icon: "pencil",
@@ -317,63 +388,60 @@ export default function CreateScreen() {
             contentInsetAdjustmentBehavior="automatic"
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
-            onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}
+            onScroll={onScroll}
+            scrollEventThrottle={64}
+            onContentSizeChange={() => {
+              if (following.current) scroll.current?.scrollToEnd({ animated: true });
+            }}
           >
-            {empty ? (
+            {(chat.loading || (resuming && !deck)) && empty ? (
+              <View style={styles.loading}>
+                <ActivityIndicator color={colors.fgTertiary} />
+              </View>
+            ) : empty ? (
               <Animated.View entering={FadeIn.duration(240)} style={styles.empty}>
                 <View style={styles.greeting}>
                   {deck ? null : <BrandMark size={34} />}
-                  <Text style={styles.hero}>
-                    {deck ? `Add to ${deck.title}` : "What are we studying today?"}
-                  </Text>
+                  <Text style={styles.hero}>{deck ? `Add to ${deck.title}` : "What are we studying today?"}</Text>
                   <Text style={styles.intro}>
                     {deck
-                      ? "Send a topic, your notes, a link or a file, and Dekki adds the cards to this deck."
-                      : "Give Dekki a topic, your notes, a link or a file, and it makes the flashcards."}
+                      ? "Ask for cards on a topic, send notes, a link or a file, or ask Dekki to change the cards already here."
+                      : "Tell Dekki what you're studying, or give it notes, a link or a file, and it makes the flashcards."}
                   </Text>
                 </View>
                 <View>
                   {startRow("pencil", "Write a card by hand", composer.startHandwritten)}
                   {deck
                     ? startRow("layers", "Open the deck", () => openDeck(deck.id))
-                    : startRow("download", "Bring decks from Anki or Quizlet", () =>
-                        router.push("/create/import"),
-                      )}
+                    : startRow("download", "Bring decks from Anki or Quizlet", () => router.push("/create/import"))}
                   {deck
                     ? null
-                    : startRow("community", "Browse decks from the community", () =>
-                        router.navigate("/community"),
-                      )}
+                    : startRow("community", "Browse decks from the community", () => router.navigate("/community"))}
                 </View>
               </Animated.View>
             ) : (
               <View style={styles.thread}>
-                {thread.map((item) => (
-                  <CreateRunView
-                    key={item.id}
-                    item={item}
-                    task={tasks.find((task) => task.id === item.taskId)}
-                    animate={!seenRuns.current.has(item.id)}
-                    onRetry={() => retry(item.taskId)}
-                    onDismiss={() => dismiss(item)}
-                  />
-                ))}
-                {pending ? (
-                  <CreateRunView
-                    key="pending"
-                    item={{
-                      id: "pending",
-                      taskId: "",
-                      deckId: deck?.id ?? "",
-                      deckTitle: deck?.title ?? "",
-                      text: pending.text,
-                      file: pending.file,
-                      sentAt: Date.now(),
-                    }}
-                    task={undefined}
-                    animate
-                    onRetry={() => undefined}
-                    onDismiss={() => undefined}
+                <ChatThread
+                  key={deck?.id ?? "none"}
+                  messages={chat.messages}
+                  tasks={chat.tasks}
+                  deckId={deck?.id ?? ""}
+                  deckTitle={deck?.title ?? ""}
+                  busy={working || sending}
+                  undoing={chat.undoing}
+                  onUndo={(id) => void undo(id)}
+                  onRate={rate}
+                  onSuggestion={sendSuggestion}
+                  onGenerateOutline={chat.generateFromOutline}
+                  onStopTask={chat.stopTask}
+                />
+                {elsewhere.length > 0 && deck ? (
+                  <ChatTasks
+                    taskIds={elsewhere.map((task) => task.id)}
+                    tasks={new Map(elsewhere.map((task) => [task.id, task]))}
+                    deckId={deck.id}
+                    deckTitle={deck.title}
+                    onStop={(id) => void stopGeneration(id)}
                   />
                 ) : null}
               </View>
@@ -382,8 +450,8 @@ export default function CreateScreen() {
         </Animated.View>
 
         <ComposerDock bottomRoom={bottomRoom} liftStyle={liftStyle}>
-          {!composer.online ? <OfflineNotice feature="AI card generation" /> : null}
-          {/* Cards being made show on the page, so the banner leaves them out. */}
+          {!composer.online ? <OfflineNotice feature="the card assistant" /> : null}
+          {/* Cards being made show in the chat, so the banner leaves them out. */}
           <BackgroundTasksBanner hideKinds={["generation"]} />
           <CreateComposer
             ref={composerRef}
@@ -391,10 +459,19 @@ export default function CreateScreen() {
             placeholder={placeholder}
             onSend={sendFromComposer}
             sending={sending}
+            onStop={working ? stop : undefined}
+            stopLabel={chat.replying ? "Stop the reply" : "Stop making cards and keep the ones so far"}
           />
         </ComposerDock>
       </KeyboardContainer>
       {composer.sheets}
+      <FeedbackSheet
+        visible={feedbackFor != null}
+        onClose={() => setFeedbackFor(null)}
+        onSubmit={(reasons, comment) =>
+          feedbackFor ? chat.explainRating(feedbackFor, reasons, comment) : Promise.resolve()
+        }
+      />
     </View>
   );
 }
@@ -410,6 +487,7 @@ function createStyles(colors: ThemeColors) {
       paddingTop: 12,
       paddingBottom: 16,
     },
+    loading: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 40 },
     empty: { gap: 16 },
     greeting: { gap: 14 },
     hero: {
@@ -429,7 +507,7 @@ function createStyles(colors: ThemeColors) {
       borderBottomWidth: StyleSheet.hairlineWidth,
     },
     startRowLabel: { flex: 1, minWidth: 0, fontSize: 15, lineHeight: 20, color: colors.fgPrimary },
-    thread: { gap: 28 },
+    thread: { gap: 22 },
     pressed: { opacity: 0.6 },
   });
 }

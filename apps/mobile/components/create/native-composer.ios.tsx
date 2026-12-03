@@ -141,6 +141,8 @@ export const NativeComposer = forwardRef<ComposerHandle, ComposerProps>(function
     onSend,
     canSend,
     sending,
+    onStop,
+    stopLabel = "Stop",
     onFocus,
     onBlur,
   },
@@ -387,7 +389,20 @@ export const NativeComposer = forwardRef<ComposerHandle, ComposerProps>(function
                           <CircleLabel systemName="slider.horizontal.3" colors={colors} />
                         </Button>
                       )}
-                      {sending ? (
+                      {onStop ? (
+                        // A reply or run is going: Claude's stop square in the send spot.
+                        <Button
+                          onPress={onStop}
+                          modifiers={[...plain, accessibilityLabel(stopLabel)]}
+                        >
+                          <CircleLabel
+                            systemName="stop.fill"
+                            colors={colors}
+                            color={colors.white}
+                            fill={colors.actionBrandBg}
+                          />
+                        </Button>
+                      ) : sending ? (
                         <ProgressView
                           modifiers={[frame({ width: COMPOSER_BUTTON, height: COMPOSER_BUTTON })]}
                         />

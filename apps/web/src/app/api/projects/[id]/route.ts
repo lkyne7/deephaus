@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { z } from "zod";
-import { cardMixSchema, detailLevelSchema, focusPresetSchema, qualityLevelSchema } from "@deephaus/shared";
+import {
+  cardMixSchema,
+  detailLevelSchema,
+  focusPresetSchema,
+  MAX_STYLE_GUIDE_CHARS,
+  qualityLevelSchema,
+} from "@deephaus/shared";
 import { requireAuth, requireUser } from "@/lib/auth";
 import { invalidateUserStudyCaches } from "@/lib/cache/invalidate";
 import { DeleteProjectError, deleteProject } from "@/lib/projects/delete";
@@ -47,6 +53,8 @@ const patchSchema = z.object({
       clozeHints: z.boolean().optional(),
       clozeOneByOne: z.boolean().optional(),
       autoTags: z.boolean().optional(),
+      // The deck's lasting card-writing instructions; an empty string clears them.
+      styleGuide: z.string().max(MAX_STYLE_GUIDE_CHARS).optional(),
       paused: z.boolean().optional(),
       // Review order and limits; null clears the deck's review cap.
       spaceOutSiblings: z.boolean().optional(),

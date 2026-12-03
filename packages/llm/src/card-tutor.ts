@@ -1,8 +1,10 @@
+import Anthropic from "@anthropic-ai/sdk";
 import type {
   CardExplanationBody,
   CardFieldFix,
   ExplainSuggestion,
   ExplainThreadMessage,
+  WebSource,
 } from "@deephaus/shared";
 import { EXPLAIN_HINT_COUNT, normalizeCardText } from "@deephaus/shared";
 import {
@@ -11,6 +13,7 @@ import {
   type GenerationKeys,
   type GenerationModel,
 } from "./generation-models.js";
+import { replyText, WEB_SEARCH_GUIDANCE, webSearchTool, webSources } from "./web-search.js";
 
 /**
  * The study window's tutor: hints before the answer is shown, a grounded
@@ -310,6 +313,143 @@ export async function hintsForCard(
   throw new TutorError("Couldn't write a hint that keeps the answer hidden.");
 }
 
+export interface FollowUpReply {
+  text: string;
+  suggestion: ExplainSuggestion | null;
+  /** Web pages the answer searched and cited; empty when it didn't search. */
+  sources: WebSource[];
+  model: string;
+}
+
+const FOLLOW_UP_RULES = [
+  "fix: only if the answer shows the card itself is wrong or unclear, give the corrected fields (null for unchanged fields); otherwise null.",
+  "new_card: only if your answer contains one distinct, testable fact worth its own card, give a short question and answer; otherwise null. Never both fix and new_card.",
+];
+
+function followUpPrompt(
+  card: TutorCardInput,
+  explanation: CardExplanationBody | null,
+  thread: ExplainThreadMessage[],
+  message: string,
+): string {
+  const history = thread
+    .slice(-6)
+    .map((m) => `${m.role === "user" ? "Student" : "Tutor"}: ${m.text}`)
+    .join("\n");
+  return [
+    `Card:\n${formatCardForExplain(card)}${sourceBlock(card)}`,
+    explanation ? `\nYour earlier explanation: ${explanation.gist} ${explanation.why.join(" ")}` : "",
+    history ? `\nConversation so far:\n${history}` : "",
+    `\nStudent: ${message.trim()}`,
+  ].join("\n");
+}
+
+function toSuggestion(
+  card: CardExplainInput,
+  fix: CardFieldFix | null | undefined,
+  newCard: { front?: string | null; back?: string | null } | null | undefined,
+): ExplainSuggestion | null {
+  const cleaned = cleanFix(fix, card);
+  if (cleaned) return { kind: "fix", fix: cleaned };
+  const front = nonEmpty(newCard?.front);
+  const back = nonEmpty(newCard?.back);
+  return front && back ? { kind: "new_card", front, back } : null;
+}
+
+const SUGGEST_TOOL: Anthropic.Beta.BetaTool = {
+  name: "suggest_card_change",
+  description:
+    "Offer the student one change to their cards, after you have written your answer. kind fix: the card itself is wrong or unclear; give only the corrected fields. kind new_card: your answer holds one distinct, testable fact worth its own card; give a short front (question) and back (answer). Call it at most once, and only when it clearly helps.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["kind"],
+    properties: {
+      kind: { type: "string", enum: ["fix", "new_card"] },
+      front: { type: "string" },
+      back: { type: "string" },
+      cloze_text: { type: "string" },
+      extra: { type: "string" },
+    },
+  },
+};
+
+type SuggestInput = { kind?: string; front?: string; back?: string; cloze_text?: string; extra?: string };
+
+/** Round trips one answer may take: searches that pause, and the suggestion tool. */
+const FOLLOW_UP_MAX_STEPS = 4;
+
+/**
+ * A follow-up on Claude: plain prose that may search the web and cite what it
+ * found. Citations can't be combined with structured output, so a suggested
+ * card change comes back through a tool call instead of a JSON field.
+ */
+async function answerFollowUpWithSearch(
+  card: TutorCardInput,
+  user: string,
+  model: GenerationModel,
+  apiKey: string,
+): Promise<FollowUpReply> {
+  const client = new Anthropic({ apiKey });
+  const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: user }];
+  const content: Anthropic.Beta.BetaContentBlock[] = [];
+  let suggest: SuggestInput | null = null;
+
+  for (let step = 0; step < FOLLOW_UP_MAX_STEPS; step++) {
+    const response = await client.beta.messages.create({
+      model: model.model,
+      max_tokens: 4000,
+      system: [
+        {
+          type: "text",
+          text: [
+            TUTOR_VOICE,
+            "Answer the student's follow-up question about this flashcard in under 120 words of plain prose, with no markdown (no asterisks, headings or links). Use a short list only when they ask for one.",
+            WEB_SEARCH_GUIDANCE,
+            "Write your answer first. Then, only if it clearly helps, call suggest_card_change once: a fix when the card itself is wrong or unclear, or a new card when your answer holds one distinct, testable fact. Never both. Don't mention the tool in your answer.",
+          ].join("\n"),
+          cache_control: { type: "ephemeral" },
+        },
+      ],
+      tools: [webSearchTool(model.model), SUGGEST_TOOL],
+      messages,
+      ...(model.effort ? { output_config: { effort: model.effort as Anthropic.Beta.BetaOutputConfig["effort"] } } : {}),
+    });
+    content.push(...response.content);
+
+    if (response.stop_reason === "refusal") throw new TutorError("The tutor declined to answer that.");
+    if (response.stop_reason === "pause_turn") {
+      // A long search turn paused: send it back as is and the server carries on.
+      messages.push({ role: "assistant", content: response.content });
+      continue;
+    }
+    const call = response.content.find(
+      (block): block is Anthropic.Beta.BetaToolUseBlock => block.type === "tool_use" && block.name === SUGGEST_TOOL.name,
+    );
+    if (call && response.stop_reason === "tool_use") {
+      suggest = (call.input ?? null) as SuggestInput | null;
+      // The suggestion usually comes after the answer; when it came first, ask for the answer.
+      if (replyText(content)) break;
+      messages.push({ role: "assistant", content: response.content });
+      messages.push({
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: call.id, content: "Noted. Now write your answer to the student." }],
+      });
+      continue;
+    }
+    break;
+  }
+
+  const text = replyText(content);
+  if (!text) throw new TutorError("The tutor's answer was empty.");
+  const suggestion = suggest
+    ? suggest.kind === "fix"
+      ? toSuggestion(card, { front: suggest.front, back: suggest.back, cloze_text: suggest.cloze_text, extra: suggest.extra }, null)
+      : toSuggestion(card, null, { front: suggest.front, back: suggest.back })
+    : null;
+  return { text, suggestion, sources: webSources(content), model: modelLabel(model) };
+}
+
 export async function answerFollowUp(
   card: TutorCardInput,
   explanation: CardExplanationBody | null,
@@ -317,12 +457,19 @@ export async function answerFollowUp(
   message: string,
   keys: GenerationKeys,
   options: { env?: Record<string, string | undefined> } = {},
-): Promise<{ text: string; suggestion: ExplainSuggestion | null; model: string }> {
-  const summary = formatCardForExplain(card);
-  const history = thread
-    .slice(-6)
-    .map((m) => `${m.role === "user" ? "Student" : "Tutor"}: ${m.text}`)
-    .join("\n");
+): Promise<FollowUpReply> {
+  const user = followUpPrompt(card, explanation, thread, message);
+  const chosen = resolveTutorModel(keys, options.env);
+  if (chosen.provider === "anthropic" && keys.anthropicApiKey) {
+    try {
+      return await answerFollowUpWithSearch(card, user, chosen, keys.anthropicApiKey);
+    } catch (error) {
+      if (error instanceof TutorError) throw error;
+      throw new TutorError(error instanceof Error ? error.message : "The tutor couldn't answer.");
+    }
+  }
+
+  // The OpenAI stand-in has no web search: one structured answer, as before.
   const { value, model } = await runTutor<{
     text: string;
     fix: CardFieldFix | null;
@@ -333,15 +480,9 @@ export async function answerFollowUp(
       system: [
         TUTOR_VOICE,
         "Answer the student's follow-up question about this flashcard in under 120 words.",
-        "fix: only if the answer shows the card itself is wrong or unclear, give the corrected fields (null for unchanged fields); otherwise null.",
-        "new_card: only if your answer contains one distinct, testable fact worth its own card, give a short question and answer; otherwise null. Never both fix and new_card.",
+        ...FOLLOW_UP_RULES,
       ].join("\n"),
-      user: [
-        `Card:\n${summary}${sourceBlock(card)}`,
-        explanation ? `\nYour earlier explanation: ${explanation.gist} ${explanation.why.join(" ")}` : "",
-        history ? `\nConversation so far:\n${history}` : "",
-        `\nStudent: ${message.trim()}`,
-      ].join("\n"),
+      user,
       schemaName: "card_follow_up",
       schema: FOLLOW_UP_SCHEMA,
     },
@@ -349,15 +490,7 @@ export async function answerFollowUp(
   );
   const text = nonEmpty(value.text);
   if (!text) throw new TutorError("The tutor's answer was empty.");
-  const fix = cleanFix(value.fix, card);
-  const front = nonEmpty(value.new_card?.front);
-  const back = nonEmpty(value.new_card?.back);
-  const suggestion: ExplainSuggestion | null = fix
-    ? { kind: "fix", fix }
-    : front && back
-      ? { kind: "new_card", front, back }
-      : null;
-  return { text, suggestion, model };
+  return { text, suggestion: toSuggestion(card, value.fix, value.new_card), sources: [], model };
 }
 
 /* ----------------------------------------------------------------------
@@ -383,6 +516,10 @@ export function createMockHints(_card: CardExplainInput): string[] {
   ];
 }
 
-export function createMockFollowUp(message: string): { text: string; suggestion: ExplainSuggestion | null } {
-  return { text: `Placeholder answer (no AI key configured) to: ${message.trim()}`, suggestion: null };
+export function createMockFollowUp(message: string): {
+  text: string;
+  suggestion: ExplainSuggestion | null;
+  sources: WebSource[];
+} {
+  return { text: `Placeholder answer (no AI key configured) to: ${message.trim()}`, suggestion: null, sources: [] };
 }
