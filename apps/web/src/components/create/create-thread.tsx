@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { WebSource } from "@deephaus/shared";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { creditsForCards, type AgentPickItem, type QualityLevel, type WebSource } from "@deephaus/shared";
 import type { AgentOutline } from "@/lib/create-agent/events";
+import { getPlanCreditAllowance } from "@/lib/billing/plans";
+import { useOptionalAppShellUser } from "@/lib/client-cache/user-context";
+import { PickListCard, QuestionCard, ReviewCard, TaskList } from "@/components/create/agent-cards";
 import type { ReplyRating } from "@/lib/create-agent/feedback";
 import { summarizeSteps } from "@/lib/create-agent/steps";
 import { shortTaskError } from "@/lib/background-tasks/task-error";
@@ -46,19 +49,35 @@ function aboutCards(count: number): string {
 }
 
 /**
+ * What writing `cards` cards takes out of a month's usage, in words: "about 4%
+ * of your monthly usage". Empty when it rounds to nothing worth saying.
+ */
+export function usageShareText(cards: number, level: QualityLevel, monthlyAllowance: number): string {
+  if (cards <= 0 || monthlyAllowance <= 0) return "";
+  const share = (creditsForCards(cards, level) / monthlyAllowance) * 100;
+  if (share < 1) return "under 1% of your monthly usage";
+  if (share > 100) return "more than your monthly usage";
+  return `about ${Math.round(share)}% of your monthly usage`;
+}
+
+/**
  * A long source's sections as a checklist, like the plan Claude shows before a
- * big job: tick what to cover, see roughly how many cards it makes, generate.
+ * big job: tick what to cover, see roughly how many cards it makes and how
+ * much of the month's usage that is, generate.
  */
 function OutlineChecklist({
   outline,
   generated,
   disabled,
+  qualityLevel,
   onGenerate,
   onShowSection,
 }: {
   outline: AgentOutline;
   generated: number[];
   disabled?: boolean;
+  /** The composer's quality level, for the usage estimate. */
+  qualityLevel?: QualityLevel;
   onGenerate: (sections: number[]) => void;
   /** Open the source at a section's first passage. */
   onShowSection?: (snippet: string) => void;
@@ -71,6 +90,8 @@ function OutlineChecklist({
   const chosen = open.filter((index) => picked.has(index));
   const cards = chosen.reduce((sum, index) => sum + outline.sections[index]!.cards, 0);
   const allPicked = open.length > 0 && chosen.length === open.length;
+  const allowance = getPlanCreditAllowance(useOptionalAppShellUser()?.plan ?? "basic");
+  const usage = qualityLevel ? usageShareText(cards, qualityLevel, allowance) : "";
   const toggle = (index: number) =>
     setPicked((prev) => {
       const next = new Set(prev);
@@ -131,7 +152,7 @@ function OutlineChecklist({
           <span>
             {chosen.length === 0
               ? "Pick the sections to make cards from."
-              : `${chosen.length} of ${outline.sections.length} sections · ${aboutCards(cards)}`}
+              : `${chosen.length} of ${outline.sections.length} sections · ${aboutCards(cards)}${usage ? ` · ${usage}` : ""}`}
           </span>
           <button
             type="button"
@@ -166,6 +187,15 @@ function cardCount(count: number): string {
 
 /** "Edited 3 cards · added 2" for a finished agent message. */
 export { agentChangesText };
+
+/** What a reply changed, sources it added first: "Added 1 source · added 12 cards". */
+export function agentChangesLine(message: Pick<Extract<ThreadMessage, { kind: "agent" }>, "changes" | "addedSources">): string {
+  const cards = agentChangesText(message.changes);
+  const count = message.addedSources?.length ?? 0;
+  if (count === 0) return cards;
+  const sources = `Added ${count} ${count === 1 ? "source" : "sources"}`;
+  return cards ? `${sources} · ${cards.charAt(0).toLowerCase()}${cards.slice(1)}` : sources;
+}
 
 /**
  * What the assistant did, as one line like Claude: the current step while it
@@ -214,6 +244,14 @@ function AgentReply({
   onGenerateOutline,
   onRate,
   onShowSource,
+  onUsePickList,
+  onAcceptProposals,
+  onSkipProposals,
+  applyingProposals,
+  onRetry,
+  qualityLevel,
+  newCards,
+  onReviewNew,
 }: {
   message: AgentThreadMessage;
   /** The newest message in the thread: its actions stay visible. */
@@ -227,13 +265,27 @@ function AgentReply({
   onGenerateOutline?: (sections: number[]) => void;
   onRate?: (rating: ReplyRating) => void;
   onShowSource?: (sourceId: string, snippet: string) => void;
+  onUsePickList?: (items: AgentPickItem[]) => void;
+  onAcceptProposals?: (ids: string[]) => void;
+  onSkipProposals?: (ids: string[]) => void;
+  applyingProposals?: ReadonlySet<string>;
+  /** Run the message before this reply again, replacing it. */
+  onRetry?: () => void;
+  qualityLevel?: QualityLevel;
+  /** New cards not opened yet, shown under the newest reply that added cards. */
+  newCards?: number;
+  onReviewNew?: () => void;
 }) {
   const running = message.status === "running";
-  const changes = agentChangesText(message.changes);
+  const changes = agentChangesLine(message);
+  const asking = latest && !running && Boolean(message.question) && Boolean(onSuggestion);
+  // A card under the reply is the next step; suggested replies would compete with it.
+  const carded = Boolean(message.review || message.picklist || message.question);
   return (
     <div className="dhc-msg dhc-msg--assistant dhc-agent">
       {message.steps.length > 0 ? <AgentSteps steps={message.steps} working={running && !message.text} /> : null}
       {running && !message.text && message.steps.length === 0 ? <ChatThinking /> : null}
+      {message.tasks?.length ? <TaskList tasks={message.tasks} /> : null}
       {message.text ? <ChatText text={message.text} /> : null}
       {!running ? <ChatSources sources={message.sources} /> : null}
       {message.status === "error" ? (
@@ -251,24 +303,76 @@ function AgentReply({
           ) : null}
         </div>
       ) : null}
+      {!running && newCards && newCards > 0 && onReviewNew ? (
+        <div className="dhc-chips">
+          <button type="button" className="dhc-chip" onClick={onReviewNew}>
+            <span className="dhc-new-dot" aria-hidden />
+            {newCards} new {newCards === 1 ? "card" : "cards"}
+            <span className="dhc-chip__hint">Show</span>
+          </button>
+        </div>
+      ) : null}
       {!running && message.outline && onGenerateOutline ? (
         <OutlineChecklist
           outline={message.outline}
           generated={message.outlineGenerated ?? []}
           disabled={busy}
+          qualityLevel={qualityLevel}
           onGenerate={onGenerateOutline}
           onShowSection={onShowSource ? (snippet) => onShowSource(message.outline!.sourceId, snippet) : undefined}
         />
       ) : null}
-      {!running && message.text.trim() ? (
+      {!running && message.review && onAcceptProposals && onSkipProposals ? (
+        <ReviewCard
+          review={message.review}
+          state={message.reviewState ?? {}}
+          applying={applyingProposals}
+          onAccept={onAcceptProposals}
+          onSkip={onSkipProposals}
+        />
+      ) : null}
+      {!running && message.picklist && onUsePickList ? (
+        <PickListCard list={message.picklist} used={message.picklistUsed} disabled={busy || !latest} onUse={onUsePickList} />
+      ) : null}
+      {asking ? <QuestionCard question={message.question!} disabled={busy} onAnswer={onSuggestion!} /> : null}
+      {!running && message.exam ? (
+        <a className="dhc-chip dhc-agent__exam" href={`/exams/${message.exam.id}`}>
+          <i className="ri-calendar-check-line" aria-hidden />
+          {message.exam.name}
+          <span className="dhc-chip__hint">Open exam</span>
+        </a>
+      ) : null}
+      {!running && !message.undone && message.addedSources?.length ? (
+        <div className="dhc-agent__added">
+          {message.addedSources.map((source) => (
+            <button
+              key={source.id}
+              type="button"
+              className="dhc-chip dhc-agent__source"
+              title={source.url ?? source.title}
+              onClick={() => onShowSource?.(source.id, "")}
+            >
+              <i className={source.type === "youtube" ? "ri-youtube-line" : "ri-global-line"} aria-hidden />
+              <span className="dhc-agent__source-title">{source.title}</span>
+              <span className="dhc-chip__hint">Open source</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {!running && (message.text.trim() || onRetry) ? (
         <ChatActions latest={latest}>
-          <ChatCopyButton text={message.text.trim()} />
-          {onRate && message.status === "done" ? (
+          {message.text.trim() ? <ChatCopyButton text={message.text.trim()} /> : null}
+          {onRetry ? (
+            <button type="button" className="dh-chat-action" aria-label="Try again" title="Try again" onClick={onRetry}>
+              <i className="ri-refresh-line" aria-hidden />
+            </button>
+          ) : null}
+          {onRate && message.status === "done" && message.text.trim() ? (
             <ChatFeedbackButtons rating={message.feedback?.rating} onRate={onRate} />
           ) : null}
         </ChatActions>
       ) : null}
-      {latest && !running && !busy && message.suggestions?.length && onSuggestion ? (
+      {latest && !running && !busy && !carded && message.suggestions?.length && onSuggestion ? (
         <SuggestedReplies replies={message.suggestions} onPick={onSuggestion} />
       ) : null}
     </div>
@@ -286,6 +390,8 @@ type Props = {
   onOpenBilling: () => void;
   /** Generation runs with cards not opened yet. */
   reviewJobIds?: ReadonlySet<string>;
+  /** Cards not opened yet, from runs and from the assistant's own writing. */
+  newCardCount?: number;
   /** Show just the new cards in the list. */
   onReviewNew?: () => void;
   /** Something is running, so suggestions and the outline wait. */
@@ -302,7 +408,121 @@ type Props = {
   taskPreviews?: ReadonlyMap<string, string[]>;
   /** Stop one running generation. */
   onStopTask?: (task: BackgroundTask) => void;
+  /** Send the items ticked in an agent message's pick list. */
+  onUsePickList?: (messageId: string, items: AgentPickItem[]) => void;
+  /** Accept or skip changes an agent message suggested. */
+  onAcceptProposals?: (messageId: string, ids: string[]) => void;
+  onSkipProposals?: (messageId: string, ids: string[]) => void;
+  /** Suggested changes being applied right now, by proposal id. */
+  applyingProposals?: ReadonlySet<string>;
+  /** The newest message, when it can be edited and sent again, and its reply tried again. */
+  resendable?: { userId: string; replyId: string } | null;
+  onResend?: (userMessageId: string, text?: string) => void;
+  /** The composer's quality level, for usage estimates. */
+  qualityLevel?: QualityLevel;
 };
+
+/** Your own message, with a pencil to reword it and send it again while it is the newest. */
+function UserMessage({
+  message,
+  onEdit,
+}: {
+  message: Extract<ThreadMessage, { role: "user" }>;
+  onEdit?: (text: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(message.text);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!editing) return;
+    const field = fieldRef.current;
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, [editing]);
+  const send = () => {
+    const text = draft.trim();
+    if (!text || !onEdit) return;
+    setEditing(false);
+    onEdit(text);
+  };
+  if (editing && onEdit) {
+    return (
+      <div className="dhc-msg dhc-msg--user dhc-msg--editing">
+        <textarea
+          ref={fieldRef}
+          className="dhc-msg__edit"
+          aria-label="Edit your message"
+          rows={Math.min(8, Math.max(2, draft.split("\n").length))}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setEditing(false);
+              setDraft(message.text);
+            } else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              send();
+            }
+          }}
+        />
+        <div className="dhc-msg__edit-actions">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              setEditing(false);
+              setDraft(message.text);
+            }}
+          >
+            Cancel
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" disabled={!draft.trim()} onClick={send}>
+            Send
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="dhc-msg-row dhc-msg-row--user">
+      {onEdit ? (
+        <button
+          type="button"
+          className="dh-chat-action dhc-msg__edit-button"
+          aria-label="Edit message"
+          title="Edit and send again"
+          onClick={() => {
+            setDraft(message.text);
+            setEditing(true);
+          }}
+        >
+          <i className="ri-pencil-line" aria-hidden />
+        </button>
+      ) : null}
+      <div className="dhc-msg dhc-msg--user">
+        {message.sources.length > 0 || message.scope ? (
+          <div className="dhc-msg__refs">
+            {message.scope ? (
+              <span className="dhc-ref dhc-ref--scope">
+                <i className="ri-checkbox-multiple-line" aria-hidden />
+                <span>{message.scope}</span>
+              </span>
+            ) : null}
+            {message.sources.map((source, index) => (
+              <span key={index} className="dhc-ref" title={source.label}>
+                <i className={source.icon} aria-hidden />
+                <span>{source.label}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {message.text ? <div>{message.text}</div> : null}
+      </div>
+    </div>
+  );
+}
 
 function Working({ label, meta, progress }: { label: string; meta?: string | null; progress?: number }) {
   return (
@@ -430,6 +650,7 @@ export function CreateThread({
   onUndoEdit,
   onOpenBilling,
   reviewJobIds,
+  newCardCount = 0,
   onReviewNew,
   busy,
   onSuggestion,
@@ -438,12 +659,29 @@ export function CreateThread({
   onShowSource,
   taskPreviews,
   onStopTask,
+  onUsePickList,
+  onAcceptProposals,
+  onSkipProposals,
+  applyingProposals,
+  resendable,
+  onResend,
+  qualityLevel,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const last = messages[messages.length - 1];
   const lastId = last?.id;
   // Follows replies while you're at the bottom; scroll up and it stays put.
   const { atBottom, scrollToBottom } = useStickToBottom(scrollRef);
+  /** The newest reply that added cards, where the count of cards not opened yet sits. */
+  const addedReplyId = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index]!;
+      if (message.role === "assistant" && message.kind === "agent" && (message.changes?.added ?? 0) > 0 && !message.undone) {
+        return message.id;
+      }
+    }
+    return null;
+  }, [messages]);
 
   // Sending a message brings you back to the newest, like Claude.
   useEffect(() => {
@@ -457,25 +695,11 @@ export function CreateThread({
       {messages.map((message) => {
         if (message.role === "user") {
           return (
-            <div key={message.id} className="dhc-msg dhc-msg--user">
-              {message.sources.length > 0 || message.scope ? (
-                <div className="dhc-msg__refs">
-                  {message.scope ? (
-                    <span className="dhc-ref dhc-ref--scope">
-                      <i className="ri-checkbox-multiple-line" aria-hidden />
-                      <span>{message.scope}</span>
-                    </span>
-                  ) : null}
-                  {message.sources.map((source, index) => (
-                    <span key={index} className="dhc-ref" title={source.label}>
-                      <i className={source.icon} aria-hidden />
-                      <span>{source.label}</span>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              {message.text ? <div>{message.text}</div> : null}
-            </div>
+            <UserMessage
+              key={message.id}
+              message={message}
+              onEdit={onResend && resendable?.userId === message.id ? (text) => onResend(message.id, text) : undefined}
+            />
           );
         }
 
@@ -493,6 +717,14 @@ export function CreateThread({
               onGenerateOutline={onGenerateOutline ? (sections) => onGenerateOutline(message.id, sections) : undefined}
               onRate={onRate ? (rating) => onRate(message.id, rating) : undefined}
               onShowSource={onShowSource}
+              onUsePickList={onUsePickList ? (items) => onUsePickList(message.id, items) : undefined}
+              onAcceptProposals={onAcceptProposals ? (ids) => onAcceptProposals(message.id, ids) : undefined}
+              onSkipProposals={onSkipProposals ? (ids) => onSkipProposals(message.id, ids) : undefined}
+              applyingProposals={applyingProposals}
+              onRetry={onResend && resendable?.replyId === message.id ? () => onResend(resendable.userId) : undefined}
+              qualityLevel={qualityLevel}
+              newCards={message.id === addedReplyId ? newCardCount : 0}
+              onReviewNew={onReviewNew}
             />
           );
         }

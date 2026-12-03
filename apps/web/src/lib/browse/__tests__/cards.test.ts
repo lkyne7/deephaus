@@ -1,6 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
-import { loadBrowseCards, loadBrowseSelectAll, MAX_SELECT_ALL, searchBrowseTags, TAG_SEARCH_LIMIT } from "../cards";
+import {
+  alphaSortText,
+  compareForSort,
+  loadBrowseCards,
+  loadBrowseSelectAll,
+  MAX_SELECT_ALL,
+  searchBrowseTags,
+  TAG_SEARCH_LIMIT,
+} from "../cards";
 
 function rows(count: number, start = 0) {
   return Array.from({ length: count }, (_, i) => ({
@@ -244,6 +252,25 @@ describe("loadBrowseCards scoped to a source or generation runs", () => {
     expect(byRun.cards.map((card) => card.id)).toEqual(["c3"]);
   });
 
+  it("returns single cards asked for by id, checked through their runs", async () => {
+    const { client, rpc } = tablesClient(tables);
+    const result = await loadBrowseCards(client, "user", { deckId: "deck", cardIds: ["c2", "c3", "c4", "c5"] });
+
+    expect(rpc).not.toHaveBeenCalled();
+    // c4 is in another deck and c5 is someone else's.
+    expect(result.cards.map((card) => [card.id, card.source_id])).toEqual([
+      ["c2", "src-1"],
+      ["c3", "src-2"],
+    ]);
+  });
+
+  it("returns nothing for card ids that aren't the user's", async () => {
+    const { client } = tablesClient(tables);
+    const result = await loadBrowseCards(client, "user", { cardIds: ["c5", "missing"] });
+
+    expect(result).toMatchObject({ cards: [], total: 0 });
+  });
+
   it("returns the user's own source without a deck filter", async () => {
     const { client } = tablesClient(tables);
     const result = await loadBrowseCards(client, "user", { sourceId: "src-other-deck" });
@@ -274,5 +301,45 @@ describe("loadBrowseCards scoped to a source or generation runs", () => {
     const result = await loadBrowseCards(client, "user", { deckId: "deck", origin: true });
 
     expect(result.cards[0]).toMatchObject({ id: "c3", job_id: "job-b", source_id: "src-2" });
+  });
+});
+
+describe("sorting one source's cards in memory", () => {
+  const row = (id: string, sort_order: number, extra: Partial<{ created_at: string; front: string; cloze_text: string }> = {}) => ({
+    id,
+    tags: [],
+    sort_order,
+    created_at: extra.created_at ?? null,
+    front: extra.front ?? null,
+    cloze_text: extra.cloze_text ?? null,
+  });
+  const order = (sort: Parameters<typeof compareForSort>[0], cards: ReturnType<typeof row>[], reviews = new Map()) =>
+    [...cards].sort((a, b) => compareForSort(sort, a, b, reviews)).map((card) => card.id);
+
+  it("reads A-Z from the question, past a leading cloze marker", () => {
+    expect(alphaSortText({ cloze_text: "{{c1::Citrate}} forms first" })).toBe("citrate}} forms first");
+    expect(order("alpha", [row("b", 0, { front: "Malate" }), row("a", 1, { cloze_text: "{{c2::Acetyl-CoA}} enters" })])).toEqual([
+      "a",
+      "b",
+    ]);
+  });
+
+  it("puts due cards first and never-studied ones last, like browse_cards", () => {
+    const reviews = new Map([
+      ["late", { suspended: false, due: "2026-12-09T00:00:00Z", lapses: 0, difficulty: 4 }],
+      ["soon", { suspended: false, due: "2026-12-04T00:00:00Z", lapses: 2, difficulty: 7 }],
+    ]);
+    const cards = [row("new", 0), row("late", 1), row("soon", 2)];
+    expect(order("due", cards, reviews)).toEqual(["soon", "late", "new"]);
+    expect(order("lapses", cards, reviews)).toEqual(["soon", "new", "late"]);
+    expect(order("difficulty", cards, reviews)).toEqual(["soon", "late", "new"]);
+  });
+
+  it("breaks ties by deck order", () => {
+    const at = "2026-12-01T00:00:00Z";
+    expect(order("newest", [row("second", 1, { created_at: at }), row("first", 0, { created_at: at })])).toEqual([
+      "first",
+      "second",
+    ]);
   });
 });

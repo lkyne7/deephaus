@@ -120,7 +120,6 @@ export function ComposerSourceDialog({ mode, returnTo, onClose, onAttach }: Prop
               }}
               placeholder="Paste notes, a transcript, or any text to make cards from…"
               aria-label="Source text"
-              style={s.textArea}
             />
             <span style={s.hint}>{text.length.toLocaleString()} characters</span>
           </div>
@@ -206,10 +205,6 @@ const s: Record<string, React.CSSProperties> = {
     display: "flex",
     flexDirection: "column",
     gap: 16,
-  },
-  textArea: {
-    minHeight: 220,
-    resize: "vertical",
   },
   hint: {
     font: "400 12px/18px var(--font-sans)",

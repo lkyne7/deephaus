@@ -13,29 +13,35 @@ import {
   type RefObject,
 } from "react";
 import Link from "next/link";
-import { AnimatePresence, m, useReducedMotion } from "motion/react";
 import {
   CARD_EDITOR_TYPE_OPTIONS,
+  CARD_SORT_OPTIONS,
   cardTypeLabel,
+  type CardSort,
   type CardType,
   type DraftCard,
 } from "@deephaus/shared";
 import { CardContentRenderer } from "@/components/rich-text/card-content-renderer";
 import { CardListSkeleton } from "@/components/ui/skeleton-patterns";
-import { cardAnswerText, cardPreviewText } from "@/lib/browse/cards";
+import { cardAnswerText, cardPreviewText, type BrowseCardState } from "@/lib/browse/cards";
+import { TagFilterMenu } from "@/components/browse/tag-filter-menu";
+import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
+import { BulkBar } from "@/components/workbench/bulk-bar";
 import { supportsCardAiActions } from "@/lib/cards/mnemonic";
 import { CardsEmptyPreview } from "@/components/create/create-empty";
 import "@/components/workbench/workbench.css";
 import "@/components/browse/cards.css";
 import { webSourceUrl } from "@/lib/sources/chunks";
 import { sectionLabel, type SourceSection } from "@/lib/sources/section-names";
-import { motionTransition, motionTokens } from "@/lib/motion";
+import { useSlashToSearch } from "@/components/workbench/list-keyboard";
 
 /**
  * Create page — the middle column's card list.
  * ---------------------------------------------------------------------
- * Compact rows grouped by the source they came from, with All / New, search
- * and a source filter in the header, which turns into a selection toolbar.
+ * Compact rows with All / New, search,
+ * and a sort and filter row (source, tag, state) under the header, as on the
+ * Cards page. Selected cards get the Cards page's floating bar, with the
+ * actions that fit here: Edit with AI and Delete.
  * Selection state is owned by the parent (`selectedIds` + `onSelectionChange`);
  * this component handles the interaction model (toggle, shift-range, keyboard).
  */
@@ -45,7 +51,14 @@ export type CreateListCard = DraftCard & { source_id?: string | null };
 
 export type CardListFilter = "all" | "new";
 
-export type SourceHeading = { title: string; icon: string; cardCount: number };
+
+/** The Cards page's sorts, newest first: the order Create starts in. */
+const CREATE_SORT_OPTIONS = [
+  ...CARD_SORT_OPTIONS.filter((option) => option.value === "newest"),
+  ...CARD_SORT_OPTIONS.filter((option) => option.value !== "newest"),
+].map((option) => ({ value: option.value, label: option.label }));
+const DEFAULT_SORT: CardSort = "newest";
+
 
 export type CardAiAction = "mnemonic" | "regenerate";
 
@@ -85,9 +98,18 @@ export type CreateCardsPaneProps = {
   onSearchChange: (next: string) => void;
   /** The source the list is narrowed to. */
   sourceFilter: { id: string; title: string; icon: string } | null;
-  onClearSourceFilter: () => void;
-  /** Group headings by source id. */
-  sourceHeadings: ReadonlyMap<string, SourceHeading>;
+  sort: CardSort;
+  onSortChange: (sort: CardSort) => void;
+  /** The deck's sources, for the Source filter. */
+  sourceOptions: ReadonlyArray<{ id: string; title: string; icon: string }>;
+  onSourceFilterChange: (sourceId: string | null) => void;
+  /** Only cards with this tag (and its subtags); empty for every tag. */
+  tag: string;
+  onTagChange: (tag: string) => void;
+  cardState: BrowseCardState | "";
+  onCardStateChange: (state: BrowseCardState | "") => void;
+  /** Clears source, tag and state (not the sort). */
+  onClearFilters: () => void;
   /** Named blocks of each source (source id → source ref → section), loaded as cards cite them. */
   sourceSections?: ReadonlyMap<string, Readonly<Record<string, SourceSection>>>;
   /** Open a card's source at the section it cites. */
@@ -98,6 +120,12 @@ export type CreateCardsPaneProps = {
   loadMoreRef: RefObject<HTMLDivElement | null>;
   cardRowRefs: MutableRefObject<Map<string, HTMLElement>>;
   onSelectionChange: (next: Set<string>) => void;
+  /** Select every card the search and filters match, loaded or not (Mod+A, Select all). */
+  onSelectAll: () => void;
+  /** Select all is fetching the ids of cards not loaded yet. */
+  selectingAll?: boolean;
+  /** How many cards the search and filters match. */
+  matchingCount: number;
   onOpenCard: (id: string) => void;
   onCreateCard: (type: CardType) => void;
   onDeleteCard: (id: string) => void;
@@ -272,8 +300,18 @@ export function CreateCardsPane({
   search,
   onSearchChange,
   sourceFilter,
-  onClearSourceFilter,
-  sourceHeadings,
+  sort,
+  onSortChange,
+  sourceOptions,
+  onSourceFilterChange,
+  tag,
+  onTagChange,
+  cardState,
+  onCardStateChange,
+  onClearFilters,
+  onSelectAll,
+  selectingAll = false,
+  matchingCount,
   sourceSections,
   onShowCardSource,
   onShowChat,
@@ -292,9 +330,10 @@ export function CreateCardsPane({
   onDismissRewriteNotice,
   onOpenAssistant,
 }: CreateCardsPaneProps) {
-  const reducedMotion = useReducedMotion() ?? false;
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addMenuRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  useSlashToSearch(searchRef);
   /** Keyboard cursor (index into `cards`); only drawn while the list has focus. */
   const [cursorIndex, setCursorIndex] = useState<number | null>(null);
   const [listFocused, setListFocused] = useState(false);
@@ -303,7 +342,8 @@ export function CreateCardsPane({
 
   const selectedCount = selectedIds.size;
   const selecting = selectedCount > 0;
-  const allLoadedSelected = cards.length > 0 && cards.every((c) => selectedIds.has(c.id));
+  /** Every card the list matches is ticked, loaded or not. */
+  const everySelected = selectedCount >= Math.max(matchingCount, cards.length) && cards.every((c) => selectedIds.has(c.id));
 
   useEffect(() => {
     if (!addMenuOpen) return;
@@ -361,9 +401,7 @@ export function CreateCardsPane({
     [cardIndexById, cards, onSelectionChange, selectedIds],
   );
 
-  const selectAll = useCallback(() => {
-    onSelectionChange(new Set(cards.map((c) => c.id)));
-  }, [cards, onSelectionChange]);
+  const selectAll = onSelectAll;
 
   const clearSelection = useCallback(() => {
     anchorIdRef.current = null;
@@ -382,14 +420,15 @@ export function CreateCardsPane({
   const moveCursor = useCallback(
     (delta: number) => {
       if (cards.length === 0) return;
-      const base =
-        cursorIndex ??
-        (focusedId && cardIndexById.has(focusedId) ? cardIndexById.get(focusedId)! : -1);
+      const openIndex = focusedId !== null ? cardIndexById.get(focusedId) : undefined;
+      // With the card panel open the arrows step through cards, as on the Cards page.
+      const base = (overlayOpen ? openIndex : undefined) ?? cursorIndex ?? openIndex ?? -1;
       const next = Math.min(cards.length - 1, Math.max(0, base + delta));
       setCursorIndex(next);
       scrollCursorIntoView(next);
+      if (overlayOpen && next !== openIndex) onOpenCard(cards[next]!.id);
     },
-    [cards.length, cursorIndex, focusedId, cardIndexById, scrollCursorIntoView],
+    [cards, cursorIndex, focusedId, cardIndexById, scrollCursorIntoView, overlayOpen, onOpenCard],
   );
 
   const handleListKeyDown = useCallback(
@@ -480,191 +519,173 @@ export function CreateCardsPane({
 
   const allCount = projectId ? totalCards : cards.length;
   const listCount = cards.length;
-  const fade = motionTransition(motionTokens.duration.fast, motionTokens.easeOut, reducedMotion);
-  const filtered = filter === "new" || Boolean(sourceFilter) || search.trim().length > 0;
+  /** Source, tag or state narrows the list (the sort only reorders it). */
+  const filterCount = (sourceFilter ? 1 : 0) + (tag ? 1 : 0) + (cardState ? 1 : 0);
+  const filtered = filter === "new" || filterCount > 0 || search.trim().length > 0;
+  // Always there once the deck has cards, as on the Cards page (a filter that empties the list keeps it).
+  const showFilterRow = Boolean(projectId) && (allCount > 0 || filtered);
   const showNewTab = newCount > 0 || filter === "new";
 
   return (
     <div className="dh-create-cards-pane" style={paneStyle}>
       <div className="dh-create-cards-header">
-        <AnimatePresence initial={false} mode="wait">
-          {selecting ? (
-            <m.div
-              key="selection"
-              style={headerRowStyle}
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 4 }}
-              transition={fade}
-            >
-              <div className="dh-create-cards-header__selected">
-                <span>{selectedCount} selected</span>
-                {!allLoadedSelected ? (
-                  <button
-                    type="button"
-                    className="dh-create-cards-header__selected-link"
-                    onClick={selectAll}
-                  >
-                    Select all
-                  </button>
-                ) : null}
-              </div>
-              <div className="dh-create-cards-header__actions">
-                <button
-                  type="button"
-                  className="create-topbar-control create-topbar-control--ai"
-                  onClick={onOpenAssistant}
-                  disabled={busy}
-                  title="Edit the selected cards with AI"
-                >
-                  <i className="ri-sparkling-2-line create-topbar-control__icon" aria-hidden />
-                  <span className="dh-create-cards-header__label--hide-narrow">Edit with AI</span>
-                </button>
-                <button
-                  type="button"
-                  className="create-topbar-control create-topbar-control--danger"
-                  onClick={onDeleteSelected}
-                  disabled={busy}
-                  title="Delete selected cards"
-                >
-                  <i className="ri-delete-bin-line create-topbar-control__icon" aria-hidden />
-                  <span className="dh-create-cards-header__label--hide-narrow">Delete</span>
-                </button>
-                <button
-                  type="button"
-                  className="create-topbar-control create-topbar-control--icon"
-                  onClick={clearSelection}
-                  aria-label="Clear selection"
-                  title="Clear selection (Esc)"
-                >
-                  <i className="ri-close-line create-topbar-control__icon" aria-hidden />
-                </button>
-              </div>
-            </m.div>
-          ) : (
-            <m.div
-              key="default"
-              style={headerRowStyle}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={fade}
-            >
-              {onShowChat ? (
-                <button
-                  type="button"
-                  className="create-topbar-control create-topbar-control--icon"
-                  onClick={onShowChat}
-                  aria-label="Show source and chat"
-                  title="Show source and chat"
-                >
-                  <i className="ri-layout-left-line create-topbar-control__icon" aria-hidden />
-                </button>
-              ) : null}
-              {showNewTab ? (
-                <div className="dh-seg" role="group" aria-label="Which cards">
-                  <button
-                    type="button"
-                    aria-pressed={filter === "all"}
-                    onClick={() => onFilterChange("all")}
-                  >
-                    All <span className="dhc-seg-count">{cardsLoading && filter === "all" ? "…" : allCount}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={filter === "new"}
-                    onClick={() => onFilterChange("new")}
-                  >
-                    <span className="dhc-new-dot" aria-hidden />
-                    New <span className="dhc-seg-count">{newCount}</span>
-                  </button>
-                </div>
-              ) : null}
-              <label className="dhc-search">
-                <i className="ri-search-line" aria-hidden />
-                <input
-                  type="search"
-                  value={search}
-                  // With nothing new to switch between, the count lives in the search box.
-                  placeholder={
-                    showNewTab || cardsLoading || allCount === 0
-                      ? "Search cards"
-                      : `Search ${allCount.toLocaleString()} ${allCount === 1 ? "card" : "cards"}`
-                  }
-                  aria-label="Search cards"
-                  onChange={(e) => onSearchChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape" && search) {
-                      e.preventDefault();
-                      onSearchChange("");
-                    }
-                  }}
-                />
-              </label>
-              <div className="dh-create-cards-header__actions">
-                <div ref={addMenuRef} style={{ position: "relative" }}>
-                  <button
-                    type="button"
-                    className="create-topbar-control"
-                    onClick={() => setAddMenuOpen((open) => !open)}
-                    disabled={busy}
-                    aria-expanded={addMenuOpen}
-                    aria-haspopup="menu"
-                    aria-label="Create card"
-                    title="Create a card by hand"
-                  >
-                    <i className="ri-add-line create-topbar-control__icon" aria-hidden />
-                    <span className="dh-create-cards-header__label--hide-narrow">Card</span>
-                  </button>
-                  {addMenuOpen ? (
-                    <div className="dh-create-add-menu" role="menu" aria-label="Card type">
-                      {CARD_EDITOR_TYPE_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          role="menuitem"
-                          className="dh-menu-item"
-                          disabled={busy}
-                          onClick={() => {
-                            setAddMenuOpen(false);
-                            onCreateCard(opt.value);
-                          }}
-                        >
-                          <i className={`${opt.icon} dh-menu-item__icon`} aria-hidden />
-                          <span className="dh-menu-item__label">{opt.shortLabel}</span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-                {studyHref ? (
-                  <Link
-                    href={studyHref}
-                    className="create-topbar-control create-topbar-control--primary"
-                  >
-                    Study
-                  </Link>
-                ) : null}
-              </div>
-            </m.div>
-          )}
-        </AnimatePresence>
-      </div>
-
-      {sourceFilter ? (
-        <div className="dhc-filterbar">
-          <span className="dhc-fchip">
-            <i className={sourceFilter.icon} aria-hidden />
-            <span className="dhc-fchip__label">Only {sourceFilter.title}</span>
+        <div style={headerRowStyle}>
+          {onShowChat ? (
             <button
               type="button"
-              onClick={onClearSourceFilter}
-              aria-label="Show cards from every source"
-              title="Show cards from every source"
+              className="create-topbar-control create-topbar-control--icon"
+              onClick={onShowChat}
+              aria-label="Show source and chat"
+              title="Show source and chat"
             >
-              <i className="ri-close-line" aria-hidden />
+              <i className="ri-layout-left-line create-topbar-control__icon" aria-hidden />
             </button>
-          </span>
+          ) : null}
+          {showNewTab ? (
+            <div className="dh-seg" role="group" aria-label="Which cards">
+              <button
+                type="button"
+                aria-pressed={filter === "all"}
+                onClick={() => onFilterChange("all")}
+              >
+                All <span className="dhc-seg-count">{cardsLoading && filter === "all" ? "…" : allCount}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={filter === "new"}
+                onClick={() => onFilterChange("new")}
+              >
+                <span className="dhc-new-dot" aria-hidden />
+                New <span className="dhc-seg-count">{newCount}</span>
+              </button>
+            </div>
+          ) : null}
+          <label className="untitled-search dhc-search">
+            <i className="ri-search-line" aria-hidden />
+            <input
+              ref={searchRef}
+              type="search"
+              className="untitled-search-input"
+              value={search}
+              // With nothing new to switch between, the count lives in the search box.
+              placeholder={
+                showNewTab || cardsLoading || allCount === 0
+                  ? "Search cards"
+                  : `Search ${allCount.toLocaleString()} ${allCount === 1 ? "card" : "cards"}`
+              }
+              aria-label="Search cards"
+              onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && search) {
+                  e.preventDefault();
+                  onSearchChange("");
+                }
+              }}
+            />
+            <kbd className="dh-kbd">/</kbd>
+          </label>
+          <div className="dh-create-cards-header__actions">
+            <div ref={addMenuRef} style={{ position: "relative" }}>
+              <button
+                type="button"
+                className="create-topbar-control"
+                onClick={() => setAddMenuOpen((open) => !open)}
+                disabled={busy}
+                aria-expanded={addMenuOpen}
+                aria-haspopup="menu"
+                aria-label="Create card"
+                title="Create a card by hand"
+              >
+                <i className="ri-add-line create-topbar-control__icon" aria-hidden />
+                <span className="dh-create-cards-header__label--hide-narrow">Card</span>
+              </button>
+              {addMenuOpen ? (
+                <div className="dh-create-add-menu" role="menu" aria-label="Card type">
+                  {CARD_EDITOR_TYPE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="menuitem"
+                      className="dh-menu-item"
+                      disabled={busy}
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        onCreateCard(opt.value);
+                      }}
+                    >
+                      <i className={`${opt.icon} dh-menu-item__icon`} aria-hidden />
+                      <span className="dh-menu-item__label">{opt.shortLabel}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            {studyHref ? (
+              <Link
+                href={studyHref}
+                className="create-topbar-control create-topbar-control--primary"
+              >
+                Study
+              </Link>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {showFilterRow ? (
+        <div className="dhc-filterbar dh-bench-filters" role="toolbar" aria-label="Sort and filter cards">
+          <div className="dh-bench-filter" data-active={sort !== DEFAULT_SORT ? "" : undefined}>
+            <UntitledMenuSelect
+              icon="ri-arrow-up-down-line"
+              value={sort}
+              onChange={(value) => onSortChange(value as CardSort)}
+              aria-label="Sort cards"
+              menuWidth={220}
+              options={CREATE_SORT_OPTIONS}
+            />
+          </div>
+          {sourceOptions.length > 0 || sourceFilter ? (
+            <div className="dh-bench-filter" data-active={sourceFilter ? "" : undefined}>
+              <UntitledMenuSelect
+                icon={sourceFilter?.icon ?? "ri-file-list-3-line"}
+                value={sourceFilter?.id ?? ""}
+                onChange={(value) => onSourceFilterChange(value || null)}
+                aria-label="Source"
+                menuWidth={300}
+                options={[
+                  { value: "", label: "All sources", icon: "ri-file-list-3-line" },
+                  ...sourceOptions.map((source) => ({ value: source.id, label: source.title, icon: source.icon })),
+                  // A source just removed can still be the filter until the list reloads.
+                  ...(sourceFilter && !sourceOptions.some((source) => source.id === sourceFilter.id)
+                    ? [{ value: sourceFilter.id, label: sourceFilter.title, icon: sourceFilter.icon }]
+                    : []),
+                ]}
+              />
+            </div>
+          ) : null}
+          {projectId ? (
+            <div className="dh-bench-filter" data-active={tag ? "" : undefined}>
+              <TagFilterMenu deckId={projectId} value={tag} onChange={onTagChange} version={allCount} />
+            </div>
+          ) : null}
+          <div className="dh-bench-filter" data-active={cardState ? "" : undefined}>
+            <UntitledMenuSelect
+              value={cardState}
+              onChange={(value) => onCardStateChange(value as BrowseCardState | "")}
+              aria-label="State"
+              menuWidth={200}
+              options={[
+                { value: "", label: "Any state" },
+                { value: "active", label: "Active" },
+                { value: "suspended", label: "Suspended" },
+              ]}
+            />
+          </div>
+          {filterCount > 0 ? (
+            <button type="button" className="btn btn-ghost btn-sm dhc-filterbar__clear" onClick={onClearFilters}>
+              Clear filters
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -711,12 +732,6 @@ export function CreateCardsPane({
             const aiActions = supportsCardAiActions(card.type);
             const action = actionBusy.get(card.id) ?? null;
             const isNew = unseenIds.has(card.id);
-            const previousSource = index > 0 ? cards[index - 1]!.source_id ?? null : undefined;
-            const sourceId = card.source_id ?? null;
-            const heading =
-              !sourceFilter && sourceId && sourceId !== previousSource
-                ? sourceHeadings.get(sourceId)
-                : undefined;
             const className = [
               "dh-bench-row",
               "dhc-row",
@@ -731,15 +746,6 @@ export function CreateCardsPane({
 
             return (
               <div key={card.id} role="presentation">
-                {heading ? (
-                  <div className="dhc-group" role="presentation">
-                    <i className={heading.icon} aria-hidden />
-                    <span className="dhc-group__title">{heading.title}</span>
-                    <span className="dhc-group__count">
-                      {heading.cardCount} {heading.cardCount === 1 ? "card" : "cards"}
-                    </span>
-                  </div>
-                ) : null}
                 <article
                   ref={(el) => {
                     if (el) cardRowRefs.current.set(card.id, el);
@@ -852,6 +858,35 @@ export function CreateCardsPane({
           ) : null}
         </div>
       )}
+
+      {selecting ? (
+        <BulkBar
+          count={selectedCount}
+          label="Selected cards"
+          onClear={clearSelection}
+          selectAll={
+            everySelected && !selectingAll
+              ? null
+              : {
+                  label: selectingAll ? "Selecting all…" : `Select all ${Math.max(matchingCount, listCount).toLocaleString()}`,
+                  onSelect: selectAll,
+                }
+          }
+        >
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onOpenAssistant}>
+            <i className="ri-sparkling-2-line" aria-hidden />
+            Edit with AI
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm dh-bench-danger"
+            disabled={busy}
+            onClick={onDeleteSelected}
+          >
+            Delete
+          </button>
+        </BulkBar>
+      ) : null}
     </div>
   );
 }

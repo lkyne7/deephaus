@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import {
   CARD_AUDIT_MAX_CARDS,
+  CARD_RECIPES,
   CARD_WRITER_MAX_CARDS,
   safeWebUrl,
   sanitizeEditedCard,
@@ -25,12 +26,15 @@ import {
   type WebSource,
 } from "@deephaus/shared";
 import { auditCredits, rewriteCredits, writeCredits } from "@/lib/create-agent/credits";
+import { extraStepLabel, runExtraTool, type AgentAnalyst } from "@/lib/create-agent/workspace-tools";
+import { auditProposals } from "@/lib/create-agent/proposals";
 import { findOrCreateDeckJob } from "@/lib/cards/deck-job";
 import { outlineSections } from "@/lib/create-agent/outline";
-import { buildGenerationChunks, WEB_SOURCE_REF_PREFIX } from "@/lib/sources/chunks";
+import { buildGenerationChunks, buildSourceChunks, WEB_SOURCE_REF_PREFIX } from "@/lib/sources/chunks";
 import { deckNameSchema } from "@/lib/projects/deck-name";
 import type {
   AgentAddedCard,
+  AgentAddedSource,
   AgentCardFields,
   AgentEditedCard,
   AgentEvent,
@@ -57,6 +61,26 @@ export type WorkspaceCard = AgentCardFields & {
 };
 
 export type WorkspaceSource = { id: string; title: string; type: string; cardCount: number };
+
+/** A source's text as loaded for a tool. */
+export type LoadedSource = { type: string; text: string };
+
+/** The kind of card each kind of picked list is written as, unless the request says otherwise. */
+const PICKED_RECIPE = {
+  glossary: "definitions",
+  tables: "table",
+  worked_examples: "steps",
+  exam_topics: "exam",
+  objectives: undefined,
+} as const;
+
+/** Picked items written per card-writer call. */
+const PICKED_ITEMS_PER_BATCH = 10;
+
+/** Text reduced to lowercase words, for finding a quote in a source whatever its spacing. */
+function flatWords(value: string): string {
+  return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
 
 export type DeckSnapshot = {
   deckId: string;
@@ -88,7 +112,7 @@ export interface AgentWriter {
   reserve(credits: number, kind: WriterKind): Promise<WriterCharge>;
 }
 
-export type WriterKind = "write" | "rewrite" | "audit";
+export type WriterKind = "write" | "rewrite" | "audit" | "scan" | "organize" | "speech";
 
 const LOAD_PAGE = 1000;
 /** Decks larger than this load their newest cards only. */
@@ -166,7 +190,7 @@ export function cardById(cards: WorkspaceCard[], id: string): WorkspaceCard | un
 }
 
 /** Run `work` over `items` with at most `limit` running at once, keeping order. */
-async function inPool<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+export async function inPool<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
   let next = 0;
   const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
@@ -179,7 +203,7 @@ async function inPool<T, R>(items: T[], limit: number, work: (item: T) => Promis
   return results;
 }
 
-function clip(value: string, max: number): string {
+export function clip(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
@@ -263,11 +287,11 @@ export function resolveCards(
   return { found: [...found.values()], missing };
 }
 
-function cardQuestion(card: WorkspaceCard): string {
+export function cardQuestion(card: WorkspaceCard): string {
   return card.type === "cloze" ? plainText(card.cloze_text) : plainText(card.front);
 }
 
-function cardAnswer(card: WorkspaceCard): string {
+export function cardAnswer(card: WorkspaceCard): string {
   return card.type === "cloze" ? plainText(card.extra) : plainText(card.back);
 }
 
@@ -338,11 +362,19 @@ export function cardDetail(card: WorkspaceCard, sourceTitles: ReadonlyMap<string
 }
 
 /** The <context> block that opens each message: the deck and what's on screen. */
-export function describeContext(deck: DeckSnapshot, view: AgentView): string {
+export function describeContext(deck: DeckSnapshot, view: AgentView, options: { timezone?: string; now?: Date } = {}): string {
   const titles = new Map(deck.sources.map((source) => [source.id, source.title]));
   const byId = new Map(deck.cards.map((card) => [card.id, card]));
+  const timezone = options.timezone ?? "UTC";
+  let today: string;
+  try {
+    today = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, weekday: "long", year: "numeric", month: "2-digit", day: "2-digit" }).format(options.now ?? new Date());
+  } catch {
+    today = (options.now ?? new Date()).toISOString().slice(0, 10);
+  }
   const lines = [
     `<context>`,
+    `Today: ${today} (${timezone})`,
     view.newDeck
       ? `Deck: just made for this message, with no name yet and no cards (name it with rename_deck once you know the topic)`
       : `Deck: ${deck.deckName} (${deck.cards.length} cards)`,
@@ -367,13 +399,33 @@ export function describeContext(deck: DeckSnapshot, view: AgentView): string {
       `The person selected this passage${from ? ` in ${from}` : ""} and attached it to their message (write from it with from_selection):\n"""\n${clip(selection, 1500)}\n"""`,
     );
   }
+  const picked = view.picked;
+  if (picked?.items.length) {
+    const what = {
+      glossary: "terms",
+      objectives: "syllabus objectives",
+      exam_topics: "exam topics",
+      tables: "tables",
+      worked_examples: "worked examples",
+    }[picked.kind];
+    const from = picked.sourceId ? titles.get(picked.sourceId) : null;
+    lines.push(
+      `The person picked ${picked.items.length} ${what}${from ? ` from ${from}` : ""} in the list you showed and pressed its button (write cards for them with write_cards and from_picked; the writer gets every item, so don't copy them into the instructions):`,
+      ...picked.items.slice(0, 30).map((item) => `- ${clip(item.label, 120)}${item.detail ? `: ${clip(item.detail, 120)}` : ""}`),
+    );
+    if (picked.items.length > 30) lines.push(`- …and ${picked.items.length - 30} more`);
+    if (picked.note?.trim()) lines.push(`About them: ${clip(picked.note.trim(), 300)}`);
+  }
   const open = view.openCardId ? byId.get(view.openCardId) : undefined;
   if (open) lines.push(`Open in the side panel ("this card"): card ${open.number} [${shortId(open.id)}]: ${clip(cardQuestion(open), 120)}`);
   const selected = (view.selectedIds ?? []).map((id) => byId.get(id)).filter((card): card is WorkspaceCard => Boolean(card));
   if (selected.length) {
+    const count = Math.max(view.selectedCount ?? 0, selected.length);
     const shown = selected.slice(0, 40).map((card) => `${card.number} [${shortId(card.id)}]`);
     lines.push(
-      `Selected in the list: ${selected.length} cards: ${shown.join(", ")}${selected.length > shown.length ? ", …" : ""}`,
+      view.selectedAll
+        ? `Selected in the list: every card it shows (${count} cards), e.g. ${shown.join(", ")}${count > shown.length ? ", …" : ""}`
+        : `Selected in the list: ${count} cards: ${shown.join(", ")}${count > shown.length ? ", …" : ""}`,
     );
   }
   if (view.readingSourceId && titles.has(view.readingSourceId)) {
@@ -385,8 +437,11 @@ export function describeContext(deck: DeckSnapshot, view: AgentView): string {
   if (view.showingNew) lines.push("The list shows only new cards the person hasn't opened yet");
   const search = view.search?.trim();
   if (search) lines.push(`The list shows only cards matching their search for “${clip(search, 80)}”`);
+  const tag = view.tag?.trim();
+  if (tag) lines.push(`The list shows only cards tagged “${clip(tag, 80)}” (or a subtag of it)`);
+  if (view.state) lines.push(`The list shows only ${view.state} cards`);
   // A narrowed list shows no card numbers, so a number from the person there is their own count.
-  if (search || view.showingNew || (view.filterSourceId && titles.has(view.filterSourceId))) {
+  if (search || tag || view.state || view.showingNew || (view.filterSourceId && titles.has(view.filterSourceId))) {
     lines.push("While the list is narrowed the person sees no card numbers: a number they give is their own count down that list, not a deck number, so work out which card they mean");
   }
   lines.push(`</context>`);
@@ -603,20 +658,30 @@ const writeInput = z
     source_id: z.string().optional(),
     query: z.string().max(300).optional(),
     from_selection: z.boolean().optional(),
+    from_picked: z.boolean().optional(),
+    card_style: z.enum(CARD_RECIPES).optional(),
+    like_cards: z.array(z.number().int().positive()).max(8).optional(),
     web_sources: z.array(z.object({ url: z.string().max(2000), title: z.string().max(300) })).max(20).optional(),
   })
   // Without a query the writer would get the start of the source, not the part asked about.
-  .refine((value) => !value.source_id || Boolean(value.query?.trim()) || Boolean(value.subtopics?.length), {
+  .refine((value) => !value.source_id || value.from_picked || Boolean(value.query?.trim()) || Boolean(value.subtopics?.length), {
     message: "With source_id, give a query naming the topic, so the writer gets the right part of the source.",
     path: ["query"],
   })
-  .refine((value) => value.count <= CARD_WRITER_MAX_CARDS || (value.subtopics?.length ?? 0) >= Math.ceil(value.count / CARD_WRITER_MAX_CARDS), {
+  .refine((value) => value.from_picked || value.count <= CARD_WRITER_MAX_CARDS || (value.subtopics?.length ?? 0) >= Math.ceil(value.count / CARD_WRITER_MAX_CARDS), {
     message: `Over ${CARD_WRITER_MAX_CARDS} cards, give subtopics: at least one per ${CARD_WRITER_MAX_CARDS} cards, ideally one per 25.`,
     path: ["subtopics"],
   });
 
 const auditInput = z
-  .object({ ids: idList.optional(), numbers: numberList.optional(), all: z.boolean().optional(), focus: z.string().max(500).optional() })
+  .object({
+    ids: idList.optional(),
+    numbers: numberList.optional(),
+    all: z.boolean().optional(),
+    focus: z.string().max(500).optional(),
+    check: z.enum(["quality", "facts", "consistency"]).optional(),
+    propose_fixes: z.boolean().optional(),
+  })
   .refine((value) => value.all || (value.ids?.length ?? 0) + (value.numbers?.length ?? 0) > 0, "Name cards, or pass all.");
 
 const strugglingInput = z.object({ limit: z.number().int().min(1).max(30).optional() });
@@ -689,19 +754,19 @@ const readSourceInput = z.object({
   offset: z.number().int().min(0).optional(),
 });
 
-function invalid(error: z.ZodError): DeckAgentToolResult {
+export function invalid(error: z.ZodError): DeckAgentToolResult {
   return {
     content: `Invalid input: ${error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ")}`,
     isError: true,
   };
 }
 
-function numbersText(cards: Array<{ number: number }>): string {
+export function numbersText(cards: Array<{ number: number }>): string {
   const sorted = cards.map((card) => card.number).sort((a, b) => a - b);
   return sorted.length > 12 ? `${sorted.slice(0, 12).join(", ")} and ${sorted.length - 12} more` : sorted.join(", ");
 }
 
-function hasDeletion(text: string): boolean {
+export function hasDeletion(text: string): boolean {
   return /\{\{c\d+::[\s\S]+?\}\}/.test(text);
 }
 
@@ -715,30 +780,48 @@ export type WorkspaceSummary = {
 };
 
 export class DeckWorkspace {
-  private readonly titles: Map<string, string>;
-  private readonly editedIds = new Set<string>();
-  private readonly addedIds = new Set<string>();
-  private readonly deletedIds = new Set<string>();
+  readonly titles: Map<string, string>;
+  readonly editedIds = new Set<string>();
+  readonly addedIds = new Set<string>();
+  readonly deletedIds = new Set<string>();
+  /** Cards suspended, put back into study or moved to another deck this message. */
+  readonly otherChangedIds = new Set<string>();
   /** Cards the card writer wrote or rewrote: charged per card, not in the message fee. */
-  private readonly writerIds = new Set<string>();
+  readonly writerIds = new Set<string>();
   private generateRequested = false;
+  /** Sources read this message, so several tools don't fetch the same text. */
+  private readonly sourceCache = new Map<string, Promise<LoadedSource | null>>();
   /** Whether the deck was renamed this message. */
   renamed = false;
   /** Credits charged by card-writer calls this message. */
   writerCredits = 0;
-  private readonly message: string;
-  private readonly writer?: AgentWriter;
+  readonly message: string;
+  readonly writer?: AgentWriter;
+  /** The reading jobs (scans, coverage, restructuring, tag trees, speech). */
+  readonly analyst?: AgentAnalyst;
+  /** The deck's owner, for helpers that check ownership themselves. */
+  readonly userId?: string;
+  /** The person's time zone, for dates they give. */
+  readonly timezone: string;
+  /** The person's own words this conversation, where a link they gave can be found. */
+  readonly linkText: string;
+  /** Web pages and videos saved as sources this message. */
+  readonly addedSources: AgentAddedSource[] = [];
 
   constructor(
-    private readonly supabase: SupabaseClient,
+    readonly supabase: SupabaseClient,
     readonly deck: DeckSnapshot,
-    private readonly emit: (event: AgentEvent) => void,
-    private readonly view: AgentView = {},
-    options: { message?: string; writer?: AgentWriter } = {},
+    readonly emit: (event: AgentEvent) => void,
+    readonly view: AgentView = {},
+    options: { message?: string; writer?: AgentWriter; analyst?: AgentAnalyst; userId?: string; timezone?: string; linkText?: string } = {},
   ) {
     this.titles = new Map(deck.sources.map((source) => [source.id, source.title]));
     this.message = options.message ?? "";
     this.writer = options.writer;
+    this.analyst = options.analyst;
+    this.userId = options.userId;
+    this.timezone = options.timezone ?? "UTC";
+    this.linkText = options.linkText ?? this.message;
   }
 
   summary(): WorkspaceSummary {
@@ -752,12 +835,12 @@ export class DeckWorkspace {
 
   /** Cards changed this message (for credits). */
   changedCount(): number {
-    return this.editedIds.size + this.addedIds.size + this.deletedIds.size;
+    return this.editedIds.size + this.addedIds.size + this.deletedIds.size + this.otherChangedIds.size;
   }
 
   /** Cards changed this message outside the card writer (for the message fee). */
   feeChangedCount(): number {
-    let count = this.deletedIds.size;
+    let count = this.deletedIds.size + this.otherChangedIds.size;
     for (const id of this.editedIds) if (!this.writerIds.has(id)) count++;
     for (const id of this.addedIds) if (!this.writerIds.has(id)) count++;
     return count;
@@ -798,7 +881,7 @@ export class DeckWorkspace {
       case "read_source":
         return this.readSource(input);
       default:
-        return { content: `Unknown tool: ${name}`, isError: true };
+        return runExtraTool(this, name, input, state);
     }
   }
 
@@ -860,7 +943,7 @@ export class DeckWorkspace {
         return title ? `Reading ${clip(title, 48)}` : "Reading a source";
       }
       default:
-        return "Working";
+        return extraStepLabel(this, name, value) ?? "Working";
     }
   }
 
@@ -979,7 +1062,7 @@ export class DeckWorkspace {
    * Save card updates a few at a time, apply them to the snapshot, and tell
    * the page (with the before state, for Undo). Failures go into `problems`.
    */
-  private async save(
+  async save(
     pending: Array<{ card: WorkspaceCard; update: Record<string, unknown> }>,
     problems: string[],
   ): Promise<WorkspaceCard[]> {
@@ -1058,7 +1141,7 @@ export class DeckWorkspace {
   }
 
   /** Insert new cards at the top of the list, in the order given, and tell the page. */
-  private async insert(
+  async insert(
     valid: Array<{
       type: "basic" | "cloze";
       front?: string | null;
@@ -1069,6 +1152,7 @@ export class DeckWorkspace {
       source_id?: string | null;
       source_ref?: string | null;
       source_quote?: string | null;
+      source_chunk_id?: string | null;
       one_by_one?: boolean;
     }>,
     options: { aiWritten?: boolean } = {},
@@ -1108,6 +1192,7 @@ export class DeckWorkspace {
         tags: card.tags ?? [],
         source_ref: card.source_ref ?? null,
         source_quote: card.source_quote ?? null,
+        ...(card.source_chunk_id ? { source_chunk_id: card.source_chunk_id } : {}),
         sort_order: top - valid.length + index,
         // Cards the writer model wrote start untouched, like a generation run's,
         // so what the person later changes or removes teaches adaptive generation.
@@ -1148,14 +1233,14 @@ export class DeckWorkspace {
   }
 
   /** The deck's most used tags, for the writer to reuse. */
-  private deckTags(): string[] {
+  deckTags(): string[] {
     const counts = new Map<string, number>();
     for (const card of this.deck.cards) for (const tag of card.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([tag]) => tag);
   }
 
   /** Hold credits for a writer call, or explain why it can't run. */
-  private async hold(credits: number, kind: WriterKind): Promise<WriterCharge | DeckAgentToolResult> {
+  async hold(credits: number, kind: WriterKind): Promise<WriterCharge | DeckAgentToolResult> {
     if (!this.writer) return { content: "The card writer isn't available right now.", isError: true };
     try {
       return await this.writer.reserve(credits, kind);
@@ -1175,13 +1260,33 @@ export class DeckWorkspace {
     if (!parsed.success) return invalid(parsed.error);
     const { instructions, count, source_id, query, from_selection } = parsed.data;
     const subtopics = parsed.data.subtopics ?? [];
+    const picked = parsed.data.from_picked ? (this.view.picked ?? null) : null;
+    if (parsed.data.from_picked && !picked?.items.length) {
+      return { content: "No picked items came with this message. Write from the topic or a source instead.", isError: true };
+    }
+    const recipe = parsed.data.card_style ?? (picked ? PICKED_RECIPE[picked.kind] : undefined);
+    // Cards the person liked, as examples of the style to match.
+    const examples = (parsed.data.like_cards ?? [])
+      .map((number) => this.deck.cards.find((card) => card.number === number))
+      .filter((card): card is WorkspaceCard => Boolean(card) && card!.type !== "image-occlusion")
+      .map((card) => ({ type: card.type as "basic" | "cloze", front: card.front, back: card.back, cloze_text: card.cloze_text, extra: card.extra }));
+    if (parsed.data.like_cards?.length && examples.length === 0) {
+      return { content: "None of those like_cards numbers is a text card in this deck.", isError: true };
+    }
 
     // Where the text comes from: the selection, a source, or neither.
     const selection = from_selection ? this.view.selection : null;
     if (from_selection && !selection?.text?.trim()) {
       return { content: "There's no selected passage attached to this message.", isError: true };
     }
-    const sourceId = selection ? (selection.sourceId && this.titles.has(selection.sourceId) ? selection.sourceId : null) : (source_id ?? null);
+    // A glossary, table or worked example is written from the source it was found in; a syllabus or past paper is not content to write from.
+    const pickedSource =
+      picked?.sourceId && this.titles.has(picked.sourceId) && picked.kind !== "objectives" && picked.kind !== "exam_topics"
+        ? picked.sourceId
+        : null;
+    const sourceId = selection
+      ? (selection.sourceId && this.titles.has(selection.sourceId) ? selection.sourceId : null)
+      : (source_id ?? pickedSource);
     const sourceTitle = sourceId ? this.titles.get(sourceId) : undefined;
     if (!selection && source_id && !sourceTitle) return { content: `No source ${source_id} in this deck.`, isError: true };
 
@@ -1202,7 +1307,18 @@ export class DeckWorkspace {
       }
     }
 
-    const batches = writeBatches(count, subtopics);
+    type Batch = { count: number; subtopic: string | null; items?: Array<{ label: string; detail?: string }> };
+    let batches: Batch[] = writeBatches(count, subtopics);
+    if (picked) {
+      // Picked items go to the writer a few at a time, each batch with its share of the cards.
+      const total = Math.max(count, picked.items.length);
+      batches = [];
+      for (let i = 0; i < picked.items.length; i += PICKED_ITEMS_PER_BATCH) {
+        const items = picked.items.slice(i, i + PICKED_ITEMS_PER_BATCH);
+        const share = Math.round((total * items.length) / picked.items.length);
+        batches.push({ count: Math.min(CARD_WRITER_MAX_CARDS, Math.max(items.length, share)), subtopic: null, items });
+      }
+    }
     if (batches.some((batch) => batch.count > CARD_WRITER_MAX_CARDS)) {
       return { content: `Give more subtopics: each batch takes at most ${CARD_WRITER_MAX_CARDS} cards.`, isError: true };
     }
@@ -1213,7 +1329,10 @@ export class DeckWorkspace {
       if (selection) {
         texts.push({ title: sourceTitle ?? selection.sourceTitle ?? "the selected passage", text: selection.text.trim().slice(0, WRITER_SOURCE_CHARS) });
       } else if (sourceId && sourceTitle) {
-        const text = await this.sourceText(sourceId, batch.subtopic ?? query);
+        const text = await this.sourceText(
+          sourceId,
+          batch.items ? batch.items.map((item) => item.label).join(" ") : (batch.subtopic ?? query),
+        );
         texts.push(text ? { title: sourceTitle, text } : undefined);
       } else {
         texts.push(undefined);
@@ -1224,11 +1343,15 @@ export class DeckWorkspace {
     }
 
     const level = this.writer?.level ?? "medium";
-    const charge = await this.hold(writeCredits(count, level), "write");
+    const asked = batches.reduce((sum, batch) => sum + batch.count, 0);
+    const charge = await this.hold(writeCredits(picked ? asked : count, level), "write");
     if (!("settle" in charge)) return charge;
 
     try {
       const deckTags = this.deckTags();
+      const pickedNote = picked?.note?.trim()
+        ? `\n\n${picked.kind === "exam_topics" ? "How the learner's exam asks questions" : "About these items"}: ${picked.note.trim()}`
+        : "";
       // Batches run side by side, so a new deck needs one tag style agreed up front.
       const tagStyle =
         batches.length > 1 && deckTags.length === 0
@@ -1243,13 +1366,16 @@ export class DeckWorkspace {
           deckName: this.deck.deckName,
           instructions: (focus
             ? `${instructions}\n\nThis batch covers only: ${focus}.${others.length ? ` Other batches cover ${others.join("; ")}, so don't write cards on those.` : ""}`
-            : instructions) + tagStyle,
+            : instructions) + pickedNote + tagStyle,
           count: batch.count,
           source: texts[index],
           existingQuestions: nearby.map((card) => clip(cardQuestion(card), 160)),
           deckTags,
           styleGuide: this.deck.styleGuide,
           ...(webSources.length ? { webSources } : {}),
+          ...(recipe ? { recipe } : {}),
+          ...(examples.length ? { examples } : {}),
+          ...(batch.items ? { items: batch.items } : {}),
         });
       });
 
@@ -1278,12 +1404,15 @@ export class DeckWorkspace {
         return { content: `The card writer couldn't write these: ${errors[0] ?? "it returned no usable cards"}.`, isError: true };
       }
       const quote = selection ? clip(selection.text.replace(/\s+/g, " ").trim(), 240) : null;
+      // A card written from a source keeps the sentence it rests on, and where that is.
+      const places = sourceId && !selection ? await this.locateQuotes(sourceId, valid.map((card) => card.quote ?? null)) : [];
       const inserted = await this.insert(
-        valid.map((card) => ({
+        valid.map((card, index) => ({
           ...card,
           source_id: sourceId,
-          source_ref: card.source_url ? `${WEB_SOURCE_REF_PREFIX}${card.source_url}` : null,
-          source_quote: quote,
+          source_ref: card.source_url ? `${WEB_SOURCE_REF_PREFIX}${card.source_url}` : (places[index]?.source_ref ?? null),
+          source_quote: quote ?? card.quote ?? null,
+          source_chunk_id: places[index]?.source_chunk_id ?? null,
         })),
         { aiWritten: true },
       );
@@ -1301,7 +1430,7 @@ export class DeckWorkspace {
       return {
         content: [
           `Wrote ${inserted.length} ${inserted.length === 1 ? "card" : "cards"} at ${qualityLevelLabel(level)} quality, now cards ${numbersText(inserted)}. Older cards moved down by ${inserted.length}.`,
-          inserted.length < count ? `That's ${count - inserted.length} fewer than asked${errors.length ? ` (${errors.length} of ${batches.length} batches failed: ${errors[0]})` : " (repeats and unusable cards were dropped)"}.` : null,
+          !picked && inserted.length < count ? `That's ${count - inserted.length} fewer than asked${errors.length ? ` (${errors.length} of ${batches.length} batches failed: ${errors[0]})` : " (repeats and unusable cards were dropped)"}.` : null,
           webSources.length ? `${linked} of them link to the web page their facts came from.` : null,
           shown.length < inserted.length ? `A sample of them:` : null,
           ...shown.map((card) => cardFullText(card)),
@@ -1328,7 +1457,25 @@ export class DeckWorkspace {
     const targets = found.filter((card) => card.type !== "image-occlusion");
     if (targets.length === 0) return { content: missing.length ? `No such cards: ${missing.join(", ")}.` : "No text cards to check.", isError: true };
     const level = this.writer?.level ?? "medium";
-    const charge = await this.hold(auditCredits(targets.length, level), "audit");
+    const proposeFixes = parsed.data.propose_fixes !== false;
+    const check = parsed.data.check ?? "quality";
+    const focus =
+      [
+        check === "facts"
+          ? "Check the facts only: report unsupported and inaccurate cards, comparing each card with its source passage where it has one."
+          : check === "consistency"
+            ? "Check consistency only: report inconsistent and formatting problems (terms, units, UK or US spelling, capitalisation, cloze style)."
+            : "",
+        parsed.data.focus ?? "",
+      ]
+        .filter(Boolean)
+        .join(" ") || undefined;
+    const conventions = check === "consistency" ? `Most used tags: ${this.deckTags().slice(0, 15).join(", ") || "none"}.` : undefined;
+    // Fixes are written with the check, so they're held at the rewrite rate too and settled for the ones made.
+    const charge = await this.hold(
+      auditCredits(targets.length, level) + (proposeFixes ? rewriteCredits(targets.length, level) : 0),
+      "audit",
+    );
     if (!("settle" in charge)) return charge;
 
     try {
@@ -1336,7 +1483,9 @@ export class DeckWorkspace {
       for (let i = 0; i < targets.length; i += CARD_AUDIT_MAX_CARDS) batches.push(targets.slice(i, i + CARD_AUDIT_MAX_CARDS));
       const results = await inPool(batches, WRITER_CONCURRENCY, (batch) =>
         this.writer!.audit({
-          focus: parsed.data.focus,
+          focus,
+          conventions,
+          proposeFixes,
           styleGuide: this.deck.styleGuide,
           cards: batch.map((card) => ({
             ref: shortId(card.id),
@@ -1356,9 +1505,11 @@ export class DeckWorkspace {
         await charge.release();
         return { content: `The checker couldn't check these: ${errors[0] ?? "it returned nothing"}.`, isError: true };
       }
-      const credits = auditCredits(verdicts.length, level);
+      const review = proposeFixes ? auditProposals(verdicts, byRef, check === "facts" ? "Fact check" : check === "consistency" ? "Consistency fixes" : "Suggested fixes") : null;
+      const credits = auditCredits(verdicts.length, level) + (review ? rewriteCredits(review.proposals.length, level) : 0);
       await charge.settle(credits);
       this.writerCredits += credits;
+      if (review?.proposals.length) this.emit({ type: "review", review });
       const flagged = verdicts
         .filter((verdict) => verdict.issues.length > 0)
         .map((verdict) => ({ verdict, card: byRef.get(verdict.ref)! }))
@@ -1377,6 +1528,11 @@ export class DeckWorkspace {
       if (flagged.length > 60) lines.push(`…and ${flagged.length - 60} more.`);
       if (errors.length) lines.push(`${errors.length} of ${batches.length} batches couldn't be checked: ${errors[0]}.`);
       if (missing.length) lines.push(`Not found: ${missing.join(", ")}.`);
+      if (review?.proposals.length) {
+        lines.push(
+          `The person now sees ${review.proposals.length} suggested ${review.proposals.length === 1 ? "fix" : "fixes"} under your reply, each with Accept and Skip, and an Accept all button. Don't apply them yourself and don't list them again: say what you found in a sentence or two and that they can accept the fixes below.`,
+        );
+      }
       return { content: lines.join("\n") };
     } catch (error) {
       await charge.release();
@@ -1566,16 +1722,33 @@ export class DeckWorkspace {
     const { found, missing } = resolveCards(this.deck.cards, parsed.data);
     if (found.length === 0) return { content: `No such cards: ${missing.join(", ")}.`, isError: true };
     const label = numbersText(found);
-    const gone = new Set(found.map((card) => card.id));
-    this.deck.cards.splice(0, this.deck.cards.length, ...this.deck.cards.filter((card) => !gone.has(card.id)));
-    renumber(this.deck.cards);
-    for (const id of gone) this.deletedIds.add(id);
-    this.emit({ type: "deleted", ids: [...gone] });
+    this.removeFromDeck(found.map((card) => card.id));
     return {
       content: `Deleted cards ${label} (the person can undo). Cards below them moved up.${
         missing.length ? ` Not found: ${missing.join(", ")}.` : ""
       }`,
     };
+  }
+
+  /**
+   * Take cards out of the deck as the assistant sees it and tell the page to
+   * delete them (it does so with its usual undo window). Cards below move up.
+   */
+  removeFromDeck(ids: string[]): void {
+    const gone = new Set(ids);
+    if (gone.size === 0) return;
+    this.deck.cards.splice(0, this.deck.cards.length, ...this.deck.cards.filter((card) => !gone.has(card.id)));
+    renumber(this.deck.cards);
+    for (const id of gone) this.deletedIds.add(id);
+    this.emit({ type: "deleted", ids: [...gone] });
+  }
+
+  /** Take cards out of the deck as the assistant sees it without deleting them (they moved to another deck). */
+  dropFromDeck(ids: string[]): void {
+    const gone = new Set(ids);
+    if (gone.size === 0) return;
+    this.deck.cards.splice(0, this.deck.cards.length, ...this.deck.cards.filter((card) => !gone.has(card.id)));
+    renumber(this.deck.cards);
   }
 
   private generate(input: unknown): DeckAgentToolResult {
@@ -1606,15 +1779,60 @@ export class DeckWorkspace {
     };
   }
 
+  /** One of the deck's sources, read once per message. */
+  loadSource(sourceId: string): Promise<LoadedSource | null> {
+    let loading = this.sourceCache.get(sourceId);
+    if (!loading) {
+      loading = (async () => {
+        const { data } = await this.supabase
+          .from("sources")
+          .select("type, raw_text")
+          .eq("id", sourceId)
+          .eq("project_id", this.deck.deckId)
+          .maybeSingle();
+        const row = data as { type?: string; raw_text?: string | null } | null;
+        return row ? { type: row.type ?? "text", text: (row.raw_text ?? "").trim() } : null;
+      })();
+      this.sourceCache.set(sourceId, loading);
+    }
+    return loading;
+  }
+
+  /**
+   * Where each quote sits in a source: the section's ref (page, slide, block)
+   * and its stored chunk, so the card can show its passage and open it.
+   */
+  async locateQuotes(
+    sourceId: string,
+    quotes: Array<string | null>,
+  ): Promise<Array<{ source_ref: string; source_chunk_id: string | null } | null>> {
+    if (!quotes.some(Boolean)) return quotes.map(() => null);
+    const source = await this.loadSource(sourceId);
+    if (!source?.text) return quotes.map(() => null);
+    const chunks = buildSourceChunks(source.type as SourceType, source.text).map((chunk) => ({
+      ref: chunk.sourceRef,
+      flat: flatWords(chunk.text),
+    }));
+    const refs = quotes.map((quote) => {
+      const needle = quote ? flatWords(quote) : "";
+      return needle ? (chunks.find((chunk) => chunk.flat.includes(needle))?.ref ?? null) : null;
+    });
+    const wanted = [...new Set(refs.filter((ref): ref is string => Boolean(ref)))];
+    const ids = new Map<string, string>();
+    for (let i = 0; i < wanted.length; i += 100) {
+      const { data } = await this.supabase
+        .from("source_chunks")
+        .select("id, source_ref")
+        .eq("source_id", sourceId)
+        .in("source_ref", wanted.slice(i, i + 100));
+      for (const row of (data ?? []) as Array<{ id: string; source_ref: string }>) ids.set(row.source_ref, row.id);
+    }
+    return refs.map((ref) => (ref ? { source_ref: ref, source_chunk_id: ids.get(ref) ?? null } : null));
+  }
+
   /** A source's text for the writer: passages about `query`, or its opening. */
-  private async sourceText(sourceId: string, query?: string): Promise<string> {
-    const { data } = await this.supabase
-      .from("sources")
-      .select("raw_text")
-      .eq("id", sourceId)
-      .eq("project_id", this.deck.deckId)
-      .maybeSingle();
-    const text = ((data as { raw_text?: string | null } | null)?.raw_text ?? "").trim();
+  async sourceText(sourceId: string, query?: string): Promise<string> {
+    const text = (await this.loadSource(sourceId))?.text ?? "";
     if (!text) return "";
     if (!query?.trim()) return text.slice(0, WRITER_SOURCE_CHARS);
     let budget = WRITER_SOURCE_CHARS;

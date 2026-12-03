@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SourceType } from "@deephaus/shared";
+import { PdfDocumentViewer, type PageCardMark } from "@/components/source-viewer/pdf-document-viewer";
 
 type FileResponse = {
   url: string;
@@ -36,19 +37,35 @@ async function fetchJson<T>(input: string, init?: RequestInit): Promise<{ ok: bo
 
 /**
  * Inline viewer for a source's original uploaded document. PDFs (and PDF
- * previews of Office files) render in the browser's native viewer; videos use
- * a media element. Office originals are converted to PDF by the extraction
- * worker on first open.
+ * previews of Office files) open in the app's own page viewer, where a passage
+ * or a figure can be turned into cards or asked about; videos use a media
+ * element. Office originals are converted to PDF by the extraction worker on
+ * first open. A PDF the page viewer can't open falls back to the browser's.
  */
 export function SourceFileViewer({
   sourceId,
   sourceType,
+  onGenerateFromSelection,
+  onAskAboutSelection,
+  onCreateOcclusionFromImage,
+  cardMarks,
+  activeCardId,
+  onOpenCard,
 }: {
   sourceId: string;
   sourceType: SourceType;
+  onGenerateFromSelection?: (text: string) => void;
+  /** Attach a passage to the chat box, to ask about it. */
+  onAskAboutSelection?: (text: string) => void;
+  onCreateOcclusionFromImage?: (selection: { imageUrl: string; sourceRef: string | null }) => void | Promise<void>;
+  /** Cards made from this source, marked on their pages. Keep the array stable between renders. */
+  cardMarks?: readonly PageCardMark[];
+  activeCardId?: string | null;
+  onOpenCard?: (cardId: string) => void;
 }) {
   const [state, setState] = useState<ViewerState>({ kind: "loading" });
   const [downloading, setDownloading] = useState(false);
+  const [browserViewer, setBrowserViewer] = useState(false);
   const cancelledRef = useRef(false);
 
   const isOffice = sourceType === "docx" || sourceType === "pptx";
@@ -200,6 +217,24 @@ export function SourceFileViewer({
         {/* eslint-disable-next-line jsx-a11y/media-has-caption -- user uploads carry no caption tracks */}
         <video src={state.url} controls style={s.video} />
       </div>
+    );
+  }
+
+  if (!browserViewer) {
+    return (
+      <PdfDocumentViewer
+        url={state.url}
+        sourceId={sourceId}
+        sourceType={sourceType}
+        onGenerateFromSelection={onGenerateFromSelection}
+        onAskAboutSelection={onAskAboutSelection}
+        onCreateOcclusionFromImage={onCreateOcclusionFromImage}
+        onDownload={() => void downloadOriginal()}
+        onFail={() => setBrowserViewer(true)}
+        cardMarks={cardMarks}
+        activeCardId={activeCardId}
+        onOpenCard={onOpenCard}
+      />
     );
   }
 

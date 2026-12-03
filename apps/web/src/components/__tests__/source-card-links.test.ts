@@ -7,6 +7,7 @@ import {
   locateQuote,
   prepareHaystack,
   SourceCardLinks,
+  sourceCardBadgesKey,
   sourceCardLinksKey,
 } from "@/components/source-card-links";
 
@@ -264,5 +265,45 @@ describe("card highlights in the editor", () => {
     tr = tr.insert(tr.doc.content.size, first);
     state = state.apply(tr);
     expect(highlights(state).map((h) => h.cardId)).toEqual(["bb", "sa"]);
+  });
+
+  function badges(state: EditorState) {
+    return sourceCardBadgesKey
+      .getState(state)!
+      .badges.find()
+      .map((decoration) => {
+        const spec = decoration.spec as { cardIds: string[]; key: string };
+        return {
+          before: state.doc.textBetween(Math.max(0, decoration.from - 9), decoration.from),
+          cardIds: spec.cardIds,
+          active: spec.key.endsWith("|1"),
+        };
+      });
+  }
+
+  it("puts a badge at the end of each passage, marking the open card's", () => {
+    const state = withLinks(stateOf(PARAGRAPHS), LINKS, "bb");
+    expect(badges(state)).toEqual([
+      { before: "pacemaker", cardIds: ["sa"], active: false },
+      { before: "ular node", cardIds: ["bb"], active: true },
+    ]);
+  });
+
+  it("shares one badge between cards made from the same passage", () => {
+    const links = [...LINKS, { cardId: "sa2", quote: "The sinoatrial node is the heart's natural pacemaker" }];
+    const state = withLinks(stateOf(PARAGRAPHS), links, "sa2");
+    expect(badges(state)[0]).toEqual({ before: "pacemaker", cardIds: ["sa", "sa2"], active: true });
+  });
+
+  it("keeps the badges at the ends of their passages while typing", () => {
+    let state = withLinks(stateOf(PARAGRAPHS), LINKS, null);
+    state = state.apply(state.tr.insertText("Note: ", 1));
+    expect(badges(state).map((badge) => badge.before)).toEqual(["pacemaker", "ular node"]);
+  });
+
+  it("takes the badges away with the cards", () => {
+    let state = withLinks(stateOf(PARAGRAPHS), LINKS, null);
+    state = withLinks(state, [], null);
+    expect(badges(state)).toEqual([]);
   });
 });

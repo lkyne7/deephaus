@@ -225,6 +225,21 @@ describe("describeContext", () => {
     expect(describeContext(snapshot, { showingNew: true })).toContain("the person sees no card numbers");
     expect(describeContext(snapshot, {})).not.toContain("no card numbers");
   });
+
+  it("gives the whole count of a Select all, and the tag and state filters", () => {
+    const { snapshot } = workspace();
+    const text = describeContext(snapshot, {
+      selectedIds: ["a"],
+      selectedCount: 1200,
+      selectedAll: true,
+      tag: "Krebs",
+      state: "suspended",
+    });
+    expect(text).toContain("Selected in the list: every card it shows (1200 cards), e.g. 2 [a], …");
+    expect(text).toContain("The list shows only cards tagged “Krebs” (or a subtag of it)");
+    expect(text).toContain("The list shows only suspended cards");
+    expect(text).toContain("the person sees no card numbers");
+  });
 });
 
 describe("findPassages", () => {

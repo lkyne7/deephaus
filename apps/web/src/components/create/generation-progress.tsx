@@ -8,7 +8,9 @@ import {
   taskPhaseLabel,
   type BackgroundTask,
 } from "@/lib/background-tasks/context";
+import { notificationPermission, requestNotificationPermission } from "@/lib/background-tasks/notify";
 import { motionTokens, motionTransition } from "@/lib/motion";
+import "@/components/create/generation-notify.css";
 
 /** "42s", "1m 05s": how long the run has been going, like Claude's timers. */
 export function formatElapsed(ms: number): string {
@@ -35,6 +37,40 @@ function useNow(active: boolean): number {
     return () => window.clearInterval(id);
   }, [active]);
   return now;
+}
+
+/**
+ * The quiet offer beside Stop: a browser notification when this run ends. It
+ * only shows while the browser has not been asked yet, and asking is the
+ * person's click, never the page's.
+ */
+function NotifyWhenDone() {
+  // Read after mount: the server has no Notification API to ask.
+  const [permission, setPermission] = useState<NotificationPermission | null>(null);
+  const [asked, setAsked] = useState(false);
+  useEffect(() => setPermission(notificationPermission()), []);
+
+  if (asked) {
+    return permission === "granted" ? (
+      <span className="dhc-gen__notified">
+        <i className="ri-notification-3-line" aria-hidden />
+        We&apos;ll notify you
+      </span>
+    ) : null;
+  }
+  if (permission !== "default") return null;
+  return (
+    <button
+      type="button"
+      className="dhc-gen__notify"
+      onClick={() => {
+        setAsked(true);
+        void requestNotificationPermission().then(setPermission);
+      }}
+    >
+      Notify me when it&apos;s done
+    </button>
+  );
 }
 
 /**
@@ -113,6 +149,7 @@ export function GenerationProgress({
           ) : null}
           {eta != null ? <span className="dhc-gen__eta"> · {formatTaskEta(eta)}</span> : null}
         </span>
+        <NotifyWhenDone />
         {onStop ? (
           <button
             type="button"

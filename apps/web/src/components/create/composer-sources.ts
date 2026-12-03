@@ -1,7 +1,13 @@
 import { MAX_PDF_BYTES, MAX_SOURCE_FILE_BYTES } from "@deephaus/shared";
 import type { GoogleDriveFileSummary } from "@/components/google-drive-picker";
 import type { NotionPageSummary } from "@/components/notion-page-picker";
-import { detectSourceFileKind, fileExtension } from "@/lib/sources/file-types";
+import {
+  MAX_SOURCE_IMAGE_BYTES,
+  MAX_SOURCE_IMAGE_MB,
+  detectSourceFileKind,
+  fileExtension,
+  isAudioFile,
+} from "@/lib/sources/file-types";
 import { titleFromText, truncateTitle } from "@/lib/sources/text-title";
 import { MAX_TRANSCRIBE_VIDEO_BYTES, MAX_TRANSCRIBE_VIDEO_MB } from "@/lib/video/limits";
 import { parseYouTubeVideoId } from "@/lib/youtube/parse";
@@ -12,7 +18,10 @@ import { parseYouTubeVideoId } from "@/lib/youtube/parse";
  */
 export type ComposerAttachment =
   | { id: string; kind: "document"; file: File; extractImages: boolean }
+  /** A video, or a sound-only recording: both are transcribed the same way. */
   | { id: string; kind: "video"; file: File }
+  /** A photo or screenshot, read into text by a vision model. */
+  | { id: string; kind: "image"; file: File }
   | { id: string; kind: "youtube"; url: string }
   | { id: string; kind: "website"; url: string }
   | { id: string; kind: "text"; text: string }
@@ -33,7 +42,8 @@ const PDF_EXTRACTION_V2 = process.env.NEXT_PUBLIC_PDF_EXTRACTION_V2 !== "false";
 export const DOCUMENT_SIZE_HINT = `PDF, Word, PowerPoint, Excel · up to ${
   PDF_EXTRACTION_V2 ? MAX_PDF_MB : MAX_FILE_MB
 } MB`;
-export const VIDEO_SIZE_HINT = `MP4, WebM, MOV · up to ${MAX_TRANSCRIBE_VIDEO_MB} MB`;
+export const VIDEO_SIZE_HINT = `MP4, WebM, MOV, MP3, M4A, WAV · up to ${MAX_TRANSCRIBE_VIDEO_MB} MB`;
+export const IMAGE_SIZE_HINT = `PNG, JPG, WebP, GIF · up to ${MAX_SOURCE_IMAGE_MB} MB`;
 
 export function newAttachmentId(): string {
   return `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -84,8 +94,26 @@ export function attachmentFromFile(
     }
     return { attachment: { id: newAttachmentId(), kind: "video", file } };
   }
+  if (kind === "audio") {
+    // Same transcription request as a video, so the same 25 MB.
+    if (file.size > MAX_TRANSCRIBE_VIDEO_BYTES) {
+      return {
+        error: `${file.name} is too large. Recordings must be under ${MAX_TRANSCRIBE_VIDEO_MB} MB. Trim or compress it.`,
+      };
+    }
+    return { attachment: { id: newAttachmentId(), kind: "video", file } };
+  }
+  if (kind === "image") {
+    if (file.size > MAX_SOURCE_IMAGE_BYTES) {
+      return { error: `${file.name} is too large. Photos must be under ${MAX_SOURCE_IMAGE_MB} MB.` };
+    }
+    return { attachment: { id: newAttachmentId(), kind: "image", file } };
+  }
+  if (/^\.hei[cf]$/.test(fileExtension(file.name)) || /^image\/hei[cf]/i.test(file.type)) {
+    return { error: `${file.name} is a HEIC photo, which isn't supported. Save it as a JPEG or PNG first.` };
+  }
   return {
-    error: `${file.name} isn't a supported file. Use a PDF, Word, PowerPoint, or Excel document, or a video.`,
+    error: `${file.name} isn't a supported file. Use a PDF, Word, PowerPoint, or Excel document, a photo, a video, or a recording.`,
   };
 }
 
@@ -111,7 +139,9 @@ export function attachmentIcon(attachment: ComposerAttachment): string {
     case "document":
       return "ri-file-text-line";
     case "video":
-      return "ri-video-line";
+      return isAudioFile(attachment.file.name, attachment.file.type) ? "ri-mic-line" : "ri-video-line";
+    case "image":
+      return "ri-image-line";
     case "youtube":
       return "ri-youtube-line";
     case "website":
@@ -129,6 +159,7 @@ export function attachmentTitle(attachment: ComposerAttachment): string {
   switch (attachment.kind) {
     case "document":
     case "video":
+    case "image":
       return attachment.file.name;
     case "youtube":
       return "YouTube video";
@@ -149,8 +180,12 @@ export function attachmentDetail(attachment: ComposerAttachment): string {
       const ext = fileExtension(attachment.file.name).replace(".", "").toUpperCase() || "Document";
       return `${ext} · ${formatBytes(attachment.file.size)}`;
     }
-    case "video":
-      return `Video · ${formatBytes(attachment.file.size)}`;
+    case "video": {
+      const label = isAudioFile(attachment.file.name, attachment.file.type) ? "Recording" : "Video";
+      return `${label} · ${formatBytes(attachment.file.size)}`;
+    }
+    case "image":
+      return `Photo · ${formatBytes(attachment.file.size)}`;
     case "youtube":
       return truncateTitle(attachment.url.replace(/^https?:\/\/(www\.)?/, ""), 34);
     case "website":
@@ -172,6 +207,9 @@ export function suggestDeckName(attachments: ComposerAttachment[], message: stri
     case "document":
     case "video":
       return stripFileExtension(first.file.name) || "Imported deck";
+    case "image":
+      // Camera and clipboard names (IMG_2034, image) say nothing about the notes.
+      return truncateTitle(message) || "Photo notes";
     case "youtube":
       return "YouTube import";
     case "website":

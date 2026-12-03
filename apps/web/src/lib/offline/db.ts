@@ -17,6 +17,7 @@ import {
 } from "./identity";
 import { createClient } from "@/lib/supabase/client";
 import { sqliteCacheSizeKb } from "./cache-size";
+import { sharedWorkersBlocked } from "./worker-mode";
 
 export const POWERSYNC_URL = process.env.NEXT_PUBLIC_POWERSYNC_URL ?? "";
 
@@ -52,6 +53,7 @@ export function getPowerSync(): PowerSyncDatabase {
         // copy-assets` (Turbopack cannot bundle dynamic worker imports).
         worker: process.env.NEXT_PUBLIC_POWERSYNC_WORKER_PATH ?? "/@powersync/worker.js",
         ...(cacheSizeKb ? { cacheSizeKb } : {}),
+        ...(sharedWorkersBlocked(navigator.userAgent, process.env.NODE_ENV) ? { enableMultiTabs: false } : {}),
       },
       sync: { worker: process.env.NEXT_PUBLIC_POWERSYNC_WORKER_PATH ?? "/@powersync/worker.js" },
     });

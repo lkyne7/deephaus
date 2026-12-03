@@ -11,8 +11,8 @@ import {
 } from "@deephaus/rich-text";
 import { BubbleMenu, type Editor } from "@tiptap/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { formatShortcut, useModKeyLabel } from "@/lib/keyboard-shortcuts";
+import { HoverHint, useHoverHint } from "@/components/ui/hover-hint";
 import "./rich-text-bubble.css";
 
 type HeadingLevel = 1 | 2 | 3;
@@ -112,7 +112,7 @@ export type RichTextBubbleToolbarProps = {
   /** When set, shows Generate-from-selection (source/create only). */
   onGenerateFromSelection?: (text: string) => void;
   generateFromSelectionDisabled?: boolean;
-  /** When set, shows Ask: attaches the selection to the chat composer (Create only). */
+  /** When set, shows Ask (a chat icon beside Make cards): attaches the selection to the chat composer (Create only). */
   onAskAboutSelection?: (text: string) => void;
   headingLevels?: readonly HeadingLevel[];
   showCode?: boolean;
@@ -140,6 +140,8 @@ function ToolButton({
   active = false,
   disabled = false,
   onEdit,
+  text,
+  className,
 }: {
   icon?: string;
   /** Text glyph shown in the button instead of a remix icon (e.g. {N}). */
@@ -152,56 +154,32 @@ function ToolButton({
   active?: boolean;
   disabled?: boolean;
   onEdit?: () => void;
+  /** Words shown beside the icon; the tooltip still names the shortcut. */
+  text?: string;
+  /** Replaces the icon-button look (Ask and Make cards use `dh-rt-generate`). */
+  className?: string;
 }) {
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const [hover, setHover] = useState(false);
-  const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
+  const hint = useHoverHint<HTMLButtonElement>();
   const aria = shortcut ? `${label} (${shortcut})` : label;
   const usesGlyph = Boolean(glyph || glyphNode);
 
-  useLayoutEffect(() => {
-    if (!hover || !btnRef.current) {
-      setCoords(null);
-      return;
-    }
-    const update = () => {
-      const rect = btnRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      setCoords({
-        top: rect.top - 6,
-        left: rect.left + rect.width / 2,
-      });
-    };
-    update();
-    window.addEventListener("scroll", update, true);
-    window.addEventListener("resize", update);
-    return () => {
-      window.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
-    };
-  }, [hover]);
 
   return (
     <>
       <button
-        ref={btnRef}
+        ref={hint.ref}
         type="button"
-        className={`dh-rt-btn${usesGlyph ? " dh-rt-btn--glyph" : ""}${active ? " is-active" : ""}`}
+        className={className ?? `dh-rt-btn${usesGlyph ? " dh-rt-btn--glyph" : ""}${active ? " is-active" : ""}`}
+        {...(disabled ? {} : hint.bind)}
+        // After the spread: keeping the editor's selection matters more than the label's own handler.
         onMouseDown={(e) => {
           e.preventDefault();
           onEdit?.();
+          hint.bind.onMouseDown();
         }}
         onClick={onClick}
         disabled={disabled}
         aria-label={aria}
-        onMouseEnter={() => {
-          if (!disabled) setHover(true);
-        }}
-        onMouseLeave={() => setHover(false)}
-        onFocus={() => {
-          if (!disabled) setHover(true);
-        }}
-        onBlur={() => setHover(false)}
       >
         {glyphNode ? (
           glyphNode
@@ -212,20 +190,9 @@ function ToolButton({
         ) : (
           <i className={icon} aria-hidden />
         )}
+        {text ? <span>{text}</span> : null}
       </button>
-      {hover && coords
-        ? createPortal(
-            <span
-              className="dh-rt-btn-hover-label is-visible"
-              role="tooltip"
-              style={{ top: coords.top, left: coords.left }}
-            >
-              <span>{label}</span>
-              {shortcut ? <span className="dh-rt-btn-hover-shortcut">{shortcut}</span> : null}
-            </span>,
-            document.body,
-          )
-        : null}
+      <HoverHint at={disabled ? null : hint.at} label={label} shortcut={shortcut} />
     </>
   );
 }
@@ -1005,41 +972,32 @@ export function RichTextBubbleToolbar({
               </div>
             </>
           ) : null}
-          {onGenerateFromSelection || onAskAboutSelection ? <div className="dh-rt-rule" /> : null}
-          {onAskAboutSelection ? (
-            <button
-              type="button"
-              className="dh-rt-generate"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={handleAsk}
-              title="Attach this passage to the chat, then ask for cards or anything else"
-            >
-              <i className="ri-chat-quote-line" aria-hidden />
-              <span>Ask</span>
-            </button>
-          ) : null}
-          {onGenerateFromSelection ? (
+          {onGenerateFromSelection || onAskAboutSelection ? (
             <>
-              <button
-                type="button"
-                className="dh-rt-generate"
-                disabled={generateFromSelectionDisabled}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={handleGenerate}
-              >
-                <i
-                  className={
-                    generateFromSelectionDisabled
-                      ? "ri-loader-4-line icon-spin"
-                      : "ri-sparkling-2-line"
-                  }
-                  aria-hidden
-                />
-                <span>{generateFromSelectionDisabled ? "Generating…" : "Generate cards"}</span>
-                <span className="dh-rt-generate__shortcut">
-                  {editorShortcut(mod, "G", { shift: true })}
-                </span>
-              </button>
+              <div className="dh-rt-rule" />
+              {/* Make cards, with Ask as a small chat icon beside it; shortcuts show on hover. */}
+              <div className="dh-rt-actions">
+                {onGenerateFromSelection ? (
+                  <ToolButton
+                    className="dh-rt-generate"
+                    icon={generateFromSelectionDisabled ? "ri-loader-4-line icon-spin" : "ri-sparkling-2-line"}
+                    text={generateFromSelectionDisabled ? "Making…" : "Make cards"}
+                    label="Make cards from this"
+                    shortcut={editorShortcut(mod, "G", { shift: true })}
+                    onClick={handleGenerate}
+                    disabled={generateFromSelectionDisabled}
+                  />
+                ) : null}
+                {onAskAboutSelection ? (
+                  <ToolButton
+                    className="dh-rt-ask"
+                    icon="ri-chat-quote-line"
+                    label="Ask about this in the chat"
+                    shortcut={editorShortcut(mod, "A", { shift: true })}
+                    onClick={handleAsk}
+                  />
+                ) : null}
+              </div>
             </>
           ) : null}
         </>

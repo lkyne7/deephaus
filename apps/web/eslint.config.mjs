@@ -17,6 +17,8 @@ const eslintConfig = [
       "dist/**",
       "coverage/**",
       "next-env.d.ts",
+      // PDF.js files copied in by next.config.ts for the source viewer.
+      "public/pdfjs/**",
     ],
   },
   ...compat.extends("next/core-web-vitals"),

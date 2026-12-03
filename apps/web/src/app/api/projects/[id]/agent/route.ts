@@ -1,8 +1,20 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { auditCards, rewriteCards, runDeckAgentTurn, writeCards } from "@deephaus/llm";
-import { parseGenerationSettings } from "@deephaus/shared";
+import {
+  auditCards,
+  checkCoverage,
+  classifyCardTags,
+  proposeTagTree,
+  restructureCards,
+  rewriteCards,
+  runDeckAgentTurn,
+  scanSource,
+  speechLanguageCode,
+  synthesizeSpeech,
+  writeCards,
+} from "@deephaus/llm";
+import { parseGenerationSettings, resolveTtsVoice } from "@deephaus/shared";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
 import {
@@ -18,6 +30,10 @@ import { loadGenerationStyle } from "@/lib/generation-style/service";
 import { DeckWorkspace, describeContext, loadDeckSnapshot, type AgentWriter } from "@/lib/create-agent/deck-workspace";
 import { agentTurnCredits, AGENT_TURN_CREDIT_HOLD } from "@/lib/create-agent/credits";
 import type { AgentEvent } from "@/lib/create-agent/events";
+import { addWebSource } from "@/lib/create-agent/add-source";
+import { makeOcclusionCards } from "@/lib/create-agent/occlusion-cards";
+import type { AgentAnalyst } from "@/lib/create-agent/workspace-tools";
+import { isValidTimeZone } from "@/lib/exams/time";
 
 /**
  * POST /api/projects/:id/agent
@@ -44,14 +60,20 @@ const bodySchema = z.object({
     .default([]),
   /** The composer's quality level: which model writes card text, and its per-card rate. */
   qualityLevel: z.enum(["low", "medium", "high"]).default("medium"),
+  /** The person's IANA time zone, for dates they give. */
+  timezone: z.string().max(100).optional(),
   view: z
     .object({
       openCardId: z.string().uuid().nullish(),
       selectedIds: z.array(z.string().uuid()).max(500).optional(),
+      selectedCount: z.number().int().min(0).optional(),
+      selectedAll: z.boolean().optional(),
       readingSourceId: z.string().uuid().nullish(),
       filterSourceId: z.string().uuid().nullish(),
       showingNew: z.boolean().optional(),
       search: z.string().max(200).nullish(),
+      tag: z.string().max(500).nullish(),
+      state: z.enum(["active", "suspended"]).nullish(),
       hiddenIds: z.array(z.string().uuid()).max(5000).optional(),
       newDeck: z.boolean().optional(),
       selection: z
@@ -59,6 +81,17 @@ const bodySchema = z.object({
           sourceId: z.string().uuid().nullable(),
           sourceTitle: z.string().max(300).nullish(),
           text: z.string().trim().min(1).max(20000),
+        })
+        .nullish(),
+      picked: z
+        .object({
+          kind: z.enum(["glossary", "objectives", "exam_topics", "tables", "worked_examples"]),
+          sourceId: z.string().uuid().nullable(),
+          note: z.string().max(600).optional(),
+          items: z
+            .array(z.object({ label: z.string().trim().min(1).max(300), detail: z.string().max(400).optional() }))
+            .min(1)
+            .max(100),
         })
         .nullish(),
     })
@@ -179,13 +212,39 @@ export const POST = withApiTiming(async function POST(
           };
         },
       };
-      const workspace = new DeckWorkspace(supabase, snapshot, emit, body.view, { message: body.message, writer });
+      // The reading jobs run on the same level's model (High reads at Medium); the tools hold their credits.
+      const base = { level: body.qualityLevel, keys, signal };
+      const useMockSpeech = process.env.DEEPHAUS_USE_MOCK_LLM === "true" || !process.env.ELEVENLABS_API_KEY;
+      const analyst: AgentAnalyst = {
+        scan: (input) => scanSource({ ...input, ...base }),
+        coverage: (input) => checkCoverage({ ...input, ...base }),
+        restructure: (input) => restructureCards({ ...input, ...base }),
+        tagTree: (input) => proposeTagTree({ ...input, ...base }),
+        classify: (input) => classifyCardTags({ ...input, ...base }),
+        speak: async (input) => {
+          const speech = await synthesizeSpeech({
+            text: input.text,
+            voice: resolveTtsVoice(undefined),
+            languageCode: speechLanguageCode(input.language),
+            apiKey: process.env.ELEVENLABS_API_KEY,
+            mock: useMockSpeech,
+          });
+          return { bytes: speech.bytes, mimeType: speech.mimeType, free: useMockSpeech };
+        },
+        occlusionCards: (sourceId, max) =>
+          makeOcclusionCards(supabase, { userId, deckId, sourceId, max, requestId: `${writerRequest}:occlusion:${++writerCall}`, signal }),
+        addSource: (url, title) => addWebSource(supabase, { deckId, url, title }),
+      };
+      // Links the person gave, in this message or earlier, and pages earlier replies cited (in the app's notes).
+      const linkText = [body.message, ...body.history.map((turn) => (turn.role === "user" ? turn.text : (turn.note ?? "")))].join("\n");
+      const timezone = body.timezone && isValidTimeZone(body.timezone) ? body.timezone : "UTC";
+      const workspace = new DeckWorkspace(supabase, snapshot, emit, body.view, { message: body.message, writer, analyst, userId, timezone, linkText });
 
       try {
         const result = await runDeckAgentTurn({
           apiKey: anthropicApiKey,
           history: body.history,
-          context: describeContext(snapshot, body.view),
+          context: describeContext(snapshot, body.view, { timezone }),
           message: body.message,
           execute: (name, input, state) => workspace.execute(name, input, state),
           onToolCall: (name, input) => {

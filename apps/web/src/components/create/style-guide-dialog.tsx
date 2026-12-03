@@ -77,7 +77,6 @@ export function StyleGuideDialog({ open, deckName, value, onClose, onSave }: Pro
             }}
             placeholder={"Prefer fill-in-the-blank cards\nKeep answers under 10 words\nBritish spelling\nI'm studying for USMLE Step 1"}
             aria-label="Style guide"
-            style={s.textArea}
           />
           <span style={s.hint}>
             One preference per line. You can also tell the assistant, e.g. “from now on, always add an example”.
@@ -104,7 +103,6 @@ export function StyleGuideDialog({ open, deckName, value, onClose, onSave }: Pro
 
 const s: Record<string, React.CSSProperties> = {
   body: { display: "flex", flexDirection: "column", gap: 16 },
-  textArea: { minHeight: 160, resize: "vertical" },
   hint: { font: "400 12px/18px var(--font-sans)", color: "var(--fg-quaternary)" },
   actions: { display: "flex", justifyContent: "flex-end", gap: 8 },
 };

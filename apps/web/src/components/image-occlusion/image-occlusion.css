@@ -507,7 +507,7 @@
 }
 .io-section__meta button:disabled { opacity: 0.5; cursor: default; }
 .io-section__field { display: flex; flex-direction: column; gap: 6px; }
-.io-section__field textarea { resize: vertical; min-height: 56px; font-family: var(--font-sans); }
+.io-section__field textarea { font-family: var(--font-sans); }
 .io-section__error { margin: 0; font: 400 13px/18px var(--font-sans); color: var(--danger); }
 .io-drop {
   display: flex;

@@ -173,6 +173,8 @@ type BrowseQuery = {
   sourceId?: string | null;
   /** Only cards written by these generation runs. */
   jobIds?: string[] | null;
+  /** These cards too (with `jobIds`, either one; on their own, just these). */
+  cardIds?: string[] | null;
 };
 
 const SCOPED_CARD_COLUMNS =
@@ -222,55 +224,105 @@ async function scopedJobs(
 }
 
 /**
- * Cards from one source or a set of generation runs, in deck order (or by age,
- * when asked for "newest" or "oldest"). browse_cards
- * can't filter by either, so this path queries the tables directly (scoped to
- * the user's decks in scopedJobs) and always fills in each card's origin.
+ * Cards from one source or a set of generation runs, in any of browse_cards'
+ * orders and with its tag and state filters. browse_cards can't filter by
+ * source or run, so this path queries the tables directly (scoped to the
+ * user's decks in scopedJobs) and always fills in each card's origin. Deck
+ * order and age sorts page in the database; the rest sort in memory.
  */
+/**
+ * A source's or batch's cards as a query builder (the cards in scope that
+ * match the search), with each run's source; null when nothing is in scope.
+ */
+async function scopedCards(
+  supabase: SupabaseClient,
+  userId: string,
+  query: BrowseQuery,
+): Promise<{ inScope: (columns: string, count?: "exact") => any; jobs: Map<string, string> } | null> {
+  // Single cards are checked like runs: through the run each was saved under.
+  const asked = query.cardIds ?? [];
+  let cardJobs = new Map<string, string>();
+  if (asked.length > 0) {
+    const { data: cardRows, error: cardError } = await supabase.from("cards").select("id, job_id").in("id", asked);
+    if (cardError) throw new Error(cardError.message);
+    cardJobs = new Map(
+      ((cardRows ?? []) as Array<{ id: string; job_id: string | null }>)
+        .filter((row) => Boolean(row.job_id))
+        .map((row) => [row.id, row.job_id as string]),
+    );
+  }
+  const runIds = query.jobIds ?? [];
+  const jobs = await scopedJobs(supabase, userId, {
+    ...query,
+    jobIds: asked.length > 0 ? [...new Set([...runIds, ...cardJobs.values()])] : runIds,
+  });
+  if (jobs.size === 0) return null;
+
+  const ownedCards = [...cardJobs].filter(([, jobId]) => jobs.has(jobId)).map(([id]) => id);
+  const ownedRuns = runIds.filter((id) => jobs.has(id));
+  if (asked.length > 0 && ownedCards.length === 0 && ownedRuns.length === 0) return null;
+  const term = filterSafeSearch(query.search);
+  /** The cards in scope, matching the search. */
+  const inScope = (columns: string, count?: "exact") => {
+    let cardsQuery = supabase.from("cards").select(columns, count ? { count } : undefined);
+    if (asked.length > 0) {
+      cardsQuery =
+        ownedRuns.length === 0
+          ? cardsQuery.in("id", ownedCards)
+          : ownedCards.length === 0
+            ? cardsQuery.in("job_id", ownedRuns)
+            : cardsQuery.or(`job_id.in.(${ownedRuns.join(",")}),id.in.(${ownedCards.join(",")})`);
+    } else {
+      cardsQuery = cardsQuery.in("job_id", [...jobs.keys()]);
+    }
+    if (term) {
+      cardsQuery = cardsQuery.or(
+        ["front", "back", "cloze_text", "extra"].map((col) => `${col}.ilike.%${term}%`).join(","),
+      );
+    }
+    return cardsQuery;
+  };
+  return { inScope, jobs };
+}
+
 async function fetchScopedPage(
   supabase: SupabaseClient,
   userId: string,
   query: BrowseQuery,
   limit: number,
   offset: number,
+  state: BrowseCardState | null = null,
 ): Promise<{ cards: BrowseCardRow[]; total: number }> {
-  const jobs = await scopedJobs(supabase, userId, query);
-  if (jobs.size === 0) return { cards: [], total: 0 };
+  const scope = await scopedCards(supabase, userId, query);
+  if (!scope) return { cards: [], total: 0 };
+  const { inScope, jobs } = scope;
 
-  let cardsQuery = supabase
-    .from("cards")
-    .select(SCOPED_CARD_COLUMNS, { count: "exact" })
-    .in("job_id", [...jobs.keys()]);
-  if (query.tag) cardsQuery = cardsQuery.contains("tags", [query.tag]);
-  const term = filterSafeSearch(query.search);
-  if (term) {
-    cardsQuery = cardsQuery.or(
-      ["front", "back", "cloze_text", "extra"].map((col) => `${col}.ilike.%${term}%`).join(","),
-    );
-  }
-  // Ties (cards saved together) fall back to deck order, as in browse_cards.
-  if (query.sort === "newest") cardsQuery = cardsQuery.order("created_at", { ascending: false });
-  else if (query.sort === "oldest") cardsQuery = cardsQuery.order("created_at", { ascending: true });
-  const { data, count, error } = await cardsQuery
-    .order("sort_order", { ascending: true })
-    .order("id", { ascending: true })
-    .range(offset, offset + Math.max(limit, 1) - 1);
-  if (error) throw new Error(error.message);
-
-  const rows = (data ?? []) as Array<Omit<BrowseCardRow, "deck_id" | "deck_name" | "suspended">>;
+  let rows: Array<Omit<BrowseCardRow, "deck_id" | "deck_name" | "suspended">>;
+  let total: number;
   const suspended = new Set<string>();
-  if (rows.length > 0) {
-    const { data: reviews } = await supabase
-      .from("card_reviews")
-      .select("card_id, suspended")
-      .eq("user_id", userId)
-      .in(
-        "card_id",
-        rows.map((row) => row.id),
-      );
-    for (const review of (reviews ?? []) as Array<{ card_id: string; suspended: boolean }>) {
-      if (review.suspended) suspended.add(review.card_id);
-    }
+  if (needsReviewOrder(query, state)) {
+    const page = await sortScopedInMemory(supabase, userId, query, state, inScope, limit, offset);
+    rows = page.rows;
+    total = page.total;
+    for (const id of page.suspended) suspended.add(id);
+  } else {
+    let cardsQuery = inScope(SCOPED_CARD_COLUMNS, "exact");
+    // Ties (cards saved together) fall back to deck order, as in browse_cards.
+    if (query.sort === "newest") cardsQuery = cardsQuery.order("created_at", { ascending: false });
+    else if (query.sort === "oldest") cardsQuery = cardsQuery.order("created_at", { ascending: true });
+    const { data, count, error } = await cardsQuery
+      .order("sort_order", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + Math.max(limit, 1) - 1);
+    if (error) throw new Error(error.message);
+    rows = (data ?? []) as unknown as typeof rows;
+    total = count ?? rows.length;
+    const reviews = await reviewTotals(
+      supabase,
+      userId,
+      rows.map((row) => row.id),
+    );
+    for (const [id, review] of reviews) if (review.suspended) suspended.add(id);
   }
 
   return {
@@ -281,7 +333,167 @@ async function fetchScopedPage(
       suspended: suspended.has(row.id),
       source_id: row.job_id ? (jobs.get(row.job_id) ?? null) : null,
     })),
-    total: count ?? rows.length,
+    total,
+  };
+}
+
+/** Most cards one source or batch is sorted over in memory. */
+const MAX_SCOPED_SORT = 10_000;
+/** Rows PostgREST returns per request (the project's max_rows). */
+const ROWS_PER_REQUEST = 1000;
+
+/** Every row in scope, in deck order, a request's worth at a time, up to `cap`. */
+async function readAllRows<T>(
+  inScope: (columns: string) => any,
+  columns: string,
+  cap: number,
+): Promise<T[]> {
+  const rows: T[] = [];
+  while (rows.length < cap) {
+    const from = rows.length;
+    const to = Math.min(cap, from + ROWS_PER_REQUEST) - 1;
+    const { data, error } = await inScope(columns)
+      .order("sort_order", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to);
+    if (error) throw new Error(error.message);
+    const page = (data ?? []) as T[];
+    rows.push(...page);
+    if (page.length < to - from + 1) break;
+  }
+  return rows;
+}
+/** Ids per `in` filter, so the request URL stays short. */
+const ID_CHUNK = 200;
+
+type ReviewTotals = { suspended: boolean; due: string | null; lapses: number; difficulty: number | null };
+
+/**
+ * Each card's review totals, as browse_cards works them out: suspended if any
+ * review row is, the earliest due and highest difficulty among started rows,
+ * and lapses summed.
+ */
+async function reviewTotals(
+  supabase: SupabaseClient,
+  userId: string,
+  ids: string[],
+): Promise<Map<string, ReviewTotals>> {
+  const totals = new Map<string, ReviewTotals>();
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const { data, error } = await supabase
+      .from("card_reviews")
+      .select("card_id, suspended, due, lapses, difficulty, state")
+      .eq("user_id", userId)
+      .in("card_id", ids.slice(i, i + ID_CHUNK));
+    if (error) throw new Error(error.message);
+    for (const row of (data ?? []) as Array<{
+      card_id: string;
+      suspended: boolean | null;
+      due: string | null;
+      lapses: number | null;
+      difficulty: number | null;
+      state: number | null;
+    }>) {
+      const total = totals.get(row.card_id) ?? { suspended: false, due: null, lapses: 0, difficulty: null };
+      total.suspended ||= Boolean(row.suspended);
+      total.lapses += row.lapses ?? 0;
+      if (row.state !== 0) {
+        if (row.due && (!total.due || row.due < total.due)) total.due = row.due;
+        if (row.difficulty !== null && (total.difficulty === null || row.difficulty > total.difficulty)) {
+          total.difficulty = row.difficulty;
+        }
+      }
+      totals.set(row.card_id, total);
+    }
+  }
+  return totals;
+}
+
+/** Whether a scoped list needs sorting or filtering the database query can't do. */
+function needsReviewOrder(query: BrowseQuery, state: BrowseCardState | null): boolean {
+  const sort = query.sort ?? DEFAULT_CARD_SORT;
+  return Boolean(state) || Boolean(query.tag) || !(sort === "deck" || sort === "newest" || sort === "oldest");
+}
+
+/** A card's question for A-Z: its text without a leading cloze marker, lowercased. */
+export function alphaSortText(card: { front?: string | null; cloze_text?: string | null }): string {
+  const text = (card.cloze_text || card.front || "").trim();
+  const start = text.startsWith("{{c") ? text.indexOf("::") : -1;
+  return (start >= 0 ? text.slice(start + 2) : text).toLowerCase();
+}
+
+type SortRow = { id: string; tags: string[] | null; sort_order: number; created_at: string | null; front: string | null; cloze_text: string | null };
+
+/**
+ * Orders cards the way browse_cards does for each sort; ties keep deck order.
+ * Exported for tests.
+ */
+export function compareForSort(
+  sort: CardSort,
+  a: SortRow,
+  b: SortRow,
+  reviews: ReadonlyMap<string, ReviewTotals>,
+): number {
+  const ra = reviews.get(a.id);
+  const rb = reviews.get(b.id);
+  /** Missing values go last whichever way the sort runs. */
+  const nullsLast = <T>(x: T | null | undefined, y: T | null | undefined, cmp: (x: T, y: T) => number) =>
+    x == null ? (y == null ? 0 : 1) : y == null ? -1 : cmp(x, y);
+  let order = 0;
+  if (sort === "newest") order = nullsLast(a.created_at, b.created_at, (x, y) => y.localeCompare(x));
+  else if (sort === "oldest") order = nullsLast(a.created_at, b.created_at, (x, y) => x.localeCompare(y));
+  else if (sort === "alpha") order = alphaSortText(a).localeCompare(alphaSortText(b));
+  else if (sort === "due") order = nullsLast(ra?.due, rb?.due, (x, y) => x.localeCompare(y));
+  else if (sort === "lapses") order = (rb?.lapses ?? 0) - (ra?.lapses ?? 0);
+  else if (sort === "difficulty") order = nullsLast(ra?.difficulty, rb?.difficulty, (x, y) => y - x);
+  return order || a.sort_order - b.sort_order || a.id.localeCompare(b.id);
+}
+
+/** A tag filter takes the tag and its subtags (`Tag::Sub`), as browse_cards does. */
+function hasTag(tags: string[] | null, tag: string): boolean {
+  return (tags ?? []).some((t) => t === tag || t.startsWith(`${tag}::`));
+}
+
+/**
+ * One page of a scoped list sorted or filtered by review totals, tag or state:
+ * the narrow rows in scope are read, filtered and sorted here, and only the
+ * page's cards are read in full.
+ */
+async function sortScopedInMemory(
+  supabase: SupabaseClient,
+  userId: string,
+  query: BrowseQuery,
+  state: BrowseCardState | null,
+  /** The scoped query builder (its full type is the client's generated one). */
+  inScope: (columns: string) => any,
+  limit: number,
+  offset: number,
+): Promise<{ rows: Array<Omit<BrowseCardRow, "deck_id" | "deck_name" | "suspended">>; total: number; suspended: string[] }> {
+  let narrow = await readAllRows<SortRow>(inScope, "id, tags, sort_order, created_at, front, cloze_text", MAX_SCOPED_SORT);
+  if (query.tag) narrow = narrow.filter((row) => hasTag(row.tags, query.tag!));
+  const sort = query.sort ?? DEFAULT_CARD_SORT;
+  // Review rows: for a state filter, the review sorts, and the page's suspended marks.
+  const needsReviews = Boolean(state) || sort === "due" || sort === "lapses" || sort === "difficulty";
+  const reviews = await reviewTotals(
+    supabase,
+    userId,
+    needsReviews ? narrow.map((row) => row.id) : [],
+  );
+  if (state) narrow = narrow.filter((row) => (reviews.get(row.id)?.suspended ?? false) === (state === "suspended"));
+  narrow.sort((a, b) => compareForSort(sort, a, b, reviews));
+
+  const pageIds = narrow.slice(offset, offset + Math.max(limit, 1)).map((row) => row.id);
+  if (pageIds.length === 0) return { rows: [], total: narrow.length, suspended: [] };
+  const { data: full, error: fullError } = await supabase.from("cards").select(SCOPED_CARD_COLUMNS).in("id", pageIds);
+  if (fullError) throw new Error(fullError.message);
+  const byId = new Map(
+    ((full ?? []) as Array<Omit<BrowseCardRow, "deck_id" | "deck_name" | "suspended">>).map((row) => [row.id, row]),
+  );
+  const pageReviews = needsReviews ? reviews : await reviewTotals(supabase, userId, pageIds);
+  return {
+    rows: pageIds.map((id) => byId.get(id)).filter((row): row is NonNullable<typeof row> => Boolean(row)),
+    total: narrow.length,
+    suspended: pageIds.filter((id) => pageReviews.get(id)?.suspended),
   };
 }
 
@@ -378,10 +590,11 @@ export async function loadBrowseCards(
 ): Promise<BrowseResult> {
   const limit = opts.limit ?? 50;
   const offset = opts.offset ?? 0;
-  const scoped = Boolean(opts.sourceId) || Boolean(opts.jobIds && opts.jobIds.length > 0);
+  const scoped =
+    Boolean(opts.sourceId) || Boolean(opts.jobIds && opts.jobIds.length > 0) || Boolean(opts.cardIds && opts.cardIds.length > 0);
 
   const { cards, total } = scoped
-    ? await fetchScopedPage(supabase, userId, opts, limit, offset)
+    ? await fetchScopedPage(supabase, userId, opts, limit, offset, opts.state ?? null)
     : await fetchBrowsePage(supabase, userId, opts, limit, offset, opts.state ?? null);
   if (opts.origin && !scoped) await addCardOrigins(supabase, cards);
   if (opts.updatedAt && !scoped) await addUpdatedAt(supabase, cards);
@@ -450,6 +663,9 @@ export async function loadBrowseSelectAll(
   userId: string,
   opts: BrowseQuery & { state?: BrowseCardState | null },
 ): Promise<BrowseSelectAll> {
+  if (opts.sourceId || (opts.jobIds?.length ?? 0) > 0 || (opts.cardIds?.length ?? 0) > 0) {
+    return loadScopedSelectAll(supabase, userId, opts);
+  }
   const { data, error } = await supabase
     .rpc("browse_card_targets", {
       p_user_id: userId,
@@ -470,6 +686,45 @@ export async function loadBrowseSelectAll(
     total: Number(row.total ?? ids.length),
     tags: row.tags ?? [],
     truncated: Number(row.total ?? 0) > ids.length,
+  };
+}
+
+/**
+ * "Select all" over one source or batch (the Create page's list): every
+ * matching card's id in deck order, filtered by tag and state as the list is.
+ */
+async function loadScopedSelectAll(
+  supabase: SupabaseClient,
+  userId: string,
+  opts: BrowseQuery & { state?: BrowseCardState | null },
+): Promise<BrowseSelectAll> {
+  const scope = await scopedCards(supabase, userId, opts);
+  if (!scope) return { ids: [], suspended: 0, total: 0, tags: [], truncated: false };
+  let rows = await readAllRows<{ id: string; tags: string[] | null }>(scope.inScope, "id, tags", MAX_SELECT_ALL + 1);
+  if (opts.tag) rows = rows.filter((row) => hasTag(row.tags, opts.tag!));
+  const truncated = rows.length > MAX_SELECT_ALL;
+  rows = rows.slice(0, MAX_SELECT_ALL);
+  const state = opts.state ?? null;
+  // Review rows only matter to a state filter (the Create page reads nothing else from them).
+  const reviews = state
+    ? await reviewTotals(
+        supabase,
+        userId,
+        rows.map((row) => row.id),
+      )
+    : new Map<string, ReviewTotals>();
+  if (state) rows = rows.filter((row) => (reviews.get(row.id)?.suspended ?? false) === (state === "suspended"));
+  const tagCounts = new Map<string, number>();
+  for (const row of rows) for (const tag of row.tags ?? []) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+  return {
+    ids: rows.map((row) => row.id),
+    suspended: rows.filter((row) => reviews.get(row.id)?.suspended).length,
+    total: rows.length,
+    tags: [...tagCounts]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, MAX_SELECTION_TAGS)
+      .map(([tag]) => tag),
+    truncated,
   };
 }
 

@@ -18,16 +18,66 @@ export type SavedConversation = {
 const INTERRUPTED_NOTE = "This was still running when you left. Any cards it finished are in the deck.";
 const AGENT_INTERRUPTED_NOTE = "This was still running when you left. Any changes it finished are in the deck.";
 
+/** Saved conversations stay under this (the server refuses 512 KB), measured as JSON characters. */
+export const SAVED_MESSAGES_BUDGET = 360 * 1024;
+/** The newest replies always keep their cards, whatever the size. */
+const KEEP_CARDS_ON_NEWEST = 4;
+
+/**
+ * Tick lists and suggested changes can be large. When a conversation outgrows
+ * the budget, the oldest replies give theirs up first (a used tick list, then
+ * the suggestions already decided, then the rest) so the save still goes through.
+ */
+function slimOldCards(messages: ThreadMessage[]): ThreadMessage[] {
+  const size = (list: ThreadMessage[]) => JSON.stringify(list).length;
+  let total = size(messages);
+  if (total <= SAVED_MESSAGES_BUDGET) return messages;
+  const out = [...messages];
+  const passes: Array<(message: Extract<ThreadMessage, { kind: "agent" }>) => ThreadMessage | null> = [
+    (message) => {
+      if (!message.picklist || !message.picklistUsed) return null;
+      const { picklist: _list, picklistUsed: _used, ...rest } = message;
+      return rest;
+    },
+    (message) => {
+      if (!message.review) return null;
+      const open = message.review.proposals.filter((proposal) => !message.reviewState?.[proposal.id]);
+      if (open.length === message.review.proposals.length) return null;
+      const { review: _review, reviewState: _state, ...rest } = message;
+      return open.length ? { ...rest, review: { ...message.review, proposals: open } } : rest;
+    },
+    (message) => {
+      if (!message.picklist && !message.review) return null;
+      const { picklist: _list, picklistUsed: _used, review: _review, reviewState: _state, ...rest } = message;
+      return rest;
+    },
+  ];
+  for (const pass of passes) {
+    for (let index = 0; index < out.length - KEEP_CARDS_ON_NEWEST && total > SAVED_MESSAGES_BUDGET; index++) {
+      const message = out[index]!;
+      if (message.role !== "assistant" || message.kind !== "agent") continue;
+      const slim = pass(message);
+      if (!slim) continue;
+      total -= size([message]) - size([slim]);
+      out[index] = slim;
+    }
+    if (total <= SAVED_MESSAGES_BUDGET) break;
+  }
+  return out;
+}
+
 /** The stored form of a conversation: only what's needed to redraw it. */
 export function serializeConversation(
   messages: ThreadMessage[],
   tasks: ReadonlyMap<string, BackgroundTask>,
 ): SavedConversation {
-  const kept = messages.slice(-MAX_SAVED_MESSAGES).map((message) =>
-    // Undo depends on snapshots held in memory for this session.
-    message.role === "assistant" && (message.kind === "edit" || message.kind === "agent")
-      ? { ...message, canUndo: false }
-      : message,
+  const kept = slimOldCards(
+    messages.slice(-MAX_SAVED_MESSAGES).map((message) =>
+      // Undo depends on snapshots held in memory for this session.
+      message.role === "assistant" && (message.kind === "edit" || message.kind === "agent")
+        ? { ...message, canUndo: false }
+        : message,
+    ),
   );
   const taskIds = new Set(
     kept.flatMap((message) =>

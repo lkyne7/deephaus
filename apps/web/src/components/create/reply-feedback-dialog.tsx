@@ -114,7 +114,6 @@ export function ReplyFeedbackDialog({ open, initialReasons, initialComment, lear
             }}
             placeholder="What should the cards have been like? e.g. shorter answers, one fact per card"
             aria-label="Tell us more"
-            style={s.textArea}
           />
         </div>
         {error ? (
@@ -138,6 +137,5 @@ export function ReplyFeedbackDialog({ open, initialReasons, initialComment, lear
 
 const s: Record<string, React.CSSProperties> = {
   body: { display: "flex", flexDirection: "column", gap: 16 },
-  textArea: { minHeight: 96, resize: "vertical" },
   actions: { display: "flex", justifyContent: "flex-end", gap: 8 },
 };

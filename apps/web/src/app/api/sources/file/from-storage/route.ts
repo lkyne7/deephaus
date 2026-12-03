@@ -15,7 +15,7 @@ import {
   runSourceGeneration,
 } from "@/lib/jobs/source-with-generation";
 import { persistStoredFileSource } from "@/lib/sources/persist-file-source";
-import { detectSourceType, maxBytesForSourceType } from "@/lib/sources/file-types";
+import { detectSourceType, isAudioFile, maxBytesForSourceType } from "@/lib/sources/file-types";
 import { enqueueSourcePreviewJob } from "@/lib/sources/preview";
 import { createClient } from "@/lib/supabase/server";
 import { MAX_TRANSCRIBE_VIDEO_BYTES } from "@/lib/video/limits";
@@ -93,7 +93,9 @@ export const POST = withApiTiming(async function POST(request: Request) {
     if (storedSize > typeLimit) {
       return jsonError(
         sourceType === "video"
-          ? `Videos must be under ${Math.round(typeLimit / (1024 * 1024))} MB. Trim or compress it, or use a YouTube link.`
+          ? isAudioFile(body.filename, body.mime_type ?? "")
+            ? `Recordings must be under ${Math.round(typeLimit / (1024 * 1024))} MB. Trim or compress it.`
+            : `Videos must be under ${Math.round(typeLimit / (1024 * 1024))} MB. Trim or compress it, or use a YouTube link.`
           : `File is too large (max ${Math.round(typeLimit / (1024 * 1024))} MB).`,
         413,
       );
