@@ -42,6 +42,16 @@ export function openSection(name: string, params?: Record<string, string>) {
 }
 
 /**
+ * Opens Cards filtered to one deck, as the web's `/cards?deck=` does: Cards
+ * shows its list (not a card left open there) with only that deck's filter.
+ * `at` makes every tap a fresh request, so the filter is applied again even
+ * when Cards already had that deck picked and other filters were added since.
+ */
+export function openDeckCards(deckId: string) {
+  openSection("cards", { deck: deckId, at: String(Date.now()) });
+}
+
+/**
  * Opens a deck's page on top of the Decks list, so Back always has a list to
  * return to. If that deck is already the open page in Decks, it just goes there
  * rather than stacking a second copy.

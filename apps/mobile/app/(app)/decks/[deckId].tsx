@@ -36,7 +36,7 @@ import { haptics } from "@/lib/haptics";
 import { offlineData } from "@/lib/offline-data";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
-import { openSection } from "@/lib/sections";
+import { openDeckCards, openSection } from "@/lib/sections";
 
 /** How many cards the page shows; the rest are a tap away on Cards. */
 const SAMPLE_SIZE = 3;
@@ -358,7 +358,7 @@ export default function DeckScreen() {
 
   function seeAllCards() {
     if (!id) return;
-    router.push({ pathname: "/cards", params: { deck: id } });
+    openDeckCards(id);
   }
 
   const sharingLabel = isCommunity
