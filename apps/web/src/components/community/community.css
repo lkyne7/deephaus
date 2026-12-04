@@ -4,8 +4,7 @@
 .dh-note.dh-community-error { color: var(--danger); background: var(--danger-soft); }
 
 /* Subject chips share the row with the sort menu, which keeps to the right. */
-.dh-community-subjects { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.dh-community-subjects .dh-filter[aria-pressed="true"] { background: var(--bg-surface); border-color: var(--border-primary); color: var(--fg-primary); font-weight: 500; }
+.dh-community-subjects { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 
 /* Rows */
 .dh-community-row { align-items: flex-start; }

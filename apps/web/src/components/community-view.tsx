@@ -385,7 +385,6 @@ export function CommunityView({
               </div>
             ) : null}
             <span className="dh-spacer" />
-            <span className="dh-bench-count">{countLabel(visible.length, "deck")}</span>
             <div className="dh-bench-filter" data-active={sort !== DEFAULT_COMMUNITY_SORT ? "" : undefined}>
               <UntitledMenuSelect
                 icon="ri-arrow-up-down-line"
@@ -396,6 +395,7 @@ export function CommunityView({
                 options={COMMUNITY_SORT_OPTIONS}
               />
             </div>
+            <span className="dh-bench-count">{countLabel(visible.length, "deck")}</span>
           </div>
         </div>
 
