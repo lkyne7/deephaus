@@ -24,11 +24,11 @@ export function CardsPageSkeleton() {
       <div className="dh-bench-main">
         <div className="dh-bench-top">
           <h1 className="dh-title dh-bench-title">Cards</h1>
-          <SkeletonBar height={40} radius={10} style={{ marginBottom: 10 }} />
+          <SkeletonBar height={32} radius={9} style={{ marginBottom: 10 }} />
           <div className="dh-bench-filters">
-            <SkeletonBar width={124} height={32} radius={999} />
-            <SkeletonBar width={114} height={32} radius={999} />
-            <SkeletonBar width={104} height={32} radius={999} />
+            <SkeletonBar width={124} height={28} radius={999} />
+            <SkeletonBar width={114} height={28} radius={999} />
+            <SkeletonBar width={104} height={28} radius={999} />
           </div>
         </div>
         <div className="dh-bench-list">

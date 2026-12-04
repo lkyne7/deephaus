@@ -28,11 +28,11 @@ export function DecksPageSkeleton() {
           <div className="dh-bench-head">
             <h1 className="dh-title">Decks</h1>
           </div>
-          <SkeletonBar height={40} radius={10} style={{ marginBottom: 10 }} />
+          <SkeletonBar height={32} radius={9} style={{ marginBottom: 10 }} />
           <div className="dh-bench-filters">
-            <SkeletonBar width={118} height={32} radius={999} />
-            <SkeletonBar width={112} height={32} radius={999} />
-            <SkeletonBar width={104} height={32} radius={999} />
+            <SkeletonBar width={118} height={28} radius={999} />
+            <SkeletonBar width={112} height={28} radius={999} />
+            <SkeletonBar width={104} height={28} radius={999} />
           </div>
         </div>
         <div className="dh-bench-list">
