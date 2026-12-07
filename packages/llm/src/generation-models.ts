@@ -18,9 +18,11 @@ export interface GenerationModel {
  * From blind two-judge grading (Claude Opus 5.5 and GPT-6.x Sol) using
  * packages/llm/scripts/grade-cards.ts. The latest round (2026-12-07) graded
  * 1,585 cards from two medical textbooks, Guyton and Rosen's:
- * - low: Haiku 5.5, low effort: 71.1 at $1.01 a book. GPT-6 Luna at medium
- *   and high effort (69.5, 68.8) and Haiku at medium effort (68.7) scored no
- *   higher. Terra at low effort scored 74.0 but costs about four times as much.
+ * - low: GPT-6 Luna, medium effort: 69.5 at $0.94 a book. Haiku 5.5 at low
+ *   effort scored 71.1 at $1.01, inside the same confidence interval, and
+ *   Luna at high effort 68.8. Luna keeps every level on OpenAI, so each Claude
+ *   model can back one up. Terra at low effort scored 74.0 but costs about
+ *   four times as much.
  * - medium: GPT-6.1 Terra, medium effort: 77.5 at $6.05 a book, against
  *   Sonnet 5.5 at 69.0 to 69.4 for about $13.50.
  * - high: GPT-6.2 Sol, medium effort: 80.7 with 10% broken cards at $8.95 a
@@ -31,7 +33,7 @@ export interface GenerationModel {
  *   so it covers more of each passage; Sol writes fewer, cleaner ones.
  */
 export const GENERATION_MODELS: Record<QualityLevel, GenerationModel> = {
-  low: { provider: "anthropic", model: "claude-haiku-5-5", effort: "low" },
+  low: { provider: "openai", model: "gpt-6-luna", effort: "medium" },
   medium: { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
   high: { provider: "openai", model: "gpt-6.2-sol", effort: "medium" },
 };
