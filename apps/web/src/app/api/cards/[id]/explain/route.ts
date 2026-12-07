@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { MAX_CLOZE_DELETIONS } from "@deephaus/shared";
 import { z } from "zod";
 import { createMockExplanation, createMockHints, explainCard, hintsForCard } from "@deephaus/llm";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
@@ -24,7 +25,7 @@ import {
  */
 
 const kindSchema = z.enum(["explain", "hint"]);
-const clozeOrdSchema = z.coerce.number().int().min(0).max(9).optional().nullable();
+const clozeOrdSchema = z.coerce.number().int().min(0).max(MAX_CLOZE_DELETIONS).optional().nullable();
 
 export const GET = withApiTiming(async function GET(
   request: Request,

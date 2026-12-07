@@ -1,5 +1,5 @@
 import { useAccessibilityAnnouncement } from "@/hooks/use-accessibility-announcement";
-import { cardAudioSizeError } from "@deephaus/shared";
+import { cardAudioSizeError, extractClozeOrdinals } from "@deephaus/shared";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -183,6 +183,9 @@ export function CardFieldEditor({
     return () => subscription.remove();
   }, [toolbar]);
 
+  // Each blank number is its own study card.
+  const clozeCards = useMemo(() => (allowCloze ? extractClozeOrdinals(value).length : 0), [allowCloze, value]);
+
   return (
     <View style={styles.field}>
       <AudioRecorderModal
@@ -248,6 +251,11 @@ export function CardFieldEditor({
         />
       </View>
 
+      {allowCloze && clozeCards > 0 ? (
+        <Text style={styles.metaText} accessibilityLiveRegion="polite">
+          {clozeCards} card{clozeCards === 1 ? "" : "s"} from this text
+        </Text>
+      ) : null}
       {uploading ? <ActivityIndicator color={colors.accent} accessibilityLabel="Uploading" /> : null}
       {uploadError ? (
         <Text accessibilityRole="alert" style={styles.errorText}>
@@ -286,6 +294,11 @@ function createStyles(colors: ThemeColors) {
     },
     placeholderText: {
       color: colors.fgPlaceholder,
+    },
+    metaText: {
+      fontSize: 12,
+      color: colors.fgTertiary,
+      fontVariant: ["tabular-nums"],
     },
     errorText: {
       fontSize: 12,

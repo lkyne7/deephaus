@@ -27,6 +27,7 @@
   flex-shrink: 0;
 }
 .io-icon-btn--lg { width: 36px; height: 36px; font-size: 19px; }
+.io-icon-btn--sm { width: 28px; height: 28px; border-radius: 999px; font-size: 15px; }
 .io-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--fg-primary); }
 .io-icon-btn:disabled { opacity: 0.4; cursor: default; }
 .io-icon-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
@@ -234,8 +235,8 @@
   color: var(--fg-quaternary);
 }
 .io-pop__meta > span { flex: 1 0 auto; white-space: nowrap; }
-.io-pop__meta button,
-.io-pop__join select {
+.io-pop__meta > button,
+.io-pop__join > button {
   border: 0;
   background: none;
   padding: 0;
@@ -243,35 +244,85 @@
   font: 500 12px/18px var(--font-sans);
   cursor: pointer;
 }
-.io-pop__join select { max-width: 150px; }
+.io-pop__join { position: relative; }
+.io-pop__join > button { display: inline-flex; align-items: center; gap: 2px; }
+.io-pop__join > button > i { font-size: 14px; }
+.io-pop__join-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: -8px;
+  z-index: 6;
+  width: 220px;
+  max-height: 232px;
+  overflow-y: auto;
+  padding: 4px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-secondary);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+}
+.io-pop__join-menu .dh-menu-item { gap: 8px; min-height: 32px; padding: 4px 8px; font-size: 13px; }
+.io-pop__join-menu .dh-menu-item__label.is-empty { color: var(--fg-quaternary); }
 .io-pop__note { margin: 0; font: 400 12px/16px var(--font-sans); color: var(--danger); }
 
 /* ---------- Panel editor (Cards panel, study Edit) ---------- */
 
-.io-panel { display: flex; flex-direction: column; gap: 12px; }
-.io-panel__bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.io-panel__bar .btn { margin-right: 4px; }
-.io-panel__mode select {
-  height: 32px;
+.io-panel { display: flex; flex-direction: column; gap: 10px; container-type: inline-size; }
+.io-panel__bar { position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; }
+
+/* Small pill controls, the same size as the Create page's sort and filter pills. */
+.io-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 10px 0 8px;
   border: 1px solid var(--border-secondary);
-  border-radius: 9px;
-  background: var(--bg-surface);
-  color: var(--fg-primary);
-  font: 500 12.5px var(--font-sans);
-  padding: 0 8px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font: 400 12.5px/18px var(--font-sans);
+  white-space: nowrap;
   cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
 }
+.io-pill-btn > i { font-size: 14px; }
+.io-pill-btn:hover:not(:disabled) { background: var(--hover); color: var(--fg-primary); }
+.io-pill-btn:disabled { opacity: 0.55; cursor: default; }
+.io-pill-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* In a narrow card, Detect labels shrinks to its icon so the mode stays readable. */
+@container (max-width: 300px) {
+  .io-pill-btn--detect { width: 28px; padding: 0; justify-content: center; }
+  .io-pill-btn--detect .io-pill-btn__label { display: none; }
+}
+
+.io-mode-pill { display: inline-flex; flex-shrink: 0; min-width: 0; }
+/* The menu hangs from the toolbar, not the pill, so it stays inside a narrow card. */
+.io-mode-pill .untitled-menu-select { position: static; min-width: 0; }
+.io-mode-pill .untitled-menu-select__menu { left: 0; max-width: 100%; }
+.io-mode-pill .untitled-menu-select__trigger {
+  min-width: 0;
+  height: 28px;
+  gap: 5px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+.io-mode-pill .untitled-menu-select__trigger > i:first-child { font-size: 14px; color: inherit; }
+.io-mode-pill .untitled-menu-select__caret { margin-left: 0; color: inherit; }
 .io-stage--panel { align-items: stretch; }
 .io-stage--panel .io-frame { align-self: center; }
 .io-panel__empty { margin: 0; font: 400 13px/18px var(--font-sans); color: var(--fg-quaternary); }
-.io-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.io-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .io-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  height: 28px;
-  padding: 0 10px 0 4px;
+  height: 26px;
+  padding: 0 9px 0 3px;
   border-radius: 999px;
   border: 1px solid var(--border-secondary);
   background: var(--bg-surface);
@@ -283,6 +334,7 @@
 .io-chip:hover { background: var(--hover); }
 .io-chip.is-active { border-color: var(--accent); background: var(--accent-soft); }
 .io-chip .is-empty { color: var(--fg-quaternary); }
+.io-chip--more { padding: 0 10px; border-style: dashed; color: var(--fg-tertiary); }
 
 /* ---------- Focus editor ---------- */
 
@@ -327,23 +379,102 @@
 }
 .io-focus__title input::placeholder { color: var(--fg-placeholder); font-weight: 500; }
 .io-focus__sub { font: 400 12px/16px var(--font-sans); color: var(--fg-quaternary); }
-.io-focus__history { display: flex; gap: 2px; margin-left: 12px; }
 
 .io-focus__body { flex: 1; min-height: 0; display: flex; }
 .io-focus__canvas {
   flex: 1;
   min-width: 0;
+  position: relative;
+  overflow: hidden;
   background: var(--bg-surface-2);
+}
+/* The picture scrolls inside this box once it's zoomed past the pane. */
+.io-focus__scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.io-focus__pan {
   display: flex;
-  flex-direction: column;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+}
+/* Auto margins centre a small picture without clipping a big one. */
+.io-focus__pan > .io-stage { margin: auto; }
+.io-stage.is-sized .io-frame { max-width: none; }
+/* The tip wraps to the picture's width instead of widening the stage. */
+.io-stage.is-sized .io-tip { width: 0; min-width: 100%; justify-content: center; text-align: center; }
+.io-focus__scroll.is-pan-ready,
+.io-focus__scroll.is-pan-ready :is(.io-frame, .io-m__hit, .io-m__handle) { cursor: grab; }
+.io-focus__scroll.is-panning,
+.io-focus__scroll.is-panning :is(.io-frame, .io-m__hit, .io-m__handle) { cursor: grabbing; }
+
+/* Floating control bar, like the source viewer's. */
+.io-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  max-width: calc(100% - 20px);
+  padding: 4px 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-secondary);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  color: var(--fg-secondary, var(--fg-primary));
+  font: 400 12.5px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.io-bar__btn,
+.io-bar__text,
+.io-bar__zoom {
+  display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  padding: 24px;
-  box-sizing: border-box;
-  position: relative;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--fg-tertiary, var(--fg-primary));
+  font: inherit;
+  cursor: pointer;
 }
+.io-bar__btn { width: 28px; font-size: 16px; }
+.io-bar__text { gap: 5px; padding: 0 10px 0 8px; }
+.io-bar__text > i { font-size: 15px; }
+.io-bar__zoom { min-width: 46px; padding: 0 6px; color: inherit; }
+.io-bar__zoom[aria-pressed="true"] { color: var(--fg-quaternary); }
+:is(.io-bar__btn, .io-bar__text, .io-bar__zoom):hover:not(:disabled) { background: var(--hover); color: var(--fg-primary); }
+:is(.io-bar__btn, .io-bar__text):disabled { opacity: 0.38; cursor: default; }
+:is(.io-bar__btn, .io-bar__text, .io-bar__zoom):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.io-bar__sep { flex: none; width: 1px; height: 16px; margin: 0 5px; background: var(--border-secondary); }
+.io-bar__mode { display: inline-flex; }
+.io-bar__mode .untitled-menu-select__trigger {
+  min-width: 0;
+  height: 28px;
+  gap: 5px;
+  padding: 0 8px;
+  border-color: transparent;
+  color: var(--fg-tertiary, var(--fg-primary));
+  font-size: 12.5px;
+}
+.io-bar__mode .untitled-menu-select__trigger.is-open { border-color: transparent; }
+.io-bar__mode .untitled-menu-select__trigger > i:first-child { font-size: 15px; color: inherit; }
+.io-bar__mode .untitled-menu-select__caret { margin-left: 0; color: inherit; }
+.io-bar__mode .untitled-menu-select__menu { left: 50%; transform: translateX(-50%); }
 .io-tip {
-  margin: 12px 0 0;
+  margin: 10px 0 0;
   min-height: 30px;
   display: flex;
   align-items: center;
@@ -358,33 +489,6 @@
   flex-direction: column;
   min-height: 0;
 }
-.io-focus__mode {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 18px 20px 16px;
-  border-bottom: 1px solid var(--border-secondary);
-}
-.io-focus__label { font: 500 13px/18px var(--font-sans); color: var(--fg-tertiary); }
-.io-focus__help { font: 400 12px/17px var(--font-sans); color: var(--fg-quaternary); }
-.io-seg {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--bg-surface-2);
-}
-.io-seg button {
-  height: 32px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--fg-tertiary);
-  font: 500 13px var(--font-sans);
-  cursor: pointer;
-}
-.io-seg button.is-on { background: var(--bg-surface); color: var(--fg-primary); box-shadow: 0 1px 2px rgba(31, 30, 27, 0.12); }
 .io-focus__count {
   display: flex;
   align-items: baseline;
@@ -429,7 +533,7 @@
   .io-focus__sheet { inset: 0; border-radius: 0; }
   .io-focus__body { flex-direction: column; }
   .io-focus__side { width: auto; border-left: 0; border-top: 1px solid var(--border-secondary); max-height: 40vh; }
-  .io-focus__history, .io-tip { display: none; }
+  .io-tip, .io-bar__zoom { display: none; }
 }
 
 /* ---------- Study ---------- */
@@ -487,7 +591,7 @@
 
 /* ---------- Card section (fields around the panel editor) ---------- */
 
-.io-section { display: flex; flex-direction: column; gap: 14px; }
+.io-section { display: flex; flex-direction: column; gap: 12px; }
 .io-section__meta {
   display: flex;
   align-items: center;
@@ -498,6 +602,11 @@
 }
 .io-section__meta strong { font-weight: 600; color: var(--fg-primary); }
 .io-section__meta button {
+  display: inline-flex;
+  flex-shrink: 0;
+  white-space: nowrap;
+  align-items: center;
+  gap: 4px;
   border: 0;
   background: none;
   padding: 0;

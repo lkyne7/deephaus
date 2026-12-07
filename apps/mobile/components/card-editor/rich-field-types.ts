@@ -1,5 +1,8 @@
-/** The cloze deletion the cursor is in, if any. */
-export type RichFieldCloze = { id: string; hint: string | null };
+/**
+ * The cloze deletion the cursor is in, if any, and the numbers the field uses
+ * (each its own study card), lowest first, so the toolbar can offer them.
+ */
+export type RichFieldCloze = { id: string; hint: string | null; numbers: number[] };
 
 /** Caret box relative to the top of the field's web view, in CSS pixels (points). */
 export type RichFieldCaret = { top: number; bottom: number };

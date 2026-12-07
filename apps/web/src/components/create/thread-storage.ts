@@ -1,3 +1,4 @@
+import { AGENT_TURN_MAX_MS } from "@deephaus/shared";
 import type { BackgroundTask } from "@/lib/background-tasks/context";
 import type { ThreadMessage } from "@/components/create/create-thread";
 
@@ -17,6 +18,11 @@ export type SavedConversation = {
 
 const INTERRUPTED_NOTE = "This was still running when you left. Any cards it finished are in the deck.";
 const AGENT_INTERRUPTED_NOTE = "This was still running when you left. Any changes it finished are in the deck.";
+/**
+ * A turn left so recently it may still be working on the server: moving to
+ * another page in the app leaves it running, while a reload or closed tab stops it.
+ */
+const AGENT_STILL_WORKING_NOTE = "This was still running when you left. Anything it finishes shows up in the deck.";
 
 /** Saved conversations stay under this (the server refuses 512 KB), measured as JSON characters. */
 export const SAVED_MESSAGES_BUDGET = 360 * 1024;
@@ -108,9 +114,12 @@ export function serializeConversation(
 export function restoreConversation(
   saved: unknown,
   live: ReadonlyMap<string, BackgroundTask> = new Map(),
+  now = Date.now(),
 ): {
   messages: ThreadMessage[];
   tasks: Map<string, BackgroundTask>;
+  /** Until when (ms) an assistant turn left running could still be saving changes, so the cards keep refreshing. */
+  followUntil?: number;
 } | null {
   const value = saved as Partial<SavedConversation> | null;
   if (value?.version !== 1 || !Array.isArray(value.messages) || !Array.isArray(value.tasks)) {
@@ -128,13 +137,16 @@ export function restoreConversation(
     tasks.set(task.id, { ...task, phase: "generating", progress: 100, createdAt: 0 });
   }
 
+  let followUntil: number | undefined;
   const messages = value.messages.flatMap((message): ThreadMessage[] => {
     if (message.role !== "assistant") return [message];
     if (message.kind === "edit" && message.status === "running") {
       return [{ id: message.id, role: "assistant", kind: "note", text: INTERRUPTED_NOTE }];
     }
     if (message.kind === "agent" && message.status === "running") {
-      return [{ ...message, status: "error", error: AGENT_INTERRUPTED_NOTE, canUndo: false }];
+      const until = (message.startedAt ?? 0) + AGENT_TURN_MAX_MS;
+      if (until > now) followUntil = Math.max(followUntil ?? 0, until);
+      return [{ ...message, status: "error", error: until > now ? AGENT_STILL_WORKING_NOTE : AGENT_INTERRUPTED_NOTE, canUndo: false }];
     }
     if (message.kind !== "tasks") return [message];
     const finished = message.taskIds.filter((id) => tasks.has(id));
@@ -147,5 +159,5 @@ export function restoreConversation(
     ];
   });
 
-  return { messages, tasks };
+  return followUntil ? { messages, tasks, followUntil } : { messages, tasks };
 }

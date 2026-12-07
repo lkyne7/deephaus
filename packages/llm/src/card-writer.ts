@@ -1,4 +1,4 @@
-import type { GenerationStyle, QualityLevel, WebSource } from "@deephaus/shared";
+import type { CardMix, GenerationStyle, QualityLevel, WebSource } from "@deephaus/shared";
 import {
   requestJson,
   resolveGenerationModel,
@@ -98,6 +98,8 @@ export interface WriteCardsInput extends WriterBase {
   examples?: Array<Pick<WrittenCard, "type" | "front" | "back" | "cloze_text" | "extra">>;
   /** Things the person picked to cover (terms, objectives, topics): at least one card each. */
   items?: Array<{ label: string; detail?: string }>;
+  /** The card types chosen in the deck's settings; the request can still ask for another. */
+  cardTypes?: CardMix[];
 }
 
 /** Kinds of card the writer knows how to write beyond plain recall. */
@@ -219,7 +221,7 @@ export const WRITE_CARDS_SYSTEM = `You write flashcards for a spaced-repetition 
 - Write exactly the number of cards asked for. Only when source text is given and it doesn't support that many distinct cards, write fewer rather than padding.
 - When source text is given, use only facts it states. Without source text, use well-established knowledge and nothing speculative.
 - Don't repeat a card the deck already has (its existing questions are listed).
-- Use basic cards unless the request asks for cloze cards or a mix.
+- Card type: write the card types the deck uses (given with the request) unless the request asks for a different type. With none given, use basic cards unless the request asks for cloze cards or a mix.
 - One-by-one cards: only when the request asks for one-by-one cards (or lists revealed one item at a time), write each list or sequence as one cloze card with every item hidden under the same number, e.g. "Virchow's triad: {{c1::stasis}}, {{c1::endothelial injury}} and {{c1::hypercoagulability}}.", and set one_by_one to true. Use 2 to 8 items in the source's order. Otherwise set one_by_one to false.
 - Give each card one to three tags. Reuse the deck's existing tags where they fit.
 
@@ -280,12 +282,25 @@ function styleGuideBlock(styleGuide?: string | null): string | null {
     : null;
 }
 
+/** The deck's chosen card types, as the line the writer follows. */
+function cardTypesLine(cardTypes?: CardMix[]): string | null {
+  const types = new Set(cardTypes ?? []);
+  if (types.has("basic") && types.has("cloze")) {
+    return "Card types for this deck: a mix of basic and cloze cards. Use cloze where a sentence hides a key term well, basic for the rest.";
+  }
+  if (types.has("cloze")) return "Card types for this deck: cloze only. Write every card as a cloze card.";
+  if (types.has("basic")) return "Card types for this deck: basic only. Write every card as a basic card.";
+  return null;
+}
+
 export function buildWriteCardsUser(input: Omit<WriteCardsInput, keyof WriterBase | "style"> & { styleGuide?: string | null }): string {
   const parts = [
     `Deck: ${input.deckName}`,
     `Request: ${input.instructions.trim()}`,
     `Number of cards: ${input.count}`,
   ];
+  const types = cardTypesLine(input.cardTypes);
+  if (types) parts.push(types);
   const guide = styleGuideBlock(input.styleGuide);
   if (guide) parts.push(guide);
   if (input.webSources?.length) {

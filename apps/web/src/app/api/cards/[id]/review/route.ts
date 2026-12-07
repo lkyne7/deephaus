@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { z } from "zod";
-import { REVIEW_CONTEXTS, normalizeResponseMs } from "@deephaus/shared";
+import { REVIEW_CONTEXTS, normalizeResponseMs, MAX_CLOZE_DELETIONS } from "@deephaus/shared";
 import { invalidateUserStudyCaches } from "@/lib/cache/invalidate";
 import { requireAuth } from "@/lib/auth";
 import { createServiceClient } from "@/lib/supabase/server";
@@ -22,7 +22,7 @@ import { loadDeckSettings } from "@/lib/fsrs/settings";
 // Where the answer was given and how long it took. A timing the server cannot
 // use is dropped below rather than rejecting the review it came with.
 const answerFields = {
-  cloze_ord: z.number().int().min(0).max(9).optional(),
+  cloze_ord: z.number().int().min(0).max(MAX_CLOZE_DELETIONS).optional(),
   client_mutation_id: z.string().uuid().optional(),
   answered_at: z.string().datetime().optional(),
   raw_answered_at: z.string().datetime().optional(),

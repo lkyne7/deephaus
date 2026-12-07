@@ -62,8 +62,8 @@ export {
   looksLikeMarkdownPaste,
 } from "./serialize/from-markdown.js";
 
-export { clozeToMarkdown, parseClozeMarkdown, nextClozeId, CLOZE_IDS } from "./extensions/cloze.js";
-export { clozeClassName, clozeNumber, MAX_CLOZE_ID, isValidClozeId } from "./extensions/cloze-colors.js";
+export { clozeToMarkdown, parseClozeMarkdown, nextClozeId, usedClozeNumbers, CLOZE_IDS } from "./extensions/cloze.js";
+export { clozeClassName, clozeNumber, clozeTone, CLOZE_TONES, MAX_CLOZE_ID, isValidClozeId } from "./extensions/cloze-colors.js";
 export {
   handleRichTextKeydown,
   richTextEditorKeydownProps,

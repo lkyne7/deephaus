@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { MAX_CLOZE_DELETIONS } from "@deephaus/shared";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { z } from "zod";
 import { invalidateUserStudyCaches } from "@/lib/cache/invalidate";
@@ -36,7 +37,7 @@ const logSchema = z.object({
 
 const bodySchema = z.object({
   log_id: z.string().uuid(),
-  cloze_ord: z.number().int().min(0).max(9).default(0),
+  cloze_ord: z.number().int().min(0).max(MAX_CLOZE_DELETIONS).default(0),
   review_state: reviewStateSchema.nullable(),
   log_action: z.enum(["delete_latest", "insert"]),
   log: logSchema.optional(),

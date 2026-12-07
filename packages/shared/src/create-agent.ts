@@ -436,6 +436,12 @@ export type CreateAgentChanges = {
 };
 
 /** A reply from the card assistant: the steps it took, its answer, and what changed. */
+/**
+ * The longest an assistant turn runs on the server (the route's 300 s limit).
+ * A turn left running is followed this long after it started.
+ */
+export const AGENT_TURN_MAX_MS = 300_000;
+
 export type CreateAgentMessage = {
   id: string;
   role: "assistant";
@@ -443,6 +449,8 @@ export type CreateAgentMessage = {
   status: "running" | "done" | "error";
   text: string;
   steps: string[];
+  /** When it was sent (ms since epoch), so a reopened page knows whether the turn could still be running. */
+  startedAt?: number;
   changes?: CreateAgentChanges;
   error?: string;
   canUndo?: boolean;

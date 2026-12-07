@@ -23,7 +23,7 @@ export const occlusionRectSchema = z.object({
   /** When false, rect is saved but not included in study queue */
   enabled: z.boolean().optional(),
   /**
-   * Cloze group (1–9), like {{c1::}} / {{c2::}}. Regions sharing an ord are one study
+   * Cloze group (1–99), like {{c1::}} / {{c2::}}. Regions sharing an ord are one study
    * card; different ords are separate cards in the queue.
    */
   ord: z.number().int().min(OCCLUSION_ORD_MIN).max(OCCLUSION_ORD_MAX).optional(),
@@ -82,10 +82,9 @@ export function occlusionMode(data: Pick<ImageOcclusionData, "mode">): Occlusion
 }
 
 /**
- * Give each detected region its own group (C1–C9) so every label becomes its
- * own study card. An image holds at most 9 groups, so with more than 9 regions
- * neighbours in reading order share a group (26 labels become 9 cards of 2–3
- * labels) instead of any label being dropped.
+ * Give each detected region its own group (C1, C2, …) so every label becomes
+ * its own study card, in reading order. Only past the 99-group limit do
+ * neighbours share a group, so no label is ever dropped.
  */
 export function assignOcclusionOrdinals(rects: OcclusionRect[]): OcclusionRect[] {
   const ordered = sortOcclusionRectsForReading(rects);
@@ -243,7 +242,7 @@ export function occlusionCardGroups(data: Pick<ImageOcclusionData, "rects">): Oc
     });
 }
 
-/** The lowest group number no region uses, or null when all 9 are taken. */
+/** The lowest group number no region uses, or null when all 99 are taken. */
 export function nextFreeOcclusionOrd(rects: OcclusionRect[], exceptId?: string): number | null {
   const used = new Set(rects.filter((rect) => rect.id !== exceptId && rect.enabled !== false).map(occlusionRectOrd));
   for (let ord = OCCLUSION_ORD_MIN; ord <= OCCLUSION_ORD_MAX; ord += 1) {
@@ -252,7 +251,7 @@ export function nextFreeOcclusionOrd(rects: OcclusionRect[], exceptId?: string):
   return null;
 }
 
-/** Unique cloze ords (1–9) used by enabled regions — drives the study queue. */
+/** Unique cloze ords (1–99) used by enabled regions — drives the study queue. */
 export function occlusionOrdinals(data: ImageOcclusionData): number[] {
   const ords = new Set<number>();
   for (const rect of enabledOcclusionRects(data)) {

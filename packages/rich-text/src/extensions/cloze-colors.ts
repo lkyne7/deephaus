@@ -1,6 +1,6 @@
 import { MAX_CLOZE_DELETIONS } from "@deephaus/shared";
 
-/** Deletions a card can hold (c1–c9), each its own study card. */
+/** Deletions a card can hold (c1–c99), each its own study card. */
 export const MAX_CLOZE_ID = MAX_CLOZE_DELETIONS;
 
 export const CLOZE_IDS = Array.from(
@@ -15,9 +15,16 @@ export function clozeNumber(id: string): number {
   return Number.isFinite(n) && n > 0 ? n : 1;
 }
 
-export function clozeClassName(id: string): string {
+/** The colours repeat every nine numbers: c10 looks like c1, c11 like c2. */
+export const CLOZE_TONES = 9;
+
+export function clozeTone(id: string): number {
   const n = Math.min(Math.max(clozeNumber(id), 1), MAX_CLOZE_ID);
-  return `dh-cloze dh-cloze--c${n}`;
+  return ((n - 1) % CLOZE_TONES) + 1;
+}
+
+export function clozeClassName(id: string): string {
+  return `dh-cloze dh-cloze--c${clozeTone(id)}`;
 }
 
 export function isValidClozeId(id: string): id is ClozeId {

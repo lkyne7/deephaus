@@ -48,13 +48,23 @@ type Props = {
   maxImageHeight?: string;
   /** Hide the popover (the focus editor edits in its side list instead). */
   showPopover?: boolean;
+  /** An exact picture size in CSS pixels, for a zoomed view; overrides maxImageHeight. */
+  imageSize?: { width: number; height: number } | null;
 };
 
 /**
  * The picture with its masks. Drag on the picture to draw a box, drag a box to
  * move it, drag a corner to resize it. ⌫ deletes, arrows nudge, ⌘Z undoes.
  */
-export function OcclusionCanvas({ editor, disabled = false, detecting = false, variant, maxImageHeight, showPopover = true }: Props) {
+export function OcclusionCanvas({
+  editor,
+  disabled = false,
+  detecting = false,
+  variant,
+  maxImageHeight,
+  showPopover = true,
+  imageSize,
+}: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const data = editor.data;
@@ -153,7 +163,7 @@ export function OcclusionCanvas({ editor, disabled = false, detecting = false, v
   const notice = editor.detectNotice;
 
   return (
-    <div className={`io-stage io-stage--${variant}`}>
+    <div className={`io-stage io-stage--${variant}${imageSize ? " is-sized" : ""}`}>
       <div
         ref={wrapRef}
         className={`io-frame${drag?.kind === "draw" ? " is-drawing" : ""}${detecting ? " is-detecting" : ""}`}
@@ -171,7 +181,13 @@ export function OcclusionCanvas({ editor, disabled = false, detecting = false, v
           alt=""
           draggable={false}
           data-canvas-image="true"
-          style={maxImageHeight ? { maxHeight: maxImageHeight } : undefined}
+          style={
+            imageSize
+              ? { width: imageSize.width, height: imageSize.height, maxWidth: "none", maxHeight: "none" }
+              : maxImageHeight
+                ? { maxHeight: maxImageHeight }
+                : undefined
+          }
         />
         {data.rects.map((rect) => {
           const live = drag && drag.kind !== "draw" && drag.id === rect.id ? drag.box : boxOf(rect);
@@ -237,7 +253,11 @@ export function OcclusionCanvas({ editor, disabled = false, detecting = false, v
           </button>
         </div>
       ) : variant === "focus" && !detecting ? (
-        <p className="io-tip">Drag on the picture to add a box · ⌫ deletes · arrows nudge · ⌘Z undoes</p>
+        <p className="io-tip">
+          {imageSize
+            ? "Drag to add a box · ⌘ + scroll zooms · Space + drag pans"
+            : "Drag on the picture to add a box · ⌫ deletes · arrows nudge · ⌘Z undoes"}
+        </p>
       ) : null}
     </div>
   );

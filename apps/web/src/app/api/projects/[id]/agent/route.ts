@@ -12,6 +12,7 @@ import {
   scanSource,
   speechLanguageCode,
   synthesizeSpeech,
+  generateCardImage,
   writeCards,
 } from "@deephaus/llm";
 import { parseGenerationSettings, resolveTtsVoice } from "@deephaus/shared";
@@ -131,9 +132,10 @@ export const POST = withApiTiming(async function POST(
     .single();
   if (!deck) return NextResponse.json({ error: "Deck not found" }, { status: 404 });
 
+  let settings: ReturnType<typeof parseGenerationSettings>;
   let snapshot;
   try {
-    const settings = parseGenerationSettings(deck.settings ?? {});
+    settings = parseGenerationSettings(deck.settings ?? {});
     snapshot = await loadDeckSnapshot(
       supabase,
       {
@@ -141,6 +143,7 @@ export const POST = withApiTiming(async function POST(
         name: deck.deck_name || deck.name || "Untitled deck",
         styleGuide: settings.styleGuide,
         detailLevel: settings.detailLevel,
+        cardTypes: settings.cardTypes,
       },
       body.view.hiddenIds,
     );
@@ -189,7 +192,15 @@ export const POST = withApiTiming(async function POST(
         level: body.qualityLevel,
         // Cards written in chat follow the learned style too; it is looked up once, on first use.
         write: async (input) =>
-          writeCards({ ...input, level: body.qualityLevel, keys, signal, style: await (learnedStyle ??= loadStyle()) }),
+          writeCards({
+            // The deck's chosen card types, unless the agent's request names one.
+            cardTypes: settings.cardTypes,
+            ...input,
+            level: body.qualityLevel,
+            keys,
+            signal,
+            style: await (learnedStyle ??= loadStyle()),
+          }),
         rewrite: (input) => rewriteCards({ ...input, level: body.qualityLevel, keys, signal }),
         audit: (input) => auditCards({ ...input, level: body.qualityLevel, keys, signal }),
         reserve: async (credits, kind) => {
@@ -215,6 +226,7 @@ export const POST = withApiTiming(async function POST(
       // The reading jobs run on the same level's model (High reads at Medium); the tools hold their credits.
       const base = { level: body.qualityLevel, keys, signal };
       const useMockSpeech = process.env.DEEPHAUS_USE_MOCK_LLM === "true" || !process.env.ELEVENLABS_API_KEY;
+      const useMockImages = process.env.DEEPHAUS_USE_MOCK_LLM === "true" || !process.env.OPENAI_API_KEY;
       const analyst: AgentAnalyst = {
         scan: (input) => scanSource({ ...input, ...base }),
         coverage: (input) => checkCoverage({ ...input, ...base }),
@@ -234,6 +246,16 @@ export const POST = withApiTiming(async function POST(
         occlusionCards: (sourceId, max) =>
           makeOcclusionCards(supabase, { userId, deckId, sourceId, max, requestId: `${writerRequest}:occlusion:${++writerCall}`, signal }),
         addSource: (url, title) => addWebSource(supabase, { deckId, url, title }),
+        drawImage: async (prompt) => {
+          const image = await generateCardImage({
+            prompt,
+            apiKey: process.env.OPENAI_API_KEY,
+            model: process.env.OPENAI_IMAGE_MODEL,
+            mock: useMockImages,
+            signal,
+          });
+          return { bytes: image.bytes, mimeType: image.mimeType, free: useMockImages };
+        },
       };
       // Links the person gave, in this message or earlier, and pages earlier replies cited (in the app's notes).
       const linkText = [body.message, ...body.history.map((turn) => (turn.role === "user" ? turn.text : (turn.note ?? "")))].join("\n");

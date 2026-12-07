@@ -27,7 +27,7 @@ export const DECK_JOIN =
 
 /**
  * Study ordinals of card `c`, mirroring expandCardToQueueItems and the
- * ordinal subquery in fetch_new_study_cards / count_new_study_cards: cloze -> distinct {{cN::}} for N in 1..9;
+ * ordinal subquery in fetch_new_study_cards / count_new_study_cards: cloze -> distinct {{cN::}} for N in 1..99;
  * image occlusion -> distinct ord (default 1) of enabled rects, or 0 when
  * there are none; anything else -> 0.
  */
@@ -36,7 +36,7 @@ const OCCLUSION_ORDINALS = `
     CASE WHEN json_type(r.value, '$.ord') IN ('integer', 'real')
       THEN CAST(json_extract(r.value, '$.ord') AS INTEGER)
       ELSE 1
-    END, 1), 9) AS ord
+    END, 1), 99) AS ord
   FROM json_each(
     CASE WHEN c.type = 'image-occlusion'
       AND json_valid(c.occlusion_data)
@@ -47,11 +47,23 @@ const OCCLUSION_ORDINALS = `
   WHERE r.type = 'object'
     AND COALESCE(json_type(r.value, '$.enabled'), '') != 'false'`;
 
+/** Cloze numbers 10–99, looked for only in a text that has a two-digit gap at all. */
+const TWO_DIGIT_CLOZE_NUMBERS = JSON.stringify(Array.from({ length: 90 }, (_, index) => index + 10));
+
 const CARD_ORDINALS = `
   SELECT n.value AS ord
   FROM json_each('[1,2,3,4,5,6,7,8,9]') n
   WHERE c.type = 'cloze'
     AND instr(lower(COALESCE(c.cloze_text, '')), '{{c' || n.value || '::') > 0
+  UNION ALL
+  -- One GLOB per card decides whether the 90 two-digit numbers are worth checking.
+  SELECT n.value AS ord
+  FROM json_each(
+    CASE WHEN c.type = 'cloze' AND lower(COALESCE(c.cloze_text, '')) GLOB '*{{c[1-9][0-9]::*'
+      THEN '${TWO_DIGIT_CLOZE_NUMBERS}'
+      ELSE '[]'
+    END) n
+  WHERE instr(lower(COALESCE(c.cloze_text, '')), '{{c' || n.value || '::') > 0
   UNION ALL
   SELECT io.ord FROM (${OCCLUSION_ORDINALS}) io
   UNION ALL

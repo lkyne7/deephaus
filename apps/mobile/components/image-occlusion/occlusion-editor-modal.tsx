@@ -1,5 +1,6 @@
 import {
   cardMediaDisplayUrlSized,
+  OCCLUSION_ORD_MAX,
   occlusionMode,
   occlusionRectOrd,
   type ImageOcclusionData,
@@ -463,7 +464,7 @@ function MaskFields({
             label: "Own card",
             sfIcon: "square.on.square.dashed" as const,
             onPress: () => {
-              if (!editor.separate(rect.id)) Alert.alert("All 9 cards are in use", "Join this mask to another card instead.");
+              if (!editor.separate(rect.id)) Alert.alert(`All ${OCCLUSION_ORD_MAX} cards are in use`, "Join this mask to another card instead.");
             },
           },
         ]

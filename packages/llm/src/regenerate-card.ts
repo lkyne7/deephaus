@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_CLOZE_DELETIONS } from "@deephaus/shared";
 import { requestHelperJson } from "./helper-model.js";
 import { normalizeClozeText, type LlmConfig } from "./generate.js";
 import { MARKDOWN_LATEX_RULES } from "./prompts.js";
@@ -180,7 +181,7 @@ export function sanitizeRegeneratedCard(
 
   const clozeText = normalizeClozeText(patch.cloze_text ?? "");
   const clozeNumbers = [...clozeText.matchAll(/\{\{c(\d+)::/g)].map((m) => Number(m[1]));
-  if (!clozeText || clozeNumbers.length === 0 || Math.max(...clozeNumbers) > 9) return null;
+  if (!clozeText || clozeNumbers.length === 0 || Math.max(...clozeNumbers) > MAX_CLOZE_DELETIONS) return null;
   const extra = cleanField(patch.extra);
   const unchanged =
     clozeText === (original.cloze_text ?? "").trim() && (extra ?? "") === (original.extra ?? "").trim();

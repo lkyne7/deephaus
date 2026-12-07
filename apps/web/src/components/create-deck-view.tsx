@@ -368,6 +368,9 @@ function cardScopePreview(card: DraftCard): string {
   return text.length > 48 ? `${text.slice(0, 47)}…` : text;
 }
 
+/** How often the card list refreshes while a reply left mid-turn may still be saving changes. */
+const LEFT_TURN_REFRESH_MS = 8000;
+
 type LoadDeckCardsOptions = {
   /** Append the next page (infinite scroll). */
   append?: boolean;
@@ -1025,6 +1028,26 @@ export function CreateDeckView({
     [],
   );
 
+  const followTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const followLeftTurn = useCallback(
+    (deckId: string, until: number) => {
+      if (followTimerRef.current) clearInterval(followTimerRef.current);
+      const stop = () => {
+        if (followTimerRef.current) clearInterval(followTimerRef.current);
+        followTimerRef.current = null;
+      };
+      followTimerRef.current = setInterval(() => {
+        if (projectIdRef.current !== deckId) return stop();
+        void loadDeckCards(deckId, { soft: true, preserveLoaded: true });
+        if (Date.now() > until) stop();
+      }, LEFT_TURN_REFRESH_MS);
+    },
+    [loadDeckCards],
+  );
+  useEffect(() => () => {
+    if (followTimerRef.current) clearInterval(followTimerRef.current);
+  }, []);
+
   const loadConversation = useCallback(async (deckId: string) => {
     let saved: unknown = null;
     try {
@@ -1047,9 +1070,12 @@ export function CreateDeckView({
       // History from an earlier visit isn't news.
       const lastAssistant = [...restored.messages].reverse().find((m) => m.role === "assistant");
       setChatSeenId(lastAssistant?.id ?? null);
+      // A reply left mid-turn keeps working on the server (drawing pictures can
+      // take a minute): refresh the cards until it must have finished.
+      if (restored.followUntil) followLeftTurn(deckId, restored.followUntil);
     }
     conversationDeckRef.current = deckId;
-  }, []);
+  }, [followLeftTurn]);
 
   const applyChoice = useCallback((choice: GenerationChoice) => {
     setDetailLevel(choice.detailLevel);
@@ -2327,7 +2353,7 @@ export function CreateDeckView({
               : entry,
           ),
           { id: messageId(), role: "user", text: message, sources: options.refs ?? [], scope: scopeLabel },
-          { id: replyId, role: "assistant", kind: "agent", status: "running", text: "", steps: [] },
+          { id: replyId, role: "assistant", kind: "agent", status: "running", text: "", steps: [], startedAt: Date.now() },
         ];
       });
       setEditRunning(true);
@@ -2391,6 +2417,11 @@ export function CreateDeckView({
             case "deleted":
             case "suspended":
             case "moved":
+              // A deck made for the move joins the deck menu straight away.
+              if (event.type === "moved" && event.deckId !== deckId) {
+                const moved = { id: event.deckId, name: event.deckName };
+                setExistingDecks((prev) => (prev.some((deck) => deck.id === moved.id) ? prev : [moved, ...prev]));
+              }
               applyAgentChange(event, record);
               patchAgentMessage(replyId, (m) => ({ ...m, changes: { ...changes } }));
               break;

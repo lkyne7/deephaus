@@ -20,6 +20,9 @@ import { clozeStepCount } from "@/lib/study/one-by-one";
 import { motionTokens, motionTransition, scaleIn } from "@/lib/motion";
 import "./card-study-preview.css";
 
+/** Past this many cards, the preview steps through them instead of a row of buttons. */
+const ORD_CHIP_LIMIT = 8;
+
 export type CardStudyPreviewCard = {
   type: "basic" | "cloze" | "image-occlusion";
   front: string | null;
@@ -422,21 +425,49 @@ function CardStudyPreviewContent({
         <div className="card-study-preview-dialog-header-actions">
           <div className="card-study-preview-controls">
             {showOrdPicker ? (
-              <div className="card-study-preview-ord" role="group" aria-label="Preview mask">
-                {activeOrds.map((ord) => (
-                  <button
-                    key={ord}
-                    type="button"
-                    className={`card-study-preview-ord-btn${ord === activeOrd ? " is-active" : ""}`}
-                    onClick={() =>
-                      card.type === "cloze" ? setClozeOrd(ord) : setOcclusionOrd(ord)
-                    }
-                    aria-pressed={ord === activeOrd}
-                  >
-                    {card.type === "cloze" ? `C${ord}` : ord}
-                  </button>
-                ))}
-              </div>
+              activeOrds.length > ORD_CHIP_LIMIT ? (
+                // Too many numbers for a row of buttons: step through them.
+                <div className="card-study-preview-ord" role="group" aria-label="Preview card">
+                  {(() => {
+                    const index = Math.max(0, activeOrds.indexOf(activeOrd));
+                    const go = (step: number) => {
+                      const next = activeOrds[(index + step + activeOrds.length) % activeOrds.length]!;
+                      if (card.type === "cloze") setClozeOrd(next);
+                      else setOcclusionOrd(next);
+                    };
+                    return (
+                      <>
+                        <button type="button" className="card-study-preview-ord-btn" aria-label="Previous card" onClick={() => go(-1)}>
+                          <i className="ri-arrow-left-s-line" aria-hidden />
+                        </button>
+                        <span className="card-study-preview-ord-count" aria-live="polite">
+                          {card.type === "cloze" ? `C${activeOrd}` : `Mask ${activeOrd}`}
+                          <span> of {activeOrds.length}</span>
+                        </span>
+                        <button type="button" className="card-study-preview-ord-btn" aria-label="Next card" onClick={() => go(1)}>
+                          <i className="ri-arrow-right-s-line" aria-hidden />
+                        </button>
+                      </>
+                    );
+                  })()}
+                </div>
+              ) : (
+                <div className="card-study-preview-ord" role="group" aria-label="Preview mask">
+                  {activeOrds.map((ord) => (
+                    <button
+                      key={ord}
+                      type="button"
+                      className={`card-study-preview-ord-btn${ord === activeOrd ? " is-active" : ""}`}
+                      onClick={() =>
+                        card.type === "cloze" ? setClozeOrd(ord) : setOcclusionOrd(ord)
+                      }
+                      aria-pressed={ord === activeOrd}
+                    >
+                      {card.type === "cloze" ? `C${ord}` : ord}
+                    </button>
+                  ))}
+                </div>
+              )
             ) : null}
           </div>
           <button

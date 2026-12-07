@@ -6,6 +6,7 @@ import {
   markdownToRichTextJson,
   richTextToMarkdown,
   safeCardLinkHref,
+  usedClozeNumbers,
 } from "@deephaus/rich-text";
 import { Editor, getMarkRange, type Extensions } from "@tiptap/core";
 import { useDOMImperativeHandle, type DOMImperativeFactory, type DOMProps } from "expo/dom";
@@ -64,6 +65,7 @@ function snapshot(editor: Editor): RichFieldState {
       ? {
           id: String(clozeAttrs.id ?? "c1"),
           hint: clozeAttrs.hint ? String(clozeAttrs.hint) : null,
+          numbers: usedClozeNumbers(editor),
         }
       : null,
     link: linkHref,

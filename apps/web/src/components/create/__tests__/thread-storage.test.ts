@@ -57,6 +57,18 @@ describe("conversation storage", () => {
     expect(restoreConversation(saved)?.messages[0]).toMatchObject({ canUndo: false });
   });
 
+  it("keeps following an assistant turn left minutes ago, and not one left long ago", () => {
+    const reply = (startedAt: number): ThreadMessage => ({ id: `r${startedAt}`, role: "assistant", kind: "agent", status: "running", text: "", steps: [], startedAt });
+    const now = 1_000_000_000;
+    const recent = restoreConversation(serializeConversation([reply(now - 60_000)], new Map()), new Map(), now)!;
+    expect(recent.followUntil).toBe(now - 60_000 + 300_000);
+    expect(recent.messages[0]).toMatchObject({ status: "error", error: expect.stringContaining("Anything it finishes shows up in the deck") });
+
+    const old = restoreConversation(serializeConversation([reply(now - 600_000)], new Map()), new Map(), now)!;
+    expect(old.followUntil).toBeUndefined();
+    expect(old.messages[0]).toMatchObject({ error: expect.stringContaining("Any changes it finished are in the deck") });
+  });
+
   it("replaces in-flight work with a note", () => {
     const saved = serializeConversation(
       [

@@ -30,6 +30,7 @@ export function clozePaletteForOrd(
   mode: "light" | "dark",
 ): ClozePalette {
   const palettes = mode === "dark" ? clozePalettesDark : clozePalettesLight;
-  const index = Math.min(Math.max(ord, 1), 9) - 1;
+  // Nine tones, repeating: c10 looks like c1.
+  const index = (Math.max(Math.floor(ord), 1) - 1) % palettes.length;
   return palettes[index]!;
 }

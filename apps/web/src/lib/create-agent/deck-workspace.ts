@@ -20,6 +20,7 @@ import {
 import {
   MAX_STYLE_GUIDE_CHARS,
   qualityLevelLabel,
+  type CardMix,
   type DetailLevel,
   type QualityLevel,
   type SourceType,
@@ -91,6 +92,8 @@ export type DeckSnapshot = {
   styleGuide: string;
   /** How densely generation covers a source, for outline estimates. */
   detailLevel: DetailLevel;
+  /** The card types chosen in the deck's settings (the writer follows them too). */
+  cardTypes?: CardMix[];
 };
 
 /** A credit hold for one card-writer call. */
@@ -112,7 +115,7 @@ export interface AgentWriter {
   reserve(credits: number, kind: WriterKind): Promise<WriterCharge>;
 }
 
-export type WriterKind = "write" | "rewrite" | "audit" | "scan" | "organize" | "speech";
+export type WriterKind = "write" | "rewrite" | "audit" | "scan" | "organize" | "speech" | "image";
 
 const LOAD_PAGE = 1000;
 /** Decks larger than this load their newest cards only. */
@@ -392,6 +395,15 @@ export function describeContext(deck: DeckSnapshot, view: AgentView, options: { 
       ? `Style guide (the deck's lasting card-writing instructions):\n"""\n${deck.styleGuide}\n"""`
       : "Style guide: none yet",
   );
+  const types = deck.cardTypes ?? [];
+  if (types.length) {
+    const named = types.includes("basic") && types.includes("cloze")
+      ? "both basic and cloze (a mix)"
+      : types.includes("cloze")
+        ? "cloze (fill in the blank) only"
+        : "basic (front/back) only";
+    lines.push(`Card types chosen in the deck's settings: ${named}. Write these unless the person asks for another type.`);
+  }
   const selection = view.selection?.text?.trim();
   if (selection) {
     const from = view.selection?.sourceTitle?.trim() || (view.selection?.sourceId ? titles.get(view.selection.sourceId) : null);
@@ -510,7 +522,7 @@ function sourceTitle(row: { title: string | null; type: string }): string {
  */
 export async function loadDeckSnapshot(
   supabase: SupabaseClient,
-  deck: { id: string; name: string; styleGuide?: string | null; detailLevel?: DetailLevel },
+  deck: { id: string; name: string; styleGuide?: string | null; detailLevel?: DetailLevel; cardTypes?: CardMix[] },
   hiddenIds: readonly string[] = [],
 ): Promise<DeckSnapshot> {
   const rows: CardRow[] = [];
@@ -590,6 +602,7 @@ export async function loadDeckSnapshot(
     sources,
     styleGuide: deck.styleGuide?.trim() ?? "",
     detailLevel: deck.detailLevel ?? "medium",
+    cardTypes: deck.cardTypes,
   };
 }
 

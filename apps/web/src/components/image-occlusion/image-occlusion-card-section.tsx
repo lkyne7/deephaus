@@ -357,10 +357,9 @@ export function ImageOcclusionCardSection({
           <strong>
             {editor.groups.length} card{editor.groups.length === 1 ? "" : "s"}
           </strong>
-          {" · "}
-          {data.mode === "hide-one" ? "Hide one, guess one" : "Hide all, guess one"}
         </span>
         <button type="button" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+          <i className={uploading ? "ri-loader-4-line icon-spin" : "ri-image-edit-line"} aria-hidden />
           {uploading ? "Uploading…" : "Change picture"}
         </button>
       </div>

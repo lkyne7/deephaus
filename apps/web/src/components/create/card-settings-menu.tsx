@@ -216,9 +216,10 @@ export function CardSettingsMenu({
           role="menuitemcheckbox"
           icon={option.icon}
           label={option.label}
-          description={lastOne ? "Keep at least one card type." : option.description}
+          description={option.description}
           checked={selected}
           locked={lastOne}
+          lockedHint="Keep at least one card type."
           onClick={() => {
             if (!lastOne) controls.onToggleCardType(option.value);
           }}
@@ -449,6 +450,7 @@ function OptionItem({
   description,
   checked,
   locked,
+  lockedHint,
   onClick,
 }: {
   role: "menuitemradio" | "menuitemcheckbox";
@@ -457,6 +459,8 @@ function OptionItem({
   description: string;
   checked: boolean;
   locked?: boolean;
+  /** Hover text saying why a locked option can't be changed. */
+  lockedHint?: string;
   onClick: () => void;
 }) {
   return (
@@ -465,6 +469,7 @@ function OptionItem({
       role={role}
       aria-checked={checked}
       aria-disabled={locked || undefined}
+      title={locked ? lockedHint : undefined}
       className="dh-menu-item dhc-option"
       onClick={onClick}
     >

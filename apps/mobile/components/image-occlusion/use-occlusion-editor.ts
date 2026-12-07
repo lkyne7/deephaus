@@ -108,7 +108,7 @@ export function useOcclusionEditor(data: ImageOcclusionData, onChange: (next: Im
     [update],
   );
 
-  /** Give a box its own card (the lowest free number); false when all 9 cards are taken. */
+  /** Give a box its own card (the lowest free number); false when every card number is taken. */
   const separate = useCallback(
     (id: string) => {
       const ord = nextFreeOcclusionOrd(dataRef.current.rects, id);

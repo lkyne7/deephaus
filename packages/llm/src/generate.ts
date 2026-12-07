@@ -13,6 +13,7 @@ import {
   type TextChunk,
   MAX_CARDS_PER_JOB,
   DETAIL_LEVEL_CARDS_PER_1K,
+  MAX_CLOZE_DELETIONS,
 } from "@deephaus/shared";
 import { buildSystemPrompt, buildUserPrompt, buildTopicSystemPrompt, buildTopicUserPrompt } from "./prompts.js";
 import { requestJson, resolveGenerationModel, type GenerationModel } from "./generation-models.js";
@@ -123,7 +124,7 @@ function sanitizeCard(
   const clozeNumbers = [...clozeText.matchAll(/\{\{c(\d+)::/g)].map((m) =>
     Number(m[1]),
   );
-  if (clozeNumbers.length === 0 || Math.max(...clozeNumbers) > 9) return null;
+  if (clozeNumbers.length === 0 || Math.max(...clozeNumbers) > MAX_CLOZE_DELETIONS) return null;
 
   return {
     type: "cloze",

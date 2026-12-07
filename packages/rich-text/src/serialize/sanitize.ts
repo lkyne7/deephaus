@@ -74,6 +74,7 @@ const TAG_ALLOWED_ATTRS: Record<string, Set<string>> = {
   audio: new Set(["src", "title", "controls", "preload"]),
   span: new Set([
     "data-cloze-id",
+    "data-cloze-n",
     "data-cloze-hint",
     "data-cloze-revealed",
     "data-cloze-next",

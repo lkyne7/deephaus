@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 import type { Database, SqlValue } from "sql.js";
 import { getSql } from "./sql.js";
-import { occlusionFromAnkiCloze, type OcclusionMode, type OcclusionRect } from "@deephaus/shared";
+import { MAX_CLOZE_DELETIONS, occlusionFromAnkiCloze, type OcclusionMode, type OcclusionRect } from "@deephaus/shared";
 import { ankiFieldToText, extractMediaFilenames } from "./anki-html.js";
 import { ankiCardToFsrs, type FsrsReviewFields } from "./anki-scheduling.js";
 import { ankiRevlogToFsrsLogs, type AnkiRevlogRow, type FsrsReviewLogFields } from "./anki-revlog.js";
@@ -83,7 +83,7 @@ export interface ParsedApkg {
     occlusionNotesSkipped: number;
     /** Occlusion shapes left out because their group is above C9. */
     occlusionShapesSkipped: number;
-    /** Cloze deletions numbered above c9, which are imported as text but make no study card. */
+    /** Cloze deletions numbered above c99, which are imported as text but make no study card. */
     clozeOrdinalsSkipped: number;
   };
 }
@@ -107,8 +107,8 @@ export type ApkgZipInput = Uint8Array | NodeJS.ReadableStream;
 
 const CLOZE_MARKER = /\{\{c\d+::/;
 const OCCLUSION_SHAPE = /\{\{c(\d+)::image-occlusion:(?:rect|ellipse|polygon)\b/g;
-/** DeepHaus stores cloze groups 1–9 (review RPCs reject higher ords). */
-const MAX_IMPORT_CLOZE_ORD = 9;
+/** The highest cloze group a card can study (review RPCs reject higher ords). */
+const MAX_IMPORT_CLOZE_ORD = MAX_CLOZE_DELETIONS;
 /** Anki's `StockNotetype.OriginalStockKind.IMAGE_OCCLUSION`. */
 const STOCK_KIND_IMAGE_OCCLUSION = 6;
 /**
@@ -641,7 +641,7 @@ export async function parseApkgCollectionBytes(
           const clozeOrd = c.ord + 1;
           if (seenOrd.has(clozeOrd)) continue;
           seenOrd.add(clozeOrd);
-          // A review row above c9 could be queued but never graded.
+          // A review row above the cloze limit could be queued but never graded.
           if (clozeOrd > MAX_IMPORT_CLOZE_ORD) {
             clozeOrdinalsSkipped += 1;
             continue;

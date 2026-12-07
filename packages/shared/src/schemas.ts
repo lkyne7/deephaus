@@ -457,7 +457,13 @@ export interface CardSourceLocation {
   externalUrl: string | null;
 }
 
-export const MAX_CLOZE_DELETIONS = 9;
+/**
+ * The highest cloze number a card may use ({{c1::}} … {{c99::}}); each number is
+ * its own study card. Image-occlusion groups share the limit. The database's
+ * study functions hold gaps 0–99 as a bit(100) mask, so raising this needs a
+ * migration there too.
+ */
+export const MAX_CLOZE_DELETIONS = 99;
 export const MAX_CARD_IMAGE_BYTES = 5 * 1024 * 1024;
 export const CARD_IMAGE_MIME_TYPES = [
   "image/jpeg",

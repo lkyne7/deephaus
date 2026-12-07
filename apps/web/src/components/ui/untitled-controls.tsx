@@ -59,6 +59,10 @@ export type UntitledMenuOption = {
   value: string;
   label: string;
   icon?: string;
+  /** A second line under the label in the menu. */
+  description?: string;
+  /** A shorter label for the trigger, where the full one won't fit. */
+  triggerLabel?: string;
 };
 
 type UntitledMenuSelectProps = {
@@ -72,6 +76,12 @@ type UntitledMenuSelectProps = {
   wrapperStyle?: CSSProperties;
   /** Menu panel width in px (default 320). */
   menuWidth?: number;
+  /** Open the menu above the trigger, for controls at the bottom of a view. */
+  placement?: "below" | "above";
+  /** Line the menu up with the trigger's left or right edge. */
+  align?: "start" | "end";
+  /** Hover text for the trigger. */
+  title?: string;
 };
 
 /** Custom dropdown matching the Create page deck switcher (with grey item hover). */
@@ -84,6 +94,9 @@ export function UntitledMenuSelect({
   "aria-label": ariaLabel,
   wrapperStyle,
   menuWidth = 320,
+  placement = "below",
+  align = "start",
+  title,
 }: UntitledMenuSelectProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -118,10 +131,11 @@ export function UntitledMenuSelect({
         aria-expanded={open}
         aria-controls={menuId}
         aria-label={ariaLabel}
+        title={title}
         onClick={() => setOpen((v) => !v)}
       >
         {icon ? <i className={icon} aria-hidden /> : null}
-        <span className="untitled-menu-select__label">{selected?.label ?? ""}</span>
+        <span className="untitled-menu-select__label">{selected?.triggerLabel ?? selected?.label ?? ""}</span>
         <i
           className={`${open ? "ri-arrow-up-s-line" : "ri-arrow-down-s-line"} untitled-menu-select__caret`}
           aria-hidden
@@ -133,7 +147,7 @@ export function UntitledMenuSelect({
           id={menuId}
           role="menu"
           aria-label={ariaLabel}
-          className="untitled-menu-select__menu"
+          className={`untitled-menu-select__menu${placement === "above" ? " is-above" : ""}${align === "end" ? " is-end" : ""}`}
           style={{ width: menuWidth, maxWidth: `min(${menuWidth}px, 90vw)` }}
         >
           {options.map((opt) => {
@@ -151,7 +165,14 @@ export function UntitledMenuSelect({
                 }}
               >
                 {opt.icon ? <i className={`${opt.icon} dh-menu-item__icon`} aria-hidden /> : null}
-                <span className="dh-menu-item__label">{opt.label}</span>
+                {opt.description ? (
+                  <span className="untitled-menu-select__copy">
+                    <span className="dh-menu-item__label">{opt.label}</span>
+                    <small>{opt.description}</small>
+                  </span>
+                ) : (
+                  <span className="dh-menu-item__label">{opt.label}</span>
+                )}
                 {active ? <i className="ri-check-line dh-menu-item__check" aria-hidden /> : null}
               </button>
             );

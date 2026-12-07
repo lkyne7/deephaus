@@ -80,7 +80,7 @@ describe("POST /api/cards/[id]/occlusion/auto-detect ordinals", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps every detected region, sharing the 9 groups in reading order beyond 9", async () => {
+  it("gives each of 11 detected regions its own card, in reading order", async () => {
     detectOcclusionRectsByOcr.mockResolvedValue(
       Array.from({ length: 11 }, (_, i) => region(i + 1)),
     );
@@ -92,7 +92,7 @@ describe("POST /api/cards/[id]/occlusion/auto-detect ordinals", () => {
     const body = await response.json();
 
     const ords = body.occlusion_data.rects.map((rect: { ord: number }) => rect.ord);
-    expect(ords).toEqual([1, 1, 2, 3, 4, 5, 5, 6, 7, 8, 9]);
+    expect(ords).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect(body.added).toBe(11);
     expect(updates[0].occlusion_data).toEqual(body.occlusion_data);
     expect(reconcile).toHaveBeenCalledWith(
