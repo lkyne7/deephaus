@@ -16,40 +16,50 @@ export interface GenerationModel {
  * The model behind each quality level. Users only ever see the level.
  *
  * From blind two-judge grading (Claude Opus 5.5 and GPT-6.x Sol) using
- * packages/llm/scripts/grade-cards.ts:
- * - low: Haiku 5.5, low effort, 78.9 at $0.23 per 1,000 cards (2026-11-08).
- * - medium: GPT-6.1 Terra, medium effort: 84.4 at $1.21 per 1,000 cards
- *   (2026-11-08). Re-graded on 2026-12-07 against Sonnet 5.5 on 519 cards
- *   from two medical textbooks: Terra @medium 77.7 (16% broken cards, $6.05
- *   a book), Terra @low 73.6, Sonnet @low 69.4 and @medium 69.0 (30% broken,
- *   more multi-fact and long-answer cards, about $13.50 a book).
- * - high: Opus 5.5, low effort, 86.3 at $4.39. Best overall, with the widest
- *   coverage of each passage's key concepts.
- * Nothing scored measurably above Opus at low effort: Opus at medium and high
- * effort scored 86.2 and 85.4, Fable 5.1 84.6 at $10.65 and GPT-6 Astra 82.9
- * at $12.73, so there is no level above high.
+ * packages/llm/scripts/grade-cards.ts. The latest round (2026-12-07) graded
+ * 1,585 cards from two medical textbooks, Guyton and Rosen's:
+ * - low: Haiku 5.5, low effort: 71.1 at $1.01 a book. GPT-6 Luna at medium
+ *   and high effort (69.5, 68.8) and Haiku at medium effort (68.7) scored no
+ *   higher. Terra at low effort scored 74.0 but costs about four times as much.
+ * - medium: GPT-6.1 Terra, medium effort: 77.5 at $6.05 a book, against
+ *   Sonnet 5.5 at 69.0 to 69.4 for about $13.50.
+ * - high: GPT-6.2 Sol, medium effort: 80.7 with 10% broken cards at $8.95 a
+ *   book. It replaced Opus 5.5 at low effort, which scored 73.8 with 30%
+ *   broken cards at $32. Both judges scored Sol about 80, while they split on
+ *   Opus (88 and 59). GPT-6.2 Astra (82.6, $30) and Fable 5.2 (77.5, $58)
+ *   cost far more for no clear gain. Opus writes about twice as many cards,
+ *   so it covers more of each passage; Sol writes fewer, cleaner ones.
  */
 export const GENERATION_MODELS: Record<QualityLevel, GenerationModel> = {
   low: { provider: "anthropic", model: "claude-haiku-5-5", effort: "low" },
   medium: { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
-  high: { provider: "anthropic", model: "claude-opus-5-5", effort: "low" },
+  high: { provider: "openai", model: "gpt-6.2-sol", effort: "medium" },
 };
 
 /**
- * The OpenAI model that stands in for each Claude model: the newest OpenAI
- * model at the same tier. It runs when the server has no Anthropic key, and
- * when a Claude request fails outright (after the SDK's own retries).
+ * The model from the other provider that stands in for each model at the same
+ * tier. It runs when the server has no key for the first model's provider,
+ * and when a request fails outright (after the SDK's own retries).
  */
-export const OPENAI_BACKUPS: Readonly<Record<string, GenerationModel>> = {
+export const BACKUP_MODELS: Readonly<Record<string, GenerationModel>> = {
   "claude-haiku-5-5": { provider: "openai", model: "gpt-6-luna", effort: "high" },
   "claude-sonnet-5-5": { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
   "claude-opus-5-5": { provider: "openai", model: "gpt-6.2-sol", effort: "medium" },
+  "gpt-6-luna": { provider: "anthropic", model: "claude-haiku-5-5", effort: "low" },
+  "gpt-6.1-terra": { provider: "anthropic", model: "claude-sonnet-5-5", effort: "low" },
+  "gpt-6.2-sol": { provider: "anthropic", model: "claude-opus-5-5", effort: "low" },
 };
 
-/** The OpenAI backup for a Claude model; a Claude model without its own entry gets Terra. */
-export function openAIBackup(model: GenerationModel): GenerationModel | undefined {
-  if (model.provider !== "anthropic") return undefined;
-  return OPENAI_BACKUPS[model.model] ?? OPENAI_BACKUPS["claude-sonnet-5-5"];
+/** The backup for a model; a model without its own entry gets the other provider's middle tier. */
+export function backupModel(model: GenerationModel): GenerationModel {
+  return (
+    BACKUP_MODELS[model.model] ??
+    BACKUP_MODELS[model.provider === "anthropic" ? "claude-sonnet-5-5" : "gpt-6.1-terra"]!
+  );
+}
+
+export function hasProviderKey(model: GenerationModel, keys: GenerationKeys): boolean {
+  return Boolean(model.provider === "anthropic" ? keys.anthropicApiKey : keys.openaiApiKey);
 }
 
 /** `openai:gpt-6-luna@medium` or `anthropic:claude-opus-5-5@low`. */
@@ -66,8 +76,8 @@ export interface GenerationKeys {
 
 /**
  * The model for a level. `GENERATION_MODEL_<LEVEL>` (for example
- * `GENERATION_MODEL_HIGH=anthropic:claude-opus-5-5@medium`) overrides the
- * default, and a Claude level runs on its OpenAI backup when there is no Anthropic key.
+ * `GENERATION_MODEL_HIGH=anthropic:claude-opus-5-5@low`) overrides the
+ * default, and a level runs on its backup when there is no key for its provider.
  */
 export function resolveGenerationModel(
   level: QualityLevel,
@@ -75,8 +85,14 @@ export function resolveGenerationModel(
   env: Record<string, string | undefined> = process.env,
 ): GenerationModel {
   const chosen = parseGenerationModel(env[`GENERATION_MODEL_${level.toUpperCase()}`]) ?? GENERATION_MODELS[level];
-  if (chosen.provider === "anthropic" && !keys.anthropicApiKey) return openAIBackup(chosen)!;
-  return chosen;
+  return withAvailableKey(chosen, keys);
+}
+
+/** The model itself, or its backup when only the backup's provider has a key. */
+export function withAvailableKey(model: GenerationModel, keys: GenerationKeys): GenerationModel {
+  if (hasProviderKey(model, keys)) return model;
+  const backup = backupModel(model);
+  return hasProviderKey(backup, keys) ? backup : model;
 }
 
 /**
@@ -132,10 +148,10 @@ export interface JsonResponse {
 }
 
 /**
- * One structured-output request to the provider behind `model`. When a Claude
- * request fails outright (an outage, or retries used up) and there is an
- * OpenAI key, it runs once more on the model's OpenAI backup. A refusal or a
- * cut-off answer is the model's own result and is not retried.
+ * One structured-output request to the provider behind `model`. When the
+ * request fails outright (an outage, or retries used up) and there is a key
+ * for the other provider, it runs once more on the model's backup. A refusal
+ * or a cut-off answer is the model's own result and is not retried.
  */
 export async function requestJson(
   model: GenerationModel,
@@ -143,8 +159,8 @@ export async function requestJson(
   request: JsonRequest,
 ): Promise<JsonResponse> {
   const first = await requestOnce(model, keys, request);
-  const backup = openAIBackup(model);
-  if (!first.failed || !backup || !keys.openaiApiKey || request.signal?.aborted) return first.response;
+  const backup = backupModel(model);
+  if (!first.failed || !hasProviderKey(backup, keys) || request.signal?.aborted) return first.response;
   console.warn(`[llm] ${model.model} failed (${first.response.error}); retrying on ${backup.model}`);
   const second = await requestOnce(backup, keys, request);
   return { ...second.response, tokenUsage: first.response.tokenUsage + second.response.tokenUsage };

@@ -8,7 +8,7 @@ import type {
 } from "@deephaus/shared";
 import { EXPLAIN_HINT_COUNT, normalizeCardText } from "@deephaus/shared";
 import {
-  openAIBackup,
+  withAvailableKey,
   parseGenerationModel,
   requestJson,
   type GenerationKeys,
@@ -80,9 +80,7 @@ export function resolveTutorModel(
   env: Record<string, string | undefined> = process.env,
 ): GenerationModel {
   const chosen = parseGenerationModel(env.TUTOR_MODEL) ?? TUTOR_MODEL;
-  if (chosen.provider === "anthropic" && !keys.anthropicApiKey) return openAIBackup(chosen)!;
-  if (chosen.provider === "openai" && !keys.openaiApiKey && keys.anthropicApiKey) return TUTOR_MODEL;
-  return chosen;
+  return withAvailableKey(chosen, keys);
 }
 
 export function modelLabel(model: GenerationModel): string {
