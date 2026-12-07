@@ -31,9 +31,9 @@ describe("quality levels", () => {
     expect(creditsForCards(0, "high")).toBe(0);
   });
 
-  it("runs every level on Claude, each with its OpenAI counterpart as backup", () => {
+  it("runs Low and High on Claude with OpenAI backups, and Medium on Terra", () => {
     expect(GENERATION_MODELS.low.model).toBe("claude-haiku-5-5");
-    expect(GENERATION_MODELS.medium.model).toBe("claude-sonnet-5-5");
+    expect(GENERATION_MODELS.medium).toEqual({ provider: "openai", model: "gpt-6.1-terra", effort: "medium" });
     expect(GENERATION_MODELS.high.model).toBe("claude-opus-5-5");
     expect(OPENAI_BACKUPS["claude-haiku-5-5"]!.model).toBe("gpt-6-luna");
     expect(OPENAI_BACKUPS["claude-sonnet-5-5"]!.model).toBe("gpt-6.1-terra");
@@ -42,7 +42,9 @@ describe("quality levels", () => {
 
   it("falls back to OpenAI for Claude levels when no Anthropic key is set", () => {
     for (const level of ["low", "medium", "high"] as const) {
-      expect(resolveGenerationModel(level, { openaiApiKey: "k" }, {})).toEqual(OPENAI_BACKUPS[GENERATION_MODELS[level].model]);
+      const model = GENERATION_MODELS[level];
+      expect(resolveGenerationModel(level, { openaiApiKey: "k" }, {}))
+        .toEqual(model.provider === "anthropic" ? OPENAI_BACKUPS[model.model] : model);
       expect(resolveGenerationModel(level, { openaiApiKey: "k", anthropicApiKey: "a" }, {})).toEqual(GENERATION_MODELS[level]);
     }
   });
@@ -69,12 +71,24 @@ describe("quality levels", () => {
     expect(result.cards).toHaveLength(1);
   });
 
-  it("sends an OpenAI backup level without temperature", async () => {
-    await generateCardsFromChunks([chunk], parseGenerationSettings({ qualityLevel: "medium" }), { apiKey: "openai-key" });
+  it("sends Medium to Terra without temperature, even with an Anthropic key", async () => {
+    await generateCardsFromChunks(
+      [chunk],
+      parseGenerationSettings({ qualityLevel: "medium" }),
+      { apiKey: "openai-key", anthropicApiKey: "anthropic-key" },
+    );
+    expect(anthropicStream).not.toHaveBeenCalled();
     const request = openaiCreate.mock.calls[0]![0];
     expect(request.model).toBe("gpt-6.1-terra");
     expect(request.reasoning_effort).toBe("medium");
     expect(request).not.toHaveProperty("temperature");
+  });
+
+  it("sends a Claude level to its OpenAI backup without an Anthropic key", async () => {
+    await generateCardsFromChunks([chunk], parseGenerationSettings({ qualityLevel: "low" }), { apiKey: "openai-key" });
+    const request = openaiCreate.mock.calls[0]![0];
+    expect(request.model).toBe("gpt-6-luna");
+    expect(request.reasoning_effort).toBe("high");
   });
 
   it("retries a failed Claude request on its OpenAI backup", async () => {

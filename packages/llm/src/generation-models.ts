@@ -15,13 +15,14 @@ export interface GenerationModel {
 /**
  * The model behind each quality level. Users only ever see the level.
  *
- * From blind two-judge grading (Claude Opus 5.5 and GPT-6.1 Sol) of 2,886
- * cards from two textbooks against the card-writing research, using
- * packages/llm/scripts/grade-cards.ts (2026-11-08):
- * - low: Haiku 5.5, low effort, 78.9 at $0.23 per 1,000 cards.
- * - medium: Sonnet 5.5, medium effort, 72.7-78.7 across two rounds; about
- *   half the price of Opus. GPT-6.1 Terra (84.4 at $1.21) ran here until
- *   2026-12-07 and is now Sonnet's OpenAI backup.
+ * From blind two-judge grading (Claude Opus 5.5 and GPT-6.x Sol) using
+ * packages/llm/scripts/grade-cards.ts:
+ * - low: Haiku 5.5, low effort, 78.9 at $0.23 per 1,000 cards (2026-11-08).
+ * - medium: GPT-6.1 Terra, medium effort: 84.4 at $1.21 per 1,000 cards
+ *   (2026-11-08). Re-graded on 2026-12-07 against Sonnet 5.5 on 519 cards
+ *   from two medical textbooks: Terra @medium 77.7 (16% broken cards, $6.05
+ *   a book), Terra @low 73.6, Sonnet @low 69.4 and @medium 69.0 (30% broken,
+ *   more multi-fact and long-answer cards, about $13.50 a book).
  * - high: Opus 5.5, low effort, 86.3 at $4.39. Best overall, with the widest
  *   coverage of each passage's key concepts.
  * Nothing scored measurably above Opus at low effort: Opus at medium and high
@@ -30,7 +31,7 @@ export interface GenerationModel {
  */
 export const GENERATION_MODELS: Record<QualityLevel, GenerationModel> = {
   low: { provider: "anthropic", model: "claude-haiku-5-5", effort: "low" },
-  medium: { provider: "anthropic", model: "claude-sonnet-5-5", effort: "medium" },
+  medium: { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
   high: { provider: "anthropic", model: "claude-opus-5-5", effort: "low" },
 };
 
