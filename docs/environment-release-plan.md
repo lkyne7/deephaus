@@ -2483,3 +2483,24 @@ Release source: `42738241` on `main` (#173, merged on top of #172's release `fbf
 **Not tested:** the signed-in Home page on the production build; the desktop app.
 
 Rollback reference: web `dpl_BzGCLv45mRG8xTxBWYFKmvRXRxVK` (source `fbf94ca0`, the #172 release).
+
+## Web release — December 7, 2026: agent card pictures, 99 clozes, occlusion editor restyle
+
+Release source: `7bfd716a` on `main` (#174, merged on top of #173's release `42738241`). Web plus the phone side (which reaches testers only in a new TestFlight build). Migration `20261227120000_cloze_deletions_up_to_99` on staging (`20261204193516`) and production (`20261207170811`) before the deploys. No PowerSync change, no worker change, no environment change (production and staging already have `OPENAI_API_KEY`; `gpt-image-2` is the default image model).
+
+- **Pictures on cards:** the Create agent's new `find_images` / `add_images` tools put a picture on a card's front or back (Extra for cloze cards). Sources, in this order: the deck's source figures, then Wikipedia lead pictures and Wikimedia Commons (free licences only, with a credit line), then a `gpt-image-2` drawing at low quality for 3 credits each. The agent draws only after searching, or when asked to draw. Pictures are copied into `card-media/<user>/<card>/`; the chat's Undo removes them.
+- **Leaving mid-turn:** a reopened Create page refreshes its cards for up to five minutes after a turn that was still running.
+- **99 clozes and occlusion groups:** study gaps are `bit(100)` instead of an int mask. `get_study_deck_summaries`, `get_new_study_cards`, `exam_units` and `apply_card_review` are replaced; the `*_ord_mask` helpers are dropped. Names, arguments and results the app calls are unchanged, so older builds keep working. Editors, Anki import, generation and the offline study queries follow.
+- **Also:** image occlusion editor restyle; the Blanks card style makes fill-in-the-blank cards; moved-into decks show in the deck dropdown.
+
+**Validation:** `pnpm typecheck` and `pnpm lint` (warnings only). Web vitest 206 files, 1,444 tests; mobile 386; anki-import 56; local-db 125; rich-text 115; scheduling 136. Launch suite 142 node + 656 vitest tests; three launch tests that encoded the 9-gap limit were updated, and a new PGlite test covers c10–c99, groups 10–99 and the c100 limit. GitHub Launch checks passed on the PR.
+
+**Migration:** before applying it to production, `md5(prosrc)` of the seven functions it replaces or drops matched the repo's latest definitions, and `apply_card_review_legacy` plus the review tables' check constraints matched staging, which already holds 37 reviews past gap 9. After applying it, the eight functions' fingerprints are identical on staging and production. Deck counts for the largest production account (29,094 cards) took 0.3 s, and Postgres logged no ERROR or FATAL afterwards.
+
+**Staging:** `dpl_5UDKSeoa8iw2nkKHFHum1XANu52A`, serving release ID `7bfd716a…`; `/login` 200. `/api/health` 503 with both workers down (they run on Luke's Mac and were off; the database is ok). A signed-in agent request with the kept test account ("Add a picture of pepsin to the back of the open card") searched first, added the Pepsin article's Wikipedia lead picture with its Commons credit line in 9 s, and the stored picture served as a 200 PNG. The card was set back to its text afterwards.
+
+**Production:** `dpl_BheAtT5u14VvyBVvhyLKVLVbPkTH`, aliases `deephaus.ai` and `www.deephaus.ai`. `/login` 200 serving the new `dpl` id and release ID; `/api/health` 200 (database, extraction and Anki workers ok). The Web app UI fixes session held its releases by agreement until this record.
+
+**Not tested:** signed-in pages and a drawn picture on the production build; the phone; the desktop app.
+
+Rollback reference: web `dpl_2cmaUGWYYbSkSDUSRBVovyxf9Nrr` (source `42738241`, the #173 release). Rolling back the web leaves the migration in place, which older builds work with.
