@@ -781,6 +781,20 @@
   background: transparent;
 }
 
+/* The open card floats 12px into its column (.dhc-side's margin), so the grab
+   strip moves onto the card's left edge: 4px outside it and 8px over its border,
+   like the Cards and Decks panel handle (.dh-bench-resizer). */
+.dhc-workspace__splitter--quiet::before {
+  inset: 12px auto;
+  left: 9px;
+  width: 12px;
+}
+
+.dhc-workspace__splitter--quiet > span {
+  position: relative;
+  left: 12px;
+}
+
 .dhc-workspace__splitter--quiet.is-closed {
   visibility: hidden;
 }
@@ -1277,20 +1291,13 @@
   background: var(--accent);
 }
 
-/* The app's search box (.untitled-search), sized to the header's 32px controls. */
+/* The app's search box (.untitled-search), sharing the header row. */
 .dhc-search {
   flex: 1;
   flex-shrink: 1;
   min-width: 60px;
   max-width: 260px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 9px;
   cursor: text;
-}
-
-.dhc-search > i {
-  font-size: 15px;
 }
 
 .dhc-filterbar {
@@ -1300,31 +1307,13 @@
   padding: 0 16px 8px;
 }
 
-/* Sort and filter pills: the Cards page's, a size down to suit the narrower column. */
+/* Sort and filter pills (workbench.css), packed tighter for the narrow column. */
 .dhc-filterbar.dh-bench-filters {
-  flex-wrap: wrap;
   gap: 4px;
 }
 
 .dhc-filterbar .dh-bench-filter {
   max-width: 200px;
-}
-
-.dhc-filterbar .dh-bench-filter .untitled-menu-select__trigger {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border-secondary);
-  font-size: 12.5px;
-}
-
-.dhc-filterbar .dh-bench-filter[data-active] .untitled-menu-select__trigger {
-  border-color: var(--accent-soft);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-
-.dhc-filterbar__clear {
-  height: 28px;
 }
 
 /* Room under the last row for the floating selection bar. */

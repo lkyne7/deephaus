@@ -120,13 +120,7 @@
 }
 
 .dh-bench-search {
-  height: 40px;
   margin-bottom: 10px;
-  border-radius: 10px;
-}
-
-.dh-bench-search > i {
-  font-size: 16px;
 }
 
 /* Scrolled down, the title row folds away like an iOS large title, leaving the
@@ -181,12 +175,10 @@
 .dh-bench-top[data-head] .dh-bench-search {
   transition:
     border-color var(--motion-fast) var(--motion-ease),
-    height var(--motion-slow) var(--motion-ease),
     margin var(--motion-slow) var(--motion-ease);
 }
 
 .dh-bench-top[data-head="collapsed"] .dh-bench-search {
-  height: 36px;
   margin-bottom: 8px;
 }
 
@@ -200,11 +192,14 @@
   }
 }
 
+/* Sort and filter pills, sized like the Create page's: 28px, a hairline border,
+   and an accent tint once a filter is set. Filter chips (.dh-filter) in the
+   same row match them. */
 .dh-bench-filters {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
 .dh-bench-filter {
@@ -215,12 +210,13 @@
 
 .dh-bench-filter .untitled-menu-select__trigger {
   min-width: 0;
-  height: 32px;
-  padding: 0 12px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-secondary);
   border-radius: 999px;
   background: transparent;
   color: var(--fg-tertiary);
-  font: 400 13px/18px var(--font-sans);
+  font: 400 12.5px/18px var(--font-sans);
 }
 
 .dh-bench-filter .untitled-menu-select__trigger:hover:not(:disabled) {
@@ -234,9 +230,28 @@
   background: var(--hover);
 }
 
-.dh-bench-filter[data-active] .untitled-menu-select__trigger {
-  border-color: var(--border-primary);
-  color: var(--fg-primary);
+.dh-bench-filter[data-active] .untitled-menu-select__trigger,
+.dh-bench-filter[data-active] .untitled-menu-select__trigger:hover:not(:disabled) {
+  border-color: var(--accent-soft);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.dh-bench-filters .dh-filter {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.dh-bench-filters .dh-filter[aria-pressed="true"] {
+  border-color: var(--accent-soft);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* Buttons in the row (Clear filters, New discussion) stand as tall as the pills. */
+.dh-bench-filters > .btn-sm {
+  height: 28px;
 }
 
 .dh-bench-filter .untitled-menu-select__trigger > i:first-child:not(.untitled-menu-select__caret) {

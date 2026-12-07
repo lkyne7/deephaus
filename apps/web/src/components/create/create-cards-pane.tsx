@@ -682,7 +682,7 @@ export function CreateCardsPane({
             />
           </div>
           {filterCount > 0 ? (
-            <button type="button" className="btn btn-ghost btn-sm dhc-filterbar__clear" onClick={onClearFilters}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClearFilters}>
               Clear filters
             </button>
           ) : null}

@@ -45,11 +45,11 @@ export function CommunitySkeleton() {
           <div className="dh-bench-head">
             <h1 className="dh-title">Community</h1>
           </div>
-          <SkeletonBar height={40} radius={10} style={{ marginBottom: 10 }} />
+          <SkeletonBar height={32} radius={9} style={{ marginBottom: 10 }} />
           <div className="dh-bench-filters">
-            <SkeletonBar width={48} height={32} radius={999} />
-            <SkeletonBar width={92} height={32} radius={999} />
-            <SkeletonBar width={84} height={32} radius={999} />
+            <SkeletonBar width={48} height={28} radius={999} />
+            <SkeletonBar width={92} height={28} radius={999} />
+            <SkeletonBar width={84} height={28} radius={999} />
           </div>
         </div>
         <div className="dh-bench-list">

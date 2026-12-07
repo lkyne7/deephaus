@@ -2451,3 +2451,19 @@ Release source: `25f39357` on `main` (#171, merged on top of #147's release `3cf
 **Not tested:** the source viewer and the new agent tools signed in on the hosted builds; the desktop app.
 
 Rollback reference: web `dpl_5CL3cJW1WswnVs2Z6TdiD6vUpomY` (source `3cf90576`, the #147 release).
+
+## Web release — December 4, 2026: standard search and filter styling
+
+Release source: `fbf94ca0` on `main` (#172, merged on top of #171's release `25f39357`). Web only; CSS and markup order. No migration, no PowerSync change, no worker change, no environment change.
+
+- **What changes:** every search bar uses the Create page's 32px box (shared `.untitled-search`), and every sort and filter pill uses the Create page's 28px hairline pill, tinted with the accent once set (`.dh-bench-filter`); filter chips and buttons in a filter row match (Decks, Cards, Community, Inbox, shared-deck Suggestions and Discussions), and the Decks, Cards and Community skeletons use the new sizes. Decks moves its sort menu to the right like Cards; Community shows sort then count. The Create page's card panel resize strip sits on the card's left edge (4px outside, 8px over), like the Cards and Decks panel handle.
+
+**Validation:** web vitest 205 files, 1,423 tests passed; ESLint clean on the changed files; web tsc clean in source (only stale local `.next/types`). GitHub Launch checks passed on the PR and on the merge commit. Checked on the local dev server against staging: sizes measured on Create, Decks, Cards, Community and Inbox, active filter tint, Create's card panel handle measured against Decks' and dragged in a 1600px viewport, no sideways scroll with the panel closed.
+
+**Staging:** `dpl_89C2bByryRzg7MoPGsiMBkNzqMGB` (`dpl` id found in the served scripts). Signed in through the built-in browser: `/login` redirected to Home; Decks, Cards, Community and Create showed the 32px search and 28px pills; Decks' sort sits right of the spacer; Community's row reads spacer, sort, count; Create's card panel handle has the new grab strip. One 404 on Create was a source's `/api/sources/:id/extraction` lookup (test data, seen before this change).
+
+**Production:** `dpl_BzGCLv45mRG8xTxBWYFKmvRXRxVK`, aliases `deephaus.ai` and `www.deephaus.ai`. `/login` 200 serving the new `dpl` id and the 32px `.untitled-search` rule; `/api/health` 200 (database, extraction and Anki workers ok). Before deploying, the live release `25f39357` was confirmed to be an ancestor of `fbf94ca0`, no deployment was building, and no other session was releasing.
+
+**Not tested:** signed-in pages on the production build; the desktop app.
+
+Rollback reference: web `dpl_CdKPytdW5Xj6eKcJ8LSSm3SBMKqG` (source `25f39357`, the #171 release).

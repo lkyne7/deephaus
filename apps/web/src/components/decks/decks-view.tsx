@@ -484,6 +484,12 @@ export function DeckLibrary({
                 options={DECK_STATUS_OPTIONS}
               />
             </div>
+            {hasFilters ? (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={clearFilters}>
+                Clear filters
+              </button>
+            ) : null}
+            <span className="dh-spacer" />
             <div
               className="dh-bench-filter"
               data-active={sort.key !== DEFAULT_DECK_SORT.key ? "" : undefined}
@@ -497,12 +503,6 @@ export function DeckLibrary({
                 options={DECK_SORT_OPTIONS}
               />
             </div>
-            {hasFilters ? (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={clearFilters}>
-                Clear filters
-              </button>
-            ) : null}
-            <span className="dh-spacer" />
             {decksProp ? (
               <span className="dh-bench-count">
                 {cardlessCount(visible.length)}
