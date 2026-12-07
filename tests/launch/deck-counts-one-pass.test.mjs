@@ -7,7 +7,9 @@ import { fullSchema } from './full-schema.mjs';
 // new-card functions to read each table once. They must answer exactly as the
 // versions before them did, which looked things up card by card. Those are
 // rebuilt here under other names from their own migrations and compared on a
-// deck that has every kind of card and schedule.
+// deck that has every kind of card and schedule. Those versions stopped at
+// gap 9, so the cards here stay within what both rules agree on; the gaps
+// past 9 (20261227120000_cloze_deletions_up_to_99.sql) have their own test.
 const BEFORE = [
   '20261211120000_study_counts_without_row_security.sql',
   '20261213120000_study_reads_without_row_security.sql',
@@ -43,7 +45,7 @@ const CLOZE_TEXTS = [
   '{{C1::Upper}} case marker and {{c2::lower}}',
   '{{c2::Only the second gap}}',
   'Nine gaps {{c1::a}}{{c2::b}}{{c3::c}}{{c4::d}}{{c5::e}}{{c6::f}}{{c7::g}}{{c8::h}}{{c9::i}}',
-  'Gap ten is not a study gap: {{c10::ten}}',
+  'Gap one hundred is not a study gap: {{c100::hundred}}',
   'No gaps at all',
   '{{c1::same}} gap twice {{c1::again}}',
   '',
@@ -58,7 +60,7 @@ const OCCLUSIONS = [
   { rects: [{ ord: 1 }, { ord: 2 }, { ord: 2 }] },
   { rects: [{ ord: 1, enabled: false }, { ord: 3 }] },
   { rects: [{ ord: 1, enabled: false }] },
-  { rects: [{ ord: 14 }, { ord: 0 }, { ord: 2.7 }] },
+  { rects: [{ ord: 9 }, { ord: 0 }, { ord: 2.7 }] },
   { rects: [{ ord: 'two' }, 'junk', { enabled: true }] },
 ];
 
@@ -286,6 +288,44 @@ test('new cards come back as a count and a first page, for the deck owner only',
     // Signed-out callers cannot run it, nor the helpers it is built from.
     await as('', 'anon');
     await assert.rejects(fresh(owner, 5), /permission denied/);
-    await assert.rejects(db.query(`select card_study_ord_mask('cloze', '{{c1::x}}', null)`), /permission denied/);
+    await assert.rejects(db.query(`select card_study_gaps('cloze', '{{c1::x}}', null)`), /permission denied/);
+  } finally { await db.close(); }
+});
+
+test('cloze gaps and occlusion groups count up to 99', async () => {
+  const { db } = await fullSchema({ supabaseFunctionGrants: true });
+  try {
+    const gaps = async (type, clozeText, occlusion) => {
+      const [{ bits }] = await rows(
+        db,
+        'select card_study_gaps($1, $2, $3::jsonb)::text as bits',
+        [type, clozeText, occlusion == null ? null : JSON.stringify(occlusion)],
+      );
+      // Bit n counts from the right, as gap n.
+      return [...bits].reverse().flatMap((bit, n) => (bit === '1' ? [n] : []));
+    };
+    assert.deepEqual(await gaps('cloze', '{{c1::a}} {{c10::b}} {{C42::c}} {{c99::d}} {{c100::e}} {{c0::f}}', null), [1, 10, 42, 99]);
+    assert.deepEqual(await gaps('cloze', 'Nine gaps {{c9::i}} and {{C9::j}}', null), [9]);
+    assert.deepEqual(await gaps('image-occlusion', null, { rects: [{ ord: 12 }, { ord: 99 }, { ord: 150 }, { ord: 40, enabled: false }] }), [12, 99]);
+    assert.deepEqual(await gaps('image-occlusion', null, { rects: [] }), [0]);
+    assert.deepEqual(await gaps('basic', null, null), [0]);
+
+    // A card whose only gaps are past 9 is a new card now (before, it had no
+    // gaps and was never studied), in the count and the deck summary alike.
+    const owner = users[0];
+    const deck = uuid('2', 90);
+    await db.exec(`
+      insert into auth.users(id,email) values('${owner}','owner@example.test');
+      insert into projects(id,user_id,name,deck_name) values('${deck}','${owner}','Deck','Deck');
+      insert into sources(id,project_id,type,user_id) values('${deck}','${deck}','text','${owner}');
+      insert into generation_jobs(id,source_id) values('${deck}','${deck}');
+      insert into cards(id,job_id,type,front,back,cloze_text,sort_order) values
+        ('${uuid('3', 901)}','${deck}','cloze','F','B','Only {{c12::b}} and {{c99::c}}',0);
+      insert into cards(id,job_id,type,front,back,occlusion_data,sort_order) values
+        ('${uuid('3', 902)}','${deck}','image-occlusion','F','B','{"rects":[{"ord":10},{"ord":11}]}'::jsonb,1);`);
+    const [{ value }] = await rows(db, 'select count_new_study_cards($1, $2) as value', [deck, owner]);
+    assert.equal(value, 2);
+    const [summary] = await rows(db, `select * from get_study_deck_summaries($1, now(), now() - interval '12 hours', $2)`, [owner, [deck]]);
+    assert.equal(summary.new_card_count, 2);
   } finally { await db.close(); }
 });

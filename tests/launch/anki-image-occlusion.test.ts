@@ -57,14 +57,15 @@ describe("Anki image occlusion format", () => {
     expect(legacy.rects[1]).toMatchObject({ x: 0.1, y: 0.2, width: 0.1, ord: 3 });
   });
 
-  it("keeps every detected region when there are more than 9, sharing groups in reading order", () => {
-    const many = Array.from({ length: 26 }, (_, i) => rect(`r${i}`, i % 2 ? 0.7 : 0.1, 0.03 + Math.floor(i / 2) * 0.07));
-    const assigned = assignOcclusionOrdinals(many);
-    expect(assigned).toHaveLength(26);
+  it("gives each region its own group up to 99, then shares groups in reading order", () => {
+    const grid = (n: number) => Array.from({ length: n }, (_, i) => rect(`r${i}`, i % 2 ? 0.7 : 0.1, 0.005 + Math.floor(i / 2) * 0.0075));
+    expect(assignOcclusionOrdinals(grid(26)).map((r) => r.ord)).toEqual(Array.from({ length: 26 }, (_, i) => i + 1));
+    const assigned = assignOcclusionOrdinals(grid(130));
+    expect(assigned).toHaveLength(130);
     const ords = assigned.map((r) => r.ord!);
-    expect(new Set(ords).size).toBe(9);
+    expect(new Set(ords).size).toBe(99);
     expect(ords).toEqual([...ords].sort((a, b) => a - b));
-    expect(assignOcclusionOrdinals(many.slice(0, 5)).map((r) => r.ord)).toEqual([1, 2, 3, 4, 5]);
+    expect(assignOcclusionOrdinals(grid(5)).map((r) => r.ord)).toEqual([1, 2, 3, 4, 5]);
   });
 });
 

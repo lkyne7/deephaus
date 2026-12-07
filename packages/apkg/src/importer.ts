@@ -81,7 +81,7 @@ export interface ParsedApkg {
     occlusionNoteCount: number;
     /** Image Occlusion notes left out for lack of an image or any usable shape. */
     occlusionNotesSkipped: number;
-    /** Occlusion shapes left out because their group is above C9. */
+    /** Occlusion shapes left out because their group is above C99. */
     occlusionShapesSkipped: number;
     /** Cloze deletions numbered above c99, which are imported as text but make no study card. */
     clozeOrdinalsSkipped: number;
@@ -451,7 +451,7 @@ interface OcclusionNote {
   occlusion: ImportedOcclusion | null;
   header: string;
   backExtra: string;
-  /** Shapes in groups above C9, which DeepHaus cannot store. */
+  /** Shapes in groups above C99, which DeepHaus cannot store. */
   skippedShapes: number;
 }
 

@@ -172,22 +172,22 @@ describe("importing Anki Image Occlusion notes", () => {
     expect(reviews.map((r) => [r.cloze_ord, r.scheduled_days])).toEqual([[1, 3], [2, 9]]);
   });
 
-  it("reads Anki-made shapes: percentages, ellipses, hide-one, and skips groups above C9", async () => {
+  it("reads Anki-made shapes: percentages, ellipses, hide-one, groups up to C99, and skips groups above it", async () => {
     const occlusion =
       "{{c1::image-occlusion:rect:left=10:top=20:width=30:height=5}}<br>" +
       "{{c2::image-occlusion:ellipse:left=.1:top=.6:rx=.05:ry=.02}}<br>" +
       "{{c10::image-occlusion:rect:left=.5:top=.5:width=.1:height=.1}}<br>" +
-      "{{c11::image-occlusion:polygon:points=.1,.1 .2,.1 .2,.2}}<br>";
+      "{{c100::image-occlusion:rect:left=.3:top=.3:width=.1:height=.1}}<br>";
     const pkg = await buildApkg({
       deckName: "Anki IO",
       cards: [
         { type: "image-occlusion", image: `![image](${IMAGE})`, occlusion, header: "Bones", tags: [] },
       ],
-      progress: [{ reviews: [review(2, 4), review(10, 6)], logs: [] }],
+      progress: [{ reviews: [review(2, 4), review(10, 6), review(100, 8)], logs: [] }],
       fetchMedia: async (url) => (url === IMAGE ? PNG : null),
     });
     const parsed = await parseApkg(pkg.bytes);
-    expect(parsed.stats).toMatchObject({ occlusionNoteCount: 1, occlusionShapesSkipped: 2 });
+    expect(parsed.stats).toMatchObject({ occlusionNoteCount: 1, occlusionShapesSkipped: 1 });
 
     const card = parsed.decks[0]!.cards[0]!;
     expect(card.type).toBe("image-occlusion");
@@ -196,14 +196,15 @@ describe("importing Anki Image Occlusion notes", () => {
     expect(card.occlusion?.rects.map((r) => [r.ord, r.x, r.y, r.width])).toEqual([
       [1, 0.1, 0.2, 0.3],
       [2, 0.1, 0.6, 0.1],
+      [10, 0.5, 0.5, 0.1],
     ]);
-    // C10's schedule has nowhere to go and is dropped with its shape.
-    expect(card.reviews.map((r) => r.clozeOrd)).toEqual([2]);
+    // C100's schedule has nowhere to go and is dropped with its shape.
+    expect(card.reviews.map((r) => r.clozeOrd)).toEqual([2, 10]);
 
     const supabase = fakeSupabase();
     const result = await importAnkiPackage(supabase.client, "user-1", parsed);
-    expect(result).toMatchObject({ cardsImported: 1, occlusionCardsImported: 1, occlusionShapesSkipped: 2 });
-    expect(supabase.tables.card_reviews!.map((r) => r.cloze_ord)).toEqual([2]);
+    expect(result).toMatchObject({ cardsImported: 1, occlusionCardsImported: 1, occlusionShapesSkipped: 1 });
+    expect(supabase.tables.card_reviews!.map((r) => r.cloze_ord)).toEqual([2, 10]);
   });
 
   it("recognises occlusion shapes on a note type that is not marked as Image Occlusion", async () => {
