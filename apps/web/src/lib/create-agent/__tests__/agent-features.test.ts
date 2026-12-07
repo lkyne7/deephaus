@@ -17,7 +17,7 @@ import { auditCredits, writeCredits } from "@/lib/create-agent/credits";
 import { chunkHeading, outlineSections, OUTLINE_MAX_SECTIONS } from "@/lib/create-agent/outline";
 import { formatSegmentLabel, webSourceUrl } from "@/lib/sources/chunks";
 import type { AgentEvent } from "@/lib/create-agent/events";
-import type { WrittenCard } from "@deephaus/llm";
+import { buildWriteCardsUser, type WrittenCard } from "@deephaus/llm";
 
 function card(patch: Partial<WorkspaceCard> & { id: string }): WorkspaceCard {
   return {
@@ -156,6 +156,26 @@ describe("describeContext", () => {
 
   it("says when there's no style guide yet", () => {
     expect(describeContext(deck(), {})).toContain("Style guide: none yet");
+  });
+
+  it("names the card types chosen in the deck's settings", () => {
+    expect(describeContext(deck({ cardTypes: ["cloze"] }), {})).toContain("cloze (fill in the blank) only");
+    expect(describeContext(deck({ cardTypes: ["basic", "cloze"] }), {})).toContain("a mix");
+    expect(describeContext(deck(), {})).not.toContain("Card types chosen");
+  });
+});
+
+describe("buildWriteCardsUser", () => {
+  const base = { deckName: "Vietnam War", instructions: "Cards on the causes", count: 5 };
+
+  it("tells the writer the deck's card types", () => {
+    expect(buildWriteCardsUser({ ...base, cardTypes: ["cloze"] })).toContain("cloze only. Write every card as a cloze card.");
+    expect(buildWriteCardsUser({ ...base, cardTypes: ["basic"] })).toContain("basic only");
+    expect(buildWriteCardsUser({ ...base, cardTypes: ["basic", "cloze"] })).toContain("a mix of basic and cloze");
+  });
+
+  it("leaves the type to the request when the deck sets none", () => {
+    expect(buildWriteCardsUser(base)).not.toContain("Card types for this deck");
   });
 });
 

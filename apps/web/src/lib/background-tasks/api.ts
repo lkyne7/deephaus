@@ -120,7 +120,7 @@ export type AnkiImportResult = {
   occlusionCardsImported?: number;
   occlusionCardsSkipped?: number;
   occlusionShapesSkipped?: number;
-  /** Cloze deletions above c9, whose text is imported without a study card. Absent from older servers. */
+  /** Cloze deletions above c99, whose text is imported without a study card. Absent from older servers. */
   clozeOrdinalsSkipped?: number;
 };
 

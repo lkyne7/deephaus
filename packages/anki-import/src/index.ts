@@ -47,7 +47,7 @@ export interface AnkiImportResult {
   occlusionCardsSkipped: number;
   /** Occlusion shapes left out because their group is above C9. */
   occlusionShapesSkipped: number;
-  /** Cloze deletions numbered above c9: their text is imported, but they make no study card. */
+  /** Cloze deletions numbered above c99: their text is imported, but they make no study card. */
   clozeOrdinalsSkipped: number;
 }
 

@@ -3,11 +3,12 @@
 import {
   applyLinkMark,
   applyTextColor,
-  CLOZE_IDS,
+  MAX_CLOZE_ID,
   normalizeLinkHref,
   RICH_TEXT_REQUEST_LINK_EVENT,
   TEXT_COLORS,
   unsetLinkMark,
+  usedClozeNumbers,
 } from "@deephaus/rich-text";
 import { BubbleMenu, type Editor } from "@tiptap/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -571,6 +572,21 @@ export function RichTextBubbleToolbar({
   const currentStyle = blockStyles.find((s) => s.key !== "paragraph" && s.isActive()) ?? blockStyles[0];
   const currentColor = (editor.getAttributes("textStyle").color as string | undefined) || null;
   const activeCloze = clozeEnabled ? getActiveCloze(editor) : null;
+  // The numbers this card uses (each its own study card), plus the deletion's own.
+  const clozeNumbers = useMemo(() => {
+    if (!activeCloze) return [];
+    const own = Number.parseInt(activeCloze.id.replace(/^c/i, ""), 10);
+    // Every number up to the highest in use, so a skipped one (c1 after c1
+    // became c2, say) can be picked again.
+    const highest = Math.min(
+      Math.max(0, ...usedClozeNumbers(editor), Number.isFinite(own) ? own : 0),
+      MAX_CLOZE_ID,
+    );
+    return Array.from({ length: highest }, (_, i) => i + 1);
+    // Recomputed whenever the toolbar renders for a new selection or edit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCloze?.id, editor.state.doc]);
+  const nextClozeNumber = clozeNumbers.length ? clozeNumbers[clozeNumbers.length - 1]! + 1 : 1;
 
   const tippyOptions = useMemo(
     () => ({
@@ -912,25 +928,49 @@ export function RichTextBubbleToolbar({
             <>
               <div className="dh-rt-rule" />
               <div className="dh-rt-row dh-rt-cloze-ids" role="group" aria-label="Cloze number">
-                {CLOZE_IDS.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`dh-rt-cloze-chip dh-cloze dh-cloze--${id}${activeCloze.id === id ? " is-active" : ""}`}
-                    aria-pressed={activeCloze.id === id}
-                    title={`Set ${id.toUpperCase()}`}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      markEdit();
-                    }}
-                    onClick={() => {
-                      editor.chain().focus().extendMarkRange("cloze").run();
-                      editor.commands.updateCloze({ id });
-                    }}
-                  >
-                    {id.slice(1)}
-                  </button>
-                ))}
+                {clozeNumbers.map((n) => {
+                  const id = `c${n}`;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`dh-rt-cloze-chip${activeCloze.id === id ? " is-active" : ""}`}
+                      aria-pressed={activeCloze.id === id}
+                      title={`Set ${id.toUpperCase()}`}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        markEdit();
+                      }}
+                      onClick={() => {
+                        editor.chain().focus().extendMarkRange("cloze").run();
+                        editor.commands.updateCloze({ id });
+                      }}
+                    >
+                      {n}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  className="dh-rt-cloze-chip dh-rt-cloze-chip--new"
+                  disabled={nextClozeNumber > MAX_CLOZE_ID}
+                  aria-label={`New number, C${nextClozeNumber}`}
+                  title={
+                    nextClozeNumber > MAX_CLOZE_ID
+                      ? `A card holds up to ${MAX_CLOZE_ID} numbers`
+                      : `Move to a new number, C${nextClozeNumber} (its own card)`
+                  }
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    markEdit();
+                  }}
+                  onClick={() => {
+                    editor.chain().focus().extendMarkRange("cloze").run();
+                    editor.commands.updateCloze({ id: `c${nextClozeNumber}` });
+                  }}
+                >
+                  <i className="ri-add-line" aria-hidden />
+                </button>
               </div>
               <div className="dh-rt-row">
                 <input

@@ -74,3 +74,15 @@ export function classifyCredits(cards: number, level: QualityLevel): number {
 export function tagTreeCredits(level: QualityLevel): number {
   return scanCredits(1, level);
 }
+
+/**
+ * Drawing one picture for a card costs about what writing three Medium cards
+ * does (a low-quality square image from the image model). Pictures found in
+ * the deck's sources or on Wikimedia Commons cost nothing extra.
+ */
+export const IMAGE_GENERATION_CREDITS = 3;
+
+/** Credits for drawing `images` pictures. */
+export function imageCredits(images: number): number {
+  return Math.max(0, images) * IMAGE_GENERATION_CREDITS;
+}

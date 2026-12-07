@@ -1,5 +1,5 @@
 import type { TextChunk } from "./schemas.js";
-import { CHUNK_OVERLAP_CHARS, CHUNK_TARGET_CHARS } from "./schemas.js";
+import { CHUNK_OVERLAP_CHARS, CHUNK_TARGET_CHARS, MAX_CLOZE_DELETIONS } from "./schemas.js";
 
 /** Hard-split text that exceeds the target size (e.g. PDFs with no paragraph breaks). */
 export function splitOversizedText(text: string, maxChars = CHUNK_TARGET_CHARS): string[] {
@@ -279,13 +279,13 @@ export function validateClozeDeletions(clozeText: string): boolean {
   return Math.max(...numbers) <= 3;
 }
 
-/** Unique cloze ordinals (1–9) present in Anki-style cloze markdown. */
+/** Unique cloze ordinals (1–99) present in Anki-style cloze markdown. */
 export function extractClozeOrdinals(clozeText: string | null | undefined): number[] {
   if (!clozeText) return [];
   const ords = new Set<number>();
   for (const match of clozeText.matchAll(/\{\{c(\d+)::/gi)) {
     const n = Number(match[1]);
-    if (Number.isFinite(n) && n >= 1 && n <= 9) ords.add(n);
+    if (Number.isFinite(n) && n >= 1 && n <= MAX_CLOZE_DELETIONS) ords.add(n);
   }
   return [...ords].sort((a, b) => a - b);
 }

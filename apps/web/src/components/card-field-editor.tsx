@@ -1,7 +1,7 @@
 "use client";
 
-import { cardAudioSizeError, cardAudioSnippet } from "@deephaus/shared";
-import { useCallback, useState } from "react";
+import { cardAudioSizeError, cardAudioSnippet, extractClozeOrdinals } from "@deephaus/shared";
+import { useCallback, useMemo, useState } from "react";
 import { GenerateSpeechDialog } from "@/components/generate-speech-dialog";
 import { InlineCardEditor } from "@/components/rich-text/inline-card-editor";
 
@@ -25,6 +25,8 @@ export function CardFieldEditor({
   allowCloze = false,
 }: Props) {
   const [speechOpen, setSpeechOpen] = useState(false);
+  // Each cloze number is its own study card.
+  const clozeCards = useMemo(() => (allowCloze ? extractClozeOrdinals(value).length : 0), [allowCloze, value]);
   // Images and audio clips share the card media route; it validates by type.
   const uploadMedia = useCallback(
     async (file: File) => {
@@ -52,7 +54,14 @@ export function CardFieldEditor({
 
   return (
     <div style={s.field}>
-      <label style={s.fieldLabel}>{label}</label>
+      <div style={s.fieldHead}>
+        <label style={s.fieldLabel}>{label}</label>
+        {clozeCards > 0 ? (
+          <span style={s.fieldMeta} aria-live="polite">
+            {clozeCards} card{clozeCards === 1 ? "" : "s"}
+          </span>
+        ) : null}
+      </div>
       <InlineCardEditor
         instanceKey={`${cardId}-${label}-${allowCloze ? "cloze" : "plain"}`}
         ariaLabel={label}
@@ -82,6 +91,17 @@ const s: Record<string, React.CSSProperties> = {
     display: "flex",
     flexDirection: "column",
     gap: 6,
+  },
+  fieldHead: {
+    display: "flex",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  fieldMeta: {
+    font: "400 12px/18px var(--font-sans)",
+    color: "var(--fg-quaternary)",
+    fontVariantNumeric: "tabular-nums",
   },
   fieldLabel: {
     font: "500 13px/21px var(--font-sans)",

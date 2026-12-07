@@ -62,6 +62,7 @@ import {
 import { duplicateGroups, findDuplicatePairs, type DuplicateCandidate } from "@/lib/create-agent/duplicates";
 import { REPLACE_FIELDS, replaceInCard } from "@/lib/create-agent/find-replace";
 import { REVIEW_MAX_PROPOSALS, removalProposal, replaceProposal } from "@/lib/create-agent/proposals";
+import { addImages, findImages, type CardImageMaker } from "@/lib/create-agent/card-images";
 import { isKnownLink, linkHost, linkKey } from "@/lib/create-agent/web-links";
 import { createExamSchema } from "@/lib/exams/schemas";
 import { createExam, ExamServiceError } from "@/lib/exams/service";
@@ -122,6 +123,8 @@ export interface AgentAnalyst {
   occlusionCards?(sourceId: string, max: number): Promise<OcclusionCardsResult>;
   /** Save a web page or YouTube video into the deck as a source. */
   addSource?(url: string, title?: string): Promise<AddedSourceResult>;
+  /** Draw a picture for a card. */
+  drawImage?: CardImageMaker;
 }
 
 // --- Limits -----------------------------------------------------------------------
@@ -1657,6 +1660,10 @@ export async function runExtraTool(
       return audio(ws, input);
     case "make_occlusion_cards":
       return occlusion(ws, input);
+    case "find_images":
+      return findImages(ws, input);
+    case "add_images":
+      return addImages(ws, input, ws.analyst?.drawImage);
     default:
       return { content: `Unknown tool: ${name}`, isError: true };
   }
@@ -1707,6 +1714,18 @@ export function extraStepLabel(ws: DeckWorkspace, name: string, value: Record<st
       return `Adding audio to ${cards(named)}`;
     case "make_occlusion_cards":
       return source ? `Building picture cards from ${clip(source, 40)}` : "Building picture cards";
+    case "find_images": {
+      const queries = Array.isArray(value.queries) ? value.queries.filter((q): q is string => typeof q === "string") : [];
+      const query = queries.length > 1 ? ` for ${queries.length} cards` : (queries[0] ?? value.query) ? ` of ${clip(String(queries[0] ?? value.query), 40)}` : "";
+      const only = Array.isArray(value.from) && value.from.length === 1 ? value.from[0] : null;
+      const from = only === "wikimedia" ? " on Wikimedia Commons" : only === "wikipedia" ? " on Wikipedia" : only === "sources" ? (source ? ` in ${clip(source, 40)}` : " in your sources") : "";
+      return `Looking for pictures${query}${from}`;
+    }
+    case "add_images": {
+      const items = Array.isArray(value.items) ? (value.items as Array<Record<string, unknown>>) : [];
+      const drawing = items.some((item) => typeof item?.generate === "string");
+      return `${drawing ? "Drawing pictures for" : "Adding pictures to"} ${cards(items.length)}`;
+    }
     default:
       return null;
   }

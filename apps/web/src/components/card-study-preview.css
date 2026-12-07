@@ -229,6 +229,18 @@
   cursor: pointer;
 }
 
+.card-study-preview-ord-btn > i { font-size: 15px; vertical-align: -2px; }
+
+.card-study-preview-ord-count {
+  min-width: 72px;
+  padding: 0 4px;
+  color: var(--fg-primary);
+  font: 500 12px/24px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.card-study-preview-ord-count > span { color: var(--fg-quaternary); }
+
 .card-study-preview-ord-btn.is-active {
   background: var(--bg-surface);
   color: var(--fg-primary);

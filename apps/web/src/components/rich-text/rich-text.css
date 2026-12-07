@@ -246,9 +246,11 @@
 
 /* The editor numbers each deletion once a card has more than one: each number is its
  * own study card. */
-.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze::before {
+.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not([data-cloze-n="1"])) .dh-cloze::before {
   display: inline-block;
   min-width: 15px;
+  padding: 0 3px;
+  box-sizing: border-box;
   height: 15px;
   margin-right: 4px;
   border-radius: 8px;
@@ -259,16 +261,8 @@
   vertical-align: 0.12em;
 }
 
-/* The number comes from the class: sanitized card HTML keeps only id and hint. */
-.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c1::before { content: "1"; }
-.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c2::before { content: "2"; }
-.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c3::before { content: "3"; }
-.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c4::before { content: "4"; }
-.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c5::before { content: "5"; }
-.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c6::before { content: "6"; }
-.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c7::before { content: "7"; }
-.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c8::before { content: "8"; }
-.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not(.dh-cloze--c1)) .dh-cloze--c9::before { content: "9"; }
+/* The number comes from data-cloze-n, which the editor writes on every deletion (c1–c99). */
+.dh-inline-card-editor__content .ProseMirror:has(.dh-cloze:not([data-cloze-n="1"])) .dh-cloze::before { content: attr(data-cloze-n); }
 
 .dh-inline-card-editor__content .ProseMirror .dh-cloze[data-cloze-hint]::after {
   content: attr(data-cloze-hint);

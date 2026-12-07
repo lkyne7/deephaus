@@ -1,6 +1,6 @@
 "use client";
 
-import { occlusionRectOrd, type OcclusionRect } from "@deephaus/shared";
+import { OCCLUSION_ORD_MAX, occlusionRectOrd, type OcclusionRect } from "@deephaus/shared";
 import { useEffect, useRef, useState } from "react";
 import type { OcclusionEditorState } from "./use-occlusion-editor";
 
@@ -131,7 +131,7 @@ export function OcclusionMaskPopover({ editor, rect, disabled = false, placement
               type="button"
               disabled={disabled}
               onClick={() => {
-                if (!editor.separate(rect.id)) setCardNote("An image holds up to 9 cards.");
+                if (!editor.separate(rect.id)) setCardNote(`An image holds up to ${OCCLUSION_ORD_MAX} cards.`);
               }}
             >
               Own card
@@ -141,24 +141,11 @@ export function OcclusionMaskPopover({ editor, rect, disabled = false, placement
           <>
             <span>Its own card</span>
             {others.length > 0 ? (
-              <label className="io-pop__join">
-                <span className="io-sr">Join another card</span>
-                <select
-                  value=""
-                  disabled={disabled}
-                  onChange={(event) => {
-                    const next = Number(event.target.value);
-                    if (next) editor.patchRect(rect.id, { ord: next });
-                  }}
-                >
-                  <option value="">Join a card…</option>
-                  {others.map((g) => (
-                    <option key={g.ord} value={g.ord}>
-                      Card {g.ord}{g.label ? ` · ${g.label}` : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <JoinCardMenu
+                groups={others}
+                disabled={disabled}
+                onJoin={(next) => editor.patchRect(rect.id, { ord: next })}
+              />
             ) : null}
           </>
         )}
@@ -169,6 +156,67 @@ export function OcclusionMaskPopover({ editor, rect, disabled = false, placement
         ) : null}
       </div>
       {cardNote ? <p className="io-pop__note">{cardNote}</p> : null}
+    </div>
+  );
+}
+
+/** "Join a card…": a small menu of the image's other cards, which scrolls when there are many. */
+function JoinCardMenu({
+  groups,
+  disabled,
+  onJoin,
+}: {
+  groups: Array<{ ord: number; label: string }>;
+  disabled: boolean;
+  onJoin: (ord: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onDown(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    // Capture, so Escape closes this menu and not the popover around it.
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setOpen(false);
+    }
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="io-pop__join">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen((v) => !v)}>
+        Join a card
+        <i className={open ? "ri-arrow-up-s-line" : "ri-arrow-down-s-line"} aria-hidden />
+      </button>
+      {open ? (
+        <div role="menu" aria-label="Join a card" className="io-pop__join-menu">
+          {groups.map((g) => (
+            <button
+              key={g.ord}
+              type="button"
+              role="menuitem"
+              className="dh-menu-item"
+              onClick={() => {
+                onJoin(g.ord);
+                setOpen(false);
+              }}
+            >
+              <span className="io-num io-num--sm">{g.ord}</span>
+              <span className={`dh-menu-item__label${g.label ? "" : " is-empty"}`}>{g.label || "No answer yet"}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

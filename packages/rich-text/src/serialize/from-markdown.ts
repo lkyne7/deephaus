@@ -122,7 +122,8 @@ function clozeToHtml(token: Token, tokens: Token[], literal: boolean): string {
   const hintAttr = hint ? ` data-cloze-hint="${escapeAttr(hint)}"` : "";
   // Inside a code span the answer is code too, so it is not read as Markdown.
   const body = literal ? escapeHtml(rawText(answer, tokens)) : restoreTokens(clozeBodyToHtml(answer), tokens);
-  return `<span data-cloze-id="${id}" class="${clozeClassName(id)}"${hintAttr}>${body}</span>`;
+  const n = Number.parseInt(String(id).replace(/^c/i, ""), 10) || 1;
+  return `<span data-cloze-id="${id}" data-cloze-n="${n}" class="${clozeClassName(id)}"${hintAttr}>${body}</span>`;
 }
 
 function latexInlineToHtml(raw: string): string {

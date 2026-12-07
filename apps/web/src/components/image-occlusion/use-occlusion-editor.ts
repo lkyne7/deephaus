@@ -106,7 +106,7 @@ export function useOcclusionEditor(data: ImageOcclusionData | null, onChange: (n
     [update],
   );
 
-  /** Give a region its own card (the lowest free number); false when all 9 cards are taken. */
+  /** Give a region its own card (the lowest free number); false when every card number is taken. */
   const separate = useCallback(
     (id: string) => {
       const current = dataRef.current;

@@ -7,6 +7,7 @@ export * from "./assistant.js";
 export * from "./transcribe.js";
 export * from "./transcribe-image.js";
 export * from "./speech.js";
+export * from "./card-image.js";
 export * from "./occlusion.js";
 export * from "./edit-cards.js";
 export * from "./mnemonic.js";

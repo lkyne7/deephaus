@@ -4,7 +4,8 @@ import { normalizeUserLinkInput } from "@deephaus/shared";
 import { useEditorToolbar } from "@/components/card-editor/editor-toolbar-context";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { TextPromptModal } from "@/components/ui/text-prompt-modal";
-import { CLOZE_IDS } from "@/lib/card-text-editing";
+import type { RichFieldCloze } from "@/components/card-editor/rich-field-types";
+import { MAX_CLOZE_ID } from "@/lib/card-text-editing";
 import { haptics } from "@/lib/haptics";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
@@ -76,6 +77,20 @@ export type EditorToolbarTrailingAction = {
   onPress: () => void;
 };
 
+/** The numbers to offer for a blank: 1 up to the highest the field uses. */
+function clozeChoices(cloze: RichFieldCloze): number[] {
+  const own = Number.parseInt(cloze.id.replace(/^c/i, ""), 10);
+  // Every number up to the highest in use, so a skipped one can be picked again.
+  const highest = Math.min(Math.max(0, ...(cloze.numbers ?? []), Number.isFinite(own) ? own : 0), MAX_CLOZE_ID);
+  return Array.from({ length: highest }, (_, i) => i + 1);
+}
+
+/** The number after the highest in use: a new card. */
+function nextClozeChoice(cloze: RichFieldCloze): number {
+  const choices = clozeChoices(cloze);
+  return (choices[choices.length - 1] ?? 0) + 1;
+}
+
 /**
  * Formatting bar pinned above the keyboard while a card field is focused.
  * Also hosts the LaTeX and cloze-hint prompts, which outlive field focus.
@@ -112,13 +127,14 @@ export function EditorKeyboardToolbar({
               contentContainerStyle={styles.row}
             >
               <Text style={styles.rowLabel}>Blank</Text>
-              {CLOZE_IDS.map((id) => {
+              {clozeChoices(cloze).map((n) => {
+                const id = `c${n}`;
                 const selected = cloze.id === id;
                 return (
                   <Pressable
                     key={id}
                     accessibilityRole="button"
-                    accessibilityLabel={`Blank ${id.slice(1)}`}
+                    accessibilityLabel={`Blank ${n}`}
                     accessibilityState={{ selected, disabled }}
                     disabled={disabled}
                     onPress={() => {
@@ -127,12 +143,30 @@ export function EditorKeyboardToolbar({
                     }}
                     style={[styles.chip, selected && styles.chipActive]}
                   >
-                    <Text style={[styles.chipText, selected && styles.chipTextActive]}>
-                      {id.slice(1)}
-                    </Text>
+                    <Text style={[styles.chipText, selected && styles.chipTextActive]}>{n}</Text>
                   </Pressable>
                 );
               })}
+              {(() => {
+                const next = nextClozeChoice(cloze);
+                const full = next > MAX_CLOZE_ID;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={full ? `All ${MAX_CLOZE_ID} numbers used` : `New number, blank ${next}`}
+                    accessibilityHint="Moves this blank to a number of its own: a separate card."
+                    accessibilityState={{ disabled: disabled || full }}
+                    disabled={disabled || full}
+                    onPress={() => {
+                      haptics.selection();
+                      handle?.setClozeId(`c${next}`);
+                    }}
+                    style={[styles.chip, styles.chipNew, (disabled || full) && { opacity: 0.4 }]}
+                  >
+                    <Text style={[styles.chipText, styles.chipNewText]}>+</Text>
+                  </Pressable>
+                );
+              })()}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={cloze.hint ? `Edit hint: ${cloze.hint}` : "Add hint"}
@@ -501,6 +535,13 @@ function createStyles(colors: ThemeColors) {
     },
     chipTextActive: {
       color: colors.accentInk,
+    },
+    chipNew: {
+      borderStyle: "dashed",
+    },
+    chipNewText: {
+      fontSize: 16,
+      color: colors.fgTertiary,
     },
   });
 }

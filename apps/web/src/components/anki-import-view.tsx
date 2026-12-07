@@ -180,7 +180,7 @@ export function AnkiImportPanel({ onBack, backLabel = "Cancel" }: PanelProps) {
               <li>{result.occlusionShapesSkipped} occlusion masks above group 9 left out</li>
             ) : null}
             {(result.clozeOrdinalsSkipped ?? 0) > 0 ? (
-              <li>{result.clozeOrdinalsSkipped} cloze deletions above c9 kept as text, without a card of their own</li>
+              <li>{result.clozeOrdinalsSkipped} cloze deletions above c99 kept as text, without a card of their own</li>
             ) : null}
             {result.fsrsPresetsApplied > 0 ? (
               <li>{result.fsrsPresetsApplied} FSRS preset(s) applied at the deck level</li>

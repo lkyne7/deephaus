@@ -170,7 +170,7 @@ describe("POST /api/sources/[id]/occlusion/auto-detect", () => {
     expect(from).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps every detected region, sharing the 9 groups in reading order beyond 9", async () => {
+  it("gives each of 11 detected regions its own card, in reading order", async () => {
     detectOcclusionRectsByOcr.mockResolvedValue(
       Array.from({ length: 11 }, (_, i) => ({
         id: `region-${i + 1}`,
@@ -193,7 +193,7 @@ describe("POST /api/sources/[id]/occlusion/auto-detect", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.occlusion_data.rects.map((rect: { ord: number }) => rect.ord)).toEqual([
-      1, 1, 2, 3, 4, 5, 5, 6, 7, 8, 9,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
     ]);
     expect(body.added).toBe(11);
   });

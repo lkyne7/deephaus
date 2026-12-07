@@ -233,7 +233,7 @@
   --shadow-lg:  0 6px 16px rgba(46, 40, 28, 0.08), 0 24px 60px rgba(46, 40, 28, 0.14);
   --shadow-xl:  0 6px 16px rgba(46, 40, 28, 0.08), 0 24px 60px rgba(46, 40, 28, 0.14);
 
-  /* Cloze deletion colors (c1–c9) */
+  /* Cloze deletion colors (nine tones; c10 and up repeat them) */
   --cloze-c1-bg: #fff3eb;
   --cloze-c1-fg: #9c4221;
   --cloze-c1-border: #f6ad55;

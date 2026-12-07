@@ -377,9 +377,13 @@
 
 .dh-rt-cloze-ids {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 2px 0;
   width: 100%;
+  /* Many numbers wrap into rows; past four rows the list scrolls. */
+  max-height: 112px;
+  overflow-y: auto;
   /* Match the breathing room used around .dh-rt-rule between other sections. */
   margin-bottom: 4px;
 }
@@ -398,8 +402,29 @@
   padding: 0;
   border: 1px solid transparent;
   border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
   font: 700 10px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
+}
+
+.dh-rt-cloze-chip--new {
+  border: 1px dashed var(--border-primary);
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-size: 13px;
+}
+
+.dh-rt-cloze-chip--new:hover:not(:disabled) {
+  border-style: solid;
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+.dh-rt-cloze-chip--new:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .dh-rt-cloze-chip.is-active {

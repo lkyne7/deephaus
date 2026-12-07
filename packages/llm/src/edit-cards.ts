@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { requestHelperJson } from "./helper-model.js";
-import { normalizeGeneratedTags } from "@deephaus/shared";
+import { normalizeGeneratedTags, MAX_CLOZE_DELETIONS } from "@deephaus/shared";
 import { normalizeClozeText, type LlmConfig } from "./generate.js";
 
 /**
@@ -312,7 +312,7 @@ export function sanitizeEditedCard(
     if (patch.cloze_text !== null) {
       const clozeText = normalizeClozeText(patch.cloze_text ?? "");
       const clozeNumbers = [...clozeText.matchAll(/\{\{c(\d+)::/g)].map((m) => Number(m[1]));
-      if (!clozeText || clozeNumbers.length === 0 || Math.max(...clozeNumbers) > 9) {
+      if (!clozeText || clozeNumbers.length === 0 || Math.max(...clozeNumbers) > MAX_CLOZE_DELETIONS) {
         return null;
       }
       if (!sameText(clozeText, original.cloze_text)) update.cloze_text = clozeText;

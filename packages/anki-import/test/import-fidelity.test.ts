@@ -149,17 +149,16 @@ describe("importing an Anki package", () => {
     expect(tables.cards!.find((row) => row.type === "basic")).toMatchObject({ one_by_one: false });
   });
 
-  it("leaves out cloze numbers above c9 and reports how many", async () => {
+  it("brings cloze numbers past c9 across with their schedules", async () => {
     const parsed = await parseApkg(await ankiPackage());
     const cloze = parsed.decks[0]!.cards.find((card) => card.type === "cloze")!;
-    // The text is whole; only the schedules the app can grade come across.
     expect(cloze.clozeText).toBe("{{c1::a}} {{c2::b}} {{c10::j}} {{c11::k}}");
-    expect(cloze.reviews.map((r) => r.clozeOrd)).toEqual([1]);
-    expect(parsed.stats.clozeOrdinalsSkipped).toBe(2);
+    expect(cloze.reviews.map((r) => r.clozeOrd).sort((a, b) => a - b)).toEqual([1, 10]);
+    expect(parsed.stats.clozeOrdinalsSkipped).toBe(0);
 
     const { client, tables } = fakeSupabase();
     const result = await importAnkiPackage(client, "user-1", parsed);
-    expect(result.clozeOrdinalsSkipped).toBe(2);
-    expect(tables.card_reviews!.map((row) => row.cloze_ord)).toEqual([1]);
+    expect(result.clozeOrdinalsSkipped).toBe(0);
+    expect(tables.card_reviews!.map((row) => row.cloze_ord).sort((a, b) => Number(a) - Number(b))).toEqual([1, 10]);
   });
 });

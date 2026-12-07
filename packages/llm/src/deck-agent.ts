@@ -62,6 +62,7 @@ Writing cards:
 - "More like this", "more like card 12", "like these but on X": pass those cards' numbers as like_cards, and the writer matches their type, length and wording.
 - Mnemonics on existing cards go through rewrite_cards ("add a short mnemonic to the answer, keep everything else"); on new cards, use card_style "mnemonic".
 - Language decks: use card_style "vocab", name the language in the instructions, and offer add_audio afterwards, which adds a spoken clip of the word to each card (up to 20 cards a call; pass the language).
+- Pictures on cards: when they ask for images, pictures or diagrams on cards (not occlusion cards), find real pictures first. Call find_images once with queries, one per card, each naming that card's specific subject ("Siege of Khe Sanh", "mitral valve", "Ho Chi Minh"), not the deck's topic. It searches the deck's sources (their figures, with captions and nearby text), Wikipedia (articles' lead pictures) and Wikimedia Commons, and returns ids with descriptions. Then add_images puts the chosen pictures on each card's front or back, all in one call (up to 10). Prefer a figure from the deck's own sources, then Wikipedia or Commons. For a card with no fitting result, search again with other words before anything else. Draw a picture (add_images generate, counts toward the usage limit) only when the person asks for drawn or AI pictures, or when searching twice found nothing that shows the card's subject; describe it precisely, and tell them which cards got drawn pictures. When you choose the picture, only add one whose description plainly shows the card's subject; never guess from a vague title. When the person names both the picture and the card, add it as asked. Default to the back, so the picture doesn't give the answer away; use the front when the picture is the question ("name this structure") or they ask. Say which cards got pictures; Undo takes them off.
 - Labelled diagrams: make_occlusion_cards turns a source's labelled figures into image-occlusion cards that hide one label at a time. Use it when they ask for diagram, figure or image-occlusion cards from a source.
 - add_cards saves cards exactly as given, and only accepts cards the person wrote out word for word.
 - One-by-one cards are cloze cards whose list items all share one number, revealed one at a time in study (like AnKing's "One by one"). When the person asks for them, or for lists revealed item by item, say "one-by-one cards" in write_cards instructions, or set one_by_one on generate_cards.
@@ -540,6 +541,48 @@ export const DECK_AGENT_TOOLS: Anthropic.Beta.BetaTool[] = [
       speak: { type: "string", enum: ["front", "answer"], description: "What to read aloud. Default front." },
       language: { type: "string", description: "The language being spoken, e.g. \"Spanish\" or \"ja\"." },
     },
+  ),
+  tool(
+    "find_images",
+    "Find real pictures for cards: figures in the deck's sources (with their captions, page and nearby text), Wikipedia articles' lead pictures and Wikimedia Commons. Pass queries, one per card, each naming that card's specific subject. Returns short ids (f1, w2, ...) with descriptions, grouped by query, for add_images. Free. Always search before drawing.",
+    {
+      queries: {
+        type: "array",
+        items: { type: "string" },
+        description: "What each picture should show, one per card, in a few words, e.g. [\"Siege of Khe Sanh\", \"Tet Offensive Hue\"]. Up to 10.",
+      },
+      query: { type: "string", description: "A single query, instead of queries." },
+      from: {
+        type: "array",
+        items: { type: "string", enum: ["sources", "wikipedia", "wikimedia"] },
+        description: "Where to look. Default all three (just sources when source_id is given).",
+      },
+      source_id: { type: "string", description: "Look only in this source's figures." },
+      max: { type: "integer", description: "Most results per query, 1 to 10. Default 6 for one query, 3 each for several." },
+    },
+  ),
+  tool(
+    "add_images",
+    "Put a picture on cards, on the front or the back (a cloze card's back is its extra). Each item names a card and either an image id from find_images this message or, only when searching found nothing fitting or the person asked for drawings, a generate description to draw a new picture (counts toward the usage limit). Put all of a request's pictures in one call: they're drawn at the same time. The picture is saved with the card; Wikimedia pictures get their credit line. Up to 10 items per call.",
+    {
+      items: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "Card id." },
+            number: { type: "integer", description: "Card number." },
+            side: { type: "string", enum: ["front", "back"], description: "Default back." },
+            image: { type: "string", description: "An id from find_images, e.g. \"w2\"." },
+            generate: { type: "string", description: "Instead of image, only after find_images found nothing fitting or when the person asked for drawings: exactly what to draw, for an accurate textbook-style picture with no text unless needed." },
+            alt: { type: "string", description: "Short description of the picture for screen readers. Optional." },
+            replace: { type: "boolean", description: "Take off the pictures already on that side first." },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    ["items"],
   ),
   tool(
     "make_occlusion_cards",

@@ -1,5 +1,5 @@
 import { Mark, mergeAttributes, type Editor } from "@tiptap/core";
-import { clozeClassName, MAX_CLOZE_ID } from "./cloze-colors.js";
+import { clozeClassName, clozeNumber, MAX_CLOZE_ID } from "./cloze-colors.js";
 import { createApplyClozeCommand, getClozeHintInRange, removeClozeInRange } from "./cloze-range.js";
 
 export type ClozeAttrs = {
@@ -24,17 +24,25 @@ export function parseClozeMarkdown(raw: string): (ClozeAttrs & { text: string })
   };
 }
 
-export function nextClozeId(editor: Editor): string {
-  let max = 0;
+/** The cloze numbers a document uses, lowest first. */
+export function usedClozeNumbers(editor: Editor): number[] {
+  const used = new Set<number>();
   editor.state.doc.descendants((node) => {
     // Text, or a formula inside a deletion.
     if (!node.isInline) return;
     for (const mark of node.marks) {
       if (mark.type.name !== "cloze") continue;
       const n = Number.parseInt(String(mark.attrs.id).replace(/^c/i, ""), 10);
-      if (Number.isFinite(n) && n > max) max = n;
+      if (Number.isFinite(n) && n > 0) used.add(n);
     }
   });
+  return [...used].sort((a, b) => a - b);
+}
+
+/** The number after the highest one in use; at the limit, the limit itself. */
+export function nextClozeId(editor: Editor): string {
+  const used = usedClozeNumbers(editor);
+  const max = used.length ? used[used.length - 1]! : 0;
   return `c${Math.min(max + 1, MAX_CLOZE_ID)}`;
 }
 
@@ -125,6 +133,8 @@ export const ClozeMark = Mark.create({
       mergeAttributes(HTMLAttributes, {
         class: clozeClassName(id),
         "data-cloze-id": id,
+        // The editor's number badge reads this: a class can't spell out c10–c99.
+        "data-cloze-n": String(clozeNumber(id)),
         ...hint,
         ...revealed,
         ...next,
