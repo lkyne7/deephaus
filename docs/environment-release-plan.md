@@ -2467,3 +2467,19 @@ Release source: `fbf94ca0` on `main` (#172, merged on top of #171's release `25f
 **Not tested:** signed-in pages on the production build; the desktop app.
 
 Rollback reference: web `dpl_CdKPytdW5Xj6eKcJ8LSSm3SBMKqG` (source `25f39357`, the #171 release).
+
+## Web release — December 7, 2026: Home deck picker no longer overlaps the exam link
+
+Release source: `42738241` on `main` (#173, merged on top of #172's release `fbf94ca0`). Web only; one CSS file (`home.css`). No migration, no PowerSync change, no worker change, no environment change.
+
+- **What changes:** on the Home review card, a long selected deck name now ends in an ellipsis inside the deck picker instead of running under the exam link: the picker's button is held to its shrinking anchor (`max-width: 100%`) and its icons keep their size.
+
+**Validation:** web vitest 205 files, 1,423 tests passed; GitHub Launch checks passed on the PR before merging. Local dev server against staging: with "Add more cards on the US constitution" selected, the button ended at 488px and the exam link started at 494px (before: the button ran 68px into it).
+
+**Staging:** `dpl_9ED8j7K77Z1qF9NWZjJAR3ahrUSn` (`dpl` id in the served scripts). Signed in through the built-in browser: with the same long deck selected, the button ended at 362px and the exam link started at 368px, label truncated; the picker was set back to "Choose a deck" afterwards.
+
+**Production:** `dpl_2cmaUGWYYbSkSDUSRBVovyxf9Nrr`, aliases `deephaus.ai` and `www.deephaus.ai`. `/login` 200 serving the new `dpl` id; `/api/health` 200 (database, extraction and Anki workers ok); the Home stylesheet served on production contains the new `.dh-home-composer__anchor>.dh-home-tool` rules. Before deploying, the live release `fbf94ca0` was confirmed to be an ancestor of `42738241` and no deployment was building; the Create page development session agreed by message to wait for this record before merging its own release.
+
+**Not tested:** the signed-in Home page on the production build; the desktop app.
+
+Rollback reference: web `dpl_BzGCLv45mRG8xTxBWYFKmvRXRxVK` (source `fbf94ca0`, the #172 release).
