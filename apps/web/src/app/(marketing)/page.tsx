@@ -399,10 +399,6 @@ const faqs = [
     } One account keeps your decks and reviews in sync everywhere.`,
   },
   {
-    q: "Can I use my own Claude or ChatGPT plan?",
-    a: "Yes, in the desktop app. If you already have Claude Code or Codex installed and signed in, Dekki can generate cards through it instead of using your Dekki usage limit. On the web and phone, generation counts toward your plan's usage limit.",
-  },
-  {
     q: "Does it work with my AI assistant?",
     a: "On Pro, you can connect Dekki to ChatGPT, Claude or Cursor to save cards from a conversation and get quizzed on what's due. See the integrations page for setup.",
   },

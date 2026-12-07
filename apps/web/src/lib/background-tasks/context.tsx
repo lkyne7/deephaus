@@ -1,9 +1,6 @@
 "use client";
 import { shortTaskError } from "@/lib/background-tasks/task-error";
-import {
-  fetchWithDeadline as deadlineFetch,
-  getDesktopBridge,
-} from "@deephaus/shared";
+import { fetchWithDeadline as deadlineFetch } from "@deephaus/shared";
 
 import { ankiExportReadyLabel, startSerialPolling, USAGE_LIMIT_REACHED_TEXT } from "@deephaus/shared";
 
@@ -37,8 +34,6 @@ import { goneAware, JOB_GONE_MESSAGE, jobGoneTracker } from "@/lib/background-ta
 import { notifyTaskFinished } from "@/lib/background-tasks/notify";
 import { fitDeckName } from "@/lib/projects/deck-name";
 import { isAiCreditsExhaustedMessage } from "@/lib/credits/exhausted-message";
-import { selectedLocalEngine } from "@/lib/local-ai/preference";
-import { runLocalGeneration } from "@/lib/local-ai/run";
 import { ANKG_IMPORTS_BUCKET } from "@/lib/import/apkg-import-constants";
 import { DIRECT_UPLOAD_MAX_BYTES, detectSourceFileKind } from "@/lib/sources/file-types";
 import { prepareImageForUpload } from "@/lib/sources/prepare-image";
@@ -454,26 +449,6 @@ function AccountBackgroundTasks({
   const pollTimers = useRef<Map<string, ReturnType<typeof setInterval>>>(
     new Map(),
   );
-  /** Jobs this window is running through the desktop app, by job id. */
-  const localRuns = useRef<Map<string, AbortController>>(new Map());
-
-  /** Every generation path polls its job, so polling is where local runs begin. */
-  const ensureLocalRun = useCallback(
-    (job: GenerationJob) => {
-      if (!job.local_engine || localRuns.current.has(job.id)) return;
-      const controller = new AbortController();
-      localRuns.current.set(job.id, controller);
-      void runLocalGeneration({
-        jobId: job.id,
-        engine: job.local_engine,
-        ai: getDesktopBridge()?.ai,
-        request: fetchWithDeadline,
-        signal: controller.signal,
-      });
-    },
-    [fetchWithDeadline],
-  );
-
   const updateTask = useCallback(
     (taskId: string, patch: Partial<BackgroundTask>) => {
       if (patch.status === "failed") posthog.capture("background_job_failed");
@@ -573,7 +548,6 @@ function AccountBackgroundTasks({
             });
             return;
           }
-          ensureLocalRun(job);
           const jobProgress = Math.min(99, Math.max(0, job.progress ?? 0));
           const progress =
             range.start + ((range.end - range.start) * jobProgress) / 100;
@@ -602,7 +576,7 @@ function AccountBackgroundTasks({
       const interval = startSerialPolling(tick, 1000);
       pollTimers.current.set(taskId, interval);
     },
-    [ensureLocalRun, finishGeneration, stopPolling, updateTask, pollRequest],
+    [finishGeneration, stopPolling, updateTask, pollRequest],
   );
 
   const startExtractionPolling = useCallback(
@@ -726,7 +700,6 @@ function AccountBackgroundTasks({
         credentials: "include",
       });
       const { card_count: cardCount = 0 } = await readJson<{ card_count?: number }>(res);
-      localRuns.current.get(jobId)?.abort();
       stoppedRuns.current.add(taskId);
       // A multi-source run owns its own ending, including the sources it hasn't reached.
       const finishRun = stopHandlers.current.get(taskId);
@@ -829,12 +802,10 @@ function AccountBackgroundTasks({
             input.onProjectCreated?.(project.id, input.deckName.trim());
           }
 
-          const localEngine = selectedLocalEngine() ?? undefined;
           const payload = {
             settings: input.settings,
             chunk_indices: input.chunkIndices,
             scope_text: input.scopeText,
-            local_engine: localEngine,
           };
 
           // Generate from an existing stored source (edited document on the
@@ -900,7 +871,6 @@ function AccountBackgroundTasks({
                 project_id: activeProjectId,
                 topic: input.topicQuery?.trim(),
                 settings: input.settings,
-                local_engine: localEngine,
               }),
             });
             handleGenerationResponse(
@@ -1129,7 +1099,6 @@ function AccountBackgroundTasks({
               generate: shouldGenerate,
               settings: payload.settings,
               chunk_indices: payload.chunk_indices,
-              local_engine: localEngine,
             };
             const startQueuedExtraction = (
               queued: EnqueueSourceExtractionResponse,
@@ -1239,7 +1208,6 @@ function AccountBackgroundTasks({
                   generate: shouldGenerate,
                   settings: payload.settings,
                   chunk_indices: payload.chunk_indices,
-                  local_engine: localEngine,
                 }),
               },
               sourceTimeoutMs,
@@ -1271,7 +1239,6 @@ function AccountBackgroundTasks({
           if (payload.chunk_indices?.length) {
             form.append("chunk_indices", JSON.stringify(payload.chunk_indices));
           }
-          if (localEngine) form.append("local_engine", localEngine);
           if (input.previewRawText) {
             form.append("raw_text", input.previewRawText);
           }
@@ -1346,7 +1313,6 @@ function AccountBackgroundTasks({
               method: "POST",
               credentials: "include",
             }).catch(() => undefined);
-            localRuns.current.get(jobId)?.abort();
             resolve({ cardCount: 0, stopped: true });
             return;
           }
@@ -1369,7 +1335,6 @@ function AccountBackgroundTasks({
               reject(new Error(job.error ?? "Generation failed"));
               return;
             }
-            ensureLocalRun(job);
             const jobProgress = Math.min(99, Math.max(0, job.progress ?? 0));
             const progress =
               range.start + ((range.end - range.start) * jobProgress) / 100;
@@ -1398,7 +1363,7 @@ function AccountBackgroundTasks({
         const interval = startSerialPolling(tick, 1000);
         pollTimers.current.set(taskId, interval);
       }),
-    [ensureLocalRun, stopPolling, pollRequest, fetchWithDeadline],
+    [stopPolling, pollRequest, fetchWithDeadline],
   );
 
   /**
@@ -1457,7 +1422,6 @@ function AccountBackgroundTasks({
                 body: JSON.stringify({
                   source_id: source.id,
                   settings: input.settings,
-                  local_engine: selectedLocalEngine() ?? undefined,
                 }),
               });
               data = await readJson<GenerateResponse>(res);
@@ -1477,15 +1441,6 @@ function AccountBackgroundTasks({
                   method: "POST",
                   credentials: "include",
                 }).catch(() => undefined);
-                // A job on the person's own plan only closes when asked for a step.
-                if (data.job.local_engine) {
-                  await fetchWithDeadline(`/api/jobs/${data.job.id}/local`, {
-                    method: "POST",
-                    credentials: "include",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ position: 0 }),
-                  }).catch(() => undefined);
-                }
                 updateTask(taskId, {
                   status: "ready",
                   phase: "generating",
