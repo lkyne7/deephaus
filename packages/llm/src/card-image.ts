@@ -3,8 +3,10 @@ import OpenAI from "openai";
 /**
  * Pictures the deck assistant draws for a card's front or back. One square
  * image a call, at low quality, as WebP, small enough for the card-media bucket's 5 MB limit.
+ * GPT-Image-2.6 Flare is OpenAI's fast everyday image model, at the same $30 per
+ * 1M image output tokens as gpt-image-2, which shuts down on 2027-02-10.
  */
-export const CARD_IMAGE_MODEL = "gpt-image-2";
+export const CARD_IMAGE_MODEL = "gpt-image-2.6-flare";
 /**
  * Low quality draws in about 10 seconds against about 30 for medium, at a
  * quarter of the price, and still reads clearly at card size.

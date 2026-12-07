@@ -3,7 +3,7 @@ const { openaiCreate, anthropicStream } = vi.hoisted(() => ({ openaiCreate: vi.f
 vi.mock("../../packages/llm/node_modules/openai/index.mjs", () => ({ default: class { chat = { completions: { create: openaiCreate } }; } }));
 vi.mock("../../packages/llm/node_modules/@anthropic-ai/sdk/index.mjs", () => ({ default: class { beta = { messages: { stream: anthropicStream } }; } }));
 import { generateCardsFromChunks } from "../../packages/llm/src/generate";
-import { GENERATION_MODELS, resolveGenerationModel } from "../../packages/llm/src/generation-models";
+import { GENERATION_MODELS, OPENAI_BACKUPS, resolveGenerationModel } from "../../packages/llm/src/generation-models";
 import { creditsForCards, parseGenerationSettings } from "../../packages/shared/src/index";
 
 const card = { type: "basic", front: "What does the amygdala process?", back: "Fear", clozeText: null, extra: null, sourceQuote: null, tags: [] };
@@ -31,9 +31,18 @@ describe("quality levels", () => {
     expect(creditsForCards(0, "high")).toBe(0);
   });
 
+  it("runs every level on Claude, each with its OpenAI counterpart as backup", () => {
+    expect(GENERATION_MODELS.low.model).toBe("claude-haiku-5-5");
+    expect(GENERATION_MODELS.medium.model).toBe("claude-sonnet-5-5");
+    expect(GENERATION_MODELS.high.model).toBe("claude-opus-5-5");
+    expect(OPENAI_BACKUPS["claude-haiku-5-5"]!.model).toBe("gpt-6-luna");
+    expect(OPENAI_BACKUPS["claude-sonnet-5-5"]!.model).toBe("gpt-6.1-terra");
+    expect(OPENAI_BACKUPS["claude-opus-5-5"]!.model).toBe("gpt-6.2-sol");
+  });
+
   it("falls back to OpenAI for Claude levels when no Anthropic key is set", () => {
     for (const level of ["low", "medium", "high"] as const) {
-      expect(resolveGenerationModel(level, { openaiApiKey: "k" }, {}).provider).toBe("openai");
+      expect(resolveGenerationModel(level, { openaiApiKey: "k" }, {})).toEqual(OPENAI_BACKUPS[GENERATION_MODELS[level].model]);
       expect(resolveGenerationModel(level, { openaiApiKey: "k", anthropicApiKey: "a" }, {})).toEqual(GENERATION_MODELS[level]);
     }
   });
@@ -60,12 +69,41 @@ describe("quality levels", () => {
     expect(result.cards).toHaveLength(1);
   });
 
-  it("sends an OpenAI reasoning level without temperature", async () => {
-    const level = (["low", "medium", "high"] as const).find((l) => GENERATION_MODELS[l].provider === "openai")!;
-    await generateCardsFromChunks([chunk], parseGenerationSettings({ qualityLevel: level }), { apiKey: "openai-key" });
+  it("sends an OpenAI backup level without temperature", async () => {
+    await generateCardsFromChunks([chunk], parseGenerationSettings({ qualityLevel: "medium" }), { apiKey: "openai-key" });
     const request = openaiCreate.mock.calls[0]![0];
-    expect(request.model).toBe(GENERATION_MODELS[level].model);
-    expect(request.reasoning_effort).toBe(GENERATION_MODELS[level].effort);
+    expect(request.model).toBe("gpt-6.1-terra");
+    expect(request.reasoning_effort).toBe("medium");
     expect(request).not.toHaveProperty("temperature");
+  });
+
+  it("retries a failed Claude request on its OpenAI backup", async () => {
+    anthropicStream.mockReturnValue({ finalMessage: async () => { throw new Error("overloaded_error"); } });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const result = await generateCardsFromChunks(
+      [chunk],
+      parseGenerationSettings({ qualityLevel: "high" }),
+      { apiKey: "openai-key", anthropicApiKey: "anthropic-key" },
+    );
+    warn.mockRestore();
+    expect(anthropicStream).toHaveBeenCalled();
+    expect(openaiCreate.mock.calls[0]![0].model).toBe("gpt-6.2-sol");
+    expect(result.cards).toHaveLength(1);
+  });
+
+  it("does not retry a Claude refusal on OpenAI", async () => {
+    anthropicStream.mockReturnValue({
+      finalMessage: async () => ({
+        stop_reason: "refusal",
+        content: [],
+        usage: { input_tokens: 5, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      }),
+    });
+    await generateCardsFromChunks(
+      [chunk],
+      parseGenerationSettings({ qualityLevel: "low" }),
+      { apiKey: "openai-key", anthropicApiKey: "anthropic-key" },
+    );
+    expect(openaiCreate).not.toHaveBeenCalled();
   });
 });

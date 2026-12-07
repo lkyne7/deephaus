@@ -14,19 +14,22 @@ export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 const CALLER_CWD = process.env.INIT_CWD ?? process.cwd();
 export const fromCaller = (file: string) => path.resolve(CALLER_CWD, file);
 
-/** USD per 1M tokens, from the OpenAI and Anthropic pricing pages (Nov 2026). */
+/** USD per 1M tokens, from the OpenAI and Anthropic pricing pages (Dec 2026). */
 export const PRICES: Record<string, { input: number; cachedInput: number; cacheWrite?: number; output: number }> = {
   "gpt-5.4-mini": { input: 0.75, cachedInput: 0.075, output: 4.5 },
   "gpt-5.4-nano": { input: 0.2, cachedInput: 0.02, output: 1.25 },
   "gpt-6-luna": { input: 0.1, cachedInput: 0.01, output: 0.5 },
   "gpt-6.1-terra": { input: 1, cachedInput: 0.05, output: 5 },
   "gpt-6.1-sol": { input: 2, cachedInput: 0.1, output: 10 },
+  "gpt-6.2-sol": { input: 2, cachedInput: 0.1, output: 10 },
+  "gpt-6.2-astra": { input: 8, cachedInput: 0.4, output: 40 },
   "gpt-6-astra": { input: 10, cachedInput: 1, output: 50 },
   "gpt-4o-mini": { input: 0.15, cachedInput: 0.075, output: 0.6 },
   "claude-haiku-5-5": { input: 0.1, cachedInput: 0.01, cacheWrite: 0.125, output: 0.5 },
   "claude-sonnet-5-5": { input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 },
   "claude-opus-5-5": { input: 4, cachedInput: 0.2, cacheWrite: 5, output: 20 },
   "claude-fable-5-1": { input: 10, cachedInput: 0.25, cacheWrite: 12.5, output: 50 },
+  "claude-fable-5-2": { input: 8, cachedInput: 0.2, cacheWrite: 10, output: 40 },
 };
 
 export interface ModelSpec {

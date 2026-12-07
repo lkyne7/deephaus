@@ -8,6 +8,7 @@ import type {
 } from "@deephaus/shared";
 import { EXPLAIN_HINT_COUNT, normalizeCardText } from "@deephaus/shared";
 import {
+  openAIBackup,
   parseGenerationModel,
   requestJson,
   type GenerationKeys,
@@ -73,14 +74,13 @@ export function formatCardForExplain(card: CardExplainInput): string {
 
 /** Haiku 5.5 by default: fast, cheap, and plenty for one card. `TUTOR_MODEL` overrides it. */
 export const TUTOR_MODEL: GenerationModel = { provider: "anthropic", model: "claude-haiku-5-5", effort: "low" };
-const TUTOR_OPENAI_STAND_IN: GenerationModel = { provider: "openai", model: "gpt-6-luna", effort: "high" };
 
 export function resolveTutorModel(
   keys: GenerationKeys,
   env: Record<string, string | undefined> = process.env,
 ): GenerationModel {
   const chosen = parseGenerationModel(env.TUTOR_MODEL) ?? TUTOR_MODEL;
-  if (chosen.provider === "anthropic" && !keys.anthropicApiKey) return TUTOR_OPENAI_STAND_IN;
+  if (chosen.provider === "anthropic" && !keys.anthropicApiKey) return openAIBackup(chosen)!;
   if (chosen.provider === "openai" && !keys.openaiApiKey && keys.anthropicApiKey) return TUTOR_MODEL;
   return chosen;
 }

@@ -36,5 +36,5 @@ export async function requestHelperJson(
   const model = resolveHelperModel(config, env);
   const response = await requestJson(model, helperKeys(config), request);
   if (response.error) throw new Error(response.error);
-  return { content: response.content, tokenUsage: response.tokenUsage, model: modelLabel(model) };
+  return { content: response.content, tokenUsage: response.tokenUsage, model: modelLabel(response.servedBy ?? model) };
 }

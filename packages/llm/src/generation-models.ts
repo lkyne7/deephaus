@@ -15,14 +15,13 @@ export interface GenerationModel {
 /**
  * The model behind each quality level. Users only ever see the level.
  *
- * Chosen from blind two-judge grading (Claude Opus 5.5 and GPT-6.1 Sol) of
- * 2,886 cards from two textbooks against the card-writing research, using
- * packages/llm/scripts/grade-cards.ts. Scores (0-100) and cost per 1,000 cards
- * on 2026-11-08:
- * - low: Haiku 5.5, low effort, 78.9 at $0.23. Fastest, and already above
- *   gpt-5.4-mini (77.3), the previous default.
- * - medium: GPT-6.1 Terra, medium effort, 84.4 at $1.21. The fewest broken
- *   cards of any affordable model; it writes fewer cards per passage.
+ * From blind two-judge grading (Claude Opus 5.5 and GPT-6.1 Sol) of 2,886
+ * cards from two textbooks against the card-writing research, using
+ * packages/llm/scripts/grade-cards.ts (2026-11-08):
+ * - low: Haiku 5.5, low effort, 78.9 at $0.23 per 1,000 cards.
+ * - medium: Sonnet 5.5, medium effort, 72.7-78.7 across two rounds; about
+ *   half the price of Opus. GPT-6.1 Terra (84.4 at $1.21) ran here until
+ *   2026-12-07 and is now Sonnet's OpenAI backup.
  * - high: Opus 5.5, low effort, 86.3 at $4.39. Best overall, with the widest
  *   coverage of each passage's key concepts.
  * Nothing scored measurably above Opus at low effort: Opus at medium and high
@@ -31,16 +30,26 @@ export interface GenerationModel {
  */
 export const GENERATION_MODELS: Record<QualityLevel, GenerationModel> = {
   low: { provider: "anthropic", model: "claude-haiku-5-5", effort: "low" },
-  medium: { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
+  medium: { provider: "anthropic", model: "claude-sonnet-5-5", effort: "medium" },
   high: { provider: "anthropic", model: "claude-opus-5-5", effort: "low" },
 };
 
-/** Stand-ins when the server has no Anthropic key: the best OpenAI model at each price. */
-const OPENAI_STAND_INS: Record<QualityLevel, GenerationModel> = {
-  low: { provider: "openai", model: "gpt-6-luna", effort: "high" },
-  medium: { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
-  high: { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
+/**
+ * The OpenAI model that stands in for each Claude model: the newest OpenAI
+ * model at the same tier. It runs when the server has no Anthropic key, and
+ * when a Claude request fails outright (after the SDK's own retries).
+ */
+export const OPENAI_BACKUPS: Readonly<Record<string, GenerationModel>> = {
+  "claude-haiku-5-5": { provider: "openai", model: "gpt-6-luna", effort: "high" },
+  "claude-sonnet-5-5": { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
+  "claude-opus-5-5": { provider: "openai", model: "gpt-6.2-sol", effort: "medium" },
 };
+
+/** The OpenAI backup for a Claude model; a Claude model without its own entry gets Terra. */
+export function openAIBackup(model: GenerationModel): GenerationModel | undefined {
+  if (model.provider !== "anthropic") return undefined;
+  return OPENAI_BACKUPS[model.model] ?? OPENAI_BACKUPS["claude-sonnet-5-5"];
+}
 
 /** `openai:gpt-6-luna@medium` or `anthropic:claude-opus-5-5@low`. */
 export function parseGenerationModel(raw: string | undefined): GenerationModel | undefined {
@@ -57,7 +66,7 @@ export interface GenerationKeys {
 /**
  * The model for a level. `GENERATION_MODEL_<LEVEL>` (for example
  * `GENERATION_MODEL_HIGH=anthropic:claude-opus-5-5@medium`) overrides the
- * default, and a level that needs a missing provider key falls back to OpenAI.
+ * default, and a Claude level runs on its OpenAI backup when there is no Anthropic key.
  */
 export function resolveGenerationModel(
   level: QualityLevel,
@@ -65,7 +74,7 @@ export function resolveGenerationModel(
   env: Record<string, string | undefined> = process.env,
 ): GenerationModel {
   const chosen = parseGenerationModel(env[`GENERATION_MODEL_${level.toUpperCase()}`]) ?? GENERATION_MODELS[level];
-  if (chosen.provider === "anthropic" && !keys.anthropicApiKey) return OPENAI_STAND_INS[level];
+  if (chosen.provider === "anthropic" && !keys.anthropicApiKey) return openAIBackup(chosen)!;
   return chosen;
 }
 
@@ -90,7 +99,7 @@ export function toAnthropicSchema(schema: unknown): unknown {
 }
 
 /** Models that accept Anthropic's server-side refusal fallback. */
-const SERVER_FALLBACK_MODEL = /^claude-(opus-5-5|sonnet-5-5|fable-5-1)$/;
+const SERVER_FALLBACK_MODEL = /^claude-(opus-5-5|sonnet-5-5|fable-5-1|fable-5-2)$/;
 
 export interface JsonRequest {
   system: string;
@@ -117,22 +126,48 @@ export interface JsonResponse {
   content?: string;
   tokenUsage: number;
   error?: string;
+  /** The model that answered: the backup when the first model failed. */
+  servedBy?: GenerationModel;
 }
 
-/** One structured-output request to the provider behind `model`. */
+/**
+ * One structured-output request to the provider behind `model`. When a Claude
+ * request fails outright (an outage, or retries used up) and there is an
+ * OpenAI key, it runs once more on the model's OpenAI backup. A refusal or a
+ * cut-off answer is the model's own result and is not retried.
+ */
 export async function requestJson(
   model: GenerationModel,
   keys: GenerationKeys,
   request: JsonRequest,
 ): Promise<JsonResponse> {
+  const first = await requestOnce(model, keys, request);
+  const backup = openAIBackup(model);
+  if (!first.failed || !backup || !keys.openaiApiKey || request.signal?.aborted) return first.response;
+  console.warn(`[llm] ${model.model} failed (${first.response.error}); retrying on ${backup.model}`);
+  const second = await requestOnce(backup, keys, request);
+  return { ...second.response, tokenUsage: first.response.tokenUsage + second.response.tokenUsage };
+}
+
+async function requestOnce(
+  model: GenerationModel,
+  keys: GenerationKeys,
+  request: JsonRequest,
+): Promise<{ response: JsonResponse; failed: boolean }> {
   try {
-    return model.provider === "anthropic"
-      ? await requestAnthropic(model, keys.anthropicApiKey!, request)
-      : await requestOpenAI(model, keys.openaiApiKey!, request);
+    const response =
+      model.provider === "anthropic"
+        ? await requestAnthropic(model, keys.anthropicApiKey!, request)
+        : await requestOpenAI(model, keys.openaiApiKey!, request);
+    return { response: { ...response, servedBy: model }, failed: false };
   } catch (error) {
     return {
-      tokenUsage: 0,
-      error: error instanceof Error ? error.message : `${model.provider} request failed`,
+      response: {
+        tokenUsage: 0,
+        error: error instanceof Error ? error.message : `${model.provider} request failed`,
+        servedBy: model,
+      },
+      failed: true,
     };
   }
 }
