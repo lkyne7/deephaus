@@ -1,5 +1,6 @@
 import "server-only";
 import { createServiceClient } from "@/lib/supabase/server";
+import { alternateAppOrigin } from "@/lib/site/url";
 
 export const NOTION_VERSION = "2026-03-11";
 /** httpOnly cookie carrying the OAuth CSRF state + return path. */
@@ -74,6 +75,9 @@ export function canonicalAppOrigin(input: string): string {
  * uses 127.0.0.1 or a LAN IP. Must match Notion integration settings exactly.
  */
 export function notionRedirectUri(origin: string): string {
+  const alternate = alternateAppOrigin(origin);
+  if (alternate) return `${alternate}${NOTION_CALLBACK_PATH}`;
+
   const explicit = process.env.NOTION_REDIRECT_URI?.trim();
   if (explicit) return normalizeRedirectUri(explicit);
 
