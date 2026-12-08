@@ -16,8 +16,9 @@ services:
     dockerContext: . # build from the monorepo root
     autoDeployTrigger: "off"
     # On a deploy or restart the worker stops its import (removing the partial
-    # decks) and puts the job back in the queue; give that cleanup time to finish.
-    maxShutdownDelaySeconds: 120
+    # decks) and puts the job back in the queue. maxShutdownDelaySeconds would give
+    # that longer, but Render refuses it on a service with a disk (it failed every
+    # Blueprint sync from 2026-12-01), so the default shutdown delay applies.
     disk:
       name: anki-scratch
       mountPath: /data # scratch space for streaming multi-GB packages to disk
