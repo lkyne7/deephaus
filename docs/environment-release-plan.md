@@ -2670,7 +2670,7 @@ No code change. Luke replaced `ANTHROPIC_API_KEY` (Production) in both Vercel pr
 - **Staging:** `dpl_BpkMhzmPA5hDuziyQmwppYHx8gE5`, a fresh snapshot of `562b7c47` (the #185 release). With the kept test account, a rewritten Hint (Haiku 5.5 via `/api/cards/{id}/explain`) answered 200 with no `retrying on gpt-6-luna` warning in the log. On the org-level key the same request had logged the workspace error and fallen back. (Earlier, `dpl_XKZbjDeeU9dSocYndVKX92FvwYhx` from `e3013907` carried the org-level key.)
 - **Production:** `dpl_6d9hFpJaKd1agVBmgbVRw7JUo7ce`, a fresh snapshot of `562b7c47`, aliases `www.deephaus.ai`, `deephaus.ai` and `beta.dekki.ai`. `/login` 200; `/api/health` 200 (database, extraction and Anki workers ok); no Anthropic errors in the log in the first minutes.
 
-**Not tested:** a Claude call on production (no signed-in production session; no Claude traffic in the first minutes).
+**Production Claude check (Create page development session):** a Create chat turn on `dpl_6d9hFpJaKd1agVBmgbVRw7JUo7ce` ran on the Claude conductor, answered with two suggestion chips, and logged no warnings or errors (no 400, no fallback).
 
 **Still to do (Luke):** revoke the two organisation-level keys made at 17:44 and 17:46 in the Claude Console.
 
