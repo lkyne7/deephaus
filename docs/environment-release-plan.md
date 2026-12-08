@@ -2675,3 +2675,22 @@ No code change. Luke replaced `ANTHROPIC_API_KEY` (Production) in both Vercel pr
 **Still to do (Luke):** revoke the two organisation-level keys made at 17:44 and 17:46 in the Claude Console.
 
 Rollback reference: web `dpl_3SG5BHqoKwaKM6TnmPyxU49Hxq4L` (same source; it has the org-level key, so rolling back brings back the 400s).
+
+## Web release — December 8, 2026: intermittent React #418 on page load (root layout head)
+
+Release source: `8ae227f6` on `main` (#188, on top of the `562b7c47` release and its key-change redeploy). Web only: no migration, no PowerSync change, no environment change, no worker redeploy.
+
+- **What was wrong:** Checkly's production journey sometimes recorded React #418 (`args[]=HTML`) on `/create`, after which React re-rendered the whole page in the browser. The root layout took its theme and card-font pre-paint scripts from "use client" modules (so it got client references, not strings) and rendered them through `next/script` in `<head>`. When one of the root layout's chunks arrived after hydration started, React suspended inside `<head>`, lost its place and could not match the app shell in `<body>`. Any page could hit it; it depended on chunk arrival order.
+- **Fix:** the scripts and their settings moved to server-safe modules (`lib/ui/theme-init.ts`, `lib/ui/card-font-config.ts`) and are rendered as plain inline `<script>` tags, which now run while the HTML is parsed. A unit test fails if the root layout takes a non-component value from a client module or uses `next/script`.
+
+**Validation:** GitHub `checks` passed on #188 (6m 15s) before the merge; `pnpm typecheck:e2e` locally; web typecheck; web vitest on `src/lib/ui`, `src/app`, `src/components` (494 tests). On a local production build, delaying each of `/create`'s 35 chunks in turn by 1.5 s and 3 s gave no hydration error (every root-layout chunk gave #418 before the fix).
+
+**Staging:** `dpl_HBrrJZXYR1EAUbGSaJaTzjbmy9hP`. `/login` 200 with both inline scripts in the HTML. Signed in with the kept test account, four runs over `/dashboard`, `/decks`, `/review`, `/cards`, `/create`, `/insights` (two with every numbered chunk delayed 1.5 s): 0 page errors. The Create page development session deployed its own test build to staging right after (`dpl_9W7Lnqmr…`, branch `claude/generation-workflow`), so staging no longer serves this deployment alone.
+
+**Production:** `dpl_2ArAzMDj35xyfibQsVXfC45yvh9k`, aliases `www.deephaus.ai` and `deephaus.ai` (`beta.dekki.ai` is listed but did not resolve from this Mac). `/login` 200 with both inline scripts; `/api/health` 200 (database, extraction and Anki workers ok); `/login` and `/` in headless Chrome, four loads with and without chunk delays: 0 page errors.
+
+**Monitoring:** the Checkly production journey still records #418/#423/#425 instead of failing on them. Switch it to failing once a few days of runs show none.
+
+**Not tested:** a signed-in production session.
+
+Rollback reference: web `dpl_6d9hFpJaKd1agVBmgbVRw7JUo7ce` (source `562b7c47`, carries the workspace-scoped Anthropic key).
