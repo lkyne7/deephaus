@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { withPostHogConfig } from "@posthog/nextjs-config";
 import withSerwistInit from "@serwist/next";
 import type { NextConfig } from "next";
 
@@ -250,4 +251,16 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default withSerwist(nextConfig);
+// Uploads browser source maps to PostHog error tracking, so stack traces show
+// our source instead of minified chunks. Off unless the build has a personal
+// API key (error tracking write), so local and preview builds are unchanged.
+export default withPostHogConfig(withSerwist(nextConfig), {
+  personalApiKey: process.env.POSTHOG_PERSONAL_API_KEY,
+  projectId: process.env.POSTHOG_PROJECT_ID,
+  host: "https://us.posthog.com",
+  sourcemaps: {
+    enabled: Boolean(process.env.POSTHOG_PERSONAL_API_KEY),
+    releaseName: "deephaus-web",
+    deleteAfterUpload: true,
+  },
+});

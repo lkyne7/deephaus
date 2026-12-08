@@ -24,8 +24,13 @@ Every surface reports to the same PostHog project; the `surface` / `platform` pr
 Not yet covered: native iOS crashes (check TestFlight / Xcode Organizer → Crashes; PostHog can take them once
 `@posthog/react-native-plugin` is added in a native build) and phone/desktop source maps.
 
-**Alerts.** In PostHog → Error tracking → Alerts, add "Issue spiking" and "Issue reopened" alerts to Slack or
-email. While the app is small, "Issue created" is worth having too.
+**Web source maps.** `apps/web/next.config.ts` uploads browser source maps to PostHog at build time, so web stack
+traces show our source. It only runs when the build has `POSTHOG_PERSONAL_API_KEY` (a personal API key with
+error tracking write) and `POSTHOG_PROJECT_ID`; set both on the Vercel production environment. Uploads show
+under PostHog → Error tracking → Symbol sets.
+
+**Alerts.** PostHog → Error tracking → Alerts sends "Issue created", "Issue reopened" and "Issue spiking" to
+Slack `#posthog-inbox`. Turn off "Issue created" if it gets noisy.
 
 **Reaching the new code:** the phone change ships with the next build; the desktop change with the next desktop
 release; worker reporting once `POSTHOG_KEY` (in `render.yaml`) is on each Render worker and they're redeployed.
