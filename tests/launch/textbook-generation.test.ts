@@ -41,7 +41,7 @@ describe("textbook generation coverage", () => {
     expect(result.cards).toHaveLength(16);
     expect(result.cards.map(card => card.chunkIndex)).toEqual([...Array(8).fill(0), ...Array(8).fill(1)]);
   });
-  it("bounds requests to four and preserves order when chunks finish out of order", async () => {
+  it("bounds requests to eight and preserves order when chunks finish out of order", async () => {
     const response = create.getMockImplementation()!;
     let active = 0, peak = 0;
     create.mockImplementation(async (request) => {
@@ -55,7 +55,7 @@ describe("textbook generation coverage", () => {
     });
     const progress = vi.fn();
     const result = await generateCardsFromChunks(chunks(12), parseGenerationSettings({}), { apiKey: "test" }, progress);
-    expect(peak).toBe(4);
+    expect(peak).toBe(8);
     expect(result.cards.map(card => card.chunkIndex)).toEqual(Array.from({ length: 12 }, (_, index) => Array(8).fill(index)).flat());
     expect(progress.mock.calls.map(call => call[0])).toEqual(Array.from({ length: 12 }, (_, index) => index + 1));
   });
