@@ -2570,3 +2570,21 @@ Release source: `f57bf895` on `main` (#179, merged as `a724f962` on top of the m
 **Left on staging:** test decks "Full book on hosted staging" 1 to 3, "Occlusion check on hosted staging" and "Release smoke a724f962" in the test account; a 40-credit hold from a run killed before the fix.
 
 Rollback reference: web `dpl_6ETZPPV69skWqcn9EyKSodY6htru` (source `968a2dd0`); extraction worker `dep-dcbqhr5g1s2s73ae2s1g` (`968a2dd0`).
+
+## Web release — December 8, 2026: production monitoring (crash reports, monitor sign-in for scheduled checks)
+
+Release source: `4c39f54a` on `main` (#181, on top of `f57bf895` and two record-only commits). Web only. No migration, no PowerSync change. Phone, desktop and worker parts of #181 reach users with their own builds and deploys.
+
+- **Monitor sign-in:** `POST /api/internal/monitor/sign-in` gives the scheduled Checkly journey a one-time `/auth/callback` link for `monitor@dekki.ai`, past the Turnstile CAPTCHA. Off (404) without the secret.
+- **Crash reports** for phone (uncaught JS errors), desktop (main process, crashed pages) and workers (crashes, jobs that fail for good) go to PostHog error tracking. Not live until the next phone build, desktop release and worker deploy.
+- **Environment:** production gained `MONITOR_ACCOUNT_EMAIL` (config) and `MONITOR_SIGN_IN_SECRET` (secret; the value is kept in Luke's `~/.dekki/monitor-sign-in-secret`).
+
+**Validation:** on the release tree: web tsc clean, lint 0 errors; web vitest 212 files, 1,509 tests; launch suite 82 files, 665 tests; desktop 8 tests; extraction worker 23 tests; phone, desktop, worker, e2e and Checkly type checks. GitHub `checks` passed on #181 before the merge.
+
+**Staging:** `dpl_8XZDuWPNjrULFbDQPaNtmN2zraw1`: `/login` 200 serving release ID `4c39f54a`; the monitor route answers 404 (not configured on staging); `/api/health` 503 only because staging has no workers running (database ok), as before.
+
+**Production:** `dpl_BbThZtYahGw4BZnLG6Sh6QFzUaqx`: `/login` 200 serving `4c39f54a`; `/api/health` 200 (database, extraction and Anki workers ok); monitor route 404 without the secret. The first call with the secret made `monitor@dekki.ai` and then refused it (a clock-order bug in the new-account check, fixed in #183); the account, with no sign-ins and no decks, was marked `synthetic_monitor` + `onboarding_completed` by hand. After that the journey (`pnpm monitor:journey`) signed in through `/auth/callback` and opened Dashboard, Decks, Review, Cards, Create and Insights with no error screen and no page errors.
+
+**Found:** every Render Blueprint sync since `3ffeb78c` (2026-12-01) has failed ("max shutdown delay is not supported for services with a disk" on the Anki worker), so `render.yaml` changes, including #181's `POSTHOG_KEY`, haven't reached the workers. #183 removes the setting.
+
+Rollback reference: web `dpl_Hj1M8wxsSRQtd4hLdEqY7R3RGevP` (source `f57bf895`). Rolling back only removes the monitor route; the Checkly journey would then fail.
