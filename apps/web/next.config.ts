@@ -158,6 +158,10 @@ const nextConfig: NextConfig = {
     // Without its files a picture read never answers on Vercel.
     "/api/generate": occlusionRuntimeFiles,
     "/api/generate/text": occlusionRuntimeFiles,
+    "/api/generate/sources": occlusionRuntimeFiles,
+    "/api/internal/generation/run": occlusionRuntimeFiles,
+    // Normally hands its run to the route above; processes it itself when that call fails.
+    "/api/projects/[id]/agent": occlusionRuntimeFiles,
     "/api/internal/source-extraction/complete": occlusionRuntimeFiles,
     "/api/sources/file": occlusionRuntimeFiles,
     "/api/sources/file/from-storage": occlusionRuntimeFiles,

@@ -9,7 +9,6 @@ import {
 } from "@/lib/credits/service";
 import { MAX_ACTIVE_JOBS_PER_USER, TERMINAL_JOB_STATUSES, isJobTerminal } from "@/lib/jobs/limits";
 import { createTopicSource, runGenerationJob } from "@/lib/jobs/run-generation";
-import { localEngineField } from "@/lib/jobs/source-with-generation";
 import { reconcileStuckJobs } from "@/lib/jobs/reconcile";
 import { createClient } from "@/lib/supabase/server";
 
@@ -19,7 +18,6 @@ const bodySchema = z.object({
   project_id: z.string().uuid(),
   topic: z.string().min(3),
   settings: generationSettingsPartialSchema.optional(),
-  local_engine: localEngineField,
 });
 
 function jsonError(message: string, status: number) {
@@ -81,7 +79,7 @@ export const POST = withApiTiming(async function POST(request: Request) {
       supabase,
       source.id,
       mergeGenerationSettingsPatch(body.settings),
-      { async: true, localEngine: body.local_engine },
+      { async: true },
     );
 
     if (job.status === "failed") {

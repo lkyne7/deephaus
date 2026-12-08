@@ -7,15 +7,15 @@ import {
   isTopicSource,
   parseGenerationSettings,
   type GenerationSettings,
-  type LocalAiEngine,
 } from "@deephaus/shared";
 import {
   releaseAiCredits,
   reserveAiCredits,
 } from "@/lib/credits/service";
-import { runGenerationSteps, runGenerationStepsInBackground, selfOrigin } from "@/lib/jobs/run-steps";
+import { runGenerationSteps, selfOrigin } from "@/lib/jobs/run-steps";
 import { recordRunInstruction } from "@/lib/generation-style/service";
 import { titleFromText } from "@/lib/sources/text-title";
+import { runJobThenContinueChain } from "@/lib/jobs/generation-chain";
 
 export async function createTextSource(
   supabase: SupabaseClient,
@@ -96,15 +96,29 @@ type GenerationRunOptions = {
    */
   async?: boolean;
   /**
-   * Run on the user's own plan through the desktop app: no credits are
-   * reserved, nothing is processed here, and the client drives the job through
-   * `/api/jobs/:id/local`.
+   * This job is one of a run over several sources: the sources still to run
+   * after it, which the server starts in turn (lib/jobs/generation-chain.ts).
    */
-  localEngine?: LocalAiEngine;
+  chain?: GenerationChain;
+  /** Where this server can be reached, for starting the next job of a chain. */
+  origin?: string;
+};
+
+export type GenerationChain = {
+  runId: string;
+  queuedSourceIds: string[];
+  /** The run's settings, so every source runs with the same ones. */
+  settings?: Partial<GenerationSettings>;
 };
 
 const TOPIC_CREDITS = { low: 8, medium: 15, high: 25 } as const;
-const SOURCE_CREDITS_PER_1K_WORDS = { low: 2, medium: 5, high: 10 } as const;
+/**
+ * The most cards a source run is charged for, per 1,000 words, by detail
+ * level. Twice the prompt's target (DETAIL_LEVEL_CARDS_PER_1K): models write
+ * close to double it, and a run is charged for the cards it wrote, so this
+ * only stops a runaway run.
+ */
+const SOURCE_CREDITS_PER_1K_WORDS = { low: 4, medium: 10, high: 20 } as const;
 
 /** Credits to hold for a run: its expected card count at its quality level's rate. */
 export function estimateGenerationCredits(input: {
@@ -139,11 +153,11 @@ function firstRelated<T>(value: T | T[] | null | undefined): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
 }
 
-async function insertGenerationJob(
+export async function insertGenerationJob(
   supabase: SupabaseClient,
   sourceId: string,
   settings?: Partial<GenerationSettings>,
-  options?: Pick<GenerationRunOptions, "chunkIndices" | "scopeText" | "localEngine">,
+  options?: Pick<GenerationRunOptions, "chunkIndices" | "scopeText" | "chain">,
 ) {
   const { data: source, error: sourceError } = await supabase
     .from("sources")
@@ -199,7 +213,6 @@ async function insertGenerationJob(
   // Mock cards are for local development. A hosted deployment without a key would
   // otherwise "succeed" with placeholder cards, which is how staging silently broke.
   if (
-    !options?.localEngine &&
     process.env.VERCEL_ENV &&
     !process.env.OPENAI_API_KEY &&
     process.env.DEEPHAUS_USE_MOCK_LLM !== "true"
@@ -217,7 +230,7 @@ async function insertGenerationJob(
     scopeText: options?.scopeText,
   });
 
-  const creditTransaction = mock || options?.localEngine
+  const creditTransaction = mock
     ? null
     : await reserveAiCredits({
         userId: project.user_id,
@@ -240,13 +253,11 @@ async function insertGenerationJob(
       source_id: sourceId,
       status: "pending",
       progress: 0,
-      ...(options?.localEngine
+      ...(options?.chain
         ? {
-            local_engine: options.localEngine,
-            local_scope: {
-              chunkIndices: options.chunkIndices,
-              scopeText: options.scopeText,
-            },
+            run_id: options.chain.runId,
+            queued_source_ids: options.chain.queuedSourceIds,
+            queued_settings: options.chain.settings ?? null,
           }
         : {}),
     })
@@ -288,7 +299,9 @@ export async function runGenerationJob(
   options?: GenerationRunOptions,
 ) {
   const job = await insertGenerationJob(supabase, sourceId, settings, options);
-  if (options?.localEngine) return { job, cards: [] as unknown[] };
+  if (options?.chain && !options.async) {
+    throw new Error("A run over several sources is processed in the background.");
+  }
 
   const processOptions = {
     chunkIndices: options?.chunkIndices,
@@ -297,9 +310,10 @@ export async function runGenerationJob(
 
   if (options?.async) {
     const jobId = job.id as string;
-    // A long source is written in steps, each in its own server call.
-    const origin = selfOrigin(await requestHost());
-    after(() => runGenerationStepsInBackground(jobId, processOptions, origin));
+    // A long source is written in steps, each in its own server call; whichever
+    // call ends the job goes on to the next source of a run over several.
+    const stepOrigin = selfOrigin(await requestHost());
+    after(() => runJobThenContinueChain(jobId, processOptions, stepOrigin, options.origin));
     return { job, cards: [] as unknown[] };
   }
 

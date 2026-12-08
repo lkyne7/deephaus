@@ -113,7 +113,7 @@ describe("generation credit accounting", () => {
         source: { type: "text", raw_text: Array(1500).fill("word").join(" ") },
         settings: parseGenerationSettings({ detailLevel: "medium" }),
       }),
-    ).toBe(8);
+    ).toBe(15);
   });
 
   it("scales reservations by quality level", () => {
@@ -121,38 +121,8 @@ describe("generation credit accounting", () => {
     const estimate = (qualityLevel: "low" | "medium" | "high") =>
       estimateGenerationCredits({ source, settings: parseGenerationSettings({ detailLevel: "medium", qualityLevel }) });
     expect(estimate("low")).toBe(4);
-    expect(estimate("medium")).toBe(8);
-    expect(estimate("high")).toBe(80);
-  });
-
-  it("reserves no credits and processes nothing for a local run", async () => {
-    const source = {
-      id: "source-1",
-      project_id: "project-1",
-      type: "text",
-      raw_text: Array(1000).fill("word").join(" "),
-      projects: {
-        user_id: "user-1",
-        settings: { detailLevel: "medium", cardMix: "basic" },
-      },
-    };
-    const { supabase, generationJobs } = mockSupabase(source);
-
-    await runGenerationJob(supabase as never, "source-1", undefined, {
-      async: true,
-      chunkIndices: [2],
-      localEngine: "claude",
-    });
-
-    expect(reserveAiCredits).not.toHaveBeenCalled();
-    expect(after).not.toHaveBeenCalled();
-    expect(processGenerationJob).not.toHaveBeenCalled();
-    expect(generationJobs.insert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        local_engine: "claude",
-        local_scope: { chunkIndices: [2], scopeText: undefined },
-      }),
-    );
+    expect(estimate("medium")).toBe(15);
+    expect(estimate("high")).toBe(30);
   });
 
   it("reserves before inserting a linked generation job", async () => {
@@ -178,7 +148,7 @@ describe("generation credit accounting", () => {
       expect.objectContaining({
         userId: "user-1",
         action: "generation",
-        reservedCredits: 5,
+        reservedCredits: 10,
         resourceType: "generation_job",
       }),
     );

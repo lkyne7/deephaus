@@ -8,6 +8,15 @@ import {
   type ThreadMessage,
 } from "@/components/create/create-thread";
 import type { AgentEvent, AgentHistoryTurn, AgentRequest } from "@/lib/create-agent/events";
+import {
+  AgentRequestError,
+  followSavedTurn,
+  sendAndFollowTurn,
+  type AgentTurnPoll,
+  type AgentTurnStatus,
+  type FollowedTurn,
+  type SequencedAgentEvent,
+} from "@deephaus/shared";
 
 /** Turns of earlier conversation sent with each message. */
 const HISTORY_TURNS = 24;
@@ -107,42 +116,18 @@ export function agentHistory(
   return turns.slice(-HISTORY_TURNS);
 }
 
-/**
- * Send one message to the card assistant and hand each streamed event to
- * `onEvent`. Throws on an HTTP error (including running out of AI credits)
- * before any event arrives, and when the stream ends without the closing
- * `done` or `error` event: the server was cut off, so the reply is incomplete
- * and must not read as finished.
- */
-export async function streamAgentTurn(
-  deckId: string,
-  request: AgentRequest,
-  onEvent: (event: AgentEvent) => void,
-  signal?: AbortSignal,
-): Promise<void> {
-  const res = await apiStream(`/api/projects/${deckId}/agent`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-    signal,
-  });
-  if (!res.ok || !res.body) {
-    // Reads the error body and throws a readable message.
-    await readApiJson(res);
-    throw new Error("The assistant didn't respond.");
-  }
-
-  const reader = res.body.getReader();
+/** Reads newline-delimited events from a response body, one parsed event at a time. */
+async function readEvents(body: ReadableStream<Uint8Array>, onEvent: (event: SequencedAgentEvent) => void): Promise<boolean> {
+  const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let closed = false;
   const flush = (line: string) => {
     const trimmed = line.trim();
     if (!trimmed) return;
-    let event: AgentEvent;
+    let event: SequencedAgentEvent;
     try {
-      event = JSON.parse(trimmed) as AgentEvent;
+      event = JSON.parse(trimmed) as SequencedAgentEvent;
     } catch {
       // A malformed line is skipped rather than ending the reply.
       return;
@@ -162,6 +147,130 @@ export async function streamAgentTurn(
     }
   }
   flush(buffer + decoder.decode());
+  return closed;
+}
+
+async function requestError(res: Response): Promise<AgentRequestError> {
+  try {
+    // Reads the error body and throws a readable message.
+    await readApiJson(res);
+  } catch (error) {
+    return new AgentRequestError(error instanceof Error ? error.message : "The assistant didn't respond.", res.status);
+  }
+  return new AgentRequestError("The assistant didn't respond.", res.status || 500);
+}
+
+/** The page coming back into view or back online: a live stream may have died meanwhile. */
+function onPageWake(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const visible = () => {
+    if (document.visibilityState === "visible") callback();
+  };
+  document.addEventListener("visibilitychange", visible);
+  window.addEventListener("online", callback);
+  window.addEventListener("pageshow", callback);
+  return () => {
+    document.removeEventListener("visibilitychange", visible);
+    window.removeEventListener("online", callback);
+    window.removeEventListener("pageshow", callback);
+  };
+}
+
+/** Read a saved assistant turn's events after the `after`th. */
+export async function pollAgentTurn(deckId: string, turnId: string, after: number, signal?: AbortSignal): Promise<AgentTurnPoll> {
+  const res = await apiStream(`/api/projects/${deckId}/agent/turns/${turnId}?after=${after}`, {
+    credentials: "include",
+    signal,
+  });
+  if (!res.ok) throw await requestError(res);
+  return (await res.json()) as AgentTurnPoll;
+}
+
+/** Ask a saved turn to stop, whichever device is streaming it. */
+export async function cancelAgentTurn(deckId: string, turnId: string): Promise<void> {
+  await apiStream(`/api/projects/${deckId}/agent/turns/${turnId}/cancel`, {
+    method: "POST",
+    credentials: "include",
+  }).catch(() => undefined);
+}
+
+/** The deck's turns from the last few minutes, newest first. */
+export async function recentAgentTurns(
+  deckId: string,
+): Promise<Array<{ id: string; status: AgentTurnStatus; message: string; createdAt: string }>> {
+  const res = await apiStream(`/api/projects/${deckId}/agent/turns`, { credentials: "include" });
+  if (!res.ok) return [];
+  const data = (await res.json()) as { turns?: Array<{ id: string; status: AgentTurnStatus; message: string; createdAt: string }> };
+  return data.turns ?? [];
+}
+
+/**
+ * Send one message to the card assistant and follow its reply to the end,
+ * handing each event to `onEvent` with whether it came live. The request
+ * carries a `turnId`, so the reply survives the page being hidden, the
+ * laptop sleeping or the network dropping: reading carries on from the saved
+ * turn (shared/agent-turn-follow.ts). Throws `AgentRequestError` when the
+ * message is refused (including running out of AI credits).
+ */
+export function sendAgentTurn(
+  deckId: string,
+  request: AgentRequest & { turnId: string },
+  onEvent: (event: SequencedAgentEvent, live: boolean) => void,
+  signal: AbortSignal,
+): Promise<FollowedTurn> {
+  return sendAndFollowTurn(
+    {
+      stream: async (deliver, streamSignal) => {
+        const res = await apiStream(`/api/projects/${deckId}/agent`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(request),
+          signal: streamSignal,
+        });
+        if (!res.ok || !res.body) throw await requestError(res);
+        await readEvents(res.body, deliver);
+      },
+      poll: (after, pollSignal) => pollAgentTurn(deckId, request.turnId, after, pollSignal),
+      onWake: onPageWake,
+    },
+    onEvent,
+    signal,
+  );
+}
+
+/** Follow a saved turn this page didn't send (a reload, another device) from its first event. */
+export function resumeAgentTurn(
+  deckId: string,
+  turnId: string,
+  onEvent: (event: SequencedAgentEvent, live: boolean) => void,
+  signal: AbortSignal,
+): Promise<FollowedTurn["status"]> {
+  return followSavedTurn((after, pollSignal) => pollAgentTurn(deckId, turnId, after, pollSignal), 0, onEvent, signal);
+}
+
+/**
+ * Send one message to the card assistant and hand each streamed event to
+ * `onEvent`, without saving the turn. Throws on an HTTP error (including
+ * running out of AI credits) before any event arrives, and when the stream
+ * ends without the closing `done` or `error` event: the server was cut off,
+ * so the reply is incomplete and must not read as finished.
+ */
+export async function streamAgentTurn(
+  deckId: string,
+  request: AgentRequest,
+  onEvent: (event: AgentEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await apiStream(`/api/projects/${deckId}/agent`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+    signal,
+  });
+  if (!res.ok || !res.body) throw await requestError(res);
+  const closed = await readEvents(res.body, onEvent);
   if (!closed) {
     throw new Error("The assistant was cut off before it finished. Check what changed, then ask it to carry on.");
   }

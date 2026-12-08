@@ -78,6 +78,8 @@ beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   requests = [];
   mock.fetch.mockReset();
+  // Running tasks are kept across reloads; each test starts with none.
+  globalThis.localStorage?.clear?.();
   function Consumer() {
     actions = useBackgroundTasks();
     return null;
@@ -96,15 +98,18 @@ afterEach(async () => {
   await act(async () => root.unmount());
 });
 
-it("keeps every source's job on the task, and what each run left out", async () => {
+it("follows the run the server chains from source to source, keeping every job and what each left out", async () => {
   serve({
-    "POST /api/generate": inTurn(
-      () => started("job-1"),
-      () => started("job-2"),
-    ),
-    "GET /api/jobs/job-1": () => job("job-1", "ready", { card_count: 4 }),
+    "POST /api/generate/sources": () => started("job-1"),
+    "GET /api/jobs/job-1": () =>
+      job("job-1", "ready", {
+        card_count: 4,
+        queued_source_ids: ["src-2"],
+        next_job_id: "job-2",
+        error: "1 of 5 sections could not be read.",
+      }),
     "GET /api/jobs/job-2": () =>
-      job("job-2", "ready", { card_count: 3, error: "2 of 9 sections could not be read. Generate again to cover them." }),
+      job("job-2", "ready", { card_count: 3, queued_source_ids: [], error: "2 of 9 sections could not be read." }),
   });
 
   await act(async () => void run());
@@ -115,73 +120,72 @@ it("keeps every source's job on the task, and what each run left out", async () 
   expect(task.jobId).toBe("job-2");
   expect(task.jobIds).toEqual(["job-1", "job-2"]);
   expect(task.cardsAdded).toBe(7);
-  expect(task.note).toBe("Ch2.pdf: 2 of 9 sections could not be read. Generate again to cover them.");
+  expect(task.note).toContain("1 of 5 sections");
+  expect(task.note).toContain("2 of 9 sections");
   expect(task.error).toBeNull();
+  // One request starts the whole run; the page never starts a source itself.
+  expect(requests.filter((r) => r.startsWith("POST"))).toEqual(["POST /api/generate/sources"]);
 });
 
-it("stops the next source's job when Stop lands while that job is being created", async () => {
-  const secondJob = held();
+it("waits while the server starts the next source", async () => {
+  let reads = 0;
   serve({
-    "POST /api/generate": inTurn(
-      () => started("job-1"),
-      () => secondJob.response,
-    ),
-    "GET /api/jobs/job-1": () => job("job-1", "ready", { card_count: 4 }),
-    "POST /api/jobs/job-1/cancel": () => Response.json({ card_count: 4 }),
-    "POST /api/jobs/job-2/cancel": () => Response.json({ card_count: 0 }),
+    "POST /api/generate/sources": () => started("job-1"),
+    "GET /api/jobs/job-1": () => {
+      reads += 1;
+      return job("job-1", "ready", { card_count: 4, queued_source_ids: ["src-2"], next_job_id: reads > 1 ? "job-2" : null });
+    },
+    "GET /api/jobs/job-2": () => job("job-2", "ready", { card_count: 2, queued_source_ids: [] }),
+  });
+
+  await act(async () => void run());
+  // Polls are a second apart: the first sees no next job yet, a later one does.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 2500)));
+  await until(() => expect(actions.tasks[0]?.status).toBe("ready"));
+  expect(actions.tasks[0]).toMatchObject({ cardsAdded: 6, jobId: "job-2" });
+}, 10_000);
+
+it("says why the rest of the run didn't start", async () => {
+  serve({
+    "POST /api/generate/sources": () => started("job-1"),
+    "GET /api/jobs/job-1": () =>
+      job("job-1", "ready", { card_count: 4, queued_source_ids: ["src-2"], chain_error: "You've reached your usage limit." }),
+  });
+
+  await act(async () => void run());
+  await until(() => expect(actions.tasks[0]?.status).toBe("ready"));
+  expect(actions.tasks[0]!.note).toBe("1 more source didn't start: You've reached your usage limit.");
+});
+
+it("stops the run, keeping the cards its earlier sources made", async () => {
+  serve({
+    "POST /api/generate/sources": () => started("job-1"),
+    "GET /api/jobs/job-1": () => job("job-1", "ready", { card_count: 4, queued_source_ids: ["src-2"], next_job_id: "job-2" }),
+    "GET /api/jobs/job-2": () => job("job-2", "generating", { card_count: 1, queued_source_ids: [] }),
+    "POST /api/jobs/job-2/cancel": () => Response.json({ card_count: 1 }),
   });
 
   let taskId = "";
   await act(async () => void (taskId = run()));
-  // Source 1 is done and source 2's job is on its way.
-  await until(() => expect(requests.filter((r) => r === "POST /api/generate")).toHaveLength(2));
-
-  // The page only knows the first job, so that is the one Stop names.
+  await until(() => expect(actions.tasks[0]?.jobId).toBe("job-2"));
   await act(async () => {
-    await actions.stopGeneration(taskId, "job-1");
+    await actions.stopGeneration(taskId, "job-2");
   });
-  await act(async () => secondJob.release(started("job-2")));
-  await until(() => expect(requests).toContain("POST /api/jobs/job-2/cancel"));
-
-  const task = actions.tasks[0]!;
-  expect(task).toMatchObject({ status: "ready", stopped: true, cardsAdded: 4 });
-  // The stopped job is never followed.
-  expect(requests).not.toContain("GET /api/jobs/job-2");
+  expect(actions.tasks[0]).toMatchObject({ status: "ready", stopped: true, cardsAdded: 5 });
 });
 
-it("stops the new job when the Stop request for the old one is still in flight as it starts", async () => {
-  const cancelFirst = held();
-  const secondJob = held();
+it("calls the run off when its row is dismissed while it is being created", async () => {
+  const created = held();
   serve({
-    "POST /api/generate": inTurn(
-      () => started("job-1"),
-      () => secondJob.response,
-    ),
-    "GET /api/jobs/job-1": () => job("job-1", "ready", { card_count: 4 }),
-    "GET /api/jobs/job-2": () => job("job-2", "generating", { card_count: 0 }),
-    "POST /api/jobs/job-1/cancel": () => cancelFirst.response,
-    "POST /api/jobs/job-2/cancel": () => Response.json({ card_count: 0 }),
+    "POST /api/generate/sources": () => created.response,
+    "POST /api/jobs/job-1/cancel": () => Response.json({ card_count: 0 }),
   });
 
   let taskId = "";
   await act(async () => void (taskId = run()));
-  await until(() => expect(requests.filter((r) => r === "POST /api/generate")).toHaveLength(2));
-
-  let stopping!: Promise<void>;
-  await act(async () => {
-    stopping = actions.stopGeneration(taskId, "job-1");
-  });
-  // The second job starts and is being followed before the stop has answered.
-  await act(async () => secondJob.release(started("job-2")));
-  await until(() => expect(requests).toContain("GET /api/jobs/job-2"));
-
-  await act(async () => {
-    cancelFirst.release(Response.json({ card_count: 4 }));
-    await stopping;
-  });
-  await until(() => expect(actions.tasks[0]).toMatchObject({ status: "ready", stopped: true }));
-
-  expect(requests).toContain("POST /api/jobs/job-2/cancel");
-  // The first source's 4 cards are counted once, not again as the stopped job's.
-  expect(actions.tasks[0]!.cardsAdded).toBe(4);
+  await act(async () => actions.dismissTask(taskId));
+  await act(async () => created.release(started("job-1")));
+  // Cancelling the first job also stops the sources queued after it, on the server.
+  await until(() => expect(requests).toContain("POST /api/jobs/job-1/cancel"));
+  expect(requests).not.toContain("GET /api/jobs/job-1");
 });

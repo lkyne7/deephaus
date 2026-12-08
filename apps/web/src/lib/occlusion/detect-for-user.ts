@@ -8,8 +8,11 @@ import {
 import { detectOcclusionRegions, type OcclusionDetection } from "./detect";
 import { detectOcclusionRectsByOcr } from "./ocr";
 
-/** One image through the occlusion model (about 1¢ on Claude Sonnet 5.5). */
-export const AUTO_OCCLUSION_CREDITS = 1;
+/**
+ * One image through the occlusion model: about 1¢ on Claude Sonnet 5.5, which
+ * at about US$0.0025 a credit (2026-12-08 pricing) is 4 credits.
+ */
+export const AUTO_OCCLUSION_CREDITS = 4;
 
 /** Model keys for label detection, or null in mock mode or when none is set. */
 export function occlusionKeys() {

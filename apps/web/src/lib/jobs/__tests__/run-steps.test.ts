@@ -236,7 +236,7 @@ describe("runGenerationSteps", () => {
 
   it("does one step when the run finishes in it", async () => {
     processGenerationJob.mockResolvedValueOnce(null);
-    await runGenerationSteps("job-1", {} as never, { chunkIndices: [1] }, null);
+    await expect(runGenerationSteps("job-1", {} as never, { chunkIndices: [1] }, null)).resolves.toBe(true);
     expect(processGenerationJob).toHaveBeenCalledTimes(1);
     expect(processGenerationJob).toHaveBeenCalledWith("job-1", {}, { chunkIndices: [1], resume: undefined });
   });
@@ -248,5 +248,19 @@ describe("runGenerationSteps", () => {
     expect(processGenerationJob).toHaveBeenCalledTimes(3);
     expect(processGenerationJob.mock.calls[1]?.[2]).toEqual({ resume: state });
     expect(processGenerationJob.mock.calls[2]?.[2]).toEqual({ resume: second });
+  });
+
+  it("says the job did not end here when another call took its next step", async () => {
+    process.env.EXTRACTION_WORKER_SECRET = "secret";
+    const fetcher = vi.fn(async () => new Response("{}", { status: 202 }));
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      processGenerationJob.mockResolvedValueOnce(state);
+      await expect(runGenerationSteps("job-1", {} as never, {}, "https://app.example.com")).resolves.toBe(false);
+      expect(processGenerationJob).toHaveBeenCalledTimes(1);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

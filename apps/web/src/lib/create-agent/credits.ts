@@ -1,15 +1,16 @@
 import { creditsForCards, QUALITY_LEVEL_CREDITS_PER_CARD, type QualityLevel } from "@deephaus/shared";
 
 /** Credits held while a card-assistant message runs; the charge never exceeds it. */
-export const AGENT_TURN_CREDIT_HOLD = 3;
+export const AGENT_TURN_CREDIT_HOLD = 5;
 
 /**
- * One credit per message, plus one for every 10 cards it tagged, deleted, or
- * changed with text the person gave, capped at the hold. Cards the card writer
+ * Two credits per message (a conductor turn reads the whole conversation and
+ * deck summary), plus one for every 10 cards it tagged, deleted, or changed
+ * with text the person gave, capped at the hold. Cards the card writer
  * writes or rewrites, and generation runs, are charged on their own.
  */
 export function agentTurnCredits(changedCards: number): number {
-  return Math.min(AGENT_TURN_CREDIT_HOLD, 1 + Math.ceil(Math.max(0, changedCards) / 10));
+  return Math.min(AGENT_TURN_CREDIT_HOLD, 2 + Math.ceil(Math.max(0, changedCards) / 10));
 }
 
 /**
@@ -76,11 +77,11 @@ export function tagTreeCredits(level: QualityLevel): number {
 }
 
 /**
- * Drawing one picture for a card costs about what writing three Medium cards
- * does (a low-quality square image from the image model). Pictures found in
- * the deck's sources or on Wikimedia Commons cost nothing extra.
+ * Drawing one picture for a card costs about what writing four Medium cards
+ * does (a low-quality square image from the image model, about 1¢). Pictures
+ * found in the deck's sources or on Wikimedia Commons cost nothing extra.
  */
-export const IMAGE_GENERATION_CREDITS = 3;
+export const IMAGE_GENERATION_CREDITS = 4;
 
 /** Credits for drawing `images` pictures. */
 export function imageCredits(images: number): number {

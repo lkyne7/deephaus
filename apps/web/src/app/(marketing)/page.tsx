@@ -399,15 +399,11 @@ const faqs = [
     } One account keeps your decks and reviews in sync everywhere.`,
   },
   {
-    q: "Can I use my own Claude or ChatGPT plan?",
-    a: "Yes, in the desktop app. If you already have Claude Code or Codex installed and signed in, Dekki can generate cards through it instead of using your Dekki usage limit. On the web and phone, generation counts toward your plan's usage limit.",
-  },
-  {
     q: "Does it work with my AI assistant?",
     a: "On Pro, you can connect Dekki to ChatGPT, Claude or Cursor to save cards from a conversation and get quizzed on what's due. See the integrations page for setup.",
   },
   {
     q: "How much does it cost?",
-    a: "Basic is free and includes manual card creation, adaptive FSRS study, and a monthly AI usage limit. Plus is C$9.99/month or C$99.99/year with 20× the AI usage of Basic; Pro is C$19.99/month or C$199.99/year with 50× the AI usage of Basic.",
+    a: "Basic is free and includes manual card creation, adaptive FSRS study, and a monthly AI usage limit. Plus is US$9.99/month or US$99.99/year with 20× the AI usage of Basic; Pro is US$19.99/month or US$199.99/year with 50× the AI usage of Basic.",
   },
 ];

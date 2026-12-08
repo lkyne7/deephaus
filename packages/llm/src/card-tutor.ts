@@ -8,12 +8,13 @@ import type {
 } from "@deephaus/shared";
 import { EXPLAIN_HINT_COUNT, normalizeCardText } from "@deephaus/shared";
 import {
+  withAvailableKey,
   parseGenerationModel,
   requestJson,
   type GenerationKeys,
   type GenerationModel,
 } from "./generation-models.js";
-import { replyText, WEB_SEARCH_GUIDANCE, webSearchTool, webSources } from "./web-search.js";
+import { replyText, WEB_SEARCH_GUIDANCE, webSearchQueries, webSearchTool, webSources } from "./web-search.js";
 
 /**
  * The study window's tutor: hints before the answer is shown, a grounded
@@ -73,16 +74,13 @@ export function formatCardForExplain(card: CardExplainInput): string {
 
 /** Haiku 5.5 by default: fast, cheap, and plenty for one card. `TUTOR_MODEL` overrides it. */
 export const TUTOR_MODEL: GenerationModel = { provider: "anthropic", model: "claude-haiku-5-5", effort: "low" };
-const TUTOR_OPENAI_STAND_IN: GenerationModel = { provider: "openai", model: "gpt-6-luna", effort: "high" };
 
 export function resolveTutorModel(
   keys: GenerationKeys,
   env: Record<string, string | undefined> = process.env,
 ): GenerationModel {
   const chosen = parseGenerationModel(env.TUTOR_MODEL) ?? TUTOR_MODEL;
-  if (chosen.provider === "anthropic" && !keys.anthropicApiKey) return TUTOR_OPENAI_STAND_IN;
-  if (chosen.provider === "openai" && !keys.openaiApiKey && keys.anthropicApiKey) return TUTOR_MODEL;
-  return chosen;
+  return withAvailableKey(chosen, keys);
 }
 
 export function modelLabel(model: GenerationModel): string {
@@ -318,6 +316,8 @@ export interface FollowUpReply {
   suggestion: ExplainSuggestion | null;
   /** Web pages the answer searched and cited; empty when it didn't search. */
   sources: WebSource[];
+  /** Web searches the answer ran (each is charged on top of the answer). */
+  searches: number;
   model: string;
 }
 
@@ -447,7 +447,13 @@ async function answerFollowUpWithSearch(
       ? toSuggestion(card, { front: suggest.front, back: suggest.back, cloze_text: suggest.cloze_text, extra: suggest.extra }, null)
       : toSuggestion(card, null, { front: suggest.front, back: suggest.back })
     : null;
-  return { text, suggestion, sources: webSources(content), model: modelLabel(model) };
+  return {
+    text,
+    suggestion,
+    sources: webSources(content),
+    searches: webSearchQueries(content).length,
+    model: modelLabel(model),
+  };
 }
 
 export async function answerFollowUp(
@@ -490,7 +496,7 @@ export async function answerFollowUp(
   );
   const text = nonEmpty(value.text);
   if (!text) throw new TutorError("The tutor's answer was empty.");
-  return { text, suggestion: toSuggestion(card, value.fix, value.new_card), sources: [], model };
+  return { text, suggestion: toSuggestion(card, value.fix, value.new_card), sources: [], searches: 0, model };
 }
 
 /* ----------------------------------------------------------------------

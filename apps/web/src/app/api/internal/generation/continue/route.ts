@@ -2,11 +2,9 @@ import { after, NextResponse } from "next/server";
 import { z } from "zod";
 import { isJobTerminal } from "@/lib/jobs/limits";
 import { generationRunStateSchema } from "@/lib/jobs/run-state";
-import {
-  internalRequestAuthorized,
-  runGenerationStepsInBackground,
-  selfOrigin,
-} from "@/lib/jobs/run-steps";
+import { runJobThenContinueChain } from "@/lib/jobs/generation-chain";
+import { internalRequestAuthorized, selfOrigin } from "@/lib/jobs/run-steps";
+import { requestOrigin } from "@/lib/notion/request-origin";
 import { createServiceClient } from "@/lib/supabase/server";
 
 // One step of a long generation run; the run asks for its next step here
@@ -41,6 +39,8 @@ export async function POST(request: Request) {
   }
 
   const origin = selfOrigin(request.headers.get("x-forwarded-host") ?? request.headers.get("host"));
-  after(() => runGenerationStepsInBackground(jobId, { chunkIndices }, origin, state));
+  // The step that ends the job also starts the next source of a run over several.
+  const chainOrigin = requestOrigin(request);
+  after(() => runJobThenContinueChain(jobId, { chunkIndices }, origin, chainOrigin, state));
   return NextResponse.json({ accepted: true }, { status: 202 });
 }

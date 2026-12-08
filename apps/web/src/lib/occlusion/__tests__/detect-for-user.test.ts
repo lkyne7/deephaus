@@ -33,12 +33,12 @@ describe("detectOcclusionForUser", () => {
   });
   afterEach(() => vi.unstubAllEnvs());
 
-  it("charges one credit when the model picked the labels", async () => {
+  it("charges four credits when the model picked the labels", async () => {
     detectOcclusionRegions.mockResolvedValue({ rects: [rect], engine: "model", tokenUsage: 900 });
     const result = await detectOcclusionForUser(Buffer.from("img"), options);
     expect(result.engine).toBe("model");
-    expect(reserveAiCredits).toHaveBeenCalledWith(expect.objectContaining({ action: "cards:auto-occlusion", reservedCredits: 1 }));
-    expect(settleAiCredits).toHaveBeenCalledWith(expect.objectContaining({ chargedCredits: 1 }));
+    expect(reserveAiCredits).toHaveBeenCalledWith(expect.objectContaining({ action: "cards:auto-occlusion", reservedCredits: 4 }));
+    expect(settleAiCredits).toHaveBeenCalledWith(expect.objectContaining({ chargedCredits: 4 }));
     expect(releaseAiCredits).not.toHaveBeenCalled();
   });
 

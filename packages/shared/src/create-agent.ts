@@ -166,6 +166,45 @@ export type AgentRequest = {
   view: AgentView;
   /** The composer's quality level: which model writes card text, and its per-card rate. */
   qualityLevel?: "low" | "medium" | "high";
+  /**
+   * The client's id for this turn. With it the turn is saved as it runs and
+   * keeps going if the app is closed or the connection drops: the client picks
+   * it back up from `GET /api/projects/:id/agent/turns/:turnId`, and a card
+   * run the assistant asks for is started by the server
+   * (`generation_started`), not by the page.
+   */
+  turnId?: string;
+  /** The composer's settings for a card run the assistant starts (its instructions are added by the server). */
+  runSettings?: Record<string, unknown>;
+};
+
+/**
+ * A card run the server started for an assistant turn: one job, or the first
+ * job of a run over several sources (later jobs follow it on the server, see
+ * `next_job_id` on the job).
+ */
+export type AgentStartedRun = {
+  jobId: string;
+  /** What it reads: a source's title, "3 sources", or the topic. */
+  label: string;
+  sourceIds: string[];
+  topic?: boolean;
+};
+
+/** A saved turn as `GET /api/projects/:id/agent/turns/:turnId` returns it. */
+export type AgentTurnStatus = "running" | "done" | "error" | "stopped" | "lost";
+export type AgentTurnPoll = {
+  id: string;
+  status: AgentTurnStatus;
+  /** The person's message that started it. */
+  message: string;
+  createdAt: string;
+  /** Events after the `after` sequence number asked for, in order, each with its `seq`. */
+  events: SequencedAgentEvent[];
+  /** The sequence number of the last event returned (or `after` when none were). */
+  lastSeq: number;
+  /** More events are waiting than one poll returns: ask again straight away. */
+  more: boolean;
 };
 
 /** Card fields the agent can change, as stored. */
@@ -242,8 +281,17 @@ export type AgentEvent =
   | { type: "exam"; exam: { id: string; name: string; examAt: string } }
   /** A web page or video was saved into the deck as a source. */
   | { type: "source_added"; source: AgentAddedSource }
+  /** The card run the reply asked for, started by the server (turns sent with a `turnId`). */
+  | { type: "generation_started"; runs: AgentStartedRun[]; failed?: Array<{ label: string; error: string }> }
+  /** Cards the server deleted itself because no page was following the turn when it deleted them. */
+  | { type: "deleted_on_server"; ids: string[] }
+  /** Sent while a turn is quiet, so a client can tell a live connection from a dead one. */
+  | { type: "ping" }
   | { type: "done" }
   | { type: "error"; message: string };
+
+/** A streamed or saved event with its place in the turn, so a client can resume after the last one it saw. */
+export type SequencedAgentEvent = AgentEvent & { seq?: number };
 
 /* Steps */
 /**
@@ -451,6 +499,8 @@ export type CreateAgentMessage = {
   steps: string[];
   /** When it was sent (ms since epoch), so a reopened page knows whether the turn could still be running. */
   startedAt?: number;
+  /** The saved turn behind it, so a reopened page (or another device) follows it to the end. */
+  turnId?: string;
   changes?: CreateAgentChanges;
   error?: string;
   canUndo?: boolean;
@@ -517,6 +567,9 @@ export type SavedCreateTask = {
   error?: string | null;
   stopped?: boolean;
   note?: string;
+  /** A run still going when saved: its current job, so any device can pick it up again. */
+  jobId?: string;
+  projectId?: string;
 };
 
 /** A deck's Create conversation as stored by PUT /api/projects/:id/conversation. */

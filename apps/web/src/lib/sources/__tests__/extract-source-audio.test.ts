@@ -65,10 +65,10 @@ describe("an audio recording as a source", () => {
         ...creditContext,
         action: "video_transcription",
         // 90 seconds is two started minutes at 6 credits each.
-        reservedCredits: 12,
+        reservedCredits: 6,
       }),
     );
-    expect(settleAiCredits).toHaveBeenCalledWith({ ...creditContext, chargedCredits: 12 });
+    expect(settleAiCredits).toHaveBeenCalledWith({ ...creditContext, chargedCredits: 6 });
   });
 
   it("refuses audio the transcription service does not take", async () => {

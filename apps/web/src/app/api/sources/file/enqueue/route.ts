@@ -8,7 +8,6 @@ import {
   type SubscriptionPlan,
 } from "@/lib/billing/access";
 import {
-  localEngineField,
   parseGenerationOptionsFromJson,
 } from "@/lib/jobs/source-with-generation";
 import { createClient } from "@/lib/supabase/server";
@@ -30,7 +29,6 @@ const bodySchema = z
     generate: z.boolean().optional(),
     settings: z.record(z.unknown()).optional(),
     chunk_indices: z.array(z.number().int().min(0)).optional(),
-    local_engine: localEngineField,
   })
   .refine((body) => Boolean(body.storage_path) !== Boolean(body.copy_from_sha256), {
     message: "Send either storage_path or copy_from_sha256.",
@@ -193,7 +191,6 @@ export async function POST(request: Request) {
           generate: generation.generate,
           settings: generation.options.settings,
           chunkIndices: generation.options.chunkIndices,
-          localEngine: generation.options.localEngine,
         },
       })
       .select()

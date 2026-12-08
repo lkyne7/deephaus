@@ -9,7 +9,7 @@
  * Nielsen's Anki essay. Cloze counts and answer lengths are measured in code.
  *
  *   pnpm --filter @deephaus/llm grade-cards -- <results.json> [...]
- *     [--judges claude-opus-5-5@medium,gpt-6.1-sol@medium] [--limit-sets 4]
+ *     [--judges claude-opus-5-5@medium,gpt-6.2-sol@medium] [--limit-sets 4]
  *     [--env-file ...] [--out ../../test-results/grading/report]
  *
  * Judge answers are cached under <out>/cache, so a rerun only pays for new work.
@@ -36,7 +36,7 @@ import {
   type Usage,
 } from "./model-clients.js";
 
-const DEFAULT_JUDGES = ["claude-opus-5-5@medium", "gpt-6.1-sol@medium"];
+const DEFAULT_JUDGES = ["claude-opus-5-5@medium", "gpt-6.2-sol@medium"];
 const JUDGE_CONCURRENCY = 6;
 const BOOK_PAGES = 500;
 

@@ -137,7 +137,8 @@ export async function handOffGenerationStep(
 /**
  * Run a job step by step until it is finished. Each next step goes to a fresh
  * server call when there is one to ask, so no call outlives its time limit; a
- * local or test run simply does every step here.
+ * local or test run simply does every step here. True when the job ended in
+ * this call; false when another server call is carrying it on.
  */
 export async function runGenerationSteps(
   jobId: string,
@@ -145,12 +146,13 @@ export async function runGenerationSteps(
   options: StepOptions,
   origin: string | null,
   resume?: GenerationRunState | null,
-): Promise<void> {
+): Promise<boolean> {
   let state = await processGenerationJob(jobId, supabase, { ...options, resume });
   while (state) {
-    if (await handOffGenerationStep(origin, jobId, options, state)) return;
+    if (await handOffGenerationStep(origin, jobId, options, state)) return false;
     state = await processGenerationJob(jobId, supabase, { ...options, resume: state });
   }
+  return true;
 }
 
 /** The same for work that outlives its request: a crash marks the job failed. */
@@ -159,10 +161,10 @@ export async function runGenerationStepsInBackground(
   options: StepOptions,
   origin: string | null,
   resume?: GenerationRunState | null,
-): Promise<void> {
+): Promise<boolean> {
   const service = createServiceClient();
   try {
-    await runGenerationSteps(jobId, service, options, origin, resume);
+    return await runGenerationSteps(jobId, service, options, origin, resume);
   } catch (err) {
     console.error("[generation after()] failed", err);
     await service
@@ -174,5 +176,6 @@ export async function runGenerationStepsInBackground(
         updated_at: new Date().toISOString(),
       })
       .eq("id", jobId);
+    return true;
   }
 }

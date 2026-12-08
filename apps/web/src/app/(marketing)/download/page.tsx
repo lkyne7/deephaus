@@ -33,11 +33,6 @@ const highlights = [
     body: "Jump between Dashboard, Decks and Review with native shortcuts, and see cards due in your dock or taskbar badge.",
   },
   {
-    icon: "ri-sparkling-2-line",
-    title: "Use your own AI plan",
-    body: "Signed in to Claude Code or Codex? Generate cards on your Claude or ChatGPT plan instead of your Dekki usage limit.",
-  },
-  {
     icon: "ri-refresh-line",
     title: "Always current",
     body: "The app updates itself in the background, so new features arrive without a reinstall.",

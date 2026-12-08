@@ -61,7 +61,7 @@ const DEFAULT_MODELS = [
   "claude-haiku-5-5@low",
   "claude-haiku-5-5@medium",
   "claude-sonnet-5-5@medium",
-  "gpt-6.1-sol@low",
+  "gpt-6.2-sol@low",
   "claude-opus-5-5@low",
 ];
 

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import {
@@ -35,6 +35,15 @@ import { addWebSource } from "@/lib/create-agent/add-source";
 import { makeOcclusionCards } from "@/lib/create-agent/occlusion-cards";
 import type { AgentAnalyst } from "@/lib/create-agent/workspace-tools";
 import { isValidTimeZone } from "@/lib/exams/time";
+import { createServiceClient } from "@/lib/supabase/server";
+import { invalidateUserStudyCaches } from "@/lib/cache/invalidate";
+import { requestOrigin } from "@/lib/notion/request-origin";
+import { TURN_KEEP_MS, TURN_PING_MS, TurnRecorder } from "@/lib/create-agent/turns";
+import {
+  parseRunSettings,
+  startAgentGeneration,
+  type AgentGenerationRequest,
+} from "@/lib/create-agent/agent-generation";
 
 /**
  * POST /api/projects/:id/agent
@@ -43,6 +52,14 @@ import { isValidTimeZone } from "@/lib/exams/time";
  * changes the deck through tools while the response streams back as
  * newline-delimited JSON events (see lib/create-agent/events.ts): steps,
  * reply text, and each change, so the page can show it and offer Undo.
+ *
+ * Sent with a `turnId`, the turn is saved as it runs (lib/create-agent/turns.ts)
+ * and does not depend on the connection: closing the app, the phone going to
+ * the background or the network dropping leaves it working, and the client
+ * picks it up again from GET .../agent/turns/:turnId. Whatever the reply
+ * still has to do once nobody is following it, the server does: it deletes
+ * the cards the reply deleted after the page left, and it starts the card run
+ * the reply asked for itself, always (`generation_started`).
  */
 
 export const maxDuration = 300;
@@ -53,8 +70,15 @@ export const maxDuration = 300;
  */
 const TURN_DEADLINE_MS = (maxDuration - 30) * 1000;
 
+/** Rows deleted per request; ids go in the request URL. */
+const DELETE_CHUNK = 150;
+
 const bodySchema = z.object({
   message: z.string().trim().min(1).max(4000),
+  /** The client's id for the turn: with it the turn is saved and outlives the connection. */
+  turnId: z.string().uuid().optional(),
+  /** The composer's settings for a card run the reply starts. */
+  runSettings: z.record(z.unknown()).optional(),
   history: z
     .array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(6000), note: z.string().max(1000).optional() }))
     .max(40)
@@ -151,6 +175,35 @@ export const POST = withApiTiming(async function POST(
     return NextResponse.json({ error: err instanceof Error ? err.message : "Could not load the deck" }, { status: 500 });
   }
 
+  const turnId = body.turnId;
+  const service = turnId ? createServiceClient() : null;
+  if (turnId && service) {
+    const { error } = await service
+      .from("agent_turns")
+      .insert({ id: turnId, user_id: userId, project_id: deckId, message: body.message });
+    if (error) {
+      // The same message sent twice (a retry after a dropped connection): the first one is still answering it.
+      if (error.code === "23505") {
+        return NextResponse.json({ error: "This message is already being answered.", turnId }, { status: 409 });
+      }
+      return NextResponse.json({ error: "Could not start the assistant" }, { status: 500 });
+    }
+    // Old turns are cleared out as the same person starts new ones.
+    void service
+      .from("agent_turns")
+      .delete()
+      .eq("user_id", userId)
+      .lt("created_at", new Date(Date.now() - TURN_KEEP_MS).toISOString())
+      .then(
+        () => undefined,
+        () => undefined,
+      );
+  }
+  /** A turn that never got going is closed, so nobody waits on it. */
+  const abandonTurn = async () => {
+    if (turnId && service) await service.from("agent_turns").update({ status: "error" }).eq("id", turnId);
+  };
+
   const idempotencyKey = creditIdempotencyKey(userId, "assistant:deck-agent", request.headers.get("idempotency-key"));
   try {
     await reserveAiCredits({
@@ -162,27 +215,127 @@ export const POST = withApiTiming(async function POST(
       metadata: { assistant_action: "deck-agent", card_count: snapshot.cards.length },
     });
   } catch (err) {
+    await abandonTurn();
     if (isAiCreditsExhaustedError(err)) return aiCreditsExhaustedResponse(err);
     return NextResponse.json({ error: err instanceof Error ? err.message : "Could not start the assistant" }, { status: 500 });
   }
 
   const encoder = new TextEncoder();
+  const recorder = turnId && service ? new TurnRecorder(service, turnId) : null;
+  /** The live response, while the client that sent the message is still reading it. */
+  let live: ReadableStreamDefaultController<Uint8Array> | null = null;
+  let liveOpen = true;
+  let lastLiveAt = Date.now();
+  /**
+   * The last event the client could have seen before its connection went. A
+   * saved turn does what the reply still needs done after that (deletes,
+   * the card run) on the server.
+   */
+  let detachedSeq: number | null = null;
+  const detach = () => {
+    liveOpen = false;
+    if (detachedSeq === null) detachedSeq = recorder?.seq ?? 0;
+  };
+  if (request.signal.aborted) detach();
+  else request.signal.addEventListener("abort", detach, { once: true });
+  const send = (line: string) => {
+    if (!liveOpen || !live) return;
+    try {
+      live.enqueue(encoder.encode(line));
+      lastLiveAt = Date.now();
+    } catch {
+      detach();
+    }
+  };
   const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let open = true;
-      const emit = (event: AgentEvent) => {
-        if (!open) return;
-        try {
-          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
-        } catch {
-          open = false;
-        }
-      };
+    start(controller) {
+      live = controller;
+    },
+    cancel() {
+      detach();
+    },
+  });
+
+  /** Ids each `deleted` event took out, by its place in the turn. */
+  const deletions: Array<{ seq: number; ids: string[] }> = [];
+  let generationRequest: AgentGenerationRequest | null = null;
+  const emit = (event: AgentEvent) => {
+    const seq = recorder ? recorder.record(event) : undefined;
+    if (recorder && seq !== undefined) {
+      if (event.type === "deleted") deletions.push({ seq, ids: event.ids });
+      if (event.type === "generate") {
+        generationRequest = { instructions: event.instructions, sourceIds: event.sourceIds, oneByOne: event.oneByOne };
+      }
+    }
+    send(`${JSON.stringify(seq === undefined ? event : { ...event, seq })}\n`);
+  };
+  // A quiet live stream says it is still there, so a client can tell a dead connection apart.
+  const ping = recorder
+    ? setInterval(() => {
+        if (Date.now() - lastLiveAt >= TURN_PING_MS) send(`${JSON.stringify({ type: "ping" })}\n`);
+      }, TURN_PING_MS / 2)
+    : null;
+  /** Stop asked for on any device (POST .../agent/turns/:turnId/cancel). */
+  const stop = new AbortController();
+  recorder?.watch(() => stop.abort());
+  const origin = requestOrigin(request);
+  /** Card runs handed to calls of their own; the turn's work waits for the handover. */
+  const handedOff: Promise<void>[] = [];
+
+  /**
+   * What a saved turn still owes once its reply is written: deleting the
+   * cards it deleted after the page left (the page deletes the ones it saw,
+   * with its undo window), and starting the card run it asked for.
+   */
+  const finishOnServer = async (startRun: boolean) => {
+    if (!recorder) return;
+    const seenUpTo = detachedSeq;
+    const unseen =
+      seenUpTo === null ? [] : [...new Set(deletions.filter((item) => item.seq > seenUpTo).flatMap((item) => item.ids))];
+    if (unseen.length > 0) {
+      const deleted: string[] = [];
+      for (let index = 0; index < unseen.length; index += DELETE_CHUNK) {
+        const ids = unseen.slice(index, index + DELETE_CHUNK);
+        const { error } = await supabase.from("cards").delete().in("id", ids);
+        if (error) console.error("[deck-agent] failed to delete cards for a turn nobody was following", error.message);
+        else deleted.push(...ids);
+      }
+      if (deleted.length > 0) {
+        invalidateUserStudyCaches(userId);
+        emit({ type: "deleted_on_server", ids: deleted });
+      }
+    }
+    const requested = generationRequest as AgentGenerationRequest | null;
+    if (startRun && requested) {
+      const started = await startAgentGeneration({
+        supabase,
+        userId,
+        deckId,
+        request: requested,
+        runSettings: parseRunSettings(body.runSettings),
+        qualityLevel: body.qualityLevel,
+        origin,
+      });
+      handedOff.push(...started.launched);
+      emit({
+        type: "generation_started",
+        runs: started.runs,
+        ...(started.failed.length ? { failed: started.failed } : {}),
+      });
+    }
+  };
+
+  const work = (async () => {
+    {
       // Each writer call holds and settles its own credits, priced per card.
       const keys = { openaiApiKey: process.env.OPENAI_API_KEY, anthropicApiKey };
-      // Ends the agent's model calls and the card writer's when the person leaves or time runs out.
+      // Ends the agent's model calls and the card writer's when time runs out, when Stop is
+      // pressed, and (for a turn that isn't saved) when the person leaves.
       const deadline = AbortSignal.timeout(TURN_DEADLINE_MS);
-      const signal = AbortSignal.any([request.signal, deadline]);
+      const signal = recorder
+        ? AbortSignal.any([stop.signal, deadline])
+        : AbortSignal.any([request.signal, deadline]);
+      let outcome: "done" | "error" | "stopped" = "done";
       const writerRequest = randomUUID();
       let learnedStyle: ReturnType<typeof loadStyle> | undefined;
       const loadStyle = () =>
@@ -290,6 +443,7 @@ export const POST = withApiTiming(async function POST(
         }
 
         if (result.sources.length > 0) emit({ type: "sources", sources: result.sources });
+        await finishOnServer(true).catch((error) => console.error("[deck-agent] failed to finish on the server", error));
 
         const fee = agentTurnCredits(workspace.feeChangedCount());
         // One line per message, for tracking what the assistant costs to run.
@@ -307,25 +461,52 @@ export const POST = withApiTiming(async function POST(
           ? settleAiCredits({ userId, idempotencyKey, chargedCredits: agentTurnCredits(workspace.feeChangedCount()) })
           : releaseAiCredits({ userId, idempotencyKey });
         await settle.catch((error) => console.error("[deck-agent credits] failed to reconcile", error));
-        if (deadline.aborted && !request.signal.aborted) {
+        const stopped = stop.signal.aborted && !deadline.aborted;
+        const left = !recorder && request.signal.aborted;
+        // Whatever happened, a saved turn still deletes what it deleted unseen; a stopped one starts no run.
+        if (!left) {
+          await finishOnServer(!stopped).catch((error) => console.error("[deck-agent] failed to finish on the server", error));
+        }
+        if (stopped) {
+          outcome = "stopped";
+        } else if (deadline.aborted && !left) {
           // Out of time: what it finished stays, and the reply says it stopped.
           console.warn(`[deck-agent] turn stopped at its ${TURN_DEADLINE_MS / 1000}s deadline`);
           emit({ type: "text", delta: "\n\nI ran out of time before finishing. Ask me to carry on if there's more to do." });
           emit({ type: "done" });
-        } else if (!request.signal.aborted) {
+        } else if (!left) {
           console.error("[deck-agent] turn failed", err);
+          outcome = "error";
           emit({ type: "error", message: "The assistant ran into a problem. Please try again." });
         }
       } finally {
-        open = false;
+        if (ping) clearInterval(ping);
+        liveOpen = false;
         try {
-          controller.close();
+          (live as ReadableStreamDefaultController<Uint8Array> | null)?.close();
         } catch {
           // Already closed by the client going away.
         }
+        await recorder?.finish(outcome);
+        await Promise.allSettled(handedOff);
       }
-    },
+    }
+  })().catch(async (err) => {
+    // Setting the turn up failed before it could report anything itself.
+    console.error("[deck-agent] turn failed to start", err);
+    if (ping) clearInterval(ping);
+    emit({ type: "error", message: "The assistant ran into a problem. Please try again." });
+    liveOpen = false;
+    try {
+      (live as ReadableStreamDefaultController<Uint8Array> | null)?.close();
+    } catch {
+      // Already closed.
+    }
+    await releaseAiCredits({ userId, idempotencyKey }).catch(() => undefined);
+    await recorder?.finish("error");
   });
+  // The turn keeps working after the response closes, however it closes.
+  after(work);
 
   return new Response(stream, {
     headers: {
