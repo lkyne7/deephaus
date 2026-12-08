@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", () => ({ createServiceClient: vi.fn() }));
 
-import { failedSectionsNote, insertCardRows, type CardRow } from "@/lib/jobs/processor";
+import { failedSectionsNote, insertCardRows, unreachedSectionsNote, type CardRow } from "@/lib/jobs/processor";
 
 function row(patch: Partial<CardRow> = {}): CardRow {
   return {
@@ -89,5 +89,13 @@ describe("failedSectionsNote", () => {
   it("counts the sections the model failed on", () => {
     expect(failedSectionsNote(12, 40)).toBe("12 of 40 sections could not be read. Generate again to cover them.");
     expect(failedSectionsNote(1, 3)).toBe("1 of 3 sections could not be read. Generate again to cover it.");
+  });
+});
+
+describe("unreachedSectionsNote", () => {
+  it("says how many sections a run had to leave", () => {
+    expect(unreachedSectionsNote(0, 400)).toBeNull();
+    expect(unreachedSectionsNote(35, 400)).toBe("The run stopped before 35 of 400 sections. Generate again to cover them.");
+    expect(unreachedSectionsNote(1, 1)).toBe("The run stopped before 1 of 1 section. Generate again to cover it.");
   });
 });
