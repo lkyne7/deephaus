@@ -2676,11 +2676,31 @@ No code change. Luke replaced `ANTHROPIC_API_KEY` (Production) in both Vercel pr
 
 Rollback reference: web `dpl_3SG5BHqoKwaKM6TnmPyxU49Hxq4L` (same source; it has the org-level key, so rolling back brings back the 400s).
 
+## Web release — December 8, 2026: intermittent React #418 on page load (root layout head)
+
+Release source: `8ae227f6` on `main` (#188, on top of the `562b7c47` release and its key-change redeploy). Web only: no migration, no PowerSync change, no environment change, no worker redeploy.
+
+- **What was wrong:** Checkly's production journey sometimes recorded React #418 (`args[]=HTML`) on `/create`, after which React re-rendered the whole page in the browser. The root layout took its theme and card-font pre-paint scripts from "use client" modules (so it got client references, not strings) and rendered them through `next/script` in `<head>`. When one of the root layout's chunks arrived after hydration started, React suspended inside `<head>`, lost its place and could not match the app shell in `<body>`. Any page could hit it; it depended on chunk arrival order.
+- **Fix:** the scripts and their settings moved to server-safe modules (`lib/ui/theme-init.ts`, `lib/ui/card-font-config.ts`) and are rendered as plain inline `<script>` tags, which now run while the HTML is parsed. A unit test fails if the root layout takes a non-component value from a client module or uses `next/script`.
+
+**Validation:** GitHub `checks` passed on #188 (6m 15s) before the merge; `pnpm typecheck:e2e` locally; web typecheck; web vitest on `src/lib/ui`, `src/app`, `src/components` (494 tests). On a local production build, delaying each of `/create`'s 35 chunks in turn by 1.5 s and 3 s gave no hydration error (every root-layout chunk gave #418 before the fix).
+
+**Staging:** `dpl_HBrrJZXYR1EAUbGSaJaTzjbmy9hP`. `/login` 200 with both inline scripts in the HTML. Signed in with the kept test account, four runs over `/dashboard`, `/decks`, `/review`, `/cards`, `/create`, `/insights` (two with every numbered chunk delayed 1.5 s): 0 page errors. The Create page development session deployed its own test build to staging right after (`dpl_9W7Lnqmr…`, branch `claude/generation-workflow`), so staging no longer serves this deployment alone.
+
+**Production:** `dpl_2ArAzMDj35xyfibQsVXfC45yvh9k`, aliases `www.deephaus.ai` and `deephaus.ai` (`beta.dekki.ai` is listed but did not resolve from this Mac). `/login` 200 with both inline scripts; `/api/health` 200 (database, extraction and Anki workers ok); `/login` and `/` in headless Chrome, four loads with and without chunk delays: 0 page errors.
+
+**Monitoring:** the Checkly production journey still records #418/#423/#425 instead of failing on them. Switch it to failing once a few days of runs show none.
+
+**Not tested:** a signed-in production session.
+
+Rollback reference: web `dpl_6d9hFpJaKd1agVBmgbVRw7JUo7ce` (source `562b7c47`, carries the workspace-scoped Anthropic key).
+
 ## Environment change — December 8, 2026: Turnstile test key on staging (redeploy of 562b7c47)
 
 No code change. `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (Production) on `deephaus-staging` is now Cloudflare's always-pass test key `1x00000000000000000000AA`, so the nightly staging journeys in GitHub Actions can sign in: the real widget asked headless Chrome to "Verify you are human" and the sign-in button stays disabled until it answers. Staging's Supabase CAPTCHA was already off, so the real widget protected nothing there. Production keeps the real key; to restore staging, copy `deephaus-web`'s value back and redeploy. Phone staging builds' `/captcha` sheet now returns Cloudflare's dummy token, which staging Supabase ignores.
 
 - **Staging:** `dpl_J6i44dea1x7f2eitVCNZomMR84Cf`, a fresh snapshot of `562b7c47` (still the #185 release), aliases `deephaus-staging.vercel.app`. `/login` 200 and the test key is in the served bundle.
 - **Production:** unchanged.
+- The key is a project setting, so later staging deployments keep it: the #188 release and the Create page test build that followed both still serve it.
 
 Rollback reference: staging `dpl_BpkMhzmPA5hDuziyQmwppYHx8gE5` (same source, real key).

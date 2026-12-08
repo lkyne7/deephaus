@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
-import Script from "next/script";
 import { ConsentBanner } from "@/components/consent-banner";
 import { DevServiceWorkerCleanup } from "@/components/dev-service-worker-cleanup";
 import { MotionProvider } from "@/components/motion/motion-provider";
 import { PostHogAuthSync } from "@/components/posthog-auth-sync";
 import { TextareaAutoGrow } from "@/components/textarea-auto-grow";
-import { ThemeProvider, themeInitScript } from "@/components/theme-provider";
-import { cardFontInitScript } from "@/lib/ui/card-font";
+import { ThemeProvider } from "@/components/theme-provider";
+import { cardFontInitScript } from "@/lib/ui/card-font-config";
+import { themeInitScript } from "@/lib/ui/theme-init";
 import { SITE_URL } from "@/lib/site/url";
 import "./globals.css";
 import "@/components/ui/overlays.css";
@@ -60,12 +60,18 @@ export default function RootLayout({
           href="https://cdn.jsdelivr.net/npm/remixicon@4.5.0/fonts/remixicon.css"
           rel="stylesheet"
         />
-        <Script id="deephaus-theme-init" strategy="beforeInteractive">
-          {themeInitScript}
-        </Script>
-        <Script id="deephaus-card-font-init" strategy="beforeInteractive">
-          {cardFontInitScript}
-        </Script>
+        {/*
+          Nothing in <head> may wait on a client chunk. These scripts once came
+          from "use client" modules (so the layout got client references, not
+          strings) and went through next/script (a client component). When
+          those chunks arrived after hydration started, React suspended inside
+          <head>, resumed with its hydration cursor still there, failed to
+          match the app shell in <body> (#418) and re-rendered the whole page.
+          Plain inline scripts from server-safe modules also run while the
+          HTML is parsed, before any bundle loads.
+        */}
+        <script id="deephaus-theme-init" dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script id="deephaus-card-font-init" dangerouslySetInnerHTML={{ __html: cardFontInitScript }} />
       </head>
       <body>
         <DevServiceWorkerCleanup />

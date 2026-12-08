@@ -2,33 +2,20 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-export type CardFont = "serif" | "sans" | "system" | "dyslexia";
+import {
+  CARD_FONT_STACKS,
+  CARD_FONT_STORAGE_KEY,
+  CARD_FONT_VAR,
+  DEFAULT_CARD_FONT,
+  DYSLEXIA_FONT_URL,
+  DYSLEXIA_LINK_ID,
+  isCardFont,
+  type CardFont,
+} from "@/lib/ui/card-font-config";
 
-export const CARD_FONTS: Array<{ id: CardFont; label: string }> = [
-  { id: "serif", label: "Serif" },
-  { id: "sans", label: "Sans" },
-  { id: "system", label: "System" },
-  { id: "dyslexia", label: "Dyslexia friendly" },
-];
-
-export const DEFAULT_CARD_FONT: CardFont = "serif";
-export const CARD_FONT_STORAGE_KEY = "deephaus.cardFont";
-
-const CARD_FONT_VAR = "--font-card";
-const DYSLEXIA_LINK_ID = "deephaus-dyslexia-font";
-const DYSLEXIA_FONT_URL =
-  "https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400;1,700&display=swap";
-
-/** Serif has no entry: it is the `--font-card` default in globals.css. */
-const CARD_FONT_STACKS: Partial<Record<CardFont, string>> = {
-  sans: "var(--font-sans)",
-  system: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-  dyslexia: '"Atkinson Hyperlegible", var(--font-sans)',
-};
-
-export function isCardFont(value: string | null): value is CardFont {
-  return CARD_FONTS.some((font) => font.id === value);
-}
+// The settings live in card-font-config.ts so the server root layout can read
+// them; import the pre-paint script from there, never through this module.
+export { CARD_FONTS, CARD_FONT_STORAGE_KEY, DEFAULT_CARD_FONT, isCardFont, type CardFont } from "@/lib/ui/card-font-config";
 
 function readStoredCardFont(): CardFont {
   if (typeof window === "undefined") return DEFAULT_CARD_FONT;
@@ -107,20 +94,3 @@ export function useCardFont(): { cardFont: CardFont; setCardFont: (font: CardFon
   const setCardFont = useCallback((next: CardFont) => setCurrent(next), []);
   return { cardFont, setCardFont };
 }
-
-/** Runs before paint, like the theme script. Keep it self-contained. */
-export const cardFontInitScript = `(() => {
-  try {
-    var stacks = ${JSON.stringify(CARD_FONT_STACKS)};
-    var font = localStorage.getItem("${CARD_FONT_STORAGE_KEY}");
-    if (!font || !stacks[font]) return;
-    document.documentElement.style.setProperty("${CARD_FONT_VAR}", stacks[font]);
-    if (font === "dyslexia") {
-      var link = document.createElement("link");
-      link.id = "${DYSLEXIA_LINK_ID}";
-      link.rel = "stylesheet";
-      link.href = "${DYSLEXIA_FONT_URL}";
-      document.head.appendChild(link);
-    }
-  } catch (_) {}
-})();`;

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CARD_FONT_STORAGE_KEY, cardFontInitScript, isCardFont } from "@/lib/ui/card-font";
+import { CARD_FONT_STORAGE_KEY, cardFontInitScript, isCardFont } from "@/lib/ui/card-font-config";
 
 function runInitScript(stored: string | null) {
   const setProperty = vi.fn();
