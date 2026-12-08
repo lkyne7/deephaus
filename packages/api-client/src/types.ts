@@ -366,6 +366,8 @@ export type CommunityDeckRow = {
   local_project_id?: string | null;
   is_owner?: boolean;
   my_rating?: number | null;
+  /** When the Dekki team checked the deck; null when it isn't verified. */
+  verified_at?: string | null;
 };
 
 export type CommunityDeckCard = {

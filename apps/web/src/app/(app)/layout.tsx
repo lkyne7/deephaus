@@ -8,6 +8,7 @@ import { CardSearchProvider } from "@/lib/card-search/context";
 import { AppDataProvider } from "@/lib/client-cache/provider";
 import { AppShellUserProvider } from "@/lib/client-cache/user-context";
 import { loadBillingStatus } from "@/lib/billing/server";
+import { isStaffAdmin } from "@/lib/admin/access";
 import { getAuthUser } from "@/lib/data/server-auth";
 import { isOnboardingCompleted } from "@/lib/onboarding/metadata";
 import { getDisplayNameFromUser, makeInitials } from "@/lib/user/display-name";
@@ -33,9 +34,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
 
   const email = user.email ?? "";
-  const [profile, billing] = await Promise.all([
+  const [profile, billing, isAdmin] = await Promise.all([
     loadUserProfile(user.id),
     loadBillingStatus(user.id).catch(() => null),
+    isStaffAdmin(user.id).catch(() => false),
   ]);
   const name = profile?.full_name || getDisplayNameFromUser(user);
   const initials = makeInitials(name, email);
@@ -45,6 +47,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     email,
     initials,
     avatarUrl: profile?.avatar_url ?? null,
+    isAdmin,
   };
   const settingsAccount = {
     id: user.id,

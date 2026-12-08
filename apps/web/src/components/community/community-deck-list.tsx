@@ -19,6 +19,18 @@ export function RelationPill({ relation }: { relation: DeckRelation }) {
   return null;
 }
 
+/** A check after the title: the Dekki team checked this deck. */
+export function VerifiedMark() {
+  return (
+    <i
+      className="ri-verified-badge-fill dh-community-verified"
+      role="img"
+      aria-label="Verified by Dekki"
+      title="Verified by Dekki: checked by the Dekki team"
+    />
+  );
+}
+
 export function DeckRating({ deck }: { deck: CommunityDeckRow }) {
   if (deck.rating_count <= 0) {
     return (
@@ -78,7 +90,10 @@ export const CommunityRow = memo(function CommunityRow({
       onClick={(e) => onClick(deck, index, e)}
     >
       <div className="dh-bench-row__body">
-        <div className="dh-community-row__title">{deck.title}</div>
+        <div className="dh-community-row__title">
+          {deck.title}
+          {deck.verified_at ? <VerifiedMark /> : null}
+        </div>
         <div className="dh-community-row__desc">{deck.description?.trim() || "No description"}</div>
         <div className="dh-community-row__meta">{deckMetaLine(deck)}</div>
       </div>

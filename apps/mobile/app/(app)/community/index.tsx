@@ -20,7 +20,10 @@ import {
 } from "react-native";
 import { LoadError } from "@/components/load-error";
 import { OfflineNotice } from "@/components/offline-notice";
-import { CommunityDeckRelationBadge } from "@/components/ui/community-deck-relation-badge";
+import {
+  CommunityDeckRelationBadge,
+  CommunityDeckVerifiedBadge,
+} from "@/components/ui/community-deck-relation-badge";
 import { FeaturedIcon } from "@/components/ui/featured-icon";
 import { FilterPills } from "@/components/ui/filter-pills";
 import { Icon } from "@/components/ui/icon";
@@ -241,6 +244,7 @@ function CommunityRow({ deck }: { deck: CommunityDeckRow }) {
         deck.description,
         metaLine(deck),
         rated ? `rated ${rating} of 5` : "no ratings yet",
+        deck.verified_at ? "verified by Dekki" : null,
         deck.is_owner ? "yours" : deck.is_subscribed ? "in your decks" : null,
       ]
         .filter(Boolean)
@@ -258,6 +262,7 @@ function CommunityRow({ deck }: { deck: CommunityDeckRow }) {
           </UIText>
         ) : null}
         <View style={styles.meta}>
+          {deck.verified_at ? <CommunityDeckVerifiedBadge /> : null}
           {mine ? <CommunityDeckRelationBadge deck={deck} /> : null}
           <UIText variant="muted" style={styles.metaText} numberOfLines={1}>
             {metaLine(deck)}

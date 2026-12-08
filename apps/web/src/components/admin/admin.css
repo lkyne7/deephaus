@@ -1,0 +1,169 @@
+/* Admin page: accounts, Community decks and the admin log. Built on the
+   workbench list + panel; only what the workbench lacks is here. */
+
+.dh-admin-pad {
+  padding: 12px 16px;
+}
+
+.dh-admin-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: var(--radius-xl);
+  background: transparent;
+  color: var(--fg-primary);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.dh-admin-row:hover {
+  background: var(--bg-hover, var(--bg-sunken));
+}
+.dh-admin-row.is-selected {
+  background: var(--bg-sunken);
+}
+.dh-admin-row--static {
+  cursor: default;
+}
+.dh-admin-row--static:hover {
+  background: transparent;
+}
+
+.dh-admin-row__title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.dh-admin-row__meta {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-admin-panel__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow: auto;
+}
+
+.dh-admin-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+}
+.dh-admin-facts dt {
+  color: var(--fg-tertiary);
+}
+.dh-admin-facts dd {
+  margin: 0;
+  color: var(--fg-primary);
+  overflow-wrap: anywhere;
+}
+.dh-admin-facts code,
+.dh-admin-gate__secret {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.dh-admin-label {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
+.dh-admin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.dh-admin-list li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dh-admin-danger {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-secondary, var(--border-primary));
+}
+.dh-admin-danger p {
+  margin: 0;
+}
+
+.dh-admin-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--fg-secondary);
+}
+.dh-admin-check input {
+  margin-top: 3px;
+}
+
+.dh-admin-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dh-admin-remove {
+  color: var(--fg-error);
+}
+
+/* The authenticator step before the tools. */
+.dh-admin-gate {
+  display: flex;
+  justify-content: center;
+  padding: 72px 24px;
+}
+.dh-admin-gate__card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 400px;
+}
+.dh-admin-gate__card p {
+  margin: 0;
+  line-height: 22px;
+}
+.dh-admin-gate__qr {
+  width: 180px;
+  height: 180px;
+  padding: 10px;
+  border-radius: var(--radius-xl);
+  background: #fff;
+}
+.dh-admin-gate__form {
+  display: flex;
+  gap: 8px;
+}
+.dh-admin-gate__form .input {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+}

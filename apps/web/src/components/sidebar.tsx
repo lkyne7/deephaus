@@ -128,6 +128,8 @@ export type SidebarUser = {
   email: string;
   initials: string;
   avatarUrl?: string | null;
+  /** Shows the Admin link in the account menu. The admin routes check again. */
+  isAdmin?: boolean;
 };
 
 function sidebarTransition(reducedMotion: boolean) {
