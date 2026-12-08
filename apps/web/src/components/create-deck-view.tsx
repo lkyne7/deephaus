@@ -29,6 +29,10 @@ import {
   type CardType,
   type CardSort,
   isCardSort,
+  tallyAgentChange,
+  type AgentStartedRun,
+  type FollowedTurn,
+  type SequencedAgentEvent,
 } from "@deephaus/shared";
 import { AnkiImportOverlay } from "@/components/anki-import-overlay";
 import type { DeckImportMode } from "@/components/deck-import-view";
@@ -82,7 +86,14 @@ import {
   type ComposerAttachment,
 } from "@/components/create/composer-sources";
 import { ASSISTANT_EDIT_SUGGESTIONS } from "@/lib/cards/assistant-edit";
-import { agentHistory, streamAgentTurn } from "@/lib/create-agent/client";
+import {
+  agentHistory,
+  cancelAgentTurn,
+  recentAgentTurns,
+  resumeAgentTurn,
+  sendAgentTurn,
+} from "@/lib/create-agent/client";
+import type { AgentRequest } from "@/lib/create-agent/events";
 import type { AgentAddedSource, AgentEvent, AgentView } from "@/lib/create-agent/events";
 import type { AgentApplyResponse, AgentPickItem } from "@deephaus/shared";
 import { generateCardMnemonicApi, regenerateCardApi } from "@/lib/cards/card-ai-actions-client";
@@ -417,6 +428,7 @@ export function CreateDeckView({
     startDeckGeneration,
     startMultiSourceGeneration,
     stopGeneration,
+    followGenerationRun,
   } = useBackgroundTasks();
   const { openSettings } = useSettings();
   const [deckName, setDeckName] = useState("");
@@ -551,6 +563,12 @@ export function CreateDeckView({
   const agentTurnRef = useRef<AbortController | null>(null);
   /** The turn the person stopped: it finishes as "stopped", unlike one cut off by a deck switch. */
   const stoppedTurnRef = useRef<AbortController | null>(null);
+  /** The saved turn behind the reply in flight, so Stop reaches the server (the turn outlives the connection). */
+  const agentTurnIdRef = useRef<{ deckId: string; turnId: string } | null>(null);
+  /** Follows a saved turn; read from code defined before it (opening a deck's conversation). */
+  const followAgentTurnRef = useRef<
+    (args: { replyId: string; deckId: string; turnId: string; send?: AgentRequest }) => Promise<void>
+  >(async () => undefined);
   /** A send in progress, including creating the deck, so a second Enter doesn't repeat it. */
   const sendingRef = useRef(false);
   /** Per-card one-click AI actions in flight (tile lightbulb / refresh buttons). */
@@ -860,9 +878,16 @@ export function CreateDeckView({
       finishUndoWindow("commit");
       flushConversationSave();
     };
+    // Switching apps or tabs may be the last chance too (a phone browser can
+    // drop a hidden tab): save the conversation, so a reply in flight is found again.
+    const hidden = () => {
+      if (document.visibilityState === "hidden") flushConversationSave();
+    };
     window.addEventListener("pagehide", settle);
+    document.addEventListener("visibilitychange", hidden);
     return () => {
       window.removeEventListener("pagehide", settle);
+      document.removeEventListener("visibilitychange", hidden);
       settle();
     };
   }, [finishUndoWindow, flushConversationSave]);
@@ -885,6 +910,7 @@ export function CreateDeckView({
       // The old deck's reply stops here rather than landing in the next deck.
       agentTurnRef.current?.abort();
       agentTurnRef.current = null;
+      agentTurnIdRef.current = null;
       setEditRunning(false);
       setPulseIds(new Set());
       setNarrowPane("left");
@@ -1073,9 +1099,52 @@ export function CreateDeckView({
       // A reply left mid-turn keeps working on the server (drawing pictures can
       // take a minute): refresh the cards until it must have finished.
       if (restored.followUntil) followLeftTurn(deckId, restored.followUntil);
+      // Card runs that kept going on the server but nothing here follows yet.
+      for (const job of restored.resumeJobs) {
+        followGenerationRun({ projectId: deckId, jobId: job.jobId, taskId: job.taskId, title: job.title, cardsAdded: job.cardsAdded });
+      }
     }
     conversationDeckRef.current = deckId;
-  }, [followLeftTurn]);
+
+    // Replies still being written when the page was left carry on from their
+    // saved turns. So does one from the last few minutes that the saved
+    // conversation never recorded: the page closed straight after sending, or
+    // it was sent from another device.
+    const resume = [...(restored?.resumeTurns ?? [])];
+    const known = new Set(
+      (restored?.messages ?? []).flatMap((message) =>
+        message.role === "assistant" && message.kind === "agent" && message.turnId ? [message.turnId] : [],
+      ),
+    );
+    const recent = await recentAgentTurns(deckId).catch(() => []);
+    if (projectIdRef.current !== deckId) return;
+    const missing = recent.filter((turn) => turn.status === "running" && !known.has(turn.id)).reverse();
+    if (missing.length > 0) {
+      const added: ThreadMessage[] = [];
+      for (const turn of missing) {
+        const replyId = messageId();
+        added.push(
+          { id: messageId(), role: "user", text: turn.message, sources: [] },
+          {
+            id: replyId,
+            role: "assistant",
+            kind: "agent",
+            status: "running",
+            text: "",
+            steps: [],
+            startedAt: Date.parse(turn.createdAt) || Date.now(),
+            turnId: turn.id,
+          },
+        );
+        resume.push({ messageId: replyId, turnId: turn.id });
+      }
+      setThread((prev) => [...prev, ...added]);
+    }
+    for (const turn of resume) {
+      if (projectIdRef.current !== deckId) return;
+      await followAgentTurnRef.current({ replyId: turn.messageId, deckId, turnId: turn.turnId });
+    }
+  }, [followGenerationRun, followLeftTurn]);
 
   const applyChoice = useCallback((choice: GenerationChoice) => {
     setDetailLevel(choice.detailLevel);
@@ -2330,37 +2399,59 @@ export function CreateDeckView({
     [feedbackFor, patchAgentMessage, sendReplyFeedback],
   );
 
-  const runAgent = useCallback(
-    async (
-      message: string,
-      view: AgentView,
-      scopeLabel?: string,
-      options: { deckId?: string; refs?: ThreadSourceRef[]; /** Replace the conversation from this message on (edit and resend, try again). */ restartFrom?: string } = {},
-    ) => {
-      // A deck made for this message isn't in this render's state yet.
-      const deckId = options.deckId ?? projectId;
-      if (!deckId || editRunning) return;
-      const replyId = messageId();
-      const restartAt = options.restartFrom ? thread.findIndex((entry) => entry.id === options.restartFrom) : -1;
-      const history = agentHistory(restartAt >= 0 ? thread.slice(0, restartAt) : thread, threadTasks);
-      setThread((prev) => {
-        const cut = options.restartFrom ? prev.findIndex((entry) => entry.id === options.restartFrom) : -1;
-        return [
-          // Only the most recent change can be undone from the chat.
-          ...(cut >= 0 ? prev.slice(0, cut) : prev).map((entry) =>
-            entry.role === "assistant" && (entry.kind === "edit" || entry.kind === "agent") && entry.canUndo
-              ? { ...entry, canUndo: false }
-              : entry,
-          ),
-          { id: messageId(), role: "user", text: message, sources: options.refs ?? [], scope: scopeLabel },
-          { id: replyId, role: "assistant", kind: "agent", status: "running", text: "", steps: [], startedAt: Date.now() },
-        ];
-      });
-      setEditRunning(true);
-      setError(null);
+  /**
+   * Show card runs the server started for a reply, followed like any other
+   * run (and picked up again after a reload). A run already shown, as when a
+   * reply is replayed, isn't added twice.
+   */
+  const followStartedRuns = useCallback(
+    (deckId: string, runs: AgentStartedRun[], failed: Array<{ label: string; error: string }>) => {
+      const messages: ThreadMessage[] = [];
+      const shown = new Set(
+        threadRef.current.flatMap((entry) => (entry.role === "assistant" && entry.kind === "tasks" ? entry.taskIds : [])),
+      );
+      for (const run of runs) {
+        const taskId = followGenerationRun({ projectId: deckId, deckName: topbarDeckLabel, jobId: run.jobId });
+        setActiveTaskId(taskId);
+        if (shown.has(taskId)) continue;
+        messages.push({
+          id: messageId(),
+          role: "assistant",
+          kind: "tasks",
+          taskIds: [taskId],
+          labels: { [taskId]: run.topic ? "" : run.label },
+          ...(run.topic ? { topic: true } : {}),
+        });
+      }
+      for (const item of failed) {
+        messages.push({ id: messageId(), role: "assistant", kind: "note", text: `The cards from ${item.label} didn't start: ${item.error}` });
+      }
+      if (messages.length > 0) appendThread(...messages);
+    },
+    [appendThread, followGenerationRun, topbarDeckLabel],
+  );
+
+  /**
+   * Follow an assistant turn to its end: one this page sends (live, and from
+   * the saved turn once the connection goes: the tab hidden while the laptop
+   * slept, the network dropping), or one it picks back up, replayed from the
+   * saved turn after a reload, a closed window, or from another device.
+   */
+  const followAgentTurn = useCallback(
+    async (args: {
+      replyId: string;
+      deckId: string;
+      turnId: string;
+      /** The message to send; without it the turn is already running and is replayed. */
+      send?: AgentRequest;
+    }) => {
+      const { replyId, deckId, turnId } = args;
+      const resuming = !args.send;
       agentTurnRef.current?.abort();
       const turn = new AbortController();
       agentTurnRef.current = turn;
+      agentTurnIdRef.current = { deckId, turnId };
+      setEditRunning(true);
       // Stop ends the turn here; anything it already changed stays (and can be undone).
       const stopped = () => stoppedTurnRef.current === turn;
       // Switching decks or starting over aborts the turn; nothing after that is this view's.
@@ -2371,127 +2462,158 @@ export function CreateDeckView({
       const editedIds = new Set<string>();
       const changes: AgentChanges = { edited: 0, added: 0, deleted: 0 };
       const record: AgentChangeRecord = { before, created, editedIds, suspended: new Set(), moved: new Set(), changes };
-      let timezone: string | undefined;
-      try {
-        timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      } catch {
-        timezone = undefined;
-      }
-      let generate: { instructions: string; sourceIds: string[]; oneByOne?: boolean } | null = null;
       let failure: string | null = null;
+      let ended: FollowedTurn["status"] | null = null;
       /** Sources the assistant found and added this turn. */
       const addedSources: AgentAddedSource[] = [];
+      /** Card runs the server started for this reply. */
+      const startedRuns: AgentStartedRun[] = [];
+      // A replayed reply's changes are already in the deck: the list is reloaded rather than patched.
+      let reloadTimer: number | null = null;
+      const reloadSoon = () => {
+        if (reloadTimer !== null) return;
+        reloadTimer = window.setTimeout(() => {
+          reloadTimer = null;
+          if (projectIdRef.current === deckId) void loadDeckCards(deckId, { soft: true, preserveLoaded: true });
+        }, 1200);
+      };
+
+      const onEvent = (event: SequencedAgentEvent) => {
+        if (stale() || stopped()) return;
+        switch (event.type) {
+          case "step":
+            patchAgentMessage(replyId, (m) => ({ ...m, steps: [...m.steps, event.label] }));
+            break;
+          case "text":
+            patchAgentMessage(replyId, (m) => ({ ...m, text: m.text + event.delta }));
+            break;
+          case "sources":
+            patchAgentMessage(replyId, (m) => ({ ...m, sources: event.sources }));
+            break;
+          case "suggestions":
+            patchAgentMessage(replyId, (m) => ({ ...m, suggestions: event.replies }));
+            break;
+          case "outline":
+            patchAgentMessage(replyId, (m) => ({ ...m, outline: event.outline, outlineGenerated: [] }));
+            break;
+          case "renamed":
+            setDeckName(event.name);
+            setExistingDecks((prev) =>
+              prev.some((deck) => deck.id === deckId)
+                ? prev.map((deck) => (deck.id === deckId ? { ...deck, name: event.name } : deck))
+                : [{ id: deckId, name: event.name }, ...prev],
+            );
+            break;
+          case "style_guide":
+            setStyleGuide(event.styleGuide);
+            break;
+          case "edited":
+          case "added":
+          case "deleted":
+          case "suspended":
+          case "moved":
+            // A deck made for the move joins the deck menu straight away.
+            if (event.type === "moved" && event.deckId !== deckId) {
+              const moved = { id: event.deckId, name: event.deckName };
+              setExistingDecks((prev) => (prev.some((deck) => deck.id === moved.id) ? prev : [moved, ...prev]));
+            }
+            if (resuming) {
+              // Deletes were made by the page that sent it, or by the server for a page that had gone.
+              tallyAgentChange(event, changes, editedIds);
+              if (event.type === "deleted" || event.type === "moved") removeCardsLocally(new Set(event.ids));
+              else reloadSoon();
+            } else {
+              applyAgentChange(event, record);
+            }
+            patchAgentMessage(replyId, (m) => ({ ...m, changes: { ...changes } }));
+            break;
+          case "deleted_on_server":
+            removeCardsLocally(new Set(event.ids));
+            break;
+          case "refresh":
+            // A new study order or picture cards: the list can't be patched in place.
+            void loadDeckCards(deckId, { soft: true, preserveLoaded: true });
+            patchAgentMessage(replyId, (m) => ({ ...m, lasting: true }));
+            break;
+          case "picklist":
+            patchAgentMessage(replyId, (m) => ({ ...m, picklist: event.list, picklistUsed: false }));
+            break;
+          case "question":
+            patchAgentMessage(replyId, (m) => ({ ...m, question: event.question }));
+            break;
+          case "review":
+            // Several checks in one reply show as one list.
+            patchAgentMessage(replyId, (m) => ({
+              ...m,
+              review: m.review
+                ? { title: m.review.title, proposals: [...m.review.proposals, ...event.review.proposals] }
+                : event.review,
+            }));
+            break;
+          case "tasks":
+            patchAgentMessage(replyId, (m) => ({ ...m, tasks: event.tasks }));
+            break;
+          case "exam":
+            patchAgentMessage(replyId, (m) => ({ ...m, exam: event.exam }));
+            break;
+          case "source_added":
+            addedSources.push(event.source);
+            patchAgentMessage(replyId, (m) => ({ ...m, addedSources: [...addedSources] }));
+            // It becomes the source the Source tab shows, but the chat stays in
+            // front: a deck's first source would otherwise swap the reply for it.
+            setLeftTabChoice((choice) => choice ?? "chat");
+            void loadProjectSources(deckId, resuming ? {} : { selectSourceId: event.source.id });
+            break;
+          case "generate":
+            // The server starts the run itself and says so with `generation_started`.
+            break;
+          case "generation_started":
+            startedRuns.push(...event.runs);
+            if (event.runs.length > 0) changes.generated = true;
+            followStartedRuns(deckId, event.runs, event.failed ?? []);
+            break;
+          case "error":
+            failure = event.message;
+            break;
+          default:
+            break;
+        }
+      };
 
       try {
-        await streamAgentTurn(deckId, { message, history, view, qualityLevel, ...(timezone ? { timezone } : {}) }, (event) => {
-          if (stale() || stopped()) return;
-          switch (event.type) {
-            case "step":
-              patchAgentMessage(replyId, (m) => ({ ...m, steps: [...m.steps, event.label] }));
-              break;
-            case "text":
-              patchAgentMessage(replyId, (m) => ({ ...m, text: m.text + event.delta }));
-              break;
-            case "sources":
-              patchAgentMessage(replyId, (m) => ({ ...m, sources: event.sources }));
-              break;
-            case "suggestions":
-              patchAgentMessage(replyId, (m) => ({ ...m, suggestions: event.replies }));
-              break;
-            case "outline":
-              patchAgentMessage(replyId, (m) => ({ ...m, outline: event.outline, outlineGenerated: [] }));
-              break;
-            case "renamed":
-              setDeckName(event.name);
-              setExistingDecks((prev) =>
-                prev.some((deck) => deck.id === deckId)
-                  ? prev.map((deck) => (deck.id === deckId ? { ...deck, name: event.name } : deck))
-                  : [{ id: deckId, name: event.name }, ...prev],
-              );
-              break;
-            case "style_guide":
-              setStyleGuide(event.styleGuide);
-              break;
-            case "edited":
-            case "added":
-            case "deleted":
-            case "suspended":
-            case "moved":
-              // A deck made for the move joins the deck menu straight away.
-              if (event.type === "moved" && event.deckId !== deckId) {
-                const moved = { id: event.deckId, name: event.deckName };
-                setExistingDecks((prev) => (prev.some((deck) => deck.id === moved.id) ? prev : [moved, ...prev]));
-              }
-              applyAgentChange(event, record);
-              patchAgentMessage(replyId, (m) => ({ ...m, changes: { ...changes } }));
-              break;
-            case "refresh":
-              // A new study order or picture cards: the list can't be patched in place.
-              void loadDeckCards(deckId, { soft: true, preserveLoaded: true });
-              patchAgentMessage(replyId, (m) => ({ ...m, lasting: true }));
-              break;
-            case "picklist":
-              patchAgentMessage(replyId, (m) => ({ ...m, picklist: event.list, picklistUsed: false }));
-              break;
-            case "question":
-              patchAgentMessage(replyId, (m) => ({ ...m, question: event.question }));
-              break;
-            case "review":
-              // Several checks in one reply show as one list.
-              patchAgentMessage(replyId, (m) => ({
-                ...m,
-                review: m.review
-                  ? { title: m.review.title, proposals: [...m.review.proposals, ...event.review.proposals] }
-                  : event.review,
-              }));
-              break;
-            case "tasks":
-              patchAgentMessage(replyId, (m) => ({ ...m, tasks: event.tasks }));
-              break;
-            case "exam":
-              patchAgentMessage(replyId, (m) => ({ ...m, exam: event.exam }));
-              break;
-            case "source_added":
-              addedSources.push(event.source);
-              patchAgentMessage(replyId, (m) => ({ ...m, addedSources: [...addedSources] }));
-              // It becomes the source the Source tab shows, but the chat stays in
-              // front: a deck's first source would otherwise swap the reply for it.
-              setLeftTabChoice((choice) => choice ?? "chat");
-              void loadProjectSources(deckId, { selectSourceId: event.source.id });
-              break;
-            case "generate":
-              generate = { instructions: event.instructions, sourceIds: event.sourceIds, oneByOne: event.oneByOne };
-              changes.generated = true;
-              break;
-            case "error":
-              failure = event.message;
-              break;
-            case "done":
-              break;
-          }
-        }, turn.signal);
+        if (args.send) {
+          ended = (await sendAgentTurn(deckId, { ...args.send, turnId }, onEvent, turn.signal)).status;
+        } else {
+          ended = await resumeAgentTurn(deckId, turnId, onEvent, turn.signal);
+        }
       } catch (err) {
         if (!stopped()) failure = friendlyError(err, "The assistant couldn't be reached. Please try again.");
       }
-      if (agentTurnRef.current === turn) agentTurnRef.current = null;
+      if (reloadTimer !== null) window.clearTimeout(reloadTimer);
+      if (agentTurnRef.current === turn) {
+        agentTurnRef.current = null;
+        agentTurnIdRef.current = null;
+      }
       // The view has moved on (and may be running a newer turn): leave it alone.
       if (stale()) return;
-      const wasStopped = stopped();
-      if (wasStopped) {
-        stoppedTurnRef.current = null;
-        failure = null;
-        // Stopped before it could start generating: don't start it now.
-        generate = null;
-        changes.generated = false;
+      const wasStopped = stopped() || ended === "stopped";
+      if (stopped()) stoppedTurnRef.current = null;
+      if (wasStopped) failure = null;
+      else if (ended === "lost" && !failure) {
+        failure = "This reply was cut off before it finished. Anything it changed is in the deck; ask it to carry on.";
       }
+      if (resuming) void loadDeckCards(deckId, { soft: true, preserveLoaded: true });
 
       // A generation run it started may be reading an added source, so Undo leaves those in place.
-      const undoSources = generate ? [] : addedSources.map((source) => source.id);
+      const undoSources = startedRuns.length > 0 ? [] : addedSources.map((source) => source.id);
       const canUndo =
-        before.size > 0 || created.length > 0 || record.suspended.size > 0 || record.moved.size > 0 || undoSources.length > 0;
-      agentUndoRef.current = canUndo
-        ? { messageId: replyId, before, created, suspended: [...record.suspended], moved: [...record.moved], sources: undoSources }
-        : null;
+        !resuming &&
+        (before.size > 0 || created.length > 0 || record.suspended.size > 0 || record.moved.size > 0 || undoSources.length > 0);
+      if (!resuming || canUndo) {
+        agentUndoRef.current = canUndo
+          ? { messageId: replyId, before, created, suspended: [...record.suspended], moved: [...record.moved], sources: undoSources }
+          : null;
+      }
       const touched = [...new Set([...created, ...editedIds])].slice(0, 200);
       patchAgentMessage(replyId, (m) => ({
         ...m,
@@ -2507,6 +2629,7 @@ export function CreateDeckView({
         ...(touched.length ? { cardIds: touched } : {}),
       }));
       setEditRunning(false);
+      if (resuming) return;
       // A single-card scope is one-shot; a selection stays for follow-ups.
       setAssistantCardId(null);
       posthog.capture("card_agent_message", {
@@ -2518,41 +2641,66 @@ export function CreateDeckView({
         failed: Boolean(failure),
         stopped: wasStopped,
       });
-
-      const run = generate as { instructions: string; sourceIds: string[]; oneByOne?: boolean } | null;
-      if (run) {
-        // This render's list predates any source the assistant just added.
-        const deckSources = addedSources.length > 0 ? await loadProjectSources(deckId) : sources;
-        if (stale()) return;
-        const chosen = deckSources.filter((source) => run.sourceIds.includes(source.id));
-        if (deckSources.length > 0) {
-          generateFromDeckSources(run.instructions, chosen.length ? chosen : undefined, {
-            quiet: true,
-            oneByOne: run.oneByOne,
-            deckSources,
-          });
-        } else {
-          void generateFromTopic(run.instructions, { quiet: true, oneByOne: run.oneByOne });
-        }
-      } else if (addedSources.length > 0 || changes.added > 0 || changes.deleted > 0) {
+      if (addedSources.length > 0 || changes.added > 0 || changes.deleted > 0) {
         // Each source's card count, shown over its cards, was read before this reply's changes.
         void loadProjectSources(deckId);
       }
     },
-    [
-      applyAgentChange,
-      editRunning,
-      generateFromDeckSources,
-      generateFromTopic,
-      loadDeckCards,
-      loadProjectSources,
-      patchAgentMessage,
-      projectId,
-      qualityLevel,
-      sources,
-      thread,
-      threadTasks,
-    ],
+    [applyAgentChange, followStartedRuns, loadDeckCards, loadProjectSources, patchAgentMessage, removeCardsLocally],
+  );
+  followAgentTurnRef.current = followAgentTurn;
+
+  const runAgent = useCallback(
+    async (
+      message: string,
+      view: AgentView,
+      scopeLabel?: string,
+      options: { deckId?: string; refs?: ThreadSourceRef[]; /** Replace the conversation from this message on (edit and resend, try again). */ restartFrom?: string } = {},
+    ) => {
+      // A deck made for this message isn't in this render's state yet.
+      const deckId = options.deckId ?? projectId;
+      if (!deckId || editRunning) return;
+      const replyId = messageId();
+      // The turn's id comes from here, so a page closed straight after sending can still find the reply.
+      const turnId = crypto.randomUUID();
+      const restartAt = options.restartFrom ? thread.findIndex((entry) => entry.id === options.restartFrom) : -1;
+      const history = agentHistory(restartAt >= 0 ? thread.slice(0, restartAt) : thread, threadTasks);
+      setThread((prev) => {
+        const cut = options.restartFrom ? prev.findIndex((entry) => entry.id === options.restartFrom) : -1;
+        return [
+          // Only the most recent change can be undone from the chat.
+          ...(cut >= 0 ? prev.slice(0, cut) : prev).map((entry) =>
+            entry.role === "assistant" && (entry.kind === "edit" || entry.kind === "agent") && entry.canUndo
+              ? { ...entry, canUndo: false }
+              : entry,
+          ),
+          { id: messageId(), role: "user", text: message, sources: options.refs ?? [], scope: scopeLabel },
+          { id: replyId, role: "assistant", kind: "agent", status: "running", text: "", steps: [], startedAt: Date.now(), turnId },
+        ];
+      });
+      setError(null);
+      let timezone: string | undefined;
+      try {
+        timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      } catch {
+        timezone = undefined;
+      }
+      await followAgentTurn({
+        replyId,
+        deckId,
+        turnId,
+        send: {
+          message,
+          history,
+          view,
+          qualityLevel,
+          ...(timezone ? { timezone } : {}),
+          // A card run the reply asks for goes with the composer's settings, as one typed here would.
+          runSettings: runSettings("") as Record<string, unknown>,
+        },
+      });
+    },
+    [editRunning, followAgentTurn, projectId, qualityLevel, runSettings, thread, threadTasks],
   );
 
   /** Put back what the latest agent message changed. */
@@ -3579,6 +3727,9 @@ export function CreateDeckView({
   function stopAgentTurn() {
     const turn = agentTurnRef.current;
     if (!turn) return;
+    // The turn keeps working on the server without this page, so it has to be told.
+    const saved = agentTurnIdRef.current;
+    if (saved) void cancelAgentTurn(saved.deckId, saved.turnId);
     stoppedTurnRef.current = turn;
     turn.abort();
   }

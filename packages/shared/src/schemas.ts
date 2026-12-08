@@ -393,6 +393,43 @@ export interface GenerationJob {
   progress: number;
   created_at: string;
   updated_at: string;
+  /** Stop was asked for. */
+  cancel_requested_at?: string | null;
+  /** A run over several sources: the sources still to run after this job (the server starts them in turn). */
+  queued_source_ids?: string[] | null;
+  /** The job the server started for the next source once this one finished. */
+  next_job_id?: string | null;
+  /** Why the next source didn't start. */
+  chain_error?: string | null;
+}
+
+/** What a finished job of a run over several sources leads to. */
+export type GenerationRunStep =
+  /** The next source is starting on the server. */
+  | { kind: "wait" }
+  /** Follow this job next. */
+  | { kind: "next"; jobId: string }
+  /** The run is over: this was the last source, it was stopped, or the next couldn't start. */
+  | { kind: "end"; note?: string };
+
+/** How long a finished job may wait for the server to start the next source before the run counts as over. */
+export const GENERATION_RUN_NEXT_WAIT_MS = 120_000;
+
+/**
+ * Where a run goes after one of its jobs finished (`status: "ready"`), given
+ * how long the client has seen it finished. Shared by every app that follows runs.
+ */
+export function nextInGenerationRun(
+  job: Pick<GenerationJob, "status" | "queued_source_ids" | "next_job_id" | "chain_error" | "cancel_requested_at">,
+  waitedMs: number,
+): GenerationRunStep {
+  const queued = job.queued_source_ids ?? [];
+  if (job.status !== "ready" || queued.length === 0 || job.cancel_requested_at) return { kind: "end" };
+  if (job.next_job_id) return { kind: "next", jobId: job.next_job_id };
+  const left = `${queued.length} more ${queued.length === 1 ? "source" : "sources"}`;
+  if (job.chain_error) return { kind: "end", note: `${left} didn't start: ${job.chain_error}` };
+  if (waitedMs > GENERATION_RUN_NEXT_WAIT_MS) return { kind: "end", note: `${left} didn't start. Ask again to make their cards.` };
+  return { kind: "wait" };
 }
 
 export interface DraftCard {
