@@ -87,11 +87,21 @@ MONITOR_BASE_URL=http://localhost:3007 MONITOR_SIGN_IN_SECRET=<secret> PW_CHANNE
 ## Before release (GitHub Actions)
 
 - **Launch checks** run on every pull request and push to main (type checks, lint, unit tests, `test:launch`).
-- **Staging web journeys** (`e2e/web`) run nightly at 06:00 UTC and on demand. They need the staging environment
-  in GitHub configured: variables `STAGING_WEB_URL`, `STAGING_NETWORK_WEB_URL`, `STAGING_SUPABASE_URL`,
-  `E2E_DECK_ID`, `E2E_DECK_NAME`, `E2E_OTHER_CARD_ID`, and secrets `E2E_EMAIL`, `E2E_PASSWORD`, `E2E_OTHER_EMAIL`,
-  `E2E_OTHER_PASSWORD`, `STAGING_SUPABASE_ANON_KEY` (see `docs/launch-readiness.md`). Until then nightly runs are
-  skipped with a warning.
+- **Staging web journeys** (`e2e/web`) run nightly at 06:00 UTC and on demand, against hosted staging
+  (`deephaus-staging.vercel.app`) signed in as the two `launch:seed` fixture accounts. The GitHub `staging`
+  environment holds:
+  - variables (set 2026-12-08): `STAGING_WEB_URL`, `STAGING_SUPABASE_URL`, `E2E_DECK_ID`, `E2E_DECK_NAME`,
+    `E2E_OTHER_CARD_ID`;
+  - secrets, from `.env.launch-fixtures.local` and `.env.launch-staging.local`: `E2E_EMAIL`, `E2E_PASSWORD`,
+    `E2E_OTHER_EMAIL`, `E2E_OTHER_PASSWORD`, `STAGING_SUPABASE_ANON_KEY`. Set them from the main checkout:
+    ```bash
+    for k in E2E_EMAIL E2E_PASSWORD E2E_OTHER_EMAIL E2E_OTHER_PASSWORD; do grep "^$k=" .env.launch-fixtures.local | cut -d= -f2- | tr -d '"' | gh secret set "$k" --env staging; done
+    grep '^NEXT_PUBLIC_SUPABASE_ANON_KEY=' .env.launch-staging.local | cut -d= -f2- | tr -d '"' | gh secret set STAGING_SUPABASE_ANON_KEY --env staging
+    ```
+
+  The workflow runs two clients. `powersync` uses `STAGING_WEB_URL`. `network-only` needs a second staging site
+  built with sync off (`STAGING_NETWORK_WEB_URL`); hosted staging has none, so that client is skipped with a
+  warning. Staging's Supabase CAPTCHA is off on purpose so these password sign-ins work.
 
 ## Daily Claude summary
 
