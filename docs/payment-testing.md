@@ -211,3 +211,35 @@ Both reference the StoreKit test transaction suffix `_3` and its 21:03:24 UTC
 expiry. This supersedes the earlier observation that no cancellation/expiration
 webhook had arrived. These remain Xcode StoreKit receipts; real Apple sandbox and
 TestFlight lifecycle tests are still required.
+
+## December 8, 2026 — web prices moved to USD
+
+Prices are now US$9.99 / US$99.99 (Plus) and US$19.99 / US$199.99 (Pro), monthly / annual. Web checkout asks RevenueCat for USD offerings first and falls back to CAD only if the USD offering has no packages (`loadOfferings` in `apps/web/src/lib/billing/revenuecat-web.tsx`). The old CAD products and prices were left in place, still attached to their entitlements, so existing subscriptions keep renewing.
+
+**Staging sandbox** (`acct_1UFk7EEKKFLT05yW`, RevenueCat app "DeepHaus staging (Stripe)" `appe814ae1c34`, one RevenueCat product per Stripe price). Added a USD price to each sandbox product:
+
+| Package | USD price |
+|---|---|
+| plus_monthly | `price_1UkIllEKKFLT05yWsC3SK63a` |
+| plus_annual | `price_1UkImJEKKFLT05yWrnNbJfJM` |
+| pro_monthly | `price_1UkImkEKKFLT05yWySiy3XLQ` |
+| pro_annual | `price_1UkInSEKKFLT05yW9oSXb6Bd` |
+
+**Live** (`acct_1Tb4djCszHMOTo2Z`, RevenueCat app "DeepHaus (Stripe)" `appc5234af0f1`, one RevenueCat product per Stripe product with one selected price). Created four new Stripe products with a single USD price each:
+
+| Package | USD product |
+|---|---|
+| plus_monthly | `prod_VlqZ8PH4HIycKZ` |
+| plus_annual | `prod_Vlqat2tk34EMnl` |
+| pro_monthly | `prod_VlqaiYP6uGtPIR` |
+| pro_annual | `prod_Vlqbev8rNhGhcF` |
+
+All eight were imported into RevenueCat, attached to the `plus` / `pro` entitlements, and swapped into the `default` offering's packages for their app. The Test Store and App Store products in those packages did not change.
+
+Traps:
+- RevenueCat's Stripe import fails ("2 products failed", no reason given) when a new product's display name matches an existing product in the same app. The two monthly products were added by hand (New product → Stripe product id → Select price) and the old live CAD monthly products were renamed "DeepHaus Plus Monthly CAD" / "DeepHaus Pro Monthly CAD".
+- purchases-js takes the product title from the RevenueCat display name, and `packagePlan()` in `billing-section.tsx` matches Plus/Pro tokens in that title, so every display name must keep the word Plus or Pro.
+
+Checked by calling the same endpoints the web SDK uses (`/v1/subscribers/{id}/offerings`, then `/rcbilling/v1/subscribers/{id}/products?currency=USD`) with each app's public key: staging and live both return the four packages at 999 / 9999 / 1999 / 19999 USD. No checkout was completed.
+
+**Renamed DeepHaus → Dekki (same day).** All 12 Stripe products (4 sandbox, 8 live including the old CAD ones) are now "Dekki Plus Monthly", "Dekki Pro Annual" and so on; Stripe shows these names on checkout and receipts. All 24 RevenueCat display names were renamed the same way. The old live CAD products are "Dekki Plus/Pro Monthly CAD" and "Dekki Plus/Pro Annual CAD" (the annual ones were plain "DeepHaus Plus" / "DeepHaus Pro"). Staging products keep their price suffix ("Dekki Plus Monthly US$9.99 monthly"). The staging checkout title comes from the Stripe product name, not the RevenueCat display name, so both must keep Plus/Pro. The Stripe accounts were renamed too: live account name "Dekki", public business name "Dekki" (legal name stays Dekki Inc.), statement descriptor `DEKKI` (was `DEEPHAUS`); sandbox account name "Dekki staging" (the sandbox has no public business details). The live business website is still https://www.deephaus.ai until the dekki.ai cutover. Not renamed: product identifiers (`deephaus_plus_monthly` etc., fixed by App Store Connect) and the RevenueCat project and app names. The REST check above now returns "Dekki Plus Monthly" etc. on both staging and live.
