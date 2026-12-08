@@ -71,24 +71,47 @@ function sameSiteRedirect(from: string, location: string | null): string | null 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Ask a fresh server call to take a run's next step. True when it was asked;
- * false when there is nobody to ask or the call was turned down, and the
- * caller should carry on itself.
+ * How a hand-off went: `handed` when a fresh server call took the next step,
+ * `unavailable` when there is nobody to ask (a local or test run), `failed`
+ * when the app could not be reached or turned the step down.
+ */
+export type HandOffResult = "handed" | "unavailable" | "failed";
+
+/** How long a step keeps trying to reach the next server call before it gives up. */
+const HAND_OFF_WINDOW_MS = 40_000;
+
+function describeFailure(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const cause = (error as Error & { cause?: unknown }).cause;
+  const code =
+    cause && typeof cause === "object" && "code" in cause ? ` ${String((cause as { code: unknown }).code)}` : "";
+  const reason = cause instanceof Error && cause.message !== error.message ? `: ${cause.message}` : "";
+  return `${error.name}${code} ${error.message}${reason}`.trim();
+}
+
+/**
+ * Ask a fresh server call to take a run's next step. A short outage or a
+ * dropped connection is retried for up to 40 s, since a step that fails to
+ * hand off can only close the run with what it has.
  */
 export async function handOffGenerationStep(
   origin: string | null,
   jobId: string,
   options: StepOptions,
   state: GenerationRunState,
-  deps: { fetcher?: typeof fetch; env?: Env; pauseMs?: number } = {},
-): Promise<boolean> {
+  deps: { fetcher?: typeof fetch; env?: Env; pauseMs?: number; windowMs?: number; now?: () => number } = {},
+): Promise<HandOffResult> {
   const env = deps.env ?? process.env;
   const secret = env.EXTRACTION_WORKER_SECRET;
-  if (!origin || !secret) return false;
+  if (!origin || !secret) return "unavailable";
   const fetcher = deps.fetcher ?? fetch;
+  const now = deps.now ?? Date.now;
+  const giveUpAt = now() + (deps.windowMs ?? HAND_OFF_WINDOW_MS);
+  const basePause = deps.pauseMs ?? 500;
   let url = `${origin}${CONTINUE_PATH}`;
   let redirects = 0;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 1; ; attempt += 1) {
+    let failure: string;
     try {
       const response = await fetcher(url, {
         method: "POST",
@@ -105,40 +128,47 @@ export async function handOffGenerationStep(
         body: JSON.stringify({ job_id: jobId, chunk_indices: options.chunkIndices, state }),
         signal: AbortSignal.timeout(20_000),
       });
-      if (response.ok) return true;
+      if (response.ok) return "handed";
       if (response.status >= 300 && response.status < 400) {
         const next = sameSiteRedirect(url, response.headers.get("location"));
         if (!next || redirects >= 2) {
-          console.warn(`[generation] next step was redirected away (${response.status}); continuing in this call`);
-          return false;
+          console.warn(`[generation] job ${jobId}: next step was redirected away (${response.status})`);
+          return "failed";
         }
         url = next;
         redirects += 1;
-        attempt -= 1;
         continue;
       }
       // An answer that is a refusal will not change on a second try.
       if (response.status < 500 && response.status !== 429) {
-        console.warn(`[generation] next step was refused (${response.status}); continuing in this call`);
-        return false;
+        console.warn(`[generation] job ${jobId}: next step was refused (${response.status})`);
+        return "failed";
       }
+      failure = `HTTP ${response.status}`;
     } catch (error) {
       // No answer in time: the step may well have started, and starting it
       // again here would write the same sections twice.
       const name = error instanceof Error ? error.name : "";
-      if (name === "TimeoutError" || name === "AbortError") return true;
+      if (name === "TimeoutError" || name === "AbortError") return "handed";
+      failure = describeFailure(error);
     }
-    await wait((deps.pauseMs ?? 500) * (attempt + 1));
+    const pause = Math.min(basePause * 2 ** (attempt - 1), 8_000);
+    if (now() + pause > giveUpAt) {
+      console.warn(`[generation] job ${jobId}: next step could not be reached after ${attempt} tries (last: ${failure})`);
+      return "failed";
+    }
+    console.warn(`[generation] job ${jobId}: next step not reached on try ${attempt} (${failure}); trying again`);
+    await wait(pause);
   }
-  console.warn("[generation] next step could not be reached; continuing in this call");
-  return false;
 }
 
 /**
  * Run a job step by step until it is finished. Each next step goes to a fresh
  * server call when there is one to ask, so no call outlives its time limit; a
- * local or test run simply does every step here. True when the job ended in
- * this call; false when another server call is carrying it on.
+ * local or test run simply does every step here. When the hand-off fails this
+ * call has too little time left for another step, so it closes the run with
+ * the cards written so far. True when the job ended in this call; false when
+ * another server call is carrying it on.
  */
 export async function runGenerationSteps(
   jobId: string,
@@ -149,8 +179,13 @@ export async function runGenerationSteps(
 ): Promise<boolean> {
   let state = await processGenerationJob(jobId, supabase, { ...options, resume });
   while (state) {
-    if (await handOffGenerationStep(origin, jobId, options, state)) return false;
-    state = await processGenerationJob(jobId, supabase, { ...options, resume: state });
+    const handOff = await handOffGenerationStep(origin, jobId, options, state);
+    if (handOff === "handed") return false;
+    state = await processGenerationJob(jobId, supabase, {
+      ...options,
+      resume: state,
+      finish: handOff === "failed",
+    });
   }
   return true;
 }

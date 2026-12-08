@@ -305,6 +305,12 @@ export function failedSectionsNote(failed: number, total: number): string | null
   return `${failed} of ${total} ${total === 1 ? "section" : "sections"} could not be read. Generate again to cover ${failed === 1 ? "it" : "them"}.`;
 }
 
+/** Sections a run had to leave when it could not reach its next step. */
+export function unreachedSectionsNote(unreached: number, total: number): string | null {
+  if (unreached <= 0) return null;
+  return `The run stopped before ${unreached} of ${total} ${total === 1 ? "section" : "sections"}. Generate again to cover ${unreached === 1 ? "it" : "them"}.`;
+}
+
 function savedCardsNote(count: number): string {
   return `${count} ${count === 1 ? "card was" : "cards were"} saved before it stopped.`;
 }
@@ -358,12 +364,19 @@ async function reservedQualityLevel(
 /**
  * Run a generation job, or one step of it. A source too long for one server
  * call comes back with the state the next step needs (`resume`); a run that
- * finished, failed or was stopped comes back null.
+ * finished, failed or was stopped comes back null. With `finish`, a resumed
+ * run writes no more sections and closes with the cards it has: the call
+ * could not hand the rest to a fresh server call and has too little time left.
  */
 export async function processGenerationJob(
   jobId: string,
   supabase: SupabaseClient,
-  options?: { chunkIndices?: number[]; scopeText?: string; resume?: GenerationRunState | null },
+  options?: {
+    chunkIndices?: number[];
+    scopeText?: string;
+    resume?: GenerationRunState | null;
+    finish?: boolean;
+  },
 ): Promise<GenerationRunState | null> {
   const stepStarted = Date.now();
   const resume = options?.resume ?? null;
@@ -635,7 +648,10 @@ export async function processGenerationJob(
           // no new sections, and whatever is left goes to the next step.
           const clock = stepClock({ stepStarted, writeStarted: Date.now(), workMs: stepWorkMs() });
           const doneBefore = runChunks.length - chunks.length;
-          const result = await generateCardsFromChunks(
+          const closing = Boolean(options?.finish && resume);
+          const result = closing
+            ? { tokenUsage: 0, failedChunks: 0, unfinished: [] as number[], detail: undefined }
+            : await generateCardsFromChunks(
             chunks,
             settings,
             generationConfig(),
@@ -675,12 +691,14 @@ export async function processGenerationJob(
           tokenUsage = (resume?.tokenUsage ?? 0) + result.tokenUsage;
           let failedChunks = (resume?.failedChunks ?? 0) + (result.failedChunks ?? 0);
           const unfinished = result.unfinished ?? [];
-          const outcome = stepOutcome({
-            step: resume?.step ?? 0,
-            attempted: chunks.length,
-            unfinished: unfinished.length,
-            stopRequested: await isStopRequested(),
-          });
+          const outcome = closing
+            ? ({ next: "finish", abandoned: 0 } as const)
+            : stepOutcome({
+                step: resume?.step ?? 0,
+                attempted: chunks.length,
+                unfinished: unfinished.length,
+                stopRequested: await isStopRequested(),
+              });
           if (outcome.next === "continue") {
             // The diagram step belongs to the first step and closes with it.
             const occlusionRun = occlusion as SourceOcclusionRun | null;
@@ -710,7 +728,16 @@ export async function processGenerationJob(
           }
           cards = [];
           generationDetail = result.detail;
-          coverageNote = failedSectionsNote(failedChunks, runChunks.length);
+          coverageNote =
+            [
+              failedSectionsNote(failedChunks, runChunks.length),
+              closing ? unreachedSectionsNote(chunks.length, runChunks.length) : null,
+            ]
+              .filter(Boolean)
+              .join(" ") || null;
+          if (closing) {
+            console.warn(`[generation] job ${jobId} closed early with ${chunks.length} sections unwritten`);
+          }
         }
       }
 

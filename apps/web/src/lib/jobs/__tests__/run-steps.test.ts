@@ -153,43 +153,84 @@ describe("internalRequestAuthorized", () => {
 });
 
 describe("handOffGenerationStep", () => {
+  const quiet = () => vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
   it("posts the state to the app's own continue route", async () => {
     const fetcher = vi.fn(async () => new Response("{}", { status: 202 }));
     await expect(
       handOffGenerationStep("https://app.example.com", "job-1", { chunkIndices: [1, 2] }, state, { fetcher, env }),
-    ).resolves.toBe(true);
+    ).resolves.toBe("handed");
     const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(`https://app.example.com${CONTINUE_PATH}`);
     expect((init.headers as Record<string, string>).authorization).toBe("Bearer secret");
     expect(JSON.parse(init.body as string)).toEqual({ job_id: "job-1", chunk_indices: [1, 2], state });
   });
 
-  it("does not ask when there is no address or no secret", async () => {
+  it("has nobody to ask when there is no address or no secret", async () => {
     const fetcher = vi.fn();
-    await expect(handOffGenerationStep(null, "job-1", {}, state, { fetcher, env })).resolves.toBe(false);
+    await expect(handOffGenerationStep(null, "job-1", {}, state, { fetcher, env })).resolves.toBe("unavailable");
     await expect(
       handOffGenerationStep("https://app.example.com", "job-1", {}, state, { fetcher, env: {} }),
-    ).resolves.toBe(false);
+    ).resolves.toBe("unavailable");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("takes a refusal as final", async () => {
+    quiet();
     const fetcher = vi.fn(async () => new Response("{}", { status: 401 }));
     await expect(
       handOffGenerationStep("https://app.example.com", "job-1", {}, state, { fetcher, env, pauseMs: 0 }),
-    ).resolves.toBe(false);
+    ).resolves.toBe("failed");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it("tries again after a server error", async () => {
+    quiet();
     const fetcher = vi
       .fn<() => Promise<Response>>()
       .mockResolvedValueOnce(new Response("{}", { status: 503 }))
       .mockResolvedValueOnce(new Response("{}", { status: 202 }));
     await expect(
       handOffGenerationStep("https://app.example.com", "job-1", {}, state, { fetcher, env, pauseMs: 0 }),
-    ).resolves.toBe(true);
+    ).resolves.toBe("handed");
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps trying through dropped connections for its whole window, saying why each try failed", async () => {
+    const warn = quiet();
+    let clock = 0;
+    const fetcher = vi.fn(async () => {
+      clock += 100;
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) });
+    });
+    const result = handOffGenerationStep("https://app.example.com", "job-1", {}, state, {
+      fetcher,
+      env,
+      pauseMs: 1,
+      windowMs: 1_000,
+      now: () => clock,
+    });
+    // Each pause doubles from 1 ms and the fake clock moves 100 ms a try, so
+    // the window allows several tries, not just three quick ones.
+    await expect(result).resolves.toBe("failed");
+    expect(fetcher.mock.calls.length).toBeGreaterThan(3);
+    expect(String(warn.mock.calls.at(-1)?.[0])).toContain("ECONNRESET");
+    expect(String(warn.mock.calls.at(-1)?.[0])).toContain("could not be reached");
+  });
+
+  it("gets through when the app comes back within the window", async () => {
+    quiet();
+    const fetcher = vi
+      .fn<() => Promise<Response>>()
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockResolvedValueOnce(new Response("{}", { status: 503 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 202 }));
+    await expect(
+      handOffGenerationStep("https://app.example.com", "job-1", {}, state, { fetcher, env, pauseMs: 0 }),
+    ).resolves.toBe("handed");
+    expect(fetcher).toHaveBeenCalledTimes(5);
   });
 
   it("follows a redirect to the same site itself, keeping the secret", async () => {
@@ -201,7 +242,7 @@ describe("handOffGenerationStep", () => {
       .mockResolvedValueOnce(new Response("{}", { status: 202 }));
     await expect(
       handOffGenerationStep("https://example.com", "job-1", {}, state, { fetcher: fetcher as never, env, pauseMs: 0 }),
-    ).resolves.toBe(true);
+    ).resolves.toBe("handed");
     const [url, init] = fetcher.mock.calls[1]!;
     expect(url).toBe(`https://www.example.com${CONTINUE_PATH}`);
     expect(init.redirect).toBe("manual");
@@ -209,12 +250,13 @@ describe("handOffGenerationStep", () => {
   });
 
   it("does not take the secret to another site", async () => {
+    quiet();
     const fetcher = vi.fn(
       async () => new Response(null, { status: 307, headers: { location: "https://elsewhere.example.net/x" } }),
     );
     await expect(
       handOffGenerationStep("https://example.com", "job-1", {}, state, { fetcher, env, pauseMs: 0 }),
-    ).resolves.toBe(false);
+    ).resolves.toBe("failed");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
@@ -224,7 +266,7 @@ describe("handOffGenerationStep", () => {
     });
     await expect(
       handOffGenerationStep("https://app.example.com", "job-1", {}, state, { fetcher, env, pauseMs: 0 }),
-    ).resolves.toBe(true);
+    ).resolves.toBe("handed");
   });
 });
 
@@ -246,8 +288,29 @@ describe("runGenerationSteps", () => {
     processGenerationJob.mockResolvedValueOnce(state).mockResolvedValueOnce(second).mockResolvedValueOnce(null);
     await runGenerationSteps("job-1", {} as never, {}, null);
     expect(processGenerationJob).toHaveBeenCalledTimes(3);
-    expect(processGenerationJob.mock.calls[1]?.[2]).toEqual({ resume: state });
-    expect(processGenerationJob.mock.calls[2]?.[2]).toEqual({ resume: second });
+    expect(processGenerationJob.mock.calls[1]?.[2]).toEqual({ resume: state, finish: false });
+    expect(processGenerationJob.mock.calls[2]?.[2]).toEqual({ resume: second, finish: false });
+  });
+
+  it("closes the run with what it has when the next step cannot be reached", async () => {
+    process.env.EXTRACTION_WORKER_SECRET = "secret";
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetcher = vi.fn(async () => new Response("{}", { status: 403 }));
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      processGenerationJob.mockResolvedValueOnce(state).mockResolvedValueOnce(null);
+      await expect(
+        runGenerationSteps("job-1", {} as never, { chunkIndices: [4, 5, 6] }, "https://app.example.com"),
+      ).resolves.toBe(true);
+      expect(processGenerationJob).toHaveBeenCalledTimes(2);
+      expect(processGenerationJob.mock.calls[1]?.[2]).toEqual({
+        chunkIndices: [4, 5, 6],
+        resume: state,
+        finish: true,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("says the job did not end here when another call took its next step", async () => {
