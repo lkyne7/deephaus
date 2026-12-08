@@ -17,6 +17,7 @@ import {
   chainStudyQueues,
   extractCardMediaDisplayUrls,
   parseStudyQueueOptions,
+  normalizeReviewSurface,
   responseMsSince,
   studyQueueQuery,
   sumQueueCounts,
@@ -34,6 +35,7 @@ import { router, type Href } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -276,6 +278,7 @@ export function StudySession({
   // The last page each queue sent, including empty ones the chain passed over.
   const lastPageRef = useRef<Map<string, SessionPage>>(new Map());
   const shownAt = useRef(Date.now());
+  const aidsShown = useRef({ hint: false, explain: false });
   const inFlightGradesRef = useRef<Set<number>>(new Set());
   // Cards whose grade is still saving: the next page must not bring them back.
   const savingKeysRef = useRef<Set<string>>(new Set());
@@ -592,7 +595,16 @@ export function StudySession({
   // brought back by undo or by a failed save.
   useEffect(() => {
     shownAt.current = Date.now();
+    aidsShown.current = { hint: false, explain: false };
   }, [index, current?.queue_key]);
+
+  // Help opened for the card on screen before its grade, recorded with the review.
+  useEffect(() => {
+    if (hintOpen && !revealed) aidsShown.current.hint = true;
+  }, [hintOpen, revealed]);
+  useEffect(() => {
+    if (panelMode === "explain") aidsShown.current.explain = true;
+  }, [panelMode]);
 
   // The combined session moves between queues often, so it fetches the next
   // page a few cards before this one runs out: finishing a deck goes straight
@@ -693,6 +705,7 @@ export function StudySession({
     setNotice(null);
     const gradedCard = current;
     const responseMs = responseMsSince(shownAt.current);
+    const aids = { ...aidsShown.current };
     const endOfPage = gradedIndex + 1 >= queue.length;
     // With the next page already here, carry on without a round trip;
     // otherwise ask what is left once this grade is saved.
@@ -751,6 +764,9 @@ export function StudySession({
         // A card an exam's queue served counts towards that exam.
         ...(gradedCard.exam_id ? { context: "exam" as const, exam_id: gradedCard.exam_id } : {}),
         response_ms: responseMs,
+        hint_used: aids.hint,
+        explain_used: aids.explain,
+        surface: normalizeReviewSurface(Platform.OS),
         client_mutation_id: answer.id,
       })
       .then(async (response) => {

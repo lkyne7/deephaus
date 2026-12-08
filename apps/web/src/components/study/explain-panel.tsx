@@ -57,7 +57,10 @@ export function ExplainPanel({
   onClose,
   onCardFixed,
   onOpenEdit,
+  onAidShown,
 }: {
+  /** A hint or an explanation for this card reached the screen. */
+  onAidShown?: (kind: CardExplainKind) => void;
   card: ExplainPanelCard;
   revealed: boolean;
   /** Which one the student opened the panel for; only that one is written automatically. */
@@ -204,6 +207,16 @@ export function ExplainPanel({
 
   const explanation = kind === "explain" ? state?.explanation : null;
   const hints = kind === "hint" ? (state?.hints ?? []) : [];
+  // Only what is actually on screen counts: a panel carried over from the last
+  // card shows nothing until something is saved or written for this one.
+  const hintOnScreen = hints.length > 0;
+  const explanationOnScreen = explanation != null;
+  useEffect(() => {
+    if (hintOnScreen) onAidShown?.("hint");
+  }, [hintOnScreen, onAidShown]);
+  useEffect(() => {
+    if (explanationOnScreen) onAidShown?.("explain");
+  }, [explanationOnScreen, onAidShown]);
   const busy = phase === "reading" || phase === "writing";
   const showInSource =
     deckId && state?.source?.id && state.source.quote

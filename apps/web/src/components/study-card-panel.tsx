@@ -48,6 +48,8 @@ type Props = {
   editPrefill?: CardFieldFix | null;
   /** Explain mode: switch to the Edit panel with a suggested fix filled in. */
   onOpenEdit?: (fix: CardFieldFix) => void;
+  /** Explain mode: a hint or an explanation for this card reached the screen. */
+  onAidShown?: (kind: "hint" | "explain") => void;
 };
 
 function withPrefill(card: StudyCardData, prefill: CardFieldFix | null | undefined): StudyCardData {
@@ -74,6 +76,7 @@ export function StudyCardPanel({
   deckId,
   editPrefill,
   onOpenEdit,
+  onAidShown,
 }: Props) {
   // The card as stored. A suggested fix is applied below, once auto-save has
   // taken this as its baseline, so the fix counts as an edit and is saved.
@@ -208,6 +211,7 @@ export function StudyCardPanel({
           deckId={deckId}
           onClose={onClose}
           onOpenEdit={onOpenEdit}
+          onAidShown={onAidShown}
           onCardFixed={(fix) => {
             const { id: _id, ...fields } = fix;
             onSaved({ ...card, ...fields } as StudyCardData);

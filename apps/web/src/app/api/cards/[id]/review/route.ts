@@ -1,7 +1,15 @@
 import { NextResponse } from "next/server";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { z } from "zod";
-import { REVIEW_CONTEXTS, normalizeResponseMs, MAX_CLOZE_DELETIONS } from "@deephaus/shared";
+import {
+  DEFAULT_DESIRED_RETENTION,
+  MAX_CLOZE_DELETIONS,
+  REVIEW_CONTEXTS,
+  normalizeAidUsed,
+  normalizeDesiredRetention,
+  normalizeResponseMs,
+  normalizeReviewSurface,
+} from "@deephaus/shared";
 import { invalidateUserStudyCaches } from "@/lib/cache/invalidate";
 import { requireAuth } from "@/lib/auth";
 import { createServiceClient } from "@/lib/supabase/server";
@@ -29,6 +37,10 @@ const answerFields = {
   context: z.enum(REVIEW_CONTEXTS).optional(),
   exam_id: z.string().uuid().nullish(),
   response_ms: z.number().nullish(),
+  // Kept for memory modelling; a value that cannot be used is left out below.
+  hint_used: z.unknown().optional(),
+  explain_used: z.unknown().optional(),
+  surface: z.unknown().optional(),
 };
 
 const bodySchema = z.union([
@@ -165,6 +177,13 @@ export const POST = withApiTiming(async function POST(
     // an id that isn't one of this user's exams (20261109130000_exams.sql).
     exam_id: body.exam_id ?? null,
     response_ms: normalizeResponseMs(body.response_ms),
+    hint_used: normalizeAidUsed(body.hint_used),
+    explain_used: normalizeAidUsed(body.explain_used),
+    surface: normalizeReviewSurface(body.surface),
+    // The target the scheduler above aimed for.
+    desired_retention: normalizeDesiredRetention(
+      settings.desiredRetention ?? DEFAULT_DESIRED_RETENTION,
+    ),
   };
 
   const intervals = scheduler.previewIntervals({

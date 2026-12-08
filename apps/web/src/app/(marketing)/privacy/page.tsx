@@ -19,7 +19,8 @@ const sections = [
     "heading": "How we use information",
     "paragraphs": [
       "We use information to create and secure accounts; store and synchronize learning content; generate or edit study material when requested; schedule reviews; display progress; administer subscriptions; provide support; diagnose problems; understand and improve use of the service; prevent misuse; and meet applicable obligations.",
-      "Where applicable law requires a legal basis, we rely on providing the service under our agreement with you, legitimate interests in operating and securing the service where permitted, compliance with legal obligations, and consent where required. You may withdraw consent for optional processing without changing the lawfulness of earlier processing."
+      "We also use learning content and study activity to develop, train, and evaluate Dekki's own models, such as the memory model that predicts what you remember and schedules your reviews. This includes the text of your cards and your review history: grades, answer times, intervals, and whether you used a hint or an explanation. This applies to every account by default, as set out in our Terms. You can ask us to stop using your information for model training at any time by contacting info@dekki.ai, and doing so does not change your access to Dekki. After you ask, or after you delete your account, we leave your information out of later training. Models that were already trained are not changed.",
+      "Where applicable law requires a legal basis, we rely on providing the service under our agreement with you, legitimate interests in operating, securing, and improving the service, including model training, where permitted, compliance with legal obligations, and consent where required. You may withdraw consent for optional processing without changing the lawfulness of earlier processing."
     ]
   },
   {
@@ -44,6 +45,7 @@ const sections = [
     "heading": "Storage, retention, and deletion",
     "paragraphs": [
       "We retain account and learning information to provide the service while your account remains active. You can delete supported content and request account deletion through the service or contact info@dekki.ai. Deletion may require processing time and verification of your identity. Some records may be retained where needed for legal, billing, fraud-prevention, or dispute-resolution purposes. Backup and operational copies may persist until removed under the applicable retention schedule.",
+      "When you delete a card or a deck, its content is deleted. We keep the record of the reviews you made on it, such as grades, answer times, and scheduling, without the card's text, and use it for the model training described above. This record is deleted when you delete your account, or earlier if you ask us at info@dekki.ai.",
       "Downloaded or cached study material can remain on your devices. Copies already exported, shared, or received by another service are managed separately from your Dekki account. Uninstalling an application does not by itself delete a cloud account or cancel an app-store subscription.",
       "Our providers may process information outside your province, state, or country, including in the United States. Contact us for information about the transfer arrangements and protections that apply to your account."
     ]
@@ -72,5 +74,5 @@ const sections = [
 ];
 
 export default function Page() {
-  return <PublicInfoPage title="Privacy Policy"><p>Effective November 11, 2026</p>{sections.map(section => <section key={section.heading}><h2>{section.heading}</h2>{section.paragraphs.map((text, index) => <p key={index} style={{ whiteSpace: "pre-line" }}>{text.replaceAll("**", "")}</p>)}</section>)}</PublicInfoPage>;
+  return <PublicInfoPage title="Privacy Policy"><p>Effective December 8, 2026</p>{sections.map(section => <section key={section.heading}><h2>{section.heading}</h2>{section.paragraphs.map((text, index) => <p key={index} style={{ whiteSpace: "pre-line" }}>{text.replaceAll("**", "")}</p>)}</section>)}</PublicInfoPage>;
 }

@@ -127,6 +127,10 @@ const review_logs = new Table(
     context: column.text,
     exam_id: column.text,
     response_ms: column.integer,
+    hint_used: column.integer,
+    explain_used: column.integer,
+    surface: column.text,
+    desired_retention: column.real,
   },
   { indexes: { card: ["card_id"], user_review: ["user_id", "review"] } },
 );

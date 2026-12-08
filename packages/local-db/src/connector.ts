@@ -32,7 +32,7 @@ const BOOLEAN_COLUMNS: Record<string, string[]> = {
   sources: ["extract_images", "is_favorite"],
   cards: ["user_edited", "one_by_one"],
   card_reviews: ["suspended"],
-  review_logs: ["undone"],
+  review_logs: ["undone", "hint_used", "explain_used"],
   user_study_settings: ["space_out_siblings"],
 };
 

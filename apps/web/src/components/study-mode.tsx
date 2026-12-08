@@ -25,6 +25,7 @@ import {
   type SittingAnswer,
   type StudyFinishResponse,
   type StudyQueueOptions,
+  isDesktopApp,
 } from "@deephaus/shared";
 
 import Link from "next/link";
@@ -504,6 +505,8 @@ export function StudyMode({
   const savingQueueKeys = useRef(new Set<string>());
   const gradeSeq = useRef(0);
   const shownAtRef = useRef(Date.now());
+  // Help shown for a card before its grade, by queue key; recorded with the review.
+  const aidsShown = useRef(new Map<string, { hint: boolean; explain: boolean }>());
 
   const counts = useMemo(() => sumQueueCounts(countsByDeck, EMPTY_COUNTS), [countsByDeck]);
   const mediaDeferred = Object.values(mediaDeferredByDeck).reduce((sum, n) => sum + n, 0);
@@ -662,6 +665,17 @@ export function StudyMode({
     shownAtRef.current = Date.now();
   }, [idx, card?.queue_key]);
 
+  const cardQueueKey = card?.queue_key;
+  const noteAidShown = useCallback(
+    (kind: "hint" | "explain") => {
+      if (!cardQueueKey) return;
+      const shown = aidsShown.current.get(cardQueueKey) ?? { hint: false, explain: false };
+      shown[kind] = true;
+      aidsShown.current.set(cardQueueKey, shown);
+    },
+    [cardQueueKey],
+  );
+
   const restoreReviewState = useCallback(
     async (
       entry: ReviewHistoryEntry,
@@ -695,6 +709,9 @@ export function StudyMode({
       const gradedCard = card;
       const seq = ++gradeSeq.current;
       const responseMs = responseMsSince(shownAtRef.current);
+      // Taken once: the card starts clean if it comes back later in the session.
+      const aids = aidsShown.current.get(gradedCard.queue_key);
+      aidsShown.current.delete(gradedCard.queue_key);
       const gradeMeta = GRADES.find((x) => x.id === g)!;
       const endOfPage = gradedIndex + 1 >= queue.length;
       const prefetched = endOfPage ? (pendingRefill.current?.page ?? null) : null;
@@ -794,6 +811,9 @@ export function StudyMode({
             answered_at: studyNow().toISOString(),
             raw_answered_at: new Date().toISOString(),
             response_ms: responseMs,
+            hint_used: aids?.hint ?? false,
+            explain_used: aids?.explain ?? false,
+            surface: isDesktopApp() ? "desktop" : "web",
             ...(gradedCard.exam_id ? { context: "exam", exam_id: gradedCard.exam_id } : {}),
           }),
           keepalive: true,
@@ -1236,6 +1256,7 @@ export function StudyMode({
       <StudyCardView
         card={card}
         studyPanel={studyPanel}
+        onAidShown={noteAidShown}
         title={
           examId
             ? [examName ?? card.deck_name, examWhen].filter(Boolean).join(" · ")
@@ -1283,6 +1304,7 @@ export function StudyMode({
 function StudyCardView({
   card,
   studyPanel,
+  onAidShown,
   title,
   backHref,
   backLabel,
@@ -1309,6 +1331,8 @@ function StudyCardView({
   card: SessionCard;
   /** The open panel, kept by the session (useStudyPanel) so it outlives this view. */
   studyPanel: StudyPanelState;
+  /** A hint or an explanation for this card reached the screen. */
+  onAidShown: (kind: "hint" | "explain") => void;
   title: string;
   backHref: string;
   backLabel: string;
@@ -1538,6 +1562,7 @@ function StudyCardView({
             }}
             onClose={() => setPanelMode(null)}
             onSaved={onCardUpdated}
+            onAidShown={onAidShown}
           />
         ) : null
       }

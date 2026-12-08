@@ -20,7 +20,9 @@ function fakeDatabase(decide: (call: Call, index: number) => Outcome | undefined
   const calls: Call[] = [];
   const deletes: Array<{ table: string; ids: string[] }> = [];
   const keyOf = (table: string, row: Row) =>
-    table === "card_reviews" ? `${row.card_id}/${row.user_id}/${row.cloze_ord}` : String(row.id);
+    table === "card_reviews"
+      ? `${row.card_id}/${row.user_id}/${row.cloze_ord}`
+      : String(table === "card_anki_notes" ? row.card_id : row.id);
   const store = (table: string, rows: Row[], ignoreDuplicates: boolean): Outcome => {
     const target = (tables[table] ??= new Map());
     if (!ignoreDuplicates && rows.some((row) => target.has(keyOf(table, row)))) {
@@ -106,6 +108,24 @@ describe("writing an import through database trouble", () => {
     expect(db.rows("cards")).toHaveLength(450);
     expect(db.rows("card_reviews")).toHaveLength(450);
     expect(db.rows("review_logs")).toHaveLength(450);
+    // Imported answers are marked as such.
+    expect(db.rows("review_logs").every((row) => row.surface === "import")).toBe(true);
+    // These cards carry no Anki note id, so none is recorded.
+    expect(db.rows("card_anki_notes")).toHaveLength(0);
+  });
+
+  it("records the Anki note each card came from", async () => {
+    const db = fakeDatabase();
+    const parsed = parsedPackage(3);
+    parsed.decks[0]!.cards[0]!.ankiGuid = "Jq8;k]1!Ab";
+    parsed.decks[0]!.cards[0]!.ankiNoteType = "AnKingOverhaul";
+    parsed.decks[0]!.cards[2]!.ankiGuid = "b0R#x1";
+    await importAnkiPackage(db.client, "user-1", parsed, fast);
+    const cards = db.rows("cards").sort((a, b) => (a.sort_order as number) - (b.sort_order as number));
+    expect(db.rows("card_anki_notes")).toEqual([
+      { card_id: cards[0]!.id, user_id: "user-1", guid: "Jq8;k]1!Ab", note_type: "AnKingOverhaul" },
+      { card_id: cards[2]!.id, user_id: "user-1", guid: "b0R#x1", note_type: null },
+    ]);
   });
 
   it("splits a write that timed out and still imports every card once", async () => {

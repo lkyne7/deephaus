@@ -21,6 +21,7 @@ const sections = [
     "heading": "Your content",
     "paragraphs": [
       "You retain ownership of content you provide. You grant Dekki Inc the rights needed to host, copy, process, transmit, display, and modify that content to provide the features you request, including generating flashcards, syncing devices, enabling chosen integrations, and publishing material you choose to share. This permission does not transfer ownership of your content.",
+      "You also permit Dekki Inc to use your content and your study activity to develop, train, and evaluate Dekki's own models and to improve the service. This includes the text of your cards and other learning content, and your review history, such as grades, answer times, and scheduling. An example is the memory model that predicts what you remember and schedules your reviews. By creating an account or using Dekki, you agree to this use. The Privacy Policy explains how to ask us to stop.",
       "You are responsible for having the rights and permissions needed to upload or share content, including permission to process other people's personal information. Do not submit secrets, regulated records, or other sensitive material unless the service and your authorizations are suitable for that use. Material you choose to publish may be viewed or copied by others."
     ]
   },
@@ -80,5 +81,5 @@ const sections = [
 ];
 
 export default function Page() {
-  return <PublicInfoPage title="Terms of Service"><p>Effective September 17, 2026</p>{sections.map(section => <section key={section.heading}><h2>{section.heading}</h2>{section.paragraphs.map((text, index) => <p key={index} style={{ whiteSpace: "pre-line" }}>{text.replaceAll("**", "")}</p>)}</section>)}</PublicInfoPage>;
+  return <PublicInfoPage title="Terms of Service"><p>Effective December 8, 2026</p>{sections.map(section => <section key={section.heading}><h2>{section.heading}</h2>{section.paragraphs.map((text, index) => <p key={index} style={{ whiteSpace: "pre-line" }}>{text.replaceAll("**", "")}</p>)}</section>)}</PublicInfoPage>;
 }

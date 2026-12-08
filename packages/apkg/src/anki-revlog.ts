@@ -5,6 +5,7 @@
  * Anki records the grade, timing and intervals of each review but not the FSRS
  * memory state at that moment, so stability and difficulty are stored as 0
  * (unknown). Manual reschedules and resets carry no grade and are skipped.
+ * The time spent on the card is kept as Anki recorded it.
  */
 
 export interface AnkiRevlogRow {
@@ -18,6 +19,8 @@ export interface AnkiRevlogRow {
   lastIvl: number;
   /** 0=learn, 1=review, 2=relearn, 3=filtered, 4=manual, 5=rescheduled. */
   type: number;
+  /** Milliseconds spent on the card. Anki caps it at the deck's limit (60 s by default). */
+  time?: number;
 }
 
 export interface FsrsReviewLogFields {
@@ -31,10 +34,20 @@ export interface FsrsReviewLogFields {
   last_elapsed_days: number;
   scheduled_days: number;
   review: string;
+  /** Time spent on the card, in ms; null where Anki recorded none. */
+  response_ms: number | null;
 }
 
 const DAY_MS = 86_400_000;
 const SECONDS_PER_DAY = 86_400;
+/** The longest answer time `review_logs.response_ms` accepts. */
+const MAX_RESPONSE_MS = 3_600_000;
+
+/** Anki writes 0 for reviews it did not time, such as ones an add-on graded in bulk. */
+function responseMs(time: number | undefined): number | null {
+  if (typeof time !== "number" || !Number.isFinite(time) || time <= 0) return null;
+  return Math.min(MAX_RESPONSE_MS, Math.round(time));
+}
 
 function intervalDays(ivl: number): number {
   if (ivl > 0) return ivl;
@@ -85,6 +98,7 @@ export function ankiRevlogToFsrsLogs(
       last_elapsed_days: previousElapsed,
       scheduled_days: scheduledDays,
       review: new Date(reviewedAt).toISOString(),
+      response_ms: responseMs(row.time),
     });
 
     previousAt = reviewedAt;

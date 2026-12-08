@@ -384,6 +384,9 @@ export const offlineData = {
           context: requestBody.context,
           examId: requestBody.exam_id,
           responseMs: requestBody.response_ms,
+          hintUsed: requestBody.hint_used,
+          explainUsed: requestBody.explain_used,
+          surface: requestBody.surface,
         });
         return result as unknown as SubmitReviewResponse;
       },

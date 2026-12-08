@@ -765,6 +765,7 @@ async function createDeck(
     await writeRows(supabase, "cards", rows as unknown as Array<Record<string, unknown>>, "id", context);
     cardCount += rows.length;
     await onCardsInserted?.(rows.length);
+    await writeRows(supabase, "card_anki_notes", buildAnkiNoteRows(batch, rows, userId), "card_id", context);
 
     if (!importScheduling) continue;
 
@@ -786,6 +787,29 @@ async function createDeck(
   return { id: projectId, name: deck.name, cardCount, scheduled, suspended, reviewLogs, occlusionCards };
 }
 
+/**
+ * Which Anki note each card came from. The guid is the same in every copy of
+ * a shared deck, so the same card can be recognised across accounts.
+ */
+function buildAnkiNoteRows(
+  cards: ImportedCard[],
+  inserted: Array<{ id: string }>,
+  userId: string,
+) {
+  const rows: Array<Record<string, unknown>> = [];
+  cards.forEach((card, i) => {
+    const cardId = inserted[i]?.id;
+    if (!cardId || !card.ankiGuid) return;
+    rows.push({
+      card_id: cardId,
+      user_id: userId,
+      guid: card.ankiGuid.slice(0, 200),
+      note_type: card.ankiNoteType?.slice(0, 300) ?? null,
+    });
+  });
+  return rows;
+}
+
 /** Imported review history, one `review_logs` row per past grade. */
 function buildReviewLogRows(
   cards: ImportedCard[],
@@ -799,7 +823,8 @@ function buildReviewLogRows(
     if (!cardId) return;
     for (const unit of card.history) {
       for (const log of unit.logs) {
-        rows.push({ id: randomUUID(), card_id: cardId, user_id: userId, cloze_ord: unit.clozeOrd, ...log });
+        // Marked as imported: these answers were given in Anki, under its scheduler.
+        rows.push({ id: randomUUID(), card_id: cardId, user_id: userId, cloze_ord: unit.clozeOrd, surface: "import", ...log });
       }
     }
   });
