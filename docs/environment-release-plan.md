@@ -2547,3 +2547,26 @@ Release source: `968a2dd0` on `main` (#176 and #178, merged on top of #177's rel
 **Not tested:** a signed-in production session, a High or Low run on a hosted build, the phone, the desktop app.
 
 Rollback reference: web `dpl_3kDa2qGd512jrYrCSQUzn6zH4vZY` (source `047ff690`, the #177 release). Rolling back the web leaves the lower allowances in place; revert them with the `20261219120000` definition of `private.plan_credit_allowance` if needed.
+
+## Web release — December 8, 2026: whole books into cards, Image Occlusion card type, extraction pdf-v2.3.0
+
+Release source: `f57bf895` on `main` (#179, merged as `a724f962` on top of the models and pricing release `968a2dd0`, plus #180, a test-only fix). Web and the extraction worker. No migration, no PowerSync change, no environment change.
+
+- **Whole books finish:** a generation runs in steps so no server call outlives its 300 s limit. Each step writes the sections it has time for and hands the rest to `POST /api/internal/generation/continue`; the trim to 1,000 cards, the coverage note and the usage settlement happen in the last step. In a run over several sources (#177), the next source is started by whichever call ends the job.
+- **Image Occlusion under Card types:** a run also makes occlusion cards from a source's labelled diagrams, up to 40 a run, 4 credits each, held and settled apart from the text cards.
+- **Extraction `pdf-v2.3.0`:** sharper figures placed where they sit on the page, inline maths with dollar signs, no running heads or page numbers, OCR in batches of 16 pages.
+- **Fixed on the way:** the OCR engine's files now ship with every route that can start a generation (without them a picture read never answered on Vercel and the run hung until it was killed); each picture read and the occlusion step have time limits; a run that was cut off gives back the usage it held for picture cards.
+
+**Validation:** web tsc and lint clean; web vitest 211 files, 1,502 tests; PDF extraction 63 tests; launch suite 82 files, 665 tests. #179 was merged while GitHub `checks` was still running, and it then failed on one launch test that still expected four sections written at once (this release writes eight). #180 updates that test; `checks` passed on #180 before the production deploy.
+
+**Staging:** the 503-page Costanzo Physiology book (400 sections, Medium quality and detail, Image Occlusion on) on the merged branch build `dpl_2gpoKuNvyaNpr8Fr5DUfJgGh7wSW`: `ready` in 11 min 38 s across several server calls, 1,000 text cards after the trim, 40 occlusion cards, 399 sections covered, no duplicate fronts, cards in book order, usage settled once (1,000 + 160). Then `a724f962` as `dpl_74We24vJfvVoUGbDspFT2Ap7YqX9`: `/login` 200, both internal generation routes answer 401 unsigned, and a signed-in text run wrote 2 cards and settled. `f57bf895` differs from `a724f962` only in `tests/launch`, which is not part of the deployed snapshot, so it was not deployed to staging again. For the book run the staging test account's December usage was set from 4,741 to 0 with Luke's approval.
+
+**Production:** `dpl_Hj1M8wxsSRQtd4hLdEqY7R3RGevP`, aliases `www.deephaus.ai`, `deephaus.ai` and `beta.dekki.ai` (not resolving yet). `/login` 200; `/api/health` 200 (database, extraction and Anki workers ok); both internal generation routes answer 401 unsigned; no error rows in the runtime log in the first minutes. The site's public OAuth metadata names `https://www.deephaus.ai` as its own address, which is where a run asks for its next step.
+
+**Extraction worker:** `srv-d9eomddaeets73bkpk0g` deployed `968a2dd0` → `f57bf895` (`dep-dcbr4m3rjlhs73ceviug`, live in 1m 46s) from the built-in browser, with no extraction job waiting or running.
+
+**Not tested:** a stepped run on production, a run over several sources whose first source needs several steps (unit test only), a run stopped part-way on Vercel, the new extraction on the production worker, a signed-in production session.
+
+**Left on staging:** test decks "Full book on hosted staging" 1 to 3, "Occlusion check on hosted staging" and "Release smoke a724f962" in the test account; a 40-credit hold from a run killed before the fix.
+
+Rollback reference: web `dpl_6ETZPPV69skWqcn9EyKSodY6htru` (source `968a2dd0`); extraction worker `dep-dcbqhr5g1s2s73ae2s1g` (`968a2dd0`).
