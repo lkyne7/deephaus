@@ -55,7 +55,7 @@ export const CARD_MODEL_NAME = "Haus 5.5";
 export const QUALITY_LEVEL_OPTIONS: Array<{ value: QualityLevel; label: string; description: string }> = [
   { value: "low", label: "Low", description: "Quick drafts that go easy on your usage limit." },
   { value: "medium", label: "Medium", description: "Solid cards for everyday studying." },
-  { value: "high", label: "High", description: "The most careful cards, covering more of each topic." },
+  { value: "high", label: "High", description: "The most careful cards, with the fewest mistakes." },
 ];
 
 /**
@@ -66,6 +66,8 @@ export const QUALITY_LEVEL_OPTIONS: Array<{ value: QualityLevel; label: string; 
  * words. Measured model cost per 1,000 words (2026-11-08) against a Pro credit
  * worth about US$0.0018 gives break-even rates of 0.27 (low), 1.19 (medium)
  * and 8.0 (high) credits per estimated card; high keeps a margin above that.
+ * High moved from Opus 5.5 to GPT-6.2 Sol on 2026-12-07, which costs about
+ * 1.5 times Terra per source word, so high's break-even is now about 2 credits.
  */
 export const QUALITY_LEVEL_CREDITS_PER_CARD: Record<QualityLevel, number> = {
   low: 0.5,

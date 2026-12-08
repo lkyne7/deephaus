@@ -7,7 +7,6 @@ import {
   isTopicSource,
   parseGenerationSettings,
   type GenerationSettings,
-  type LocalAiEngine,
 } from "@deephaus/shared";
 import {
   releaseAiCredits,
@@ -120,12 +119,6 @@ type GenerationRunOptions = {
    */
   async?: boolean;
   /**
-   * Run on the user's own plan through the desktop app: no credits are
-   * reserved, nothing is processed here, and the client drives the job through
-   * `/api/jobs/:id/local`.
-   */
-  localEngine?: LocalAiEngine;
-  /**
    * This job is one of a run over several sources: the sources still to run
    * after it, which the server starts in turn (lib/jobs/generation-chain.ts).
    */
@@ -181,7 +174,7 @@ export async function insertGenerationJob(
   supabase: SupabaseClient,
   sourceId: string,
   settings?: Partial<GenerationSettings>,
-  options?: Pick<GenerationRunOptions, "chunkIndices" | "scopeText" | "localEngine" | "chain">,
+  options?: Pick<GenerationRunOptions, "chunkIndices" | "scopeText" | "chain">,
 ) {
   const { data: source, error: sourceError } = await supabase
     .from("sources")
@@ -237,7 +230,6 @@ export async function insertGenerationJob(
   // Mock cards are for local development. A hosted deployment without a key would
   // otherwise "succeed" with placeholder cards, which is how staging silently broke.
   if (
-    !options?.localEngine &&
     process.env.VERCEL_ENV &&
     !process.env.OPENAI_API_KEY &&
     process.env.DEEPHAUS_USE_MOCK_LLM !== "true"
@@ -255,7 +247,7 @@ export async function insertGenerationJob(
     scopeText: options?.scopeText,
   });
 
-  const creditTransaction = mock || options?.localEngine
+  const creditTransaction = mock
     ? null
     : await reserveAiCredits({
         userId: project.user_id,
@@ -283,15 +275,6 @@ export async function insertGenerationJob(
             run_id: options.chain.runId,
             queued_source_ids: options.chain.queuedSourceIds,
             queued_settings: options.chain.settings ?? null,
-          }
-        : {}),
-      ...(options?.localEngine
-        ? {
-            local_engine: options.localEngine,
-            local_scope: {
-              chunkIndices: options.chunkIndices,
-              scopeText: options.scopeText,
-            },
           }
         : {}),
     })
@@ -325,7 +308,6 @@ export async function runGenerationJob(
   if (options?.chain && !options.async) {
     throw new Error("A run over several sources is processed in the background.");
   }
-  if (options?.localEngine) return { job, cards: [] as unknown[] };
 
   const processOptions = {
     chunkIndices: options?.chunkIndices,

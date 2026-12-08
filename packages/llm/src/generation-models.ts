@@ -15,32 +15,54 @@ export interface GenerationModel {
 /**
  * The model behind each quality level. Users only ever see the level.
  *
- * Chosen from blind two-judge grading (Claude Opus 5.5 and GPT-6.1 Sol) of
- * 2,886 cards from two textbooks against the card-writing research, using
- * packages/llm/scripts/grade-cards.ts. Scores (0-100) and cost per 1,000 cards
- * on 2026-11-08:
- * - low: Haiku 5.5, low effort, 78.9 at $0.23. Fastest, and already above
- *   gpt-5.4-mini (77.3), the previous default.
- * - medium: GPT-6.1 Terra, medium effort, 84.4 at $1.21. The fewest broken
- *   cards of any affordable model; it writes fewer cards per passage.
- * - high: Opus 5.5, low effort, 86.3 at $4.39. Best overall, with the widest
- *   coverage of each passage's key concepts.
- * Nothing scored measurably above Opus at low effort: Opus at medium and high
- * effort scored 86.2 and 85.4, Fable 5.1 84.6 at $10.65 and GPT-6 Astra 82.9
- * at $12.73, so there is no level above high.
+ * From blind two-judge grading (Claude Opus 5.5 and GPT-6.x Sol) using
+ * packages/llm/scripts/grade-cards.ts. The latest round (2026-12-07) graded
+ * 1,585 cards from two medical textbooks, Guyton and Rosen's:
+ * - low: GPT-6 Luna, medium effort: 69.5 at $0.94 a book. Haiku 5.5 at low
+ *   effort scored 71.1 at $1.01, inside the same confidence interval, and
+ *   Luna at high effort 68.8. Luna keeps every level on OpenAI, so each Claude
+ *   model can back one up. Terra at low effort scored 74.0 but costs about
+ *   four times as much.
+ * - medium: GPT-6.1 Terra, medium effort: 77.5 at $6.05 a book, against
+ *   Sonnet 5.5 at 69.0 to 69.4 for about $13.50.
+ * - high: GPT-6.2 Sol, medium effort: 80.7 with 10% broken cards at $8.95 a
+ *   book. It replaced Opus 5.5 at low effort, which scored 73.8 with 30%
+ *   broken cards at $32. Both judges scored Sol about 80, while they split on
+ *   Opus (88 and 59). GPT-6.2 Astra (82.6, $30) and Fable 5.2 (77.5, $58)
+ *   cost far more for no clear gain. Opus writes about twice as many cards,
+ *   so it covers more of each passage; Sol writes fewer, cleaner ones.
  */
 export const GENERATION_MODELS: Record<QualityLevel, GenerationModel> = {
-  low: { provider: "anthropic", model: "claude-haiku-5-5", effort: "low" },
+  low: { provider: "openai", model: "gpt-6-luna", effort: "medium" },
   medium: { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
-  high: { provider: "anthropic", model: "claude-opus-5-5", effort: "low" },
+  high: { provider: "openai", model: "gpt-6.2-sol", effort: "medium" },
 };
 
-/** Stand-ins when the server has no Anthropic key: the best OpenAI model at each price. */
-const OPENAI_STAND_INS: Record<QualityLevel, GenerationModel> = {
-  low: { provider: "openai", model: "gpt-6-luna", effort: "high" },
-  medium: { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
-  high: { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
+/**
+ * The model from the other provider that stands in for each model at the same
+ * tier. It runs when the server has no key for the first model's provider,
+ * and when a request fails outright (after the SDK's own retries).
+ */
+export const BACKUP_MODELS: Readonly<Record<string, GenerationModel>> = {
+  "claude-haiku-5-5": { provider: "openai", model: "gpt-6-luna", effort: "high" },
+  "claude-sonnet-5-5": { provider: "openai", model: "gpt-6.1-terra", effort: "medium" },
+  "claude-opus-5-5": { provider: "openai", model: "gpt-6.2-sol", effort: "medium" },
+  "gpt-6-luna": { provider: "anthropic", model: "claude-haiku-5-5", effort: "low" },
+  "gpt-6.1-terra": { provider: "anthropic", model: "claude-sonnet-5-5", effort: "low" },
+  "gpt-6.2-sol": { provider: "anthropic", model: "claude-opus-5-5", effort: "low" },
 };
+
+/** The backup for a model; a model without its own entry gets the other provider's middle tier. */
+export function backupModel(model: GenerationModel): GenerationModel {
+  return (
+    BACKUP_MODELS[model.model] ??
+    BACKUP_MODELS[model.provider === "anthropic" ? "claude-sonnet-5-5" : "gpt-6.1-terra"]!
+  );
+}
+
+export function hasProviderKey(model: GenerationModel, keys: GenerationKeys): boolean {
+  return Boolean(model.provider === "anthropic" ? keys.anthropicApiKey : keys.openaiApiKey);
+}
 
 /** `openai:gpt-6-luna@medium` or `anthropic:claude-opus-5-5@low`. */
 export function parseGenerationModel(raw: string | undefined): GenerationModel | undefined {
@@ -56,8 +78,8 @@ export interface GenerationKeys {
 
 /**
  * The model for a level. `GENERATION_MODEL_<LEVEL>` (for example
- * `GENERATION_MODEL_HIGH=anthropic:claude-opus-5-5@medium`) overrides the
- * default, and a level that needs a missing provider key falls back to OpenAI.
+ * `GENERATION_MODEL_HIGH=anthropic:claude-opus-5-5@low`) overrides the
+ * default, and a level runs on its backup when there is no key for its provider.
  */
 export function resolveGenerationModel(
   level: QualityLevel,
@@ -65,8 +87,14 @@ export function resolveGenerationModel(
   env: Record<string, string | undefined> = process.env,
 ): GenerationModel {
   const chosen = parseGenerationModel(env[`GENERATION_MODEL_${level.toUpperCase()}`]) ?? GENERATION_MODELS[level];
-  if (chosen.provider === "anthropic" && !keys.anthropicApiKey) return OPENAI_STAND_INS[level];
-  return chosen;
+  return withAvailableKey(chosen, keys);
+}
+
+/** The model itself, or its backup when only the backup's provider has a key. */
+export function withAvailableKey(model: GenerationModel, keys: GenerationKeys): GenerationModel {
+  if (hasProviderKey(model, keys)) return model;
+  const backup = backupModel(model);
+  return hasProviderKey(backup, keys) ? backup : model;
 }
 
 /**
@@ -90,7 +118,7 @@ export function toAnthropicSchema(schema: unknown): unknown {
 }
 
 /** Models that accept Anthropic's server-side refusal fallback. */
-const SERVER_FALLBACK_MODEL = /^claude-(opus-5-5|sonnet-5-5|fable-5-1)$/;
+const SERVER_FALLBACK_MODEL = /^claude-(opus-5-5|sonnet-5-5|fable-5-1|fable-5-2)$/;
 
 export interface JsonRequest {
   system: string;
@@ -117,22 +145,48 @@ export interface JsonResponse {
   content?: string;
   tokenUsage: number;
   error?: string;
+  /** The model that answered: the backup when the first model failed. */
+  servedBy?: GenerationModel;
 }
 
-/** One structured-output request to the provider behind `model`. */
+/**
+ * One structured-output request to the provider behind `model`. When the
+ * request fails outright (an outage, or retries used up) and there is a key
+ * for the other provider, it runs once more on the model's backup. A refusal
+ * or a cut-off answer is the model's own result and is not retried.
+ */
 export async function requestJson(
   model: GenerationModel,
   keys: GenerationKeys,
   request: JsonRequest,
 ): Promise<JsonResponse> {
+  const first = await requestOnce(model, keys, request);
+  const backup = backupModel(model);
+  if (!first.failed || !hasProviderKey(backup, keys) || request.signal?.aborted) return first.response;
+  console.warn(`[llm] ${model.model} failed (${first.response.error}); retrying on ${backup.model}`);
+  const second = await requestOnce(backup, keys, request);
+  return { ...second.response, tokenUsage: first.response.tokenUsage + second.response.tokenUsage };
+}
+
+async function requestOnce(
+  model: GenerationModel,
+  keys: GenerationKeys,
+  request: JsonRequest,
+): Promise<{ response: JsonResponse; failed: boolean }> {
   try {
-    return model.provider === "anthropic"
-      ? await requestAnthropic(model, keys.anthropicApiKey!, request)
-      : await requestOpenAI(model, keys.openaiApiKey!, request);
+    const response =
+      model.provider === "anthropic"
+        ? await requestAnthropic(model, keys.anthropicApiKey!, request)
+        : await requestOpenAI(model, keys.openaiApiKey!, request);
+    return { response: { ...response, servedBy: model }, failed: false };
   } catch (error) {
     return {
-      tokenUsage: 0,
-      error: error instanceof Error ? error.message : `${model.provider} request failed`,
+      response: {
+        tokenUsage: 0,
+        error: error instanceof Error ? error.message : `${model.provider} request failed`,
+        servedBy: model,
+      },
+      failed: true,
     };
   }
 }

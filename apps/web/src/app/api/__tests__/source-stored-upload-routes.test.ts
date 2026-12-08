@@ -19,10 +19,8 @@ vi.mock("@/lib/billing/access", () => ({
     (plan === "basic" ? 25 : plan === "plus" ? 50 : 100) * 1024 * 1024,
 }));
 vi.mock("@/lib/jobs/source-with-generation", async () => {
-  const { z } = await import("zod");
   return {
     GenerationCapacityError: class GenerationCapacityError extends Error {},
-    localEngineField: z.string().optional(),
     parseGenerationOptionsFromJson: () => ({ generate: false, options: {} }),
     runSourceGeneration: vi.fn(),
   };

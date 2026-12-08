@@ -75,6 +75,9 @@ describe("card helper model", () => {
     anthropicStream.mockImplementation(() => {
       throw new Error("overloaded");
     });
-    await expect(generateCardMnemonic({ card: { ...card, cloze_text: null, extra: null } }, { apiKey: "o", anthropicApiKey: "a" })).rejects.toThrow("overloaded");
+    openaiCreate.mockRejectedValue(new Error("backup down too"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(generateCardMnemonic({ card: { ...card, cloze_text: null, extra: null } }, { apiKey: "o", anthropicApiKey: "a" })).rejects.toThrow("backup down too");
+    warn.mockRestore();
   });
 });

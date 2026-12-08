@@ -23,7 +23,6 @@ import {
 } from "@/lib/google-drive/client";
 import {
   GenerationCapacityError,
-  localEngineField,
   parseGenerationOptionsFromJson,
   runSourceGeneration,
 } from "@/lib/jobs/source-with-generation";
@@ -42,7 +41,6 @@ const bodySchema = z
     generate: z.boolean().optional(),
     settings: generationSettingsPartialSchema.optional(),
     chunk_indices: z.array(z.number().int().min(0)).optional(),
-    local_engine: localEngineField,
   })
   .passthrough();
 
@@ -223,7 +221,6 @@ async function enqueuePdf(
         generate: input.generation.generate,
         settings: input.generation.options.settings,
         chunkIndices: input.generation.options.chunkIndices,
-        localEngine: input.generation.options.localEngine,
       },
     })
     .select()
