@@ -119,8 +119,21 @@ function formulaSource(formula: string): string {
   return escapeHtml(out + formula.slice(from));
 }
 
+/** A `$` after an odd run of backslashes is written as `\$`: a dollar sign. */
+function isEscaped(text: string, at: number): boolean {
+  let slashes = 0;
+  for (let i = at - 1; i >= 0 && text[i] === "\\"; i -= 1) slashes += 1;
+  return slashes % 2 === 1;
+}
+
+/** `$12,000 a year and $5,000` is two prices: a `$` before a digit needs a closing `$` that hugs the formula. */
+function isPriceSpan(text: string, open: number, close: number): boolean {
+  return /\d/.test(text[open + 1] ?? "") && (/\s/.test(text[close - 1] ?? "") || /\d/.test(text[close + 1] ?? ""));
+}
+
 /** A `$$…$$` or `$…$` formula starting at `at`, as the card editor reads them. */
 function latexAt(text: string, at: number): { block: boolean; raw: string; formula: string } | null {
+  if (isEscaped(text, at)) return null;
   if (text[at + 1] === "$") {
     const end = text.indexOf("$$", at + 3);
     if (end < 0) return null;
@@ -131,6 +144,7 @@ function latexAt(text: string, at: number): { block: boolean; raw: string; formu
   if (!close || close[0] !== "$" || close.index === 0) return null;
   const end = at + 1 + close.index + 1;
   if (text[end] === "$") return null;
+  if (isPriceSpan(text, at, end - 1)) return null;
   return { block: false, raw: text.slice(at, end), formula: text.slice(at + 1, end - 1) };
 }
 

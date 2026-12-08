@@ -110,9 +110,26 @@ export function normalizeClozeText(raw: string): string {
   let text = raw.trim();
   // Single-colon typo: {{c1:term}} → {{c1::term}}
   text = text.replace(/\{\{c(\d+):(?![:\s])/gi, "{{c$1::");
-  // Missing closing braces on simple deletions
-  text = text.replace(/\{\{c(\d+)::([^}]+)\}(?!\})/g, "{{c$1::$2}}");
+  // Missing closing brace on a simple deletion: {{c1::term} → {{c1::term}}. An answer
+  // with braces of its own ({{c1::\frac{dy}{dx}}}) is LaTeX and is left alone.
+  text = text.replace(/\{\{c(\d+)::([^{}]+)\}(?!\})/g, "{{c$1::$2}}");
   return text;
+}
+
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARACTER = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+
+const HTML_ENTITIES: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&amp;": "&" };
+
+/**
+ * `$f''(c)&gt;0$` → `$f''(c)>0$`. Models (and OCR text they copy) sometimes
+ * HTML-escape comparison signs, which KaTeX then shows as an error. Only text
+ * inside `$…$`/`$$…$$` changes: elsewhere an entity may be meant literally.
+ */
+export function decodeEntitiesInMath(text: string): string {
+  return text.replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+\$/g, (math) =>
+    math.replace(/&(?:lt|gt|amp);/g, (entity) => HTML_ENTITIES[entity] ?? entity),
+  );
 }
 
 /** Keep evidence quotes verbatim (only trim edges) so they match the source. */
@@ -145,6 +162,8 @@ function sanitizeCard(
 ): GeneratedCard | null {
   if (card.type !== "basic" && card.type !== "cloze") return null;
   if (!requestedTypes.includes(card.type)) return null;
+  // A control character (a model once answered "$\x1b[?]$") means garbled output.
+  if ([card.front, card.back, card.clozeText, card.extra].some((field) => field && CONTROL_CHARACTER.test(field))) return null;
 
   const sourceQuote = sanitizeSourceQuote(card.sourceQuote);
 
@@ -152,14 +171,14 @@ function sanitizeCard(
     if (!card.front?.trim() || !card.back?.trim()) return null;
     return {
       type: "basic",
-      front: card.front.trim(),
-      back: card.back.trim(),
+      front: decodeEntitiesInMath(card.front.trim()),
+      back: decodeEntitiesInMath(card.back.trim()),
       sourceQuote,
       tags: normalizeGeneratedTags(card.tags),
     };
   }
 
-  let clozeText = normalizeClozeText(card.clozeText ?? "");
+  let clozeText = decodeEntitiesInMath(normalizeClozeText(card.clozeText ?? ""));
   clozeText = clozeHints ? ensureClozeHints(clozeText) : stripClozeHints(clozeText);
   if (!clozeText) return null;
   const clozeNumbers = [...clozeText.matchAll(/\{\{c(\d+)::/g)].map((m) =>
@@ -170,7 +189,7 @@ function sanitizeCard(
   return {
     type: "cloze",
     clozeText,
-    extra: card.extra?.trim() || undefined,
+    extra: decodeEntitiesInMath(card.extra?.trim() ?? "") || undefined,
     sourceQuote,
     tags: normalizeGeneratedTags(card.tags),
     ...(keepsOneByOne(clozeText, clozeOneByOne, card.oneByOne) ? { oneByOne: true } : {}),
