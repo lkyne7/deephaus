@@ -39,6 +39,8 @@ const MONITOR_METADATA = { synthetic_monitor: true, onboarding_completed: true }
 
 /** An account made this recently by the first sign-in may still be claimed as the monitor's. */
 const NEW_ACCOUNT_MS = 5 * 60_000;
+/** The database's clock can run ahead of this server's, so a just-made account may look slightly in the future. */
+const CLOCK_SKEW_MS = 60_000;
 
 /**
  * A one-time sign-in link for the monitor account, made the way a magic-link
@@ -51,7 +53,7 @@ const NEW_ACCOUNT_MS = 5 * 60_000;
 export async function monitorSignInPath(
   admin: SupabaseClient["auth"]["admin"],
   email: string,
-  now = Date.now(),
+  clock: () => number = Date.now,
 ): Promise<string> {
   let result = await admin.generateLink({ type: "magiclink", email });
   if (looksMissing(result.error)) {
@@ -65,8 +67,9 @@ export async function monitorSignInPath(
 
   const metadata = user.user_metadata ?? {};
   if (metadata.synthetic_monitor !== true) {
-    const age = now - Date.parse(user.created_at);
-    if (!(age >= 0 && age < NEW_ACCOUNT_MS)) {
+    // Read the clock after the link call, which may have just made the account.
+    const age = clock() - Date.parse(user.created_at);
+    if (user.last_sign_in_at || !(age > -CLOCK_SKEW_MS && age < NEW_ACCOUNT_MS)) {
       throw new Error("MONITOR_ACCOUNT_EMAIL belongs to an account that isn't the monitor's; use a dedicated address.");
     }
   }

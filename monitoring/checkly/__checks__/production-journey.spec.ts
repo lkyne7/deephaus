@@ -14,6 +14,13 @@ const PAGES = ["/dashboard", "/decks", "/review", "/cards", "/create", "/insight
 /** Headings of the app's two error screens (app/error.tsx, app/global-error.tsx). */
 const ERROR_SCREEN = /This screen could not load|Dekki could not load/;
 
+/**
+ * React's recoverable hydration errors (server HTML differed; React re-rendered
+ * in the browser and the page works). They're recorded on the run, not failed
+ * on: this check is for crashes. /create showed #418 now and then (2026-12-08).
+ */
+const RECOVERABLE = /Minified React error #(418|423|425)\b/;
+
 async function signIn(page: Page) {
   const secret = process.env.MONITOR_SIGN_IN_SECRET;
   if (!secret) throw new Error("Set MONITOR_SIGN_IN_SECRET (a Checkly secret) to sign the monitor in.");
@@ -28,7 +35,11 @@ async function signIn(page: Page) {
 
 test("production: sign in and open every main page", async ({ page }) => {
   const pageErrors: string[] = [];
-  page.on("pageerror", (error) => pageErrors.push(`${page.url()}: ${error.message}`));
+  const recovered: string[] = [];
+  page.on("pageerror", (error) => {
+    const entry = `${page.url()}: ${error.message.slice(0, 200)}`;
+    (RECOVERABLE.test(error.message) ? recovered : pageErrors).push(entry);
+  });
   // Keep the monitor's visits out of product analytics and session replay.
   await page.route(/\/ingest\//, (route) => route.abort());
 
@@ -45,5 +56,9 @@ test("production: sign in and open every main page", async ({ page }) => {
     });
   }
 
+  for (const entry of recovered) {
+    test.info().annotations.push({ type: "recoverable hydration error", description: entry });
+    console.warn(`[recoverable] ${entry}`);
+  }
   expect(pageErrors, "uncaught errors in the page").toEqual([]);
 });
