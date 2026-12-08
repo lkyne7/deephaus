@@ -36,6 +36,7 @@ export const config = {
     // round-trip on every request.
     // PowerSync's worker imports several public JS/WASM assets in sequence.
     // Running remote auth refresh for each one adds seconds to local DB startup.
-    "/((?!api|_next/static|_next/image|@powersync|sw\\.js|manifest\\.webmanifest|favicon\\.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    // Workflow's own route (/.well-known/workflow/...) is called by Vercel's queue, never a signed-in page.
+    "/((?!api|\\.well-known/workflow/|_next/static|_next/image|@powersync|sw\\.js|manifest\\.webmanifest|favicon\\.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

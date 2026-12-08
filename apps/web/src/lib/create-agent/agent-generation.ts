@@ -62,7 +62,6 @@ export async function startAgentGeneration(input: {
   request: AgentGenerationRequest;
   runSettings: Partial<GenerationSettings> | undefined;
   qualityLevel: GenerationSettings["qualityLevel"];
-  origin: string | undefined;
 }): Promise<{ runs: AgentStartedRun[]; failed: Array<{ label: string; error: string }>; launched: Promise<void>[] }> {
   const { supabase, userId, deckId, request } = input;
   // The sources the deck's Create page lists, newest first, as the page ran them.
@@ -88,7 +87,7 @@ export async function startAgentGeneration(input: {
       return {
         runs: [{ jobId: job.id as string, label, sourceIds: [], topic: true }],
         failed: [],
-        launched: [launchGenerationJob(job.id as string, input.origin)],
+        launched: [launchGenerationJob(job.id as string)],
       };
     } catch (error) {
       return { runs: [], failed: [{ label, error: startError(error) }], launched: [] };
@@ -104,7 +103,7 @@ export async function startAgentGeneration(input: {
       userId,
       targets.map((source) => source.id),
       agentRunSettings(input.runSettings, request.instructions, request.oneByOne, input.qualityLevel),
-      { origin: input.origin, launch: true },
+      { launch: true },
     );
     return {
       runs: [{ jobId: job.id as string, label, sourceIds: targets.map((source) => source.id) }],

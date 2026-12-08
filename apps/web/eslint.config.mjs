@@ -17,6 +17,8 @@ const eslintConfig = [
       "dist/**",
       "coverage/**",
       "next-env.d.ts",
+      // Routes Workflow generates at build time (src/workflows/).
+      "src/app/.well-known/workflow/**",
       // PDF.js files copied in by next.config.ts for the source viewer.
       "public/pdfjs/**",
     ],

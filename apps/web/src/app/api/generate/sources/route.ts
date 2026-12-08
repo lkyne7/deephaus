@@ -6,7 +6,6 @@ import { requireUser } from "@/lib/auth";
 import { aiCreditsExhaustedResponse, isAiCreditsExhaustedError } from "@/lib/credits/service";
 import { startSourcesRun } from "@/lib/jobs/generation-chain";
 import { GenerationCapacityError } from "@/lib/jobs/source-with-generation";
-import { requestOrigin } from "@/lib/notion/request-origin";
 import { createClient } from "@/lib/supabase/server";
 
 export const maxDuration = 300;
@@ -53,7 +52,6 @@ export const POST = withApiTiming(async function POST(request: Request) {
       user!.id,
       sourceIds,
       body.settings ? mergeGenerationSettingsPatch(body.settings) : undefined,
-      { origin: requestOrigin(request) },
     );
     return NextResponse.json({ job, run_id: runId, cards: [] }, { status: 202 });
   } catch (error) {

@@ -3,6 +3,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync 
 import path from "node:path";
 import withSerwistInit from "@serwist/next";
 import type { NextConfig } from "next";
+import { withWorkflow } from "workflow/next";
 
 // SharedWorker startup needs the browser's HTTP cache on a cold offline open.
 // Version the entire SDK asset directory, including nested worker entry points.
@@ -160,7 +161,9 @@ const nextConfig: NextConfig = {
     "/api/generate/text": occlusionRuntimeFiles,
     "/api/generate/sources": occlusionRuntimeFiles,
     "/api/internal/generation/run": occlusionRuntimeFiles,
-    // Normally hands its run to the route above; processes it itself when that call fails.
+    // Card runs are written in Workflow's own route (src/workflows/generation-run.ts);
+    // the others above only start them, or write one here when Workflow can't be reached.
+    "/.well-known/workflow/v1/flow": occlusionRuntimeFiles,
     "/api/projects/[id]/agent": occlusionRuntimeFiles,
     "/api/internal/source-extraction/complete": occlusionRuntimeFiles,
     "/api/sources/file": occlusionRuntimeFiles,
@@ -250,4 +253,9 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default withSerwist(nextConfig);
+// Long card runs are durable workflows (src/workflows/generation-run.ts).
+// Next 15's Turbopack can't run Workflow's transform (it is applied to every
+// file there and fails), so `next dev --turbopack` builds without it and card
+// runs are written in the dev server's own process instead; production builds
+// (webpack) and Vercel run them as workflows.
+export default process.env.TURBOPACK ? withSerwist(nextConfig) : withWorkflow(withSerwist(nextConfig));
