@@ -2662,3 +2662,16 @@ Release source: `562b7c47` on `main` (#185, on top of the #184 release `e3013907
 **Left on staging:** in the test account, four test reviews on its AnKing deck, and one kept review and one kept card row from the deleted smoke-test card.
 
 Rollback reference: web `dpl_ENwiPSw9YQUXqkqDLwct7sj2ULGp` (source `e3013907`); Anki worker `dep-dcc3s4jl550s73etflig` (`0b0a1bde`). The migrations only add columns, tables, triggers and a wider `apply_card_review`, and the older web build runs against them; an older Anki worker build also runs against them.
+
+## Environment change — December 8, 2026: new Anthropic API keys (redeploy of 562b7c47)
+
+No code change. Luke replaced `ANTHROPIC_API_KEY` (Production) in both Vercel projects: the old keys answered 401, so every Claude call failed or fell back to GPT, and the Create agent (no backup) failed outright. The first replacements, saved at 17:44 and 17:46 UTC, were organisation-level keys. Anthropic refused them with 400 "This API key is not scoped to a workspace…", so they were replaced again with workspace-scoped keys: staging at 18:09:22 UTC, production at 18:09:58 UTC. Staging and production use separate keys.
+
+- **Staging:** `dpl_BpkMhzmPA5hDuziyQmwppYHx8gE5`, a fresh snapshot of `562b7c47` (the #185 release). With the kept test account, a rewritten Hint (Haiku 5.5 via `/api/cards/{id}/explain`) answered 200 with no `retrying on gpt-6-luna` warning in the log. On the org-level key the same request had logged the workspace error and fallen back. (Earlier, `dpl_XKZbjDeeU9dSocYndVKX92FvwYhx` from `e3013907` carried the org-level key.)
+- **Production:** `dpl_6d9hFpJaKd1agVBmgbVRw7JUo7ce`, a fresh snapshot of `562b7c47`, aliases `www.deephaus.ai`, `deephaus.ai` and `beta.dekki.ai`. `/login` 200; `/api/health` 200 (database, extraction and Anki workers ok); no Anthropic errors in the log in the first minutes.
+
+**Not tested:** a Claude call on production (no signed-in production session; no Claude traffic in the first minutes).
+
+**Still to do (Luke):** revoke the two organisation-level keys made at 17:44 and 17:46 in the Claude Console.
+
+Rollback reference: web `dpl_3SG5BHqoKwaKM6TnmPyxU49Hxq4L` (same source; it has the org-level key, so rolling back brings back the 400s).
