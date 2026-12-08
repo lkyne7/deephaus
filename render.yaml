@@ -29,6 +29,8 @@ services:
         value: /data
       - key: ANKI_WORKER_POLL_MS
         value: "5000"
+      - key: POSTHOG_KEY # public PostHog project key, the same one the web app ships
+        value: phc_CM2wB2Kbr2gWFvYyKjUNDwtXmBMgckPWrQvKnQ6e5Hcx
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false # entered in the Render dashboard, not stored in git
 
@@ -61,5 +63,7 @@ services:
         sync: false
       - key: MISTRAL_OCR_MODEL
         value: mistral-ocr-4-1
+      - key: POSTHOG_KEY # public PostHog project key, the same one the web app ships
+        value: phc_CM2wB2Kbr2gWFvYyKjUNDwtXmBMgckPWrQvKnQ6e5Hcx
       - key: EXTRACTION_WORKER_SECRET
         sync: false

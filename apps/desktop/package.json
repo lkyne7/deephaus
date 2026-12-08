@@ -24,7 +24,8 @@
     "clean": "rm -rf dist release"
   },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "posthog-node": "^5.51.2"
   },
   "devDependencies": {
     "@deephaus/shared": "workspace:*",

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import type { DesktopNotification } from "@deephaus/shared" with { "resolution-mode": "import" };
 import { loadConfig, safeAppPath, type DesktopConfig } from "./config";
+import { installCrashReporting } from "./crash-reporting";
 import { isExternalLinkUrl } from "./external-links";
 import { IPC, type BootstrapInfo } from "./ipc";
 import { findDeepLinkArgument, registerScheme, resolveDeepLink } from "./links";
@@ -17,6 +18,8 @@ try {
   app.exit(1);
   throw error;
 }
+
+installCrashReporting(config);
 
 if (process.platform === "win32") app.setAppUserModelId(config.appUserModelId);
 app.setName(config.productName);

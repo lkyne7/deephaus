@@ -35,7 +35,8 @@ export function developmentEnvironment(config, inherited = {}, dotenvKeys = [], 
   // The VAPID keys are for browser push; without them it is simply off.
   // Local stand-ins for the consent region and Turnstile (Cloudflare's always-pass test key works here).
   // GENERATION_STEP_SECONDS shortens a generation step (150 s on a server), to watch a run hand itself on locally.
-  for (const key of ['DEEPHAUS_CONSENT_COUNTRY', 'NEXT_PUBLIC_TURNSTILE_SITE_KEY', 'GENERATION_STEP_SECONDS']) {
+  // MONITOR_* turn on the uptime monitor's sign-in route, to run `pnpm monitor:journey` against localhost.
+  for (const key of ['DEEPHAUS_CONSENT_COUNTRY', 'NEXT_PUBLIC_TURNSTILE_SITE_KEY', 'GENERATION_STEP_SECONDS', 'MONITOR_ACCOUNT_EMAIL', 'MONITOR_SIGN_IN_SECRET']) {
     const value = inherited[key] ?? config[key];
     if (value) env[key] = value;
   }

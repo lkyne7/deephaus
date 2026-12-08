@@ -31,3 +31,4 @@ jobs:
       - run: xvfb-run -a pnpm --filter @deephaus/desktop test
       - run: pnpm test:launch
       - run: pnpm typecheck:e2e
+      - run: pnpm typecheck:monitor
