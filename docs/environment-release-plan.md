@@ -2704,3 +2704,18 @@ No code change. `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (Production) on `deephaus-stagi
 - The key is a project setting, so later staging deployments keep it: the #188 release and the Create page test build that followed both still serve it.
 
 Rollback reference: staging `dpl_BpkMhzmPA5hDuziyQmwppYHx8gE5` (same source, real key).
+
+## Web release — December 8, 2026: card runs as Vercel Workflows (whole books past Vercel's self-call limit)
+
+Release source: `62964cfa` on `main` (#189, on top of the `8ae227f6` release). Web only: no migration, no PowerSync change, no environment change, no worker redeploy.
+
+- **What was wrong:** a long card run wrote ~150 s slices and handed each next slice to its own deployment with an HTTP self-call. On Vercel production the 6th chained self-call is refused with HTTP 508 (loop detection), so a whole book stopped about 84% through (the second production book run, earlier today, closed at 330 of 393 sections).
+- **Fix:** a card run is now one Vercel Workflow (`workflow` 5.9.0, `apps/web/src/workflows/generation-run.ts`). Each ~150 s slice is a step (`writeGenerationStep`, 2 retries); a step that fails every try closes the job with the cards it has; the next source of a multi-source run is a step of the same run. Vercel queues the steps, so there are no self-calls. `startGenerationRun` writes the run in-process if the workflow cannot be started. The old `/api/internal/generation/continue` and `/run` routes stay only for runs started by older deployments. `next dev --turbopack` (Next 15.5) cannot load the Workflow build plugin, so `pnpm dev:web` writes runs in-process; real workflows run in `next build` and on Vercel.
+
+**Validation:** GitHub `checks` passed on #189; `pnpm test:launch` (83 files, 675 tests); web typecheck; 1,517 web unit tests. Local production build with 5 s slices: 48 sections in 6 write steps, 409 cards, 0 duplicates.
+
+**Staging (branch build `c5b3aa91`, `dpl_9W7Lnqmr3q4uA5VNHH1JiMrkGwMy`):** whole Costanzo book in a fresh deck, one workflow run: ready in 13 min 42 s, 1,040 cards (893 basic, 107 cloze, 40 occlusion), 399 of 400 sections, 0 duplicates, 1,000 + 160 credits settled, no warnings. Eight text sources in one run: 23 steps, all 8 jobs ready, 68 cards. **Staging (release `62964cfa`):** `dpl_Fh34dXS8RQ6ycbN3YBLMznYbRewN`; a two-source run as a workflow, both ready, 10 cards. `/api/health` there is 503 only because the staging workers (run on the Mac) were stopped.
+
+**Production:** `dpl_EQom1qnrEaePAhxPd73MGSZDW5H3`, aliased to `www.deephaus.ai` and `beta.dekki.ai` (`deephaus.ai` redirects to www). `/login` 200; `/api/health` 200 (database, extraction and Anki workers ok). Whole book: in a fresh deck ("Full book on production 3, workflow (Costanzo)"), started 21:06 UTC from the extraction-complete call on this deployment: one workflow run (`wrun_41M9BQP55J0GR1SP730TMHP1DA`), 6 write steps (past the 5th, where the self-call chain was refused) + the next-source step, no retries, ready in 14 min 48 s; 1,037 cards (918 basic, 82 cloze, 37 occlusion), 392 of 393 sections (only section 0, the front matter, has none), 0 duplicate questions; credits settled (1,000 generation; occlusion 148 of 160 reserved). No warnings or errors on the deployment during the run. The release-testing session held its #190 production deploy until the run ended.
+
+Rollback reference: web `dpl_2ArAzMDj35xyfibQsVXfC45yvh9k` (source `8ae227f6`). Runs started on this release keep running on its deployment after a rollback (workflow runs are pinned to the deployment that started them).
