@@ -2636,3 +2636,29 @@ Release source: `e3013907` on `main` (#184, on top of the #182 release `0b0a1bde
 **Left on production:** deck "Full book on production (Costanzo)" with 1,809 cards in Luke's account. **Left on staging:** extra cards from the test runs in "Full book on hosted staging 3 (Costanzo)".
 
 Rollback reference: web `dpl_HXNCNgNNuo4Ua3NUC6dZa52z34NT` (source `0b0a1bde`).
+
+## Web release — December 8, 2026: review records for Dekki's own memory model (aids used, wording history, reviews of deleted cards)
+
+Release source: `562b7c47` on `main` (#185, on top of the #184 release `e3013907` and its record `ac84af2b`). Four migrations (applied before the web deploy, on staging then production), web, and the Anki worker. The phone part reaches testers only in a new build. No PowerSync dashboard change (review logs sync with `SELECT *`), no environment change.
+
+- **What each review records:** `review_logs` gains `hint_used`, `explain_used`, `surface` (web / desktop / ios / android / mcp / import) and `desired_retention`. They ride in `p_log` to `apply_card_review` like `response_ms`; a value that can't be used is dropped, never a reason to refuse a review. Web, desktop, phone and MCP send them; the offline path stores and uploads them.
+- **Wording history:** `card_content_versions` keeps the earlier wording of a card that has reviews when its text changes. Server only, not synced.
+- **Card content record:** `card_anki_notes` keeps the Anki note guid and note type of imported cards (the importer used to drop them; cards imported earlier have none). Server-only view `private.card_content` and `private.card_content_hash()` give one row per card with a wording fingerprint, sizes, blanks and media flags.
+- **Deleted cards:** deleting a card, source or deck still deletes the card's text, images, tags and earlier wordings. The reviews made on it are now kept in `private.deleted_card_reviews` (the log as JSON, without the stored reply to the app) with one row in `private.deleted_cards` (wording fingerprint, type, run, Anki note, shared-deck card; no text). Written by triggers, because a deletion arrives three ways (card delete, deck cascade, a device deleting the logs before the card). Deleting an account keeps nothing and removes what was kept. Counts, streaks and charts are unchanged.
+- **Anki import:** keeps each review's answer time, marks imported reviews `surface: "import"`, and stores note guid and note type.
+- **Evaluation harness:** `packages/scheduling/src/eval/` (`memoryEval`): calibration and discrimination metrics, baselines including FSRS-7, paired comparison over learners. Not used by any app yet.
+- **Terms and Privacy** (effective December 8, 2026): learning content and study activity are used to develop, train and evaluate Dekki's own models, for every account by default, with opt-out by email; reviews of deleted cards are kept without the card's text until the account is deleted or on request.
+
+**Validation:** on the merged tree, web vitest 212 files, 1,515 tests; launch suite 83 files, 675 tests; `tests/launch/*.test.mjs` 153 (every migration applied in PGlite, including the three deletion paths and account deletion); local-db 125; extraction worker 23; every typecheck including e2e and monitor; lint 0 errors. GitHub `checks` passed on #185 (6m 17s) before the merge. Before each `apply_card_review` replacement the live function body matched the one the migration was written from (`e5654cf9…`), and each migration was applied with a guard that fails unless the new function bodies match the PGlite build (`apply_card_review` `0dd99023…`).
+
+**Staging:** migrations `20261208175213`, `175228`, `175247`, `175306`. Web `dpl_GfnQGnhqDkQ1f7fuuTuLKUXE5kUd`: `/login` 200, Terms and Privacy text present, `/api/health` 503 only because staging has no workers (as before). Signed in with the kept test account: a review with a hint recorded `hint_used` true, `explain_used` false, `surface` web, `desired_retention` 0.9 and the answer time; editing the card kept its earlier wording; deleting it kept the review without the stored reply or any wording, and one card row. The Anki import and export acceptance run against hosted staging passed except "Scheduling state import", which compares stability with a value from before imports rebuilt FSRS-7 memory from review history (#162); this release does not touch stability.
+
+**Production:** migrations `20261208180318`, `180331`, `180350`, `180410`; function bodies and grants checked afterwards; no import job was pending. Web `dpl_3SG5BHqoKwaKM6TnmPyxU49Hxq4L`, aliases `www.deephaus.ai` and `deephaus.ai` (`beta.dekki.ai` does not resolve yet, DNS pending). `/login` 200; Terms and Privacy text present; `/api/health` 200 (database, extraction and Anki workers ok); every request on the new deployment in the first minutes answered 200; no error rows in the Postgres log after the migrations.
+
+**Anki worker:** `srv-d8i35pnlk1mc73fnuqig` deployed `0b0a1bde` → `562b7c47` (`dep-dcc4fdl9fdbs739dsa80`, live in 58 s) from the built-in browser. Production `/api/health` reports the Anki worker ok afterwards. The extraction worker uses none of the changed code and was not redeployed.
+
+**Not tested:** a signed-in production review (none had been recorded on production by the time of this record, so the new columns are unobserved there); a card deletion on production; an Anki import on the hosted production worker; the phone (type-checked only).
+
+**Left on staging:** in the test account, four test reviews on its AnKing deck, and one kept review and one kept card row from the deleted smoke-test card.
+
+Rollback reference: web `dpl_ENwiPSw9YQUXqkqDLwct7sj2ULGp` (source `e3013907`); Anki worker `dep-dcc3s4jl550s73etflig` (`0b0a1bde`). The migrations only add columns, tables, triggers and a wider `apply_card_review`, and the older web build runs against them; an older Anki worker build also runs against them.
