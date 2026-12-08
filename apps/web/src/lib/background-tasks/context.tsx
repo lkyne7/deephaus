@@ -5,7 +5,12 @@ import {
   getDesktopBridge,
 } from "@deephaus/shared";
 
-import { ankiExportReadyLabel, startSerialPolling, USAGE_LIMIT_REACHED_TEXT } from "@deephaus/shared";
+import {
+  ankiExportReadyLabel,
+  nextInGenerationRun,
+  startSerialPolling,
+  USAGE_LIMIT_REACHED_TEXT,
+} from "@deephaus/shared";
 
 import type { GenerationJob, GenerationSettings } from "@deephaus/shared";
 import posthog from "posthog-js";
@@ -106,6 +111,10 @@ export type BackgroundTask = {
   jobId?: string;
   /** Every job of a run over several sources, in order; `jobId` is only the latest. */
   jobIds?: string[];
+  /** Cards the run's earlier jobs (earlier sources) made, before `jobId`. */
+  runCardsBefore?: number;
+  /** Jobs of the run already finished, before `jobId`. */
+  runJobsBefore?: number;
   cardsAdded?: number;
   /** Said with a finished run's result, e.g. that some sections could not be read. */
   note?: string;
@@ -180,6 +189,93 @@ export type StartMultiSourceGenerationInput = {
   sources: Array<{ id: string; title?: string }>;
 };
 
+export type FollowGenerationRunInput = {
+  projectId: string;
+  deckName?: string;
+  jobId: string;
+  title?: string;
+  /** Keep this task id (a saved conversation refers to it). */
+  taskId?: string;
+  /** Cards it had made when last seen. */
+  cardsAdded?: number;
+};
+
+/** Running generation tasks are kept here, per account, so a reload picks them back up. */
+const SAVED_TASKS_KEY = "deephaus:background-tasks:v1";
+/** Finished tasks stay saved this long, so a page opened soon after still shows how they ended. */
+const SAVED_FINISHED_MS = 10 * 60 * 1000;
+/** Saved running tasks older than this are dropped (no run lasts that long). */
+const SAVED_RUNNING_MS = 6 * 60 * 60 * 1000;
+
+type SavedBackgroundTask = Pick<
+  BackgroundTask,
+  | "id"
+  | "kind"
+  | "title"
+  | "deckName"
+  | "phase"
+  | "status"
+  | "progress"
+  | "projectId"
+  | "jobId"
+  | "jobIds"
+  | "runCardsBefore"
+  | "runJobsBefore"
+  | "cardsAdded"
+  | "note"
+  | "stopped"
+  | "sourceId"
+  | "error"
+  | "createdAt"
+  | "extractionJobId"
+>;
+
+/**
+ * The tasks worth keeping across a reload: generation and add-source runs the
+ * server is doing (they have a job to follow), and ones that finished a
+ * moment ago. Uploads still in the browser can't be picked up again.
+ */
+export function savedBackgroundTasks(tasks: BackgroundTask[], now = Date.now()): SavedBackgroundTask[] {
+  return tasks
+    .filter((task) => task.kind === "generation" || task.kind === "source")
+    .filter((task) =>
+      task.status === "running"
+        ? Boolean(task.jobId || task.extractionJobId) && now - task.createdAt < SAVED_RUNNING_MS
+        : now - task.createdAt < SAVED_FINISHED_MS + SAVED_RUNNING_MS,
+    )
+    .map((task) => ({
+      id: task.id,
+      kind: task.kind,
+      title: task.title,
+      deckName: task.deckName,
+      phase: task.phase,
+      status: task.status,
+      progress: task.progress,
+      projectId: task.projectId,
+      jobId: task.jobId,
+      jobIds: task.jobIds,
+      runCardsBefore: task.runCardsBefore,
+      runJobsBefore: task.runJobsBefore,
+      cardsAdded: task.cardsAdded,
+      note: task.note,
+      stopped: task.stopped,
+      sourceId: task.sourceId,
+      error: task.error,
+      createdAt: task.createdAt,
+      extractionJobId: task.extractionJobId,
+    }));
+}
+
+function readSavedTasks(userId: string): SavedBackgroundTask[] {
+  try {
+    const raw = window.localStorage.getItem(`${SAVED_TASKS_KEY}:${userId}`);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    return Array.isArray(parsed) ? (parsed as SavedBackgroundTask[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 type BackgroundTasksContextValue = {
   tasks: BackgroundTask[];
   activeCount: number;
@@ -195,6 +291,12 @@ type BackgroundTasksContextValue = {
   ) => string;
   /** End a running generation, keeping the cards it has saved. */
   stopGeneration: (taskId: string, jobId: string) => Promise<void>;
+  /**
+   * Follow a card run the server started (an assistant reply's), or one this
+   * page knew of before it reloaded, by its job. Returns the task following
+   * it, which is an existing one when something already follows that job.
+   */
+  followGenerationRun: (input: FollowGenerationRunInput) => string;
   startAnkiImport: (
     file: File,
     opts?: { deckName?: string; scheduling?: boolean },
@@ -451,6 +553,9 @@ function AccountBackgroundTasks({
   /** Job polls: a 403/404 throws JobGoneError so the poll can stop instead of spinning. */
   const pollRequest = useMemo(() => goneAware(fetchWithDeadline), [fetchWithDeadline]);
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
+  /** The latest tasks, for callbacks that must not wait for a render (two follows of one job). */
+  const tasksRef = useRef<BackgroundTask[]>([]);
+  tasksRef.current = tasks;
   const pollTimers = useRef<Map<string, ReturnType<typeof setInterval>>>(
     new Map(),
   );
@@ -524,7 +629,7 @@ function AccountBackgroundTasks({
   }, []);
 
   const finishGeneration = useCallback(
-    (taskId: string, job: GenerationJob, cardsAdded: number) => {
+    (taskId: string, job: GenerationJob, cardsAdded: number, runNote?: string) => {
       if (job.status === "failed") {
         updateTask(taskId, {
           status: "failed",
@@ -540,43 +645,91 @@ function AccountBackgroundTasks({
         jobId: job.id,
         cardsAdded,
         // On a finished job this is not a failure: it says what the run left out.
-        note: job.error?.trim() || undefined,
+        note: [job.error?.trim(), runNote].filter(Boolean).join(" ") || undefined,
+        // Stopped from another page or device.
+        ...(job.cancel_requested_at ? { stopped: true } : {}),
         error: null,
       });
     },
     [updateTask],
   );
 
+  /** Where a run over several sources has got to, for the job being followed. */
+  type GenerationRunProgress = { cardsBefore: number; jobsBefore: number; notes?: string[] };
+  const startPollingRef = useRef<
+    (taskId: string, jobId: string, range?: { start: number; end: number }, run?: GenerationRunProgress) => void
+  >(() => undefined);
+  /**
+   * Follow a generation job until it ends. A job of a run over several
+   * sources leads on to the next source's job, which the server starts
+   * (`next_job_id`), so the task follows the whole run, and a reload can pick
+   * it up again from whichever job it had reached.
+   */
   const startPolling = useCallback(
     (
       taskId: string,
       jobId: string,
       range: { start: number; end: number } = { start: 0, end: 100 },
+      run: GenerationRunProgress = { cardsBefore: 0, jobsBefore: 0 },
     ) => {
       if (!active.current) return;
       stopPolling(taskId);
       const gone = jobGoneTracker();
+      let readySince: number | null = null;
       const tick = async () => {
         try {
           const job = await fetchJob(jobId, pollRequest);
           gone.ok();
+          const cards = run.cardsBefore + (job.card_count ?? 0);
           if (job.status === "ready") {
+            readySince ??= Date.now();
+            const step = nextInGenerationRun(job, Date.now() - readySince);
+            if (step.kind === "wait") return;
+            if (step.kind === "next") {
+              // What an earlier source left out stays on the run's note.
+              const left = job.error?.trim();
+              const next: GenerationRunProgress = {
+                cardsBefore: cards,
+                jobsBefore: run.jobsBefore + 1,
+                notes: left ? [...(run.notes ?? []), left] : run.notes,
+              };
+              setTasks((prev) =>
+                prev.map((task) =>
+                  task.id === taskId
+                    ? {
+                        ...task,
+                        jobId: step.jobId,
+                        jobIds: [...new Set([...(task.jobIds ?? [jobId]), step.jobId])],
+                        runCardsBefore: next.cardsBefore,
+                        runJobsBefore: next.jobsBefore,
+                        cardsAdded: cards,
+                      }
+                    : task,
+                ),
+              );
+              startPollingRef.current(taskId, step.jobId, range, next);
+              return;
+            }
             stopPolling(taskId);
-            finishGeneration(taskId, job, job.card_count ?? 0);
+            finishGeneration(taskId, job, cards, [...(run.notes ?? []), step.note].filter(Boolean).join(" ") || undefined);
             return;
           }
           if (job.status === "failed") {
             stopPolling(taskId);
             updateTask(taskId, {
               status: "failed",
+              cardsAdded: cards,
               error: job.error ?? "Generation failed",
             });
             return;
           }
           ensureLocalRun(job);
           const jobProgress = Math.min(99, Math.max(0, job.progress ?? 0));
+          // A run over several sources moves through its sources in equal parts.
+          const total = run.jobsBefore + 1 + (job.queued_source_ids?.length ?? 0);
+          const runProgress = ((run.jobsBefore + jobProgress / 100) / total) * 100;
           const progress =
-            range.start + ((range.end - range.start) * jobProgress) / 100;
+            range.start + ((range.end - range.start) * runProgress) / 100;
           setTasks((prev) =>
             prev.map((task) => {
               if (task.id !== taskId) return task;
@@ -585,7 +738,7 @@ function AccountBackgroundTasks({
                 phase: mapJobPhase(job.status),
                 progress,
                 jobId: job.id,
-                cardsAdded: job.card_count ?? task.cardsAdded,
+                cardsAdded: job.card_count != null ? cards : task.cardsAdded,
                 progressStartedAt:
                   task.progressStartedAt ??
                   (progress >= 10 ? Date.now() : undefined),
@@ -604,6 +757,7 @@ function AccountBackgroundTasks({
     },
     [ensureLocalRun, finishGeneration, stopPolling, updateTask, pollRequest],
   );
+  startPollingRef.current = startPolling;
 
   const startExtractionPolling = useCallback(
     (taskId: string, extractionJobId: string) => {
@@ -735,16 +889,24 @@ function AccountBackgroundTasks({
         return;
       }
       stopPolling(taskId);
-      updateTask(taskId, {
-        status: "ready",
-        phase: "generating",
-        progress: 100,
-        cardsAdded: cardCount,
-        stopped: true,
-        error: null,
-      });
+      setTasks((prev) =>
+        prev.map((task) =>
+          task.id === taskId
+            ? {
+                ...task,
+                status: "ready",
+                phase: "generating",
+                progress: 100,
+                // A run over several sources keeps the cards its earlier sources made.
+                cardsAdded: (task.runCardsBefore ?? 0) + cardCount,
+                stopped: true,
+                error: null,
+              }
+            : task,
+        ),
+      );
     },
-    [fetchWithDeadline, stopPolling, updateTask],
+    [fetchWithDeadline, stopPolling],
   );
 
   const dismissTask = useCallback(
@@ -1321,94 +1483,14 @@ function AccountBackgroundTasks({
    * Poll one generation job to completion, mapping its 0–100 progress into the
    * given task-progress range. Resolves with the number of cards created.
    */
-  const awaitGenerationJob = useCallback(
-    (
-      taskId: string,
-      jobId: string,
-      range: { start: number; end: number },
-      earlierCards: number,
-    ) =>
-      new Promise<{ cardCount: number; stopped?: boolean; note?: string }>((resolve, reject) => {
-        stopPolling(taskId);
-        // Dismissed while its previous source was starting: nothing waits for this one.
-        if (dismissedRuns.current.has(taskId)) {
-          resolve({ cardCount: 0, stopped: true });
-          return;
-        }
-        stopHandlers.current.set(taskId, (cardCount, stoppedJobId) => {
-          stopHandlers.current.delete(taskId);
-          stopPolling(taskId);
-          // The stop was sent for the previous source's job while this one was
-          // starting: that count is already in the total, and this job still
-          // has to be stopped.
-          if (stoppedJobId && stoppedJobId !== jobId) {
-            void fetchWithDeadline(`/api/jobs/${jobId}/cancel`, {
-              method: "POST",
-              credentials: "include",
-            }).catch(() => undefined);
-            localRuns.current.get(jobId)?.abort();
-            resolve({ cardCount: 0, stopped: true });
-            return;
-          }
-          resolve({ cardCount, stopped: true });
-        });
-        const gone = jobGoneTracker();
-        const tick = async () => {
-          try {
-            const job = await fetchJob(jobId, pollRequest);
-            gone.ok();
-            if (job.status === "ready") {
-              stopHandlers.current.delete(taskId);
-              stopPolling(taskId);
-              resolve({ cardCount: job.card_count ?? 0, note: job.error?.trim() || undefined });
-              return;
-            }
-            if (job.status === "failed") {
-              stopHandlers.current.delete(taskId);
-              stopPolling(taskId);
-              reject(new Error(job.error ?? "Generation failed"));
-              return;
-            }
-            ensureLocalRun(job);
-            const jobProgress = Math.min(99, Math.max(0, job.progress ?? 0));
-            const progress =
-              range.start + ((range.end - range.start) * jobProgress) / 100;
-            setTasks((prev) =>
-              prev.map((task) => {
-                if (task.id !== taskId) return task;
-                return {
-                  ...task,
-                  phase: mapJobPhase(job.status),
-                  progress,
-                  jobId: job.id,
-                  cardsAdded: earlierCards + (job.card_count ?? 0),
-                  progressStartedAt:
-                    task.progressStartedAt ??
-                    (progress >= 10 ? Date.now() : undefined),
-                };
-              }),
-            );
-          } catch (error) {
-            if (!gone.failed(error)) return;
-            stopHandlers.current.delete(taskId);
-            stopPolling(taskId);
-            reject(error);
-          }
-        };
-        const interval = startSerialPolling(tick, 1000);
-        pollTimers.current.set(taskId, interval);
-      }),
-    [ensureLocalRun, stopPolling, pollRequest, fetchWithDeadline],
-  );
-
   /**
-   * Generate cards from several sources as one background task: one job per
-   * source, run sequentially so progress and card counts aggregate cleanly.
+   * Make cards from several sources as one task. The server runs the sources
+   * one after another and starts each next one itself, so the run carries on
+   * after this page closes; the task follows it job by job.
    */
   const startMultiSourceGeneration = useCallback(
     (input: StartMultiSourceGenerationInput) => {
       const taskId = createTaskId();
-      const count = Math.max(1, input.sources.length);
       appendTask({
         id: taskId,
         kind: "generation",
@@ -1422,123 +1504,33 @@ function AccountBackgroundTasks({
       });
 
       void (async () => {
-        let totalCards = 0;
-        // One job per source: the run's new cards are the cards of all of them.
-        const jobIds: string[] = [];
-        const notes: string[] = [];
         try {
-          for (let index = 0; index < input.sources.length; index += 1) {
-            if (stoppedRuns.current.has(taskId) || dismissedRuns.current.has(taskId)) {
-              updateTask(taskId, {
-                status: "ready",
-                phase: "generating",
-                progress: 100,
-                cardsAdded: totalCards,
-                stopped: true,
-                error: null,
-              });
-              return;
-            }
-            const source = input.sources[index]!;
-            const range = {
-              start: (index / count) * 100,
-              end: ((index + 1) / count) * 100,
-            };
-            updateTask(taskId, {
-              phase: "generating",
-              progress: Math.max(4, range.start),
-            });
-            let data: GenerateResponse;
-            try {
-              const res = await fetchWithDeadline("/api/generate", {
-                method: "POST",
-                credentials: "include",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  source_id: source.id,
-                  settings: input.settings,
-                  local_engine: selectedLocalEngine() ?? undefined,
-                }),
-              });
-              data = await readJson<GenerateResponse>(res);
-              if (data.job.status === "failed") {
-                throw new Error(data.job.error ?? "Generation failed");
-              }
-              jobIds.push(data.job.id);
-              updateTask(taskId, { jobId: data.job.id, jobIds: [...jobIds] });
-              if (data.job.status === "ready") {
-                totalCards += data.cards?.length ?? 0;
-                continue;
-              }
-              // Stop pressed while this source's job was being created: the stop
-              // reached the previous source's job, so this one has to be told too.
-              if (stoppedRuns.current.has(taskId)) {
-                await fetchWithDeadline(`/api/jobs/${data.job.id}/cancel`, {
-                  method: "POST",
-                  credentials: "include",
-                }).catch(() => undefined);
-                // A job on the person's own plan only closes when asked for a step.
-                if (data.job.local_engine) {
-                  await fetchWithDeadline(`/api/jobs/${data.job.id}/local`, {
-                    method: "POST",
-                    credentials: "include",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ position: 0 }),
-                  }).catch(() => undefined);
-                }
-                updateTask(taskId, {
-                  status: "ready",
-                  phase: "generating",
-                  progress: 100,
-                  cardsAdded: totalCards,
-                  stopped: true,
-                  error: null,
-                });
-                return;
-              }
-              const { cardCount, stopped, note } = await awaitGenerationJob(
-                taskId,
-                data.job.id,
-                range,
-                totalCards,
-              );
-              totalCards += cardCount;
-              if (note) {
-                notes.push(source.title && input.sources.length > 1 ? `${source.title}: ${note}` : note);
-              }
-              if (stopped) {
-                updateTask(taskId, {
-                  status: "ready",
-                  phase: "generating",
-                  progress: 100,
-                  cardsAdded: totalCards,
-                  stopped: true,
-                  error: null,
-                });
-                return;
-              }
-            } catch (error) {
-              const message =
-                error instanceof Error ? error.message : "Generation failed";
-              throw new Error(
-                source.title && input.sources.length > 1
-                  ? `${source.title}: ${message}`
-                  : message,
-              );
-            }
-          }
-          updateTask(taskId, {
-            status: "ready",
-            phase: "generating",
-            progress: 100,
-            cardsAdded: totalCards,
-            note: notes.join(" ") || undefined,
-            error: null,
+          const res = await fetchWithDeadline("/api/generate/sources", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              project_id: input.projectId,
+              source_ids: input.sources.map((source) => source.id),
+              settings: input.settings,
+            }),
           });
+          const data = await readJson<GenerateResponse>(res);
+          if (data.job.status === "failed") throw new Error(data.job.error ?? "Generation failed");
+          // Stop or dismiss pressed while the run was being created.
+          if (stoppedRuns.current.has(taskId) || dismissedRuns.current.has(taskId)) {
+            await fetchWithDeadline(`/api/jobs/${data.job.id}/cancel`, {
+              method: "POST",
+              credentials: "include",
+            }).catch(() => undefined);
+            updateTask(taskId, { status: "ready", phase: "generating", progress: 100, cardsAdded: 0, stopped: true, error: null });
+            return;
+          }
+          updateTask(taskId, { jobId: data.job.id, jobIds: [data.job.id], progressStartedAt: Date.now() });
+          startPolling(taskId, data.job.id);
         } catch (error) {
           updateTask(taskId, {
             status: "failed",
-            cardsAdded: totalCards,
             error: error instanceof Error ? error.message : "Generation failed",
           });
         }
@@ -1546,7 +1538,37 @@ function AccountBackgroundTasks({
 
       return taskId;
     },
-    [appendTask, awaitGenerationJob, updateTask, fetchWithDeadline],
+    [appendTask, fetchWithDeadline, startPolling, updateTask],
+  );
+
+  const followGenerationRun = useCallback(
+    (input: FollowGenerationRunInput) => {
+      const following = tasksRef.current.find(
+        (task) => task.jobId === input.jobId || task.jobIds?.includes(input.jobId) || (input.taskId && task.id === input.taskId),
+      );
+      if (following) return following.id;
+      const taskId = input.taskId ?? createTaskId();
+      const task: BackgroundTask = {
+        id: taskId,
+        kind: "generation",
+        title: input.title?.trim() || input.deckName?.trim() || "Generating cards",
+        deckName: input.deckName?.trim() || undefined,
+        phase: "generating",
+        status: "running",
+        progress: 8,
+        projectId: input.projectId,
+        jobId: input.jobId,
+        jobIds: [input.jobId],
+        cardsAdded: input.cardsAdded,
+        createdAt: Date.now(),
+        progressStartedAt: Date.now(),
+      };
+      tasksRef.current = [task, ...tasksRef.current];
+      appendTask(task);
+      startPolling(taskId, input.jobId);
+      return taskId;
+    },
+    [appendTask, startPolling],
   );
 
   const startAnkiPolling = useCallback(
@@ -1884,6 +1906,53 @@ function AccountBackgroundTasks({
     };
   }, []);
 
+  // Runs the server is still doing carry on across a reload, a closed tab or
+  // window, or the desktop app being quit: they're saved here and picked up
+  // again when the app opens.
+  const resumedRef = useRef(false);
+  useEffect(() => {
+    if (!userId || resumedRef.current) return;
+    resumedRef.current = true;
+    const saved = readSavedTasks(userId);
+    if (saved.length === 0) return;
+    const now = Date.now();
+    const restored: BackgroundTask[] = [];
+    for (const task of saved) {
+      if (tasksRef.current.some((current) => current.id === task.id)) continue;
+      if (task.status !== "running") {
+        // Finished a moment ago: shown as it ended, for a page that opens now.
+        if (now - task.createdAt < SAVED_RUNNING_MS) restored.push({ ...task });
+        continue;
+      }
+      restored.push({ ...task, progressStartedAt: now });
+    }
+    if (restored.length === 0) return;
+    tasksRef.current = [...restored, ...tasksRef.current];
+    setTasks((prev) => [...restored.filter((task) => !prev.some((p) => p.id === task.id)), ...prev]);
+    // Seen as already finished, so they don't announce themselves again.
+    for (const task of restored) seenStatuses.current.set(task.id, task.status);
+    for (const task of restored) {
+      if (task.status !== "running") continue;
+      if (task.jobId) {
+        startPolling(task.id, task.jobId, { start: 0, end: 100 }, {
+          cardsBefore: task.runCardsBefore ?? 0,
+          jobsBefore: task.runJobsBefore ?? 0,
+        });
+      } else if (task.extractionJobId) {
+        startExtractionPolling(task.id, task.extractionJobId);
+      }
+    }
+  }, [startExtractionPolling, startPolling, userId]);
+
+  useEffect(() => {
+    if (!userId || !resumedRef.current) return;
+    try {
+      window.localStorage.setItem(`${SAVED_TASKS_KEY}:${userId}`, JSON.stringify(savedBackgroundTasks(tasks)));
+    } catch {
+      // Storage full or blocked: runs just aren't picked up after a reload.
+    }
+  }, [tasks, userId]);
+
   const [inlineProjectId, setInlineProjectId] = useState<string | null>(null);
 
   const value = useMemo(
@@ -1897,6 +1966,7 @@ function AccountBackgroundTasks({
       startDeckGeneration,
       startMultiSourceGeneration,
       stopGeneration,
+      followGenerationRun,
       startAnkiImport,
       startAnkiExport,
     }),
@@ -1908,6 +1978,7 @@ function AccountBackgroundTasks({
       startDeckGeneration,
       startMultiSourceGeneration,
       stopGeneration,
+      followGenerationRun,
       startAnkiImport,
       startAnkiExport,
     ],

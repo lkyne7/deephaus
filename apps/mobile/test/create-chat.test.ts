@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("@/lib/api", () => ({ getAccessToken: vi.fn(async () => null) }));
 vi.mock("@/lib/config", () => ({ API_BASE_URL: "http://localhost:3000" }));
+vi.mock("react-native", () => ({ AppState: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) } }));
 
 import { utf8StreamDecoder } from "@/lib/create-agent-stream";
 import {
@@ -132,6 +133,40 @@ describe("serializeChat and restoreChat", () => {
     const restored = restoreChat(saved, live)!;
     expect(restored.messages).toHaveLength(1);
     expect(restored.tasks.get("t2")?.progress).toBe(40);
+  });
+
+  it("hands back a reply and a run that kept going on the server after the app closed", () => {
+    const now = Date.parse("2026-12-08T12:00:00Z");
+    const saved = JSON.parse(
+      JSON.stringify(
+        serializeChat(
+          [
+            ...conversation.slice(0, 1),
+            { id: "a2", role: "assistant", kind: "agent", status: "running", text: "Working", steps: [], startedAt: now - 60_000, turnId: "turn-1" },
+            { id: "k2", role: "assistant", kind: "tasks", taskIds: ["t2"] },
+          ],
+          new Map([["t2", { id: "t2", kind: "generation", title: "x", status: "running", jobId: "job-2", projectId: "p1", cardsAdded: 3 } as ChatTask]]),
+        ),
+      ),
+    );
+    expect(saved.tasks[0]).toMatchObject({ jobId: "job-2", projectId: "p1" });
+    const restored = restoreChat(saved, new Map(), now)!;
+    expect(restored.resumeTurns).toEqual([{ messageId: "a2", turnId: "turn-1" }]);
+    expect(restored.resumeJobs).toEqual([{ taskId: "t2", jobId: "job-2", title: "x", cardsAdded: 3 }]);
+    expect(restored.messages[1]).toMatchObject({ status: "running" });
+    expect(restored.messages).toHaveLength(3);
+    expect(restored.tasks.get("t2")?.status).toBe("running");
+  });
+
+  it("lets a turn saved more than a day ago read as interrupted", () => {
+    const now = Date.parse("2026-12-08T12:00:00Z");
+    const saved = serializeChat(
+      [{ id: "a2", role: "assistant", kind: "agent", status: "running", text: "", steps: [], startedAt: now - 2 * 86_400_000, turnId: "turn-1" }],
+      new Map(),
+    );
+    const restored = restoreChat(saved, new Map(), now)!;
+    expect(restored.resumeTurns).toEqual([]);
+    expect(restored.messages[0]).toMatchObject({ status: "error" });
   });
 
   it("ignores anything that isn't a saved conversation", () => {

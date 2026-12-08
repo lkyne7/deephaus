@@ -185,7 +185,7 @@ export function serializeChat(messages: ChatMessage[], tasks: ReadonlyMap<string
   );
   const saved: SavedCreateTask[] = [...tasks.values()]
     .filter((task) => taskIds.has(task.id))
-    .map(({ id, kind, title, status, cardsAdded, error, stopped, note }) => ({
+    .map(({ id, kind, title, status, cardsAdded, error, stopped, note, jobId, projectId }) => ({
       id,
       kind,
       title,
@@ -194,32 +194,57 @@ export function serializeChat(messages: ChatMessage[], tasks: ReadonlyMap<string
       error,
       stopped,
       note,
+      // A run still going is picked up again by its job, on this phone or another device.
+      ...(status === "running" && jobId ? { jobId, ...(projectId ? { projectId } : {}) } : {}),
     }));
   return { version: 1, messages: kept, tasks: saved };
 }
 
+/** A reply with a saved turn is followed again for as long as the server keeps it (two days). */
+const RESUME_TURN_MS = 24 * 60 * 60 * 1000;
+
 /**
  * A saved conversation, ready to show. Runs still followed by the app (`live`)
- * show their real progress or result; work nobody follows any more becomes a note.
+ * show their real progress or result. A run nothing here follows but whose
+ * job is known comes back in `resumeJobs`, and a reply still being written in
+ * `resumeTurns`, for the chat to follow again; only work that can't be found
+ * again becomes a note.
  */
 export function restoreChat(
   saved: unknown,
   live: ReadonlyMap<string, ChatTask> = new Map(),
-): { messages: ChatMessage[]; tasks: Map<string, ChatTask> } | null {
+  now = Date.now(),
+): {
+  messages: ChatMessage[];
+  tasks: Map<string, ChatTask>;
+  resumeTurns: Array<{ messageId: string; turnId: string }>;
+  resumeJobs: Array<{ taskId: string; jobId: string; title: string; cardsAdded?: number }>;
+} | null {
   const value = saved as Partial<SavedCreateConversation> | null;
   if (value?.version !== 1 || !Array.isArray(value.messages) || !Array.isArray(value.tasks)) return null;
 
   const tasks = new Map<string, ChatTask>();
+  const resumeJobs: Array<{ taskId: string; jobId: string; title: string; cardsAdded?: number }> = [];
   for (const task of value.tasks) {
     const current = live.get(task.id);
     if (current) tasks.set(task.id, current);
     else if (task.status !== "running") tasks.set(task.id, task);
+    else if (task.jobId) {
+      // Shown as running until the app has picked its job up again.
+      resumeJobs.push({ taskId: task.id, jobId: task.jobId, title: task.title, cardsAdded: task.cardsAdded });
+      tasks.set(task.id, { ...task, progress: 50 });
+    }
   }
 
+  const resumeTurns: Array<{ messageId: string; turnId: string }> = [];
   const messages = value.messages.flatMap((message): ChatMessage[] => {
     if (message.role !== "assistant") return [message];
     if (message.kind === "edit" && message.status === "running") {
       return [{ id: message.id, role: "assistant", kind: "note", text: INTERRUPTED_NOTE }];
+    }
+    if (message.kind === "agent" && message.status === "running" && message.turnId && (message.startedAt ?? 0) + RESUME_TURN_MS > now) {
+      resumeTurns.push({ messageId: message.id, turnId: message.turnId });
+      return [{ ...message, canUndo: false }];
     }
     if (message.kind === "agent" && message.status === "running") {
       return [{ ...message, status: "error", error: AGENT_INTERRUPTED_NOTE, canUndo: false }];
@@ -232,7 +257,7 @@ export function restoreChat(
       { id: `${message.id}-interrupted`, role: "assistant", kind: "note", text: INTERRUPTED_NOTE },
     ];
   });
-  return { messages, tasks };
+  return { messages, tasks, resumeTurns, resumeJobs };
 }
 
 /**
