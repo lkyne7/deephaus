@@ -19,8 +19,8 @@ import { createClient } from "@/lib/supabase/server";
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-/** One image through the vision model, whatever its size. */
-const SOURCE_IMAGE_CREDITS = 2;
+/** One image through the vision model, whatever its size (repriced 2026-12-08 to cover its cost). */
+const SOURCE_IMAGE_CREDITS = 3;
 /** Shortest transcription worth storing; the same floor as pasted text. */
 const MIN_TEXT_CHARS = 20;
 const UNREADABLE_MESSAGE = "I couldn't read any text in that image.";

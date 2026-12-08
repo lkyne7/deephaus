@@ -56,12 +56,12 @@ describe("video transcription credits", () => {
       expect.objectContaining({
         ...creditContext,
         action: "video_transcription",
-        reservedCredits: 12,
+        reservedCredits: 6,
       }),
     );
     expect(settleAiCredits).toHaveBeenCalledWith({
       ...creditContext,
-      chargedCredits: 12,
+      chargedCredits: 6,
     });
     expect(result.text).toBe("Transcript");
   });

@@ -43,7 +43,7 @@ describe("billing status normalization", () => {
         will_renew: true,
         environment: "sandbox",
       },
-      { allowance: 3000, used: 120, reserved: 30 },
+      { allowance: 2000, used: 80, reserved: 20 },
       NOW,
     );
 

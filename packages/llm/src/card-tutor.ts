@@ -14,7 +14,7 @@ import {
   type GenerationKeys,
   type GenerationModel,
 } from "./generation-models.js";
-import { replyText, WEB_SEARCH_GUIDANCE, webSearchTool, webSources } from "./web-search.js";
+import { replyText, WEB_SEARCH_GUIDANCE, webSearchQueries, webSearchTool, webSources } from "./web-search.js";
 
 /**
  * The study window's tutor: hints before the answer is shown, a grounded
@@ -316,6 +316,8 @@ export interface FollowUpReply {
   suggestion: ExplainSuggestion | null;
   /** Web pages the answer searched and cited; empty when it didn't search. */
   sources: WebSource[];
+  /** Web searches the answer ran (each is charged on top of the answer). */
+  searches: number;
   model: string;
 }
 
@@ -445,7 +447,13 @@ async function answerFollowUpWithSearch(
       ? toSuggestion(card, { front: suggest.front, back: suggest.back, cloze_text: suggest.cloze_text, extra: suggest.extra }, null)
       : toSuggestion(card, null, { front: suggest.front, back: suggest.back })
     : null;
-  return { text, suggestion, sources: webSources(content), model: modelLabel(model) };
+  return {
+    text,
+    suggestion,
+    sources: webSources(content),
+    searches: webSearchQueries(content).length,
+    model: modelLabel(model),
+  };
 }
 
 export async function answerFollowUp(
@@ -488,7 +496,7 @@ export async function answerFollowUp(
   );
   const text = nonEmpty(value.text);
   if (!text) throw new TutorError("The tutor's answer was empty.");
-  return { text, suggestion: toSuggestion(card, value.fix, value.new_card), sources: [], model };
+  return { text, suggestion: toSuggestion(card, value.fix, value.new_card), sources: [], searches: 0, model };
 }
 
 /* ----------------------------------------------------------------------

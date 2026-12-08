@@ -228,7 +228,7 @@ describe("OCR credit lifecycle", () => {
     expect(settleWorkerCredits).toHaveBeenCalledWith(
       supabase,
       "credit-1",
-      4,
+      2,
     );
     expect(updateJob).toHaveBeenCalledWith(
       supabase,
@@ -251,7 +251,7 @@ describe("OCR credit lifecycle", () => {
     );
 
     expect(extractPdfHybrid).not.toHaveBeenCalled();
-    expect(settleWorkerCredits).toHaveBeenCalledWith(supabase, "credit-1", 1713 * 4);
+    expect(settleWorkerCredits).toHaveBeenCalledWith(supabase, "credit-1", 1713 * 2);
     expect(updateJob).toHaveBeenCalledWith(
       supabase,
       job().id,

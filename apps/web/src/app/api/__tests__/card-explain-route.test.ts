@@ -35,6 +35,7 @@ vi.mock("@deephaus/llm", () => {
     createMockExplanation: vi.fn(),
     createMockHints: vi.fn(),
     createMockFollowUp: vi.fn(),
+    WEB_SEARCH_MAX_USES: 3,
   };
 });
 vi.mock("@/lib/credits/service", () => {
@@ -250,12 +251,13 @@ describe("GET /api/cards/[id]/explain", () => {
 });
 
 describe("POST /api/cards/[id]/explain/ask", () => {
-  it("charges 1 credit and appends the question and answer", async () => {
+  it("charges 1 credit when it didn't search, and appends the question and answer", async () => {
     mocks.loadStoredExplanation.mockResolvedValue(savedRow({ explanation }));
     mocks.answerFollowUp.mockResolvedValue({
       text: "Usually the left side.",
       suggestion: { kind: "new_card", front: "Which hemisphere?", back: "Left" },
       sources: [],
+      searches: 0,
       model: "m",
     });
     const res = await ASK(post({ message: "Always the left?" }), ctx);
@@ -264,16 +266,21 @@ describe("POST /api/cards/[id]/explain/ask", () => {
     expect(body.thread[1].suggestion.kind).toBe("new_card");
     // No search ran, so no empty sources list is stored.
     expect(body.thread[1]).not.toHaveProperty("sources");
-    expect(mocks.reserveAiCredits).toHaveBeenCalledWith(expect.objectContaining({ action: "card-explain-ask" }));
+    // Room for three searches is held, and only the answer is charged.
+    expect(mocks.reserveAiCredits).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "card-explain-ask", reservedCredits: 4 }),
+    );
+    expect(mocks.settleAiCredits).toHaveBeenCalledWith(expect.objectContaining({ chargedCredits: 1 }));
   });
 
-  it("keeps the web pages an answer cited", async () => {
+  it("keeps the web pages an answer cited and charges 1 more per search", async () => {
     mocks.loadStoredExplanation.mockResolvedValue(savedRow({ explanation }));
     const sources = [{ url: "https://www.ncbi.nlm.nih.gov/books/NBK526096/", title: "Broca Aphasia - StatPearls" }];
-    mocks.answerFollowUp.mockResolvedValue({ text: "In most people, yes.", suggestion: null, sources, model: "m" });
+    mocks.answerFollowUp.mockResolvedValue({ text: "In most people, yes.", suggestion: null, sources, searches: 2, model: "m" });
     const res = await ASK(post({ message: "Is it always left?" }), ctx);
     const body = await res.json();
     expect(body.thread[1].sources).toEqual(sources);
+    expect(mocks.settleAiCredits).toHaveBeenCalledWith(expect.objectContaining({ chargedCredits: 3 }));
   });
 
   it("refuses once the conversation is full", async () => {

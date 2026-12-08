@@ -22,7 +22,8 @@ import {
 } from "./reuse.js";
 import { downloadPdf, persistExtractedImages } from "./storage.js";
 
-const OCR_CREDITS_PER_PAGE = 4;
+/** Mistral OCR runs about US$0.002 a page, so 2 credits covers it (2026-12-08 pricing). */
+const OCR_CREDITS_PER_PAGE = 2;
 
 export function userIdFromSource(value: unknown): string | null {
   if (!value || typeof value !== "object") return null;

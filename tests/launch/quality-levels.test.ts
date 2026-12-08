@@ -25,9 +25,9 @@ describe("quality levels", () => {
 
   it("defaults existing decks to medium and charges whole credits", () => {
     expect(parseGenerationSettings({}).qualityLevel).toBe("medium");
-    expect(creditsForCards(7, "low")).toBe(4);
+    expect(creditsForCards(7, "low")).toBe(2);
     expect(creditsForCards(7, "medium")).toBe(7);
-    expect(creditsForCards(7, "high")).toBe(7 * 10);
+    expect(creditsForCards(7, "high")).toBe(14);
     expect(creditsForCards(0, "high")).toBe(0);
   });
 

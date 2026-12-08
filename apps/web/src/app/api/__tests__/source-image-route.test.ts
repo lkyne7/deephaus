@@ -99,7 +99,7 @@ describe("POST /api/sources/image", () => {
     });
   });
 
-  it("reads the image, stores it as a text source and charges two credits", async () => {
+  it("reads the image, stores it as a text source and charges three credits", async () => {
     const response = await upload(png());
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({
@@ -121,7 +121,7 @@ describe("POST /api/sources/image", () => {
         userId: "user-1",
         idempotencyKey: CREDIT_KEY,
         action: "source-image",
-        reservedCredits: 2,
+        reservedCredits: 3,
       }),
     );
     // Reserved before the model is asked.
@@ -131,7 +131,7 @@ describe("POST /api/sources/image", () => {
     expect(settleAiCredits).toHaveBeenCalledWith({
       userId: "user-1",
       idempotencyKey: CREDIT_KEY,
-      chargedCredits: 2,
+      chargedCredits: 3,
     });
     expect(releaseAiCredits).not.toHaveBeenCalled();
   });
