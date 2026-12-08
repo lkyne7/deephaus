@@ -9,7 +9,10 @@ export function fixture(key: string): string {
 export async function signIn(page: Page, account: 'owner' | 'other' = 'owner') {
   await page.goto('/login');
   await page.getByLabel('Email', { exact: true }).fill(fixture(account === 'owner' ? 'E2E_EMAIL' : 'E2E_OTHER_EMAIL'));
-  await page.getByLabel('Password', { exact: true }).fill(fixture(account === 'owner' ? 'E2E_PASSWORD' : 'E2E_OTHER_PASSWORD'));
+  // Sign-in asks for an email code first; the password field is one link away.
+  const password = page.getByLabel('Password', { exact: true });
+  if (!(await password.isVisible())) await page.getByRole('button', { name: 'Use a password instead', exact: true }).click();
+  await password.fill(fixture(account === 'owner' ? 'E2E_PASSWORD' : 'E2E_OTHER_PASSWORD'));
   await page.getByRole('button', { name: /sign in/i, exact: true }).click();
   await expect(page).toHaveURL(/dashboard/, { timeout: 30_000 });
 }
