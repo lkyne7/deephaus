@@ -22,7 +22,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CardListItem } from "@/components/card-list-item";
 import { ClozeText } from "@/components/cloze-text";
 import { Button } from "@/components/ui/button";
-import { CommunityDeckRelationBadge } from "@/components/ui/community-deck-relation-badge";
+import {
+  CommunityDeckRelationBadge,
+  CommunityDeckVerifiedBadge,
+} from "@/components/ui/community-deck-relation-badge";
 import { FeaturedIcon } from "@/components/ui/featured-icon";
 import { Icon } from "@/components/ui/icon";
 import { NativeMenu } from "@/components/ui/native-menu";
@@ -258,9 +261,10 @@ export default function CommunityDeckScreen() {
             contentContainerStyle={styles.content}
           >
             <View style={styles.intro}>
-              {subject || owner || added ? (
+              {subject || owner || added || deck.verified_at ? (
                 <View style={styles.tags}>
                   {subject ? <UIText variant="muted">{subject}</UIText> : null}
+                  {deck.verified_at ? <CommunityDeckVerifiedBadge /> : null}
                   {owner || added ? (
                     <CommunityDeckRelationBadge deck={{ is_owner: owner, is_subscribed: added }} />
                   ) : null}

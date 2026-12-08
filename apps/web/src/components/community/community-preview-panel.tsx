@@ -4,7 +4,7 @@ import { BenchPanelClose } from "@/components/workbench/bench-resizer";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CardStudyPreviewDeck } from "@/components/card-study-preview";
-import { RelationPill, deckRelation } from "@/components/community/community-deck-list";
+import { RelationPill, VerifiedMark, deckRelation } from "@/components/community/community-deck-list";
 import { CardContentRenderer } from "@/components/rich-text/card-content-renderer";
 import "@/components/rich-text/rich-text.css";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
@@ -284,7 +284,16 @@ export function CommunityPreviewPanel({
 
       <div className="dh-panel__body dh-community-panel__body">
         <section className="dh-community-panel__intro">
-          <h2 className="dh-community-panel__title">{deck.title}</h2>
+          <h2 className="dh-community-panel__title">
+            {deck.title}
+            {deck.verified_at ? <VerifiedMark /> : null}
+          </h2>
+          {deck.verified_at ? (
+            <p className="dh-community-verified-note">
+              <i className="ri-verified-badge-fill" aria-hidden />
+              Verified by Dekki. The Dekki team checked these cards.
+            </p>
+          ) : null}
           <p className="dh-community-panel__desc">{deck.description?.trim() || "No description yet."}</p>
           <div className="dh-community-byline">
             {deck.author ? (

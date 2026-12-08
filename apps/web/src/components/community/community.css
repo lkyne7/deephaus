@@ -12,6 +12,9 @@
 .dh-community-row__desc { overflow: hidden; font: 400 13px/19px var(--font-sans); color: var(--fg-tertiary); text-overflow: ellipsis; white-space: nowrap; }
 .dh-community-row__meta { overflow: hidden; margin-top: 2px; font: 400 12px/17px var(--font-sans); color: var(--fg-quaternary); font-variant-numeric: tabular-nums lining-nums; text-overflow: ellipsis; white-space: nowrap; }
 .dh-community-row .dh-pill { flex-shrink: 0; }
+.dh-community-verified { margin-left: 5px; font-size: 0.95em; color: var(--accent); vertical-align: -0.08em; }
+.dh-community-verified-note { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font: 400 13px/19px var(--font-sans); color: var(--fg-secondary); }
+.dh-community-verified-note > i { color: var(--accent); }
 .dh-community-rating { display: inline-flex; align-items: center; justify-content: flex-end; flex-shrink: 0; gap: 3px; min-width: 40px; font: 400 13px/24px var(--font-sans); color: var(--fg-primary); font-variant-numeric: tabular-nums lining-nums; }
 .dh-community-rating > i { font-size: 14px; color: var(--due-dot); }
 .dh-community-rating--none { color: var(--fg-quaternary); }

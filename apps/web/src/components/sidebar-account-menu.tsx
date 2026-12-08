@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { HelpLinksPanel, ShortcutsPanel } from "@/components/sidebar-help-menu";
 import { SidebarHoverLabel, type SidebarUser } from "@/components/sidebar";
@@ -184,6 +185,12 @@ export function SidebarAccountMenu({ user, collapsed, searchShortcut, sidebarSho
             <i className="ri-vip-crown-line" aria-hidden />
             Usage &amp; billing
           </button>
+          {user.isAdmin ? (
+            <Link role="menuitem" className="dh-menu-row" href="/admin" onClick={close}>
+              <i className="ri-shield-user-line" aria-hidden />
+              Admin
+            </Link>
+          ) : null}
           <button
             type="button"
             role="menuitem"

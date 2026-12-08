@@ -49,6 +49,8 @@ export type DeckPublication = {
   /** Who can find the deck; public before the sharing migration. */
   visibility?: "public" | "unlisted" | "university" | "private";
   require_review?: boolean;
+  /** When the Dekki team checked the deck; null when it isn't verified. */
+  verified_at?: string | null;
 };
 
 /** What a published deck holds, for the preview. */

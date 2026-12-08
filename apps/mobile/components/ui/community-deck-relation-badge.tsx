@@ -23,6 +23,11 @@ const RELATION_META: Record<
   community: { label: "Community", icon: "earth", tone: "gray" },
 };
 
+/** The Dekki team checked this Community deck. */
+export function CommunityDeckVerifiedBadge() {
+  return <BadgePill label="Verified" icon="verified" tone="brand" />;
+}
+
 export function CommunityDeckRelationBadge({
   deck,
 }: {
