@@ -48,3 +48,30 @@ describe("generation progress copy", () => {
     expect(generationPhaseText({ ...running, cardsAdded: 3 })).toBe("Writing cards");
   });
 });
+
+describe("restoreConversation picks up work that kept going on the server", () => {
+  const now = Date.parse("2026-12-08T12:00:00Z");
+
+  it("hands back a card run by its job", () => {
+    const withJob = { ...running, jobId: "job-1", cardsAdded: 2 };
+    const saved = JSON.parse(JSON.stringify(serializeConversation(messages, new Map([["t1", withJob]]))));
+    expect(saved.tasks[0]).toMatchObject({ jobId: "job-1", projectId: "p1" });
+    const restored = restoreConversation(saved, new Map(), now)!;
+    expect(restored.resumeJobs).toEqual([{ taskId: "t1", jobId: "job-1", title: "Citric acid cycle", cardsAdded: 2 }]);
+    expect(restored.messages).toHaveLength(1);
+    expect(restored.tasks.get("t1")?.status).toBe("running");
+  });
+
+  it("follows a reply with a saved turn again, for a day", () => {
+    const reply = (startedAt: number) =>
+      [
+        { id: "a1", role: "assistant", kind: "agent", status: "running", text: "", steps: [], startedAt, turnId: "turn-1" },
+      ] as unknown as ThreadMessage[];
+    const fresh = restoreConversation(JSON.parse(JSON.stringify(serializeConversation(reply(now - 60_000), new Map()))), new Map(), now)!;
+    expect(fresh.resumeTurns).toEqual([{ messageId: "a1", turnId: "turn-1" }]);
+    expect(fresh.messages[0]).toMatchObject({ status: "running" });
+    const old = restoreConversation(JSON.parse(JSON.stringify(serializeConversation(reply(now - 2 * 86_400_000), new Map()))), new Map(), now)!;
+    expect(old.resumeTurns).toEqual([]);
+    expect(old.messages[0]).toMatchObject({ status: "error" });
+  });
+});

@@ -1,5 +1,5 @@
 import { posthog } from "@/lib/posthog";
-import { ankiExportReadyLabel, startSerialPolling } from "@deephaus/shared";
+import { ankiExportReadyLabel, nextInGenerationRun, startSerialPolling } from "@deephaus/shared";
 import type {
   AnkiExportJobResponse,
   AnkiImportJobResponse,
@@ -95,6 +95,11 @@ export type BackgroundTask = {
   deckName?: string;
   /** The person stopped this run; the cards it had made stay. */
   stopped?: boolean;
+  /** A run over several sources: cards made, and jobs finished, before the current job. */
+  runCardsBefore?: number;
+  runJobsBefore?: number;
+  /** A note on a finished run, such as sources that didn't start. */
+  note?: string;
   /**
    * On a failed task: the phone stopped waiting, but the server job had not ended.
    * It is still looked at now and then, so the row can put itself right if the job
@@ -126,6 +131,19 @@ type JobPoller<Job extends PolledJob> = {
 type PollOptions = {
   /** The task already failed here with its job still open: only look in now and then. */
   gaveUp?: boolean;
+  /** Where a run over several sources has got to (the server starts each next source itself). */
+  run?: { cardsBefore: number; jobsBefore: number };
+};
+
+/** A card run started elsewhere (by the Create assistant on the server) for this phone to follow. */
+export type FollowGenerationRunInput = {
+  projectId: string;
+  deckName?: string;
+  jobId: string;
+  title?: string;
+  /** Reuse this task (a saved conversation's row) instead of adding one. */
+  taskId?: string;
+  cardsAdded?: number;
 };
 
 export type GenerationTaskMeta = { deckName?: string };
@@ -204,6 +222,12 @@ type BackgroundTasksContextValue = {
   ) => string;
   /** Stops a running generation; the cards it already made stay. */
   stopGeneration: (taskId: string) => Promise<void>;
+  /**
+   * Follows a card run the server started (the Create assistant's), or picks
+   * one back up by its job; returns the task id. Calling it again for the same
+   * job or task reuses that row.
+   */
+  followGenerationRun: (input: FollowGenerationRunInput) => string;
   startAnkiImport: (
     uri: string,
     filename: string,
@@ -471,8 +495,12 @@ function AccountBackgroundTasks({
     [stopPolling, updateTask],
   );
 
+  const startPollingRef = useRef<(taskId: string, jobId: string, options?: PollOptions) => void>(() => {});
   const startPolling = useCallback(
     (taskId: string, jobId: string, options?: PollOptions) => {
+      const run = options?.run ?? { cardsBefore: 0, jobsBefore: 0 };
+      // When this job finished: the next source of its run may take a moment to start.
+      let readySince: number | null = null;
       runJobPoller<GenerationJob & { card_count?: number }>(
         taskId,
         {
@@ -483,15 +511,34 @@ function AccountBackgroundTasks({
             (await api.getJob(jobId)) as GenerationJob & { card_count?: number },
           detail: (job) => job.card_count ?? null,
           finish: (job) => {
+            const cards = run.cardsBefore + (job.card_count ?? 0);
             if (job.status === "ready") {
+              readySince ??= Date.now();
+              const step = nextInGenerationRun(job, Date.now() - readySince);
+              // Still "going" to the poller, so the row keeps its progress while the next source starts.
+              if (step.kind === "wait") return false;
+              if (step.kind === "next") {
+                const next = { cardsBefore: cards, jobsBefore: run.jobsBefore + 1 };
+                stopPolling(taskId);
+                updateTask(taskId, {
+                  jobId: step.jobId,
+                  cardsAdded: cards,
+                  runCardsBefore: next.cardsBefore,
+                  runJobsBefore: next.jobsBefore,
+                });
+                startPollingRef.current(taskId, step.jobId, { run: next });
+                return true;
+              }
               stopPolling(taskId);
               updateTask(taskId, {
                 status: "ready",
                 phase: "generating",
                 progress: 100,
                 jobId: job.id,
-                cardsAdded: job.card_count ?? 0,
+                cardsAdded: cards,
                 error: null,
+                ...(job.cancel_requested_at ? { stopped: true } : {}),
+                ...(step.note ? { note: step.note } : {}),
               });
               return true;
             }
@@ -499,6 +546,7 @@ function AccountBackgroundTasks({
               stopPolling(taskId);
               updateTask(taskId, {
                 status: "failed",
+                cardsAdded: cards,
                 error: job.error ?? "Generation failed",
               });
               return true;
@@ -506,7 +554,10 @@ function AccountBackgroundTasks({
             return false;
           },
           show: (job) => {
-            const progress = Math.min(99, Math.max(0, job.progress ?? 0));
+            const jobProgress = Math.min(99, Math.max(0, job.progress ?? 0));
+            // A run over several sources moves through its sources in equal parts.
+            const total = run.jobsBefore + 1 + (job.queued_source_ids?.length ?? 0);
+            const progress = Math.min(99, ((run.jobsBefore + jobProgress / 100) / total) * 100);
             const phase: BackgroundTaskPhase =
               job.status === "extracting" || job.status === "uploaded"
                 ? "extracting"
@@ -521,6 +572,7 @@ function AccountBackgroundTasks({
                   phase,
                   progress,
                   jobId: job.id,
+                  cardsAdded: run.cardsBefore + (job.card_count ?? 0) || task.cardsAdded,
                   progressStartedAt:
                     task.progressStartedAt ??
                     (progress >= 10 ? Date.now() : undefined),
@@ -534,6 +586,7 @@ function AccountBackgroundTasks({
     },
     [api, runJobPoller, stopPolling, updateTask],
   );
+  startPollingRef.current = startPolling;
 
   const startExtractionPolling = useCallback(
     (taskId: string, extractionJobId: string, options?: PollOptions) => {
@@ -1030,20 +1083,66 @@ function AccountBackgroundTasks({
 
   const stopGeneration = useCallback(
     async (taskId: string) => {
-      const jobId = tasksRef.current.find((task) => task.id === taskId)?.jobId;
+      const current = tasksRef.current.find((task) => task.id === taskId);
+      const jobId = current?.jobId;
       if (!jobId) return;
+      // Stopping the current job also stops the sources still queued after it.
       const result = (await api.cancelJob(jobId)) as { card_count?: number } | undefined;
       stopPolling(taskId);
       updateTask(taskId, {
         status: "ready",
         phase: "generating",
         progress: 100,
-        cardsAdded: result?.card_count ?? tasksRef.current.find((task) => task.id === taskId)?.cardsAdded ?? 0,
+        cardsAdded:
+          result?.card_count != null
+            ? (current?.runCardsBefore ?? 0) + result.card_count
+            : (current?.cardsAdded ?? 0),
         stopped: true,
         error: null,
       });
     },
     [stopPolling, updateTask],
+  );
+
+  const followGenerationRun = useCallback(
+    (input: FollowGenerationRunInput) => {
+      const existing = tasksRef.current.find(
+        (task) => task.kind === "generation" && (task.id === input.taskId || task.jobId === input.jobId),
+      );
+      if (existing) {
+        // Already followed here (this screen opened twice, or a reply replayed): leave it be.
+        if (existing.status === "running" && pollTimers.current.has(existing.id)) return existing.id;
+        if (existing.status !== "running" && existing.jobId === input.jobId) return existing.id;
+      }
+      const taskId = existing?.id ?? input.taskId ?? createTaskId();
+      const task: BackgroundTask = {
+        id: taskId,
+        kind: "generation",
+        title: input.title ?? existing?.title ?? "Making cards",
+        phase: "generating",
+        status: "running",
+        progress: existing?.progress ?? 8,
+        projectId: input.projectId,
+        deckName: input.deckName ?? existing?.deckName,
+        jobId: input.jobId,
+        cardsAdded: input.cardsAdded ?? existing?.cardsAdded,
+        runCardsBefore: existing?.runCardsBefore,
+        runJobsBefore: existing?.runJobsBefore,
+        createdAt: existing?.createdAt ?? Date.now(),
+      };
+      if (existing) {
+        setTasks((prev) => prev.map((row) => (row.id === taskId ? task : row)));
+      } else {
+        appendTask(task);
+      }
+      // Restored tasks are picked up by the resume effect; this one is followed now.
+      resumedTasksRef.current.add(taskId);
+      startPolling(taskId, input.jobId, {
+        run: { cardsBefore: task.runCardsBefore ?? 0, jobsBefore: task.runJobsBefore ?? 0 },
+      });
+      return taskId;
+    },
+    [appendTask, startPolling],
   );
 
   const startAnkiExportPolling = useCallback(
@@ -1336,7 +1435,11 @@ function AccountBackgroundTasks({
         const jobId = task.jobId;
         return {
           alive: async () => (await api.getJob(jobId)).status !== "failed",
-          poll: (options?: PollOptions) => startPolling(task.id, jobId, options),
+          poll: (options?: PollOptions) =>
+            startPolling(task.id, jobId, {
+              ...options,
+              run: { cardsBefore: task.runCardsBefore ?? 0, jobsBefore: task.runJobsBefore ?? 0 },
+            }),
         };
       }
       if (task.extractionJobId) {
@@ -1460,6 +1563,7 @@ function AccountBackgroundTasks({
       startGenerationFromTopic,
       startGenerationFromSource,
       stopGeneration,
+      followGenerationRun,
       startAnkiImport,
       startAnkiExport,
     }),
@@ -1478,6 +1582,7 @@ function AccountBackgroundTasks({
       startGenerationFromTopic,
       startGenerationFromSource,
       stopGeneration,
+      followGenerationRun,
       startAnkiImport,
       startAnkiExport,
     ],

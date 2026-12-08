@@ -17,6 +17,29 @@ import { processGenerationJob } from "@/lib/jobs/processor";
 import { recordRunInstruction } from "@/lib/generation-style/service";
 import { titleFromText } from "@/lib/sources/text-title";
 import { createServiceClient } from "@/lib/supabase/server";
+import { continueGenerationChain } from "@/lib/jobs/generation-chain";
+
+/** Process a job, marking it failed if processing throws before it could close itself. */
+export async function processJobSafely(
+  jobId: string,
+  service: SupabaseClient,
+  processOptions: { chunkIndices?: number[]; scopeText?: string } = {},
+): Promise<void> {
+  try {
+    await processGenerationJob(jobId, service, processOptions);
+  } catch (err) {
+    console.error("[generation] processing failed", err);
+    await service
+      .from("generation_jobs")
+      .update({
+        status: "failed",
+        progress: 100,
+        error: err instanceof Error ? err.message : "Generation failed",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", jobId);
+  }
+}
 
 export async function createTextSource(
   supabase: SupabaseClient,
@@ -102,6 +125,20 @@ type GenerationRunOptions = {
    * `/api/jobs/:id/local`.
    */
   localEngine?: LocalAiEngine;
+  /**
+   * This job is one of a run over several sources: the sources still to run
+   * after it, which the server starts in turn (lib/jobs/generation-chain.ts).
+   */
+  chain?: GenerationChain;
+  /** Where this server can be reached, for starting the next job of a chain. */
+  origin?: string;
+};
+
+export type GenerationChain = {
+  runId: string;
+  queuedSourceIds: string[];
+  /** The run's settings, so every source runs with the same ones. */
+  settings?: Partial<GenerationSettings>;
 };
 
 const TOPIC_CREDITS = { low: 8, medium: 15, high: 25 } as const;
@@ -140,11 +177,11 @@ function firstRelated<T>(value: T | T[] | null | undefined): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
 }
 
-async function insertGenerationJob(
+export async function insertGenerationJob(
   supabase: SupabaseClient,
   sourceId: string,
   settings?: Partial<GenerationSettings>,
-  options?: Pick<GenerationRunOptions, "chunkIndices" | "scopeText" | "localEngine">,
+  options?: Pick<GenerationRunOptions, "chunkIndices" | "scopeText" | "localEngine" | "chain">,
 ) {
   const { data: source, error: sourceError } = await supabase
     .from("sources")
@@ -241,6 +278,13 @@ async function insertGenerationJob(
       source_id: sourceId,
       status: "pending",
       progress: 0,
+      ...(options?.chain
+        ? {
+            run_id: options.chain.runId,
+            queued_source_ids: options.chain.queuedSourceIds,
+            queued_settings: options.chain.settings ?? null,
+          }
+        : {}),
       ...(options?.localEngine
         ? {
             local_engine: options.localEngine,
@@ -278,6 +322,9 @@ export async function runGenerationJob(
   options?: GenerationRunOptions,
 ) {
   const job = await insertGenerationJob(supabase, sourceId, settings, options);
+  if (options?.chain && !options.async) {
+    throw new Error("A run over several sources is processed in the background.");
+  }
   if (options?.localEngine) return { job, cards: [] as unknown[] };
 
   const processOptions = {
@@ -289,19 +336,10 @@ export async function runGenerationJob(
     const jobId = job.id as string;
     after(async () => {
       const service = createServiceClient();
-      try {
-        await processGenerationJob(jobId, service, processOptions);
-      } catch (err) {
-        console.error("[generation after()] failed", err);
-        await service
-          .from("generation_jobs")
-          .update({
-            status: "failed",
-            progress: 100,
-            error: err instanceof Error ? err.message : "Generation failed",
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", jobId);
+      await processJobSafely(jobId, service, processOptions);
+      // A run over several sources goes on to its next source here, not in the page.
+      if (options.chain?.queuedSourceIds.length) {
+        await continueGenerationChain(jobId, options.origin);
       }
     });
     return { job, cards: [] as unknown[] };
