@@ -118,7 +118,9 @@ export const LatexInline = Node.create({
   addInputRules() {
     return [
       new InputRule({
-        find: /(?<!\$)\$(?!\$)([^$\n]+)\$(?!\$)$/,
+        // Typing "$12 and $" is prices: a formula that starts with a digit needs its
+        // closing `$` right after it, as the Markdown parser reads it. `\$` is a dollar sign.
+        find: /(?<![$\\])\$(?!\$)((?!\d)[^$\n]+|\d(?:[^$\n]*[^\s$])?)\$(?!\$)$/,
         handler: ({ state, range, match }) => {
           const formula = match[1]?.trim();
           if (!formula) return null;

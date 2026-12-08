@@ -166,3 +166,37 @@ describe("cloze deletions and code", () => {
     expect(richTextToMarkdown(json)).toContain("const x = {{c1::5}};");
   });
 });
+
+describe("dollar amounts beside formulas", () => {
+  const formulas = (markdown: string) =>
+    JSON.stringify(markdownToRichTextJson(markdown)).match(/"latexInline"/g)?.length ?? 0;
+  const text = (markdown: string) => richTextToPlainTextWithClozeMode(markdownToRichTextJson(markdown), "none");
+
+  it("reads two prices in one sentence as prices", () => {
+    const stored = "Rent is $12,000 a year and insurance $5,000.";
+    expect(formulas(stored)).toBe(0);
+    expect(text(stored)).toBe(stored);
+    expect(resave(stored)).toBe(stored);
+  });
+
+  it("keeps a formula that follows prices", () => {
+    const stored = "The price rose from $10 to $15, so $\\Delta P = 5$.";
+    expect(formulas(stored)).toBe(1);
+    expect(JSON.stringify(markdownToRichTextJson(stored))).toContain('"formula":"\\\\Delta P = 5"');
+    expect(resave(stored)).toBe(stored);
+  });
+
+  it("still reads formulas that start with a digit", () => {
+    for (const stored of ["$5$ apples", "$3 \\times 10^8$ m/s", "$2x + 3 = 7$", "$10^{-3}$ and $10^{-6}$"]) {
+      expect(formulas(stored)).toBeGreaterThan(0);
+      expect(resave(stored)).toBe(stored);
+    }
+  });
+
+  it("treats \\$ as a dollar sign, also inside a deletion", () => {
+    expect(formulas("Rent is \\$12,000 and insurance \\$5,000.")).toBe(0);
+    expect(text("Rent is \\$12,000 and insurance \\$5,000.")).toBe("Rent is $12,000 and insurance $5,000.");
+    expect(rendered("NPV is {{c1::\\$2,276.48}}", "revealed", 1)).toContain(">$2,276.48<");
+    expect(rendered("NPV is {{c1::\\$2,276.48}}", "revealed", 1)).not.toContain("\\$");
+  });
+});

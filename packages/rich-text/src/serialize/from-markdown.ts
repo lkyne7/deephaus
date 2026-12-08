@@ -18,10 +18,27 @@ type Token = {
 
 const PLACEHOLDER = /DHPROTECTEDTOKEN(\d+)END/g;
 
+/** A `$` after an odd run of backslashes is written as `\$`: a dollar sign. */
+function isEscaped(text: string, at: number): boolean {
+  let slashes = 0;
+  for (let i = at - 1; i >= 0 && text[i] === "\\"; i -= 1) slashes += 1;
+  return slashes % 2 === 1;
+}
+
+/**
+ * Prices, not a formula: `$12,000 a year and $5,000` or `from $10 to $15`.
+ * A `$` followed by a digit only opens a formula when its closing `$` hugs the
+ * formula (no space before it) and is not itself the start of a price.
+ */
+function isPriceSpan(markdown: string, open: number, close: number): boolean {
+  return /\d/.test(markdown[open + 1] ?? "") && (/\s/.test(markdown[close - 1] ?? "") || /\d/.test(markdown[close + 1] ?? ""));
+}
+
 /** A `$$…$$` or `$…$` formula starting at `at`, or null. */
 function latexAt(markdown: string, at: number): { type: "latexBlock" | "latexInline"; raw: string } | null {
   let end: number;
   let type: "latexBlock" | "latexInline";
+  if (isEscaped(markdown, at)) return null;
   if (markdown[at + 1] === "$") {
     end = markdown.indexOf("$$", at + 3);
     if (end < 0) return null;
@@ -33,6 +50,7 @@ function latexAt(markdown: string, at: number): { type: "latexBlock" | "latexInl
     if (!close || close[0] !== "$" || close.index === 0) return null;
     end = at + 1 + close.index + 1;
     if (markdown[end] === "$") return null;
+    if (isPriceSpan(markdown, at, end - 1)) return null;
     type = "latexInline";
   }
   const raw = markdown.slice(at, end);
@@ -107,7 +125,8 @@ function escapeAttr(value: string): string {
  * by `generateJSON` and the final output is allow-list sanitized anyway.
  */
 function clozeBodyToHtml(body: string): string {
-  if (!/[*_~<`&[]/.test(body)) return escapeHtml(body);
+  // `\$5` is a dollar sign (the parser below unescapes it the same way).
+  if (!/[*_~<`&[]/.test(body)) return escapeHtml(body.replace(/(?<!\\)((?:\\\\)*)\\\$/g, "$1$"));
   return (marked.parseInline(body, { async: false }) as string).trim();
 }
 

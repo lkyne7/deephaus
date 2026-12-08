@@ -7,7 +7,9 @@ const ANSWER_LINK = String.raw`\[(?:\\.|[^\]\\\n])+\]\(${LINK_DESTINATION}\)`;
 const TOKEN_PATTERN = new RegExp(
   [
     String.raw`\{\{c(\d+)::((?:${ANSWER_LINK}|[^:}])*)(?:::([^}]*))?\}\}`,
-    String.raw`(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)`,
+    // `\$` is a dollar sign. A `$` before a digit opens a formula only when its closing
+    // `$` hugs the formula and starts no price: `$12,000 a year and $5,000` is prices.
+    String.raw`(?<![$\\])\$(?!\$)((?!\d)[^$\n]+?(?=\$(?!\$))|\d(?:[^$\n]*?[^\s$])?(?=\$(?![$\d])))\$`,
     String.raw`\$\$([\s\S]+?)\$\$`,
   ].join("|"),
   "g",

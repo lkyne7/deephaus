@@ -88,3 +88,12 @@ describe("markdownToAnkiHtml", () => {
     expect(markdownToAnkiHtml("{{c1::set {1,2}}} done")).toBe("{{c1::set {1,2} }} done");
   });
 });
+
+describe("markdownToAnkiHtml: dollar amounts", () => {
+  it("keeps prices as text and still converts the formula beside them", () => {
+    expect(markdownToAnkiHtml("Rent is $12,000 a year and insurance $5,000.")).toBe("Rent is $12,000 a year and insurance $5,000.");
+    expect(markdownToAnkiHtml("From $10 to $15, so $\\Delta P = 5$.")).toBe("From $10 to $15, so \\(\\Delta P = 5\\).");
+    expect(markdownToAnkiHtml("Rent is \\$12,000 and \\$5,000.")).toBe("Rent is $12,000 and $5,000.");
+    expect(markdownToAnkiHtml("$3 \\times 10^8$ m/s")).toBe("\\(3 \\times 10^8\\) m/s");
+  });
+});

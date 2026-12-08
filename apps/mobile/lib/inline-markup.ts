@@ -145,7 +145,7 @@ function nextMatch(text: string, from: number): Match | null {
   const brMatch = br.exec(text);
   if (brMatch) candidates.push({ index: brMatch.index, length: brMatch[0].length, text: "\n" });
 
-  const escaped = /\\([\\`*_{}[\]()#+\-.!~<>|])/g;
+  const escaped = /\\([\\`*_{}[\]()#+\-.!~<>|$])/g;
   escaped.lastIndex = from;
   const escapedMatch = escaped.exec(text);
   if (escapedMatch) {

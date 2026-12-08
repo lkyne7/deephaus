@@ -61,4 +61,17 @@ describe('countAskedClozes', () => {
     expect(countAskedClozes(text, 2)).toBe(1);
     expect(countAskedClozes(text, 3)).toBe(0);
   });
+
+  it('reads prices as text and keeps the formula beside them', () => {
+    const math = (text: string) =>
+      parseSegments(text).filter((segment) => segment.kind === 'math').map((segment) => (segment as { formula: string }).formula);
+    const plain = (text: string) =>
+      parseSegments(text).map((segment) => (segment.kind === 'text' ? segment.value : `[${segment.kind}]`)).join('');
+    expect(math('Rent is $12,000 a year and insurance $5,000.')).toEqual([]);
+    expect(plain('Rent is $12,000 a year and insurance $5,000.')).toBe('Rent is $12,000 a year and insurance $5,000.');
+    expect(math('The price rose from $10 to $15, so $\\Delta P = 5$.')).toEqual(['\\Delta P = 5']);
+    expect(math('$5$ apples, $3 \\times 10^8$ m/s and $10^{-3}$')).toEqual(['5', '3 \\times 10^8', '10^{-3}']);
+    expect(math('Rent is \\$12,000 and insurance \\$5,000.')).toEqual([]);
+    expect(plain('Rent is \\$12,000 and insurance \\$5,000.')).toBe('Rent is $12,000 and insurance $5,000.');
+  });
 });
