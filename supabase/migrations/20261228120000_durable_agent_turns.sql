@@ -62,12 +62,18 @@ create policy "Users read events of own agent turns"
 
 -- Turns and their events are written by the server with the service role;
 -- people only read them and ask a turn to stop.
--- RLS policies do not grant table access; see anki_export_job_explicit_grants.
+-- Revoked first: projects created with Supabase's older defaults grant every
+-- privilege on new public tables (see study_reminders). RLS policies do not
+-- grant table access either (see anki_export_job_explicit_grants).
+revoke all on table public.agent_turns, public.agent_turn_events from public, anon, authenticated;
 grant select on table public.agent_turns to authenticated;
 grant update (cancel_requested_at) on table public.agent_turns to authenticated;
 grant select on table public.agent_turn_events to authenticated;
+grant select, insert, update, delete on table public.agent_turns, public.agent_turn_events to service_role;
 
 -- Server-side chaining of a card run over several sources.
+-- Nullable, no defaults: a catalog-only change. Wait briefly for the lock, not for good.
+set local lock_timeout = '5s';
 alter table public.generation_jobs
   add column if not exists run_id uuid,
   -- Sources still to run after this job, in order, with the settings they run with.
