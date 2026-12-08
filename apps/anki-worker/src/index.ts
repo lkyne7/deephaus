@@ -14,6 +14,9 @@ import {
   assertSupabaseAdminAccess,
   resolveSupabaseAdminConfig,
 } from "./supabase-config.js";
+import { installCrashReporting, reportError } from "./crash-reporting.js";
+
+installCrashReporting("anki-worker");
 
 const POLL_INTERVAL_MS = Number(process.env.ANKI_WORKER_POLL_MS) || 5000;
 /** Expired exports are swept this often while the worker is idle. */
@@ -72,6 +75,7 @@ async function main(): Promise<void> {
         } catch (err) {
           const message = err instanceof Error ? err.message : "Export failed.";
           console.error(`[anki-worker] export ${exportJob.id} failed:`, message);
+          await reportError(err, { job_id: exportJob.id, job_kind: "export", attempts: exportJob.attempts });
           await failExportJob(supabase, exportJob, message);
         }
         continue;
@@ -105,6 +109,7 @@ async function main(): Promise<void> {
       }
       const message = err instanceof Error ? err.message : "Import failed.";
       console.error(`[anki-worker] job ${job.id} failed:`, message);
+      await reportError(err, { job_id: job.id, job_kind: "import", attempts: job.attempts });
       await updateJob(supabase, job.id, {
         status: "failed",
         progress: 100,
@@ -121,7 +126,8 @@ async function main(): Promise<void> {
   process.exit(0);
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error("[anki-worker] fatal:", err);
+  await reportError(err, { fatal: true });
   process.exit(1);
 });

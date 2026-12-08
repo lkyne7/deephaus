@@ -15,6 +15,13 @@ export const posthog = new PostHog(apiKey || "placeholder", {
   host,
   disabled: !posthogEnabled,
   captureAppLifecycleEvents: true,
+  // JavaScript errors that escape every error boundary and promise handler go
+  // to PostHog error tracking, the same place web and server errors land.
+  // Native crashes need @posthog/react-native-plugin and a native build; until
+  // then they show up in TestFlight and Xcode Organizer crash reports.
+  errorTracking: {
+    autocapture: { uncaughtExceptions: true, unhandledRejections: true, console: false },
+  },
 });
 
 if (__DEV__ && posthogEnabled) {

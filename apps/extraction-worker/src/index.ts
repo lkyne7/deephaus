@@ -7,6 +7,9 @@ import { claimNextJob, isTransient, releaseJobForShutdown, updateJob, type Extra
 import { releaseWorkerCreditsForJob } from "./credits.js";
 import { processJob } from "./process-job.js";
 import { processPreviewJob } from "./process-preview-job.js";
+import { installCrashReporting, reportError } from "./crash-reporting.js";
+
+installCrashReporting("extraction-worker");
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -102,6 +105,8 @@ async function main(): Promise<void> {
       const message = error instanceof Error ? error.message : "PDF extraction failed.";
       const retry = job.attempts < 3 && isTransient(message);
       console.error(`[extraction-worker] ${retry ? "retrying" : "failed"} ${job.id}: ${message}`);
+      // Retries are expected (OCR timeouts); a job that gives up is worth a look.
+      if (!retry) await reportError(error, { job_id: job.id, job_kind: job.kind ?? "extract", attempts: job.attempts });
       if (!retry) {
         await releaseWorkerCreditsForJob(supabase, job.id).catch(
           (releaseError) => {
@@ -145,10 +150,11 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error) => {
+main().catch(async (error) => {
   console.error(
     "[extraction-worker] fatal:",
     error instanceof Error ? error.message : error,
   );
+  await reportError(error, { fatal: true });
   process.exit(1);
 });
