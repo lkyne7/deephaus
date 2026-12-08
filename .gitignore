@@ -63,3 +63,6 @@ test-results/
 
 # Network-only staging browser test variant
 apps/web/.next-launch-network/
+
+# Workflow SDK run records from a local production build
+.workflow-data/

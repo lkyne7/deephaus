@@ -37,7 +37,6 @@ import type { AgentAnalyst } from "@/lib/create-agent/workspace-tools";
 import { isValidTimeZone } from "@/lib/exams/time";
 import { createServiceClient } from "@/lib/supabase/server";
 import { invalidateUserStudyCaches } from "@/lib/cache/invalidate";
-import { requestOrigin } from "@/lib/notion/request-origin";
 import { TURN_KEEP_MS, TURN_PING_MS, TurnRecorder } from "@/lib/create-agent/turns";
 import {
   parseRunSettings,
@@ -278,7 +277,6 @@ export const POST = withApiTiming(async function POST(
   /** Stop asked for on any device (POST .../agent/turns/:turnId/cancel). */
   const stop = new AbortController();
   recorder?.watch(() => stop.abort());
-  const origin = requestOrigin(request);
   /** Card runs handed to calls of their own; the turn's work waits for the handover. */
   const handedOff: Promise<void>[] = [];
 
@@ -314,7 +312,6 @@ export const POST = withApiTiming(async function POST(
         request: requested,
         runSettings: parseRunSettings(body.runSettings),
         qualityLevel: body.qualityLevel,
-        origin,
       });
       handedOff.push(...started.launched);
       emit({

@@ -1,16 +1,16 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isJobTerminal } from "@/lib/jobs/limits";
 import { generationRunStateSchema } from "@/lib/jobs/run-state";
-import { runJobThenContinueChain } from "@/lib/jobs/generation-chain";
-import { internalRequestAuthorized, selfOrigin } from "@/lib/jobs/run-steps";
-import { requestOrigin } from "@/lib/notion/request-origin";
+import { internalRequestAuthorized } from "@/lib/jobs/run-steps";
+import { startGenerationRun } from "@/lib/jobs/start-generation-run";
 import { createServiceClient } from "@/lib/supabase/server";
 
-// One step of a long generation run; the run asks for its next step here
-// before its own server call runs out of time.
-export const maxDuration = 300;
-
+/**
+ * Where a server from before card runs became workflows asks for a run's next
+ * step. A run that was under way during the release lands here once; it is
+ * carried on as a workflow from where it was left.
+ */
 const bodySchema = z.object({
   job_id: z.string().uuid(),
   chunk_indices: z.array(z.number().int().min(0)).optional(),
@@ -38,9 +38,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Job already finished." }, { status: 409 });
   }
 
-  const origin = selfOrigin(request.headers.get("x-forwarded-host") ?? request.headers.get("host"));
-  // The step that ends the job also starts the next source of a run over several.
-  const chainOrigin = requestOrigin(request);
-  after(() => runJobThenContinueChain(jobId, { chunkIndices }, origin, chainOrigin, state));
+  await startGenerationRun({ jobId, chunkIndices, resume: state });
   return NextResponse.json({ accepted: true }, { status: 202 });
 }

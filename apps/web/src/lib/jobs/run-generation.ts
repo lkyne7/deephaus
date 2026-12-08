@@ -1,5 +1,4 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { after } from "next/server";
 import {
   MAX_CARDS_PER_JOB,
   creditsForCards,
@@ -12,10 +11,10 @@ import {
   releaseAiCredits,
   reserveAiCredits,
 } from "@/lib/credits/service";
-import { runGenerationSteps, selfOrigin } from "@/lib/jobs/run-steps";
+import { runGenerationSteps } from "@/lib/jobs/run-steps";
 import { recordRunInstruction } from "@/lib/generation-style/service";
 import { titleFromText } from "@/lib/sources/text-title";
-import { runJobThenContinueChain } from "@/lib/jobs/generation-chain";
+import { startGenerationRun } from "@/lib/jobs/start-generation-run";
 
 export async function createTextSource(
   supabase: SupabaseClient,
@@ -90,9 +89,9 @@ type GenerationRunOptions = {
   chunkIndices?: number[];
   scopeText?: string;
   /**
-   * When true, insert the job and process it via `after()` so the HTTP response
-   * can return immediately and the client can poll live progress. Prefer this
-   * for interactive UI flows.
+   * When true, insert the job and write it in a workflow of its own so the
+   * HTTP response can return immediately and the client can poll live
+   * progress. Prefer this for interactive UI flows.
    */
   async?: boolean;
   /**
@@ -100,8 +99,6 @@ type GenerationRunOptions = {
    * after it, which the server starts in turn (lib/jobs/generation-chain.ts).
    */
   chain?: GenerationChain;
-  /** Where this server can be reached, for starting the next job of a chain. */
-  origin?: string;
 };
 
 export type GenerationChain = {
@@ -277,20 +274,11 @@ export async function insertGenerationJob(
 }
 
 /** The host the current request named, when there is a request. */
-async function requestHost(): Promise<string | null> {
-  try {
-    const { headers } = await import("next/headers");
-    const list = await headers();
-    return list.get("x-forwarded-host") ?? list.get("host");
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Create a generation job and process it. With `{ async: true }` the job is
- * processed in the background (Next.js `after`) and this returns immediately
- * with `cards: []` so the client can poll `/api/jobs/:id` for progress.
+ * written by a workflow (workflows/generation-run.ts) and this returns as soon
+ * as that has started, with `cards: []`, so the client can poll
+ * `/api/jobs/:id` for progress.
  */
 export async function runGenerationJob(
   supabase: SupabaseClient,
@@ -309,15 +297,13 @@ export async function runGenerationJob(
   };
 
   if (options?.async) {
-    const jobId = job.id as string;
-    // A long source is written in steps, each in its own server call; whichever
-    // call ends the job goes on to the next source of a run over several.
-    const stepOrigin = selfOrigin(await requestHost());
-    after(() => runJobThenContinueChain(jobId, processOptions, stepOrigin, options.origin));
+    // A long source is written in steps, each a durable unit of its own; the
+    // same run goes on to the next source of a run over several.
+    await startGenerationRun({ jobId: job.id as string, ...processOptions });
     return { job, cards: [] as unknown[] };
   }
 
-  await runGenerationSteps(job.id, supabase, processOptions, null);
+  await runGenerationSteps(job.id, supabase, processOptions);
 
   const { data: updatedJob } = await supabase
     .from("generation_jobs")

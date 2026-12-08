@@ -1,18 +1,15 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
-import { processClaimedJob, verifyJobRunSignature } from "@/lib/jobs/generation-chain";
-import { requestOrigin } from "@/lib/notion/request-origin";
-
-export const maxDuration = 300;
+import { launchGenerationJob, verifyJobRunSignature } from "@/lib/jobs/generation-chain";
 
 const bodySchema = z.object({ job_id: z.string().uuid() });
 
 /**
- * POST /api/internal/generation/run — this server asking itself to process a
- * waiting generation job in a call of its own: the next source of a run over
- * several sources, or a run an assistant turn started after its page closed.
- * Signed per job (lib/jobs/generation-chain.ts); answers at once and works
- * after the response.
+ * POST /api/internal/generation/run — where a server from before card runs
+ * became workflows asks for a waiting job to be processed (the next source of
+ * a run over several, or a run an assistant turn started). Signed per job
+ * (lib/jobs/generation-chain.ts); the job is taken by a workflow, which only
+ * writes it if it is still waiting.
  */
 export async function POST(request: Request) {
   let jobId: string;
@@ -25,7 +22,6 @@ export async function POST(request: Request) {
   if (!verifyJobRunSignature(jobId, signature)) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
-  const origin = requestOrigin(request);
-  after(() => processClaimedJob(jobId, origin));
+  await launchGenerationJob(jobId);
   return NextResponse.json({ accepted: true }, { status: 202 });
 }
