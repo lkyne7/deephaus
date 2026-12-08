@@ -2755,3 +2755,36 @@ Release source: `515ac2c5` on `main` (#191, on top of the `ab806e23` release). W
 **Not tested:** a signed-in production session offline.
 
 Rollback reference: web `dpl_GXfsgcLq2zrXJyLn4CPWe5X8bXUP` (source `ab806e23`, #190).
+
+## Web release — December 8, 2026: admin access and verified Community decks
+
+Release source: `2dd38122` on `main` (#192, on top of the `515ac2c5` release). Migration `20261231120000_admin_roles` applied to staging, then to production before the production deploy. No PowerSync change, no environment change, no worker redeploy. The phone badge needs a new phone build.
+
+- **Admin role:** `staff_roles` (RLS on, no policies, service role only) and `is_admin()`. Roles are granted by SQL only; the founder account holds one on staging and production.
+- **Admin routes** (`/api/admin/*`): 404 for non-admins, an authenticator code (aal2) for admins. Every action is written to `admin_actions` before it runs; if the write fails, the action doesn't run.
+- **`/admin` (web):**
+  - Accounts: search, and deletion through the existing deletion pipeline, confirmed by typing the email.
+  - Community decks: Verify and Remove from Community.
+  - Log of admin actions.
+- **Verified decks:** `deck_publications.verified_at` and `verified_by`, guarded by a trigger so publishers can't set them; Verified badge on web and phone Community.
+
+**Validation:**
+- GitHub `checks` passed on #192.
+- `pnpm test:launch` 153/153 (the PGlite `auth.users` stand-in gained `last_sign_in_at`).
+- Typecheck, `typecheck:e2e`, eslint and web vitest 1534/1534.
+- Migration first tested in a rolled-back staging transaction.
+- Function bodies on production match staging (`md5(prosrc)` for `is_admin`, `guard_deck_verification` and `admin_search_users`).
+
+**Staging:** `dpl_DRrR1QF8uxtV6pBEoagDqv6Tnso2`, aliased to `deephaus-staging.vercel.app`.
+- `/login` 200 and serves the release id.
+- Admin APIs: 401 signed out, 404 for the signed-in test account (including `DELETE /api/admin/users/:id`).
+- Local dev against staging: an admin gets the authenticator set-up step.
+
+**Production:** `dpl_9osg3J1gxbTPec65k3Q5HZhe2p9h`, aliased to `www.deephaus.ai` and `beta.dekki.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200.
+- Admin APIs 401 signed out; `/admin` redirects to `/login`.
+- No 5xx on the new deployment in its first minutes.
+
+**Not tested:** the admin screens past the authenticator step, and the Verified badge rendering. Both need the founder's own authenticator, which wasn't enrolled during the release.
+
+Rollback reference: web `dpl_3bJtg2r28tnJ9XUT8n2CQXzn8VYk` (source `515ac2c5`, #191). The migration is additive; the old build ignores the new tables and columns.
