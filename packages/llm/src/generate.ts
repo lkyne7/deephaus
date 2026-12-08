@@ -37,23 +37,62 @@ export function generationModelFor(settings: GenerationSettings, config: LlmConf
   });
 }
 
+/**
+ * How long one section's request may take. A section normally answers in
+ * 10-20 s; without a limit a stalled request held a whole-book run at "almost
+ * done" for the provider's own ten minutes.
+ */
+const SECTION_REQUEST_TIMEOUT_MS = 120_000;
+
+type CardsResponse = { content?: string; tokenUsage: number; error?: string };
+
+/**
+ * Sends a request that must answer within `timeoutMs`, and once more if it
+ * stalls. A request that fails for any other reason comes back as it is.
+ *
+ * `deadline` is the run's own time limit: a request it ends comes back
+ * `paused`, which means "not written yet", not "failed".
+ */
+export async function requestWithStallRetry(
+  send: (signal: AbortSignal) => Promise<CardsResponse>,
+  timeoutMs: number,
+  deadline?: AbortSignal,
+): Promise<CardsResponse & { paused?: boolean }> {
+  let tokenUsage = 0;
+  const paused = () => ({ tokenUsage, error: "The run paused before this section was written.", paused: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (deadline?.aborted) return paused();
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const response = await send(deadline ? AbortSignal.any([timeout, deadline]) : timeout);
+    tokenUsage += response.tokenUsage;
+    if (response.error && deadline?.aborted) return paused();
+    if (!(response.error && timeout.aborted)) return { ...response, tokenUsage };
+  }
+  return { tokenUsage, error: "The model took too long on this section." };
+}
+
 async function requestCards(
   settings: GenerationSettings,
   config: LlmConfig,
   prompt: CardPrompt,
   temperature: number,
-): Promise<{ content?: string; tokenUsage: number; error?: string }> {
-  return requestJson(
-    generationModelFor(settings, config),
-    { openaiApiKey: config.apiKey, anthropicApiKey: config.anthropicApiKey },
-    {
-      system: prompt.system,
-      user: prompt.user,
-      schemaName: "flashcards",
-      schema: GENERATED_CARDS_JSON_SCHEMA,
-      temperature,
-    },
-  );
+  timeoutMs?: number,
+  deadline?: AbortSignal,
+): Promise<CardsResponse & { paused?: boolean }> {
+  const send = (signal?: AbortSignal) =>
+    requestJson(
+      generationModelFor(settings, config),
+      { openaiApiKey: config.apiKey, anthropicApiKey: config.anthropicApiKey },
+      {
+        system: prompt.system,
+        user: prompt.user,
+        schemaName: "flashcards",
+        schema: GENERATED_CARDS_JSON_SCHEMA,
+        temperature,
+        ...(signal ? { signal } : {}),
+      },
+    );
+  return timeoutMs ? requestWithStallRetry(send, timeoutMs, deadline) : send();
 }
 
 export interface GenerateFromChunksResult {
@@ -62,6 +101,8 @@ export interface GenerateFromChunksResult {
   detail?: string;
   /** Chunks with a model call that failed (rate limit, timeout, refusal), so they have fewer cards or none. */
   failedChunks?: number;
+  /** Indices of chunks this call did not write: it was stopped or paused first. */
+  unfinished?: number[];
 }
 
 /** Fix common model mistakes in Anki cloze syntax before validation. */
@@ -327,6 +368,18 @@ export interface ChunkRunHooks {
   onChunkCards?: (chunkIndex: number, cards: GeneratedCard[]) => Promise<void>;
   /** Checked before each chunk starts; true ends the run with what it has. */
   shouldStop?: () => Promise<boolean>;
+  /**
+   * Checked before each chunk starts; true means this call's time is nearly
+   * up. Chunks under way finish, the rest come back as `unfinished`.
+   */
+  shouldPause?: () => boolean;
+  /** Ends requests still under way; their chunks come back as `unfinished` too. */
+  deadline?: AbortSignal;
+  /**
+   * The card budget per chunk, when these chunks are one step of a longer
+   * run: the budget is the whole run's, not this step's.
+   */
+  passes?: GenerateChunkOptions[];
   /** What adaptive generation learned about the learner and the deck. */
   style?: GenerationStyle | null;
 }
@@ -336,14 +389,50 @@ export async function generateCardsFromChunk(
   settings: GenerationSettings,
   config: LlmConfig,
   opts: GenerateChunkOptions = {},
-): Promise<{ cards: GeneratedCard[]; tokenUsage: number; rejected: number; apiError?: string }> {
+  deadline?: AbortSignal,
+): Promise<{ cards: GeneratedCard[]; tokenUsage: number; rejected: number; apiError?: string; paused?: boolean }> {
   const prompt = chunkCardPrompt(chunk, settings, opts);
-  const response = await requestCards(settings, config, prompt, 0.3);
+  const response = await requestCards(settings, config, prompt, 0.3, SECTION_REQUEST_TIMEOUT_MS, deadline);
+  if (response.paused) return { cards: [], tokenUsage: response.tokenUsage, rejected: 0, paused: true };
   if (response.error) return { cards: [], tokenUsage: response.tokenUsage, rejected: 0, apiError: response.error };
   if (!response.content) return { cards: [], tokenUsage: response.tokenUsage, rejected: 0 };
 
   const parsed = parseChunkCards(response.content, chunk, settings, opts);
   return { ...parsed, tokenUsage: response.tokenUsage };
+}
+
+/** Sections written at once. Each is one model call, so this bounds the request rate. */
+const DEFAULT_CHUNK_CONCURRENCY = 8;
+
+function chunkConcurrency(env: Record<string, string | undefined> = process.env): number {
+  const set = Number(env.GENERATION_CHUNK_CONCURRENCY);
+  return Number.isInteger(set) && set >= 1 && set <= 16 ? set : DEFAULT_CHUNK_CONCURRENCY;
+}
+
+/**
+ * At most `max` items, taken a round at a time from each group (a section's
+ * cards, in order). Keeps coverage across a book when a run writes more than
+ * its limit: taking a prefix would silently drop the later chapters.
+ */
+export function selectForCoverage<T>(groups: T[][], max: number): Set<T> {
+  const selected = new Set<T>();
+  if (max <= 0) return selected;
+  const total = groups.reduce((count, group) => count + group.length, 0);
+  // More groups than the limit: one item each from groups spaced through the list.
+  const covered =
+    groups.length <= max
+      ? groups
+      : max === 1
+        ? [groups[0]!]
+        : Array.from({ length: max }, (_, index) => groups[Math.round((index * (groups.length - 1)) / (max - 1))]!);
+  const rounds = covered.reduce((most, group) => Math.max(most, group.length), 0);
+  for (let round = 0; round < rounds && selected.size < Math.min(total, max); round += 1) {
+    for (const group of covered) {
+      if (round < group.length) selected.add(group[round]!);
+      if (selected.size === max) break;
+    }
+  }
+  return selected;
 }
 
 export async function generateCardsFromChunks(
@@ -361,43 +450,65 @@ export async function generateCardsFromChunks(
   let failedChunks = 0;
 
   const requestedLabel = parseGenerationSettings(settings).cardTypes.join(" / ");
-  const passes = chunkGenerationPasses(chunks, settings);
+  const passes = hooks.passes ?? chunkGenerationPasses(chunks, settings);
 
   // Bound concurrent requests so a full book does not require one round trip
   // after another. Store results by input position to retain source order.
   const chunkResults: GeneratedCard[][] = Array.from({ length: chunks.length }, () => []);
   let cursor = 0;
   let completed = 0;
+  /** Positions written in full; the rest go back to the caller as unfinished. */
+  const written = new Set<number>();
   async function generateNextChunk() {
     for (;;) {
+      if (cursor >= chunks.length) return;
+      if (hooks.deadline?.aborted || hooks.shouldPause?.() || (await hooks.shouldStop?.())) return;
       const index = cursor++;
       if (index >= chunks.length) return;
-      if (await hooks.shouldStop?.()) return;
       const chunk = chunks[index]!;
       let chunkFailed = false;
+      let chunkPaused = false;
       for (const pass of passes) {
-        const { cards, tokenUsage: chunkTokens, rejected, apiError } =
-          await generateCardsFromChunk(chunk, settings, config, {
-            ...pass,
-            avoid: avoidWithEarlierPasses(hooks.avoidByChunk?.get(chunk.index), chunkResults[index]!),
-            style: hooks.style,
-          });
+        const { cards, tokenUsage: chunkTokens, rejected, apiError, paused } =
+          await generateCardsFromChunk(
+            chunk,
+            settings,
+            config,
+            {
+              ...pass,
+              avoid: avoidWithEarlierPasses(hooks.avoidByChunk?.get(chunk.index), chunkResults[index]!),
+              style: hooks.style,
+            },
+            hooks.deadline,
+          );
+        tokenUsage += chunkTokens;
+        if (paused) {
+          chunkPaused = true;
+          break;
+        }
         if (apiError) {
           apiErrors.push(apiError);
           chunkFailed = true;
         }
         wrongTypeCount += rejected;
         chunkResults[index]!.push(...cards);
-        tokenUsage += chunkTokens;
+      }
+      if (chunkPaused) {
+        // Written again from the start next time, so nothing half-done is kept.
+        chunkResults[index] = [];
+        return;
       }
       if (chunkFailed) failedChunks += 1;
       await hooks.onChunkCards?.(chunk.index, deduplicateCards(chunkResults[index]!));
+      written.add(index);
       completed += 1;
       onProgress?.(completed, chunks.length);
     }
   }
-  await Promise.all(Array.from({ length: Math.min(4, chunks.length) }, generateNextChunk));
+  await Promise.all(Array.from({ length: Math.min(chunkConcurrency(), chunks.length) }, generateNextChunk));
   for (const cards of chunkResults) allCards.push(...cards);
+  const unfinished = chunks.filter((_, position) => !written.has(position)).map((chunk) => chunk.index);
+  const leftOver = unfinished.length > 0 ? { unfinished } : {};
 
   const unique = deduplicateCards(allCards);
   // Keep coverage across the book when the model overshoots the target. Taking
@@ -408,23 +519,13 @@ export async function generateCardsFromChunks(
     group.push(card);
     groups.set(card.chunkIndex, group);
   }
-  const allGroups = [...groups.values()];
-  const coveredGroups = allGroups.length <= MAX_CARDS_PER_JOB ? allGroups
-    : Array.from({ length: MAX_CARDS_PER_JOB }, (_, index) =>
-        allGroups[Math.round(index * (allGroups.length - 1) / (MAX_CARDS_PER_JOB - 1))]!);
-  const selected = new Set<GeneratedCard>();
-  for (let round = 0; selected.size < Math.min(unique.length, MAX_CARDS_PER_JOB); round += 1) {
-    for (const group of coveredGroups) {
-      if (group[round]) selected.add(group[round]!);
-      if (selected.size === MAX_CARDS_PER_JOB) break;
-    }
-  }
+  const selected = selectForCoverage([...groups.values()], MAX_CARDS_PER_JOB);
   const deduped = unique.filter((card) => selected.has(card));
 
   // A run that wrote cards still says how many chunks it lost, so a gap in
   // coverage isn't reported as a full run.
   if (deduped.length > 0) {
-    return { cards: deduped, tokenUsage, ...(failedChunks > 0 ? { failedChunks } : {}) };
+    return { cards: deduped, tokenUsage, ...(failedChunks > 0 ? { failedChunks } : {}), ...leftOver };
   }
 
   const detailParts: string[] = [];
@@ -443,6 +544,7 @@ export async function generateCardsFromChunks(
     tokenUsage,
     detail: detailParts.length > 0 ? detailParts.join(" ") : undefined,
     ...(failedChunks > 0 ? { failedChunks } : {}),
+    ...leftOver,
   };
 }
 

@@ -1,3 +1,4 @@
+import { isProseDespiteVectors } from "./inspect.js";
 import { loadCanvasRuntime, loadPdfjsRuntime } from "./runtime.js";
 import type {
   ExtractedBlock,
@@ -16,12 +17,14 @@ type PositionedText = {
   italic: boolean;
 };
 
-type TextLine = {
+export type TextLine = {
   text: string;
   x: number;
   y: number;
   width: number;
   fontSize: number;
+  /** Every word on the line is bold. */
+  bold?: boolean;
   runs: Array<{ text: string; bold?: boolean; italic?: boolean }>;
 };
 
@@ -58,38 +61,71 @@ function buildLines(items: PositionedText[]): TextLine[] {
       };
     });
     const text = runs.map((run) => run.text).join("").trim();
+    const worded = line.filter((item) => item.text.trim());
     return {
       text,
       x: line[0]!.x,
       y: line[0]!.y,
       width: Math.max(...line.map((item) => item.x + item.width)) - line[0]!.x,
       fontSize: median(line.map((item) => item.fontSize)),
+      bold: worded.length > 0 && worded.every((item) => item.bold),
       runs,
     };
   });
 }
 
-function lineGroups(lines: TextLine[]): TextLine[][] {
+const LIST_ITEM = /^(?:[-•▪◦]|\d+[.)])\s+/;
+/** A bold line longer than this is emphasised prose, not a heading. */
+const MAX_HEADING_CHARS = 120;
+
+function percentile(values: number[], share: number): number {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))]!;
+}
+
+/**
+ * Lines grouped into paragraphs. A wide gap starts a new one, and so do the
+ * signs a tightly set book gives instead of a gap: a change of size, a bold
+ * heading line above body text, a line that moves in or out after the first
+ * (a first-line or hanging indent), and a line that follows one ending its
+ * sentence well short of the right edge. Without those, a page set with no
+ * space between paragraphs came out as one block with its headings inside.
+ */
+export function lineGroups(lines: TextLine[]): TextLine[][] {
+  const worded = lines.filter((line) => line.text);
+  const left = percentile(worded.map((line) => line.x), 0.1);
+  const right = percentile(worded.map((line) => line.x + line.width), 0.9);
+  const textWidth = Math.max(1, right - left);
   const groups: TextLine[][] = [];
-  for (const line of lines) {
-    if (!line.text) continue;
+  for (const line of worded) {
     const group = groups.at(-1);
     const previous = group?.at(-1);
-    const gap = previous ? previous.y - line.y : Number.POSITIVE_INFINITY;
-    const startsList = /^(?:[-•▪◦]|\d+[.)])\s+/.test(line.text);
-    const previousList = previous
-      ? /^(?:[-•▪◦]|\d+[.)])\s+/.test(previous.text)
-      : false;
-    if (
-      group &&
-      previous &&
-      gap <= Math.max(previous.fontSize, line.fontSize) * 1.7 &&
-      !startsList &&
-      !previousList
-    ) {
-      group.push(line);
-    } else {
+    if (!group || !previous) {
       groups.push([line]);
+      continue;
+    }
+    const size = Math.max(previous.fontSize, line.fontSize);
+    const gap = previous.y - line.y;
+    const wideGap = gap > size * 1.7;
+    const list = LIST_ITEM.test(line.text) || LIST_ITEM.test(previous.text);
+    const sizeChanged = Math.abs(previous.fontSize - line.fontSize) > size * 0.12;
+    const headingLine =
+      Boolean(previous.bold) !== Boolean(line.bold) &&
+      (previous.bold ? previous.text.length : line.text.length) <= MAX_HEADING_CHARS;
+    // The second line may sit left or right of the first; from the third on,
+    // a line that moves is the first line of the next paragraph.
+    // Lines of one paragraph start at exactly the same place, so even a
+    // third-of-an-em indent is a real one.
+    const indented = group.length >= 2 && Math.abs(line.x - previous.x) > Math.max(2.5, size * 0.25);
+    const afterShortLine =
+      previous.x + previous.width < right - textWidth * 0.18 &&
+      /[.!?:]["”’)\]]?$/.test(previous.text) &&
+      /^["“‘(\[]?[\p{Lu}\d]/u.test(line.text);
+    if (wideGap || list || sizeChanged || headingLine || indented || afterShortLine) {
+      groups.push([line]);
+    } else {
+      group.push(line);
     }
   }
   return groups;
@@ -131,10 +167,8 @@ function blocksFromLines(
       width: Math.min(pageWidth, Math.max(...group.map((line) => line.width))),
       height: Math.max(first.fontSize, first.y - group.at(-1)!.y + first.fontSize),
     };
-    if (group.every((line) => /^(?:[-•▪◦]|\d+[.)])\s+/.test(line.text))) {
-      const items = group.map((line) =>
-        line.text.replace(/^(?:[-•▪◦]|\d+[.)])\s+/, "").trim(),
-      );
+    if (group.every((line) => LIST_ITEM.test(line.text))) {
+      const items = group.map((line) => line.text.replace(LIST_ITEM, "").trim());
       return {
         id: `p${pageNumber}-b${order}`,
         kind: "list" as const,
@@ -146,7 +180,15 @@ function blocksFromLines(
         confidence: 0.92,
       };
     }
-    if (first.fontSize >= bodySize * 1.24 && text.length <= 180) {
+    // A heading is set larger than the body, or is a short bold line of its
+    // own that doesn't read as a sentence ("EPIDEMIOLOGY", "Table 10-5 ...").
+    const boldHeading =
+      group.length <= 2 &&
+      group.every((line) => line.bold) &&
+      text.length <= MAX_HEADING_CHARS &&
+      /\p{L}{2}/u.test(text) &&
+      !/[.!?,;]$/.test(text);
+    if ((first.fontSize >= bodySize * 1.24 && text.length <= 180) || boldHeading) {
       const level = first.fontSize >= bodySize * 1.75 ? 1 : first.fontSize >= bodySize * 1.45 ? 2 : 3;
       return {
         id: `p${pageNumber}-b${order}`,
@@ -185,7 +227,7 @@ type PdfPage = {
   getOperatorList(): Promise<{ fnArray: number[]; argsArray: unknown[][] }>;
   objs: { get(name: string, callback?: (value: unknown) => void): unknown };
   commonObjs: { get(name: string, callback?: (value: unknown) => void): unknown };
-  getViewport(options: { scale: number }): { width: number; height: number };
+  getViewport(options: { scale: number; offsetX?: number; offsetY?: number }): { width: number; height: number };
   render(options: Record<string, unknown>): { promise: Promise<void> };
 };
 
@@ -254,11 +296,12 @@ function getPdfObject(page: PdfPage, name: string): Promise<unknown> {
   });
 }
 
-async function imagePaintRefs(
-  page: PdfPage,
+type OperatorList = { fnArray: number[]; argsArray: unknown[][] };
+
+function imagePaintRefs(
+  operators: OperatorList,
   ops: Record<string, number>,
-): Promise<Array<{ object: string | PdfImageObject; matrix: Matrix }>> {
-  const operators = await page.getOperatorList();
+): Array<{ object: string | PdfImageObject; matrix: Matrix }> {
   const refs: Array<{ object: string | PdfImageObject; matrix: Matrix }> = [];
   const stack: Matrix[] = [];
   let matrix: Matrix = [...IDENTITY];
@@ -332,10 +375,29 @@ async function imageDataUrl(image: PdfImageObject): Promise<string | null> {
   return `data:image/png;base64,${canvas.toBuffer("image/png").toString("base64")}`;
 }
 
+/** Share of sampled pixels that must differ from white for a rendered page to count as having something on it. */
+const BLANK_PAGE_INK = 0.004;
+
+function isBlankCanvas(context: { getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } }, width: number, height: number): boolean {
+  const { data } = context.getImageData(0, 0, width, height);
+  let sampled = 0;
+  let ink = 0;
+  // Every 4th pixel of every 4th row is plenty to tell an empty page.
+  for (let y = 0; y < height; y += 4) {
+    for (let x = 0; x < width; x += 4) {
+      const i = (y * width + x) * 4;
+      sampled += 1;
+      if (765 - data[i]! - data[i + 1]! - data[i + 2]! > 90) ink += 1;
+    }
+  }
+  return sampled === 0 || ink / sampled < BLANK_PAGE_INK;
+}
+
 async function renderPageImage(
   page: PdfPage,
   pageNumber: number,
-): Promise<ExtractedBlock> {
+  options: { skipBlank?: boolean } = {},
+): Promise<ExtractedBlock | null> {
   const { createCanvas } = await loadCanvasRuntime();
   const base = page.getViewport({ scale: 1 });
   const scale = Math.min(2, PAGE_RENDER_MAX_WIDTH / base.width);
@@ -349,6 +411,7 @@ async function renderPageImage(
     canvasContext: context,
     viewport,
   }).promise;
+  if (options.skipBlank && isBlankCanvas(context, canvas.width, canvas.height)) return null;
   const id = `p${pageNumber}-render`;
   return {
     id,
@@ -372,6 +435,7 @@ async function extractPageImages(
   pageNumber: number,
   inspection: PdfPageInspection | undefined,
   ops: Record<string, number>,
+  operators: OperatorList,
 ): Promise<ExtractedBlock[]> {
   const [x0, y0, x1, y1] = page.view;
   const pageSize = {
@@ -383,7 +447,7 @@ async function extractPageImages(
   const pageArea = Math.max(1, pageSize.width * pageSize.height);
   const blocks: ExtractedBlock[] = [];
   let sawPageImage = false;
-  const refs = await imagePaintRefs(page, ops);
+  const refs = imagePaintRefs(operators, ops);
 
   for (const ref of refs) {
     const region = imageRegion(ref.matrix, pageSize);
@@ -418,13 +482,179 @@ async function extractPageImages(
     });
   }
 
+  // A page with no picture of its own is kept as a picture of the whole page
+  // only when that picture says something its text doesn't: a scan, a page
+  // that is nearly all drawing. A page of prose with rules and shaded boxes
+  // used to get one too, which put a screenshot of the same words above them
+  // on 688 pages of one textbook.
+  const textChars = inspection?.textChars ?? 0;
+  const vectorOps = inspection?.vectorOps ?? 0;
   const shouldRenderFallback =
     blocks.length === 0 &&
     (sawPageImage ||
-      (inspection?.textChars ?? 0) < 100 ||
-      (inspection?.vectorOps ?? 0) > 1600);
-  if (shouldRenderFallback) blocks.push(await renderPageImage(page, pageNumber));
+      textChars < 100 ||
+      (vectorOps > 1600 && !isProseDespiteVectors(textChars, vectorOps)));
+  if (shouldRenderFallback) {
+    const render = await renderPageImage(page, pageNumber, { skipBlank: true });
+    if (render) blocks.push(render);
+  }
   return blocks;
+}
+
+/**
+ * Each of these pages as one picture, keyed by page number. For pages the OCR
+ * service read badly as pictures: an ECG it cut into hundreds of tiles, a
+ * full-page figure it returned nothing for. Blank pages are left out.
+ */
+export async function renderPagesAsImages(
+  data: Uint8Array,
+  pageNumbers: number[],
+): Promise<Map<number, ExtractedBlock>> {
+  const rendered = new Map<number, ExtractedBlock>();
+  if (!pageNumbers.length) return rendered;
+  const { pdfjs, documentOptions } = await loadPdfjsRuntime();
+  const loadingTask = pdfjs.getDocument({ ...documentOptions, data: data.slice(), useSystemFonts: true });
+  const document = await loadingTask.promise;
+  try {
+    for (const pageNumber of pageNumbers) {
+      const page = await document.getPage(pageNumber);
+      const block = await renderPageImage(page as unknown as PdfPage, pageNumber, { skipBlank: true });
+      if (block) rendered.set(pageNumber, block);
+      page.cleanup();
+    }
+  } finally {
+    await loadingTask.destroy();
+  }
+  return rendered;
+}
+
+/** Longest edge of a re-cut figure, in pixels: sharp on a wide screen, still a small file. */
+const FIGURE_MAX_EDGE = 1200;
+/** Never enlarge past this (288 dpi); a tiny figure doesn't become a huge one. */
+const FIGURE_MAX_SCALE = 4;
+/** Room left around the reported box, in points, so a label on its edge isn't clipped. */
+const FIGURE_PADDING = 2;
+
+export type FigureRegion = {
+  pageNumber: number;
+  id: string;
+  /** The picture's box as fractions of its page (0–1). */
+  region: { x: number; y: number; width: number; height: number };
+};
+
+/** The key a re-cut figure is returned under. */
+export function figureRegionKey(pageNumber: number, id: string): string {
+  return `${pageNumber}:${id}`;
+}
+
+type RenderedFigure = { dataUrl: string; mime: string; width: number; height: number };
+
+/**
+ * Cuts figures out of the PDF itself, far sharper than the small crops an OCR
+ * service hands back (about 94 dpi). Each region is drawn on a canvas of its
+ * own size, so only that part of the page is painted. The document is opened
+ * once, on first use. Regions that come out blank, or fail, are left out: the
+ * caller keeps the crop it had.
+ */
+export function openFigureRenderer(data: Uint8Array): {
+  render(figures: FigureRegion[]): Promise<Map<string, RenderedFigure>>;
+  close(): Promise<void>;
+} {
+  type Opened = {
+    document: { getPage(pageNumber: number): Promise<{ cleanup(): void }> };
+    destroy(): Promise<void>;
+    createCanvas: Awaited<ReturnType<typeof loadCanvasRuntime>>["createCanvas"];
+  };
+  let opened: Promise<Opened> | null = null;
+  const open = () =>
+    (opened ??= (async () => {
+      const [{ pdfjs, documentOptions }, { createCanvas }] = await Promise.all([
+        loadPdfjsRuntime(),
+        loadCanvasRuntime(),
+      ]);
+      const loadingTask = pdfjs.getDocument({ ...documentOptions, data: data.slice(), useSystemFonts: true });
+      const document = await loadingTask.promise;
+      return { document, destroy: async () => void (await loadingTask.destroy()), createCanvas };
+    })());
+
+  return {
+    async render(figures) {
+      const rendered = new Map<string, RenderedFigure>();
+      if (!figures.length) return rendered;
+      const byPage = new Map<number, FigureRegion[]>();
+      for (const figure of figures) {
+        byPage.set(figure.pageNumber, [...(byPage.get(figure.pageNumber) ?? []), figure]);
+      }
+      const { document, createCanvas } = await open();
+      for (const [pageNumber, pageFigures] of byPage) {
+        try {
+          const loaded = await document.getPage(pageNumber);
+          const page = loaded as unknown as PdfPage;
+          const base = page.getViewport({ scale: 1 });
+          for (const figure of pageFigures) {
+            const left = Math.max(0, figure.region.x * base.width - FIGURE_PADDING);
+            const top = Math.max(0, figure.region.y * base.height - FIGURE_PADDING);
+            const width = Math.min(base.width - left, figure.region.width * base.width + FIGURE_PADDING * 2);
+            const height = Math.min(base.height - top, figure.region.height * base.height + FIGURE_PADDING * 2);
+            if (width < 8 || height < 8) continue;
+            const scale = Math.min(FIGURE_MAX_SCALE, FIGURE_MAX_EDGE / Math.max(width, height));
+            const canvas = createCanvas(Math.ceil(width * scale), Math.ceil(height * scale));
+            const context = canvas.getContext("2d");
+            context.fillStyle = "#ffffff";
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({
+              canvas,
+              canvasContext: context,
+              viewport: page.getViewport({ scale, offsetX: -left * scale, offsetY: -top * scale }),
+            }).promise;
+            if (isBlankCanvas(context, canvas.width, canvas.height)) continue;
+            rendered.set(figureRegionKey(pageNumber, figure.id), {
+              dataUrl: `data:image/jpeg;base64,${canvas.toBuffer("image/jpeg", 86).toString("base64")}`,
+              mime: "image/jpeg",
+              width: canvas.width,
+              height: canvas.height,
+            });
+          }
+          loaded.cleanup();
+        } catch {
+          // This page's figures keep the crops they came with.
+        }
+      }
+      return rendered;
+    },
+    async close() {
+      if (!opened) return;
+      const current = opened;
+      opened = null;
+      await current.then((value) => value.destroy()).catch(() => undefined);
+    },
+  };
+}
+
+/** Whether a font is bold or italic, from its real name ("Times-BoldItalic"), not pdf.js's internal id. */
+function fontStyle(
+  page: PdfPage,
+  fontName: string,
+  family: string | undefined,
+  cache: Map<string, { bold: boolean; italic: boolean }>,
+): { bold: boolean; italic: boolean } {
+  const cached = cache.get(fontName);
+  if (cached) return cached;
+  let realName = "";
+  try {
+    // Throws while the font is still loading; the page's operator list has been read by now.
+    realName = (page.commonObjs.get(fontName) as { name?: string } | null)?.name ?? "";
+  } catch {
+    realName = "";
+  }
+  const label = `${realName} ${fontName} ${family ?? ""}`;
+  const style = {
+    bold: /bold|black|heavy|semibold|demi/i.test(label),
+    italic: /italic|oblique/i.test(label),
+  };
+  // An unresolved font isn't remembered, so a later item can still find its name.
+  if (realName) cache.set(fontName, style);
+  return style;
 }
 
 export async function extractLocalPages(
@@ -457,13 +687,23 @@ export async function extractLocalPages(
       const pageNumber = queue.shift();
       if (pageNumber == null) return;
       const page = await document.getPage(pageNumber);
-      const content = await page.getTextContent();
+      // The operator list is read first: it loads the page's fonts, whose real
+      // names say which text is bold, and it is what the pictures are found in.
+      const [content, operators] = await Promise.all([
+        page.getTextContent(),
+        page.getOperatorList() as Promise<OperatorList>,
+      ]);
       const viewport = page.getViewport({ scale: 1 });
+      const fontStyles = new Map<string, { bold: boolean; italic: boolean }>();
       const items: PositionedText[] = content.items.flatMap((item) => {
         if (!("str" in item) || !item.str.trim()) return [];
         const transform = item.transform;
-        const style = content.styles[item.fontName];
-        const fontLabel = `${item.fontName} ${style?.fontFamily ?? ""}`;
+        const style = fontStyle(
+          page as unknown as PdfPage,
+          item.fontName,
+          content.styles[item.fontName]?.fontFamily,
+          fontStyles,
+        );
         return [
           {
             text: item.str,
@@ -475,8 +715,8 @@ export async function extractLocalPages(
               Math.abs(transform[0] ?? 0),
               Math.abs(transform[3] ?? 0),
             ),
-            bold: /bold|black|semibold|demi/i.test(fontLabel),
-            italic: /italic|oblique/i.test(fontLabel),
+            bold: style.bold,
+            italic: style.italic,
           },
         ];
       });
@@ -493,6 +733,7 @@ export async function extractLocalPages(
           pageNumber,
           inspection,
           OPS as unknown as Record<string, number>,
+          operators,
         );
         blocks.push(...imageBlocks);
         blocks.sort(

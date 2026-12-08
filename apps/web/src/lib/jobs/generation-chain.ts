@@ -2,7 +2,9 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { GenerationSettings } from "@deephaus/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { assertCanStartGeneration } from "@/lib/jobs/source-with-generation";
-import { insertGenerationJob, processJobSafely, runGenerationJob } from "@/lib/jobs/run-generation";
+import { insertGenerationJob, runGenerationJob } from "@/lib/jobs/run-generation";
+import type { GenerationRunState } from "@/lib/jobs/run-state";
+import { runGenerationStepsInBackground, selfOrigin, type StepOptions } from "@/lib/jobs/run-steps";
 import { createServiceClient } from "@/lib/supabase/server";
 
 /**
@@ -19,6 +21,10 @@ import { createServiceClient } from "@/lib/supabase/server";
  * its own internal route (signed per job), so a long run never has to fit in
  * the time of the request that started it. Where that call can't be made,
  * the job is processed in the current call instead.
+ *
+ * A long source is itself written in steps, each in a call of its own
+ * (lib/jobs/run-steps.ts), so the call that starts a job is often not the one
+ * that ends it. The next source is started by whichever call ends the job.
  */
 
 const RUN_PATH = "/api/internal/generation/run";
@@ -61,12 +67,42 @@ export async function claimPendingJob(service: SupabaseClient, jobId: string): P
   return Boolean(data);
 }
 
+/**
+ * Where a job asks for its next step, given where this server was reached.
+ * That call carries the internal secret, so it only goes to an address the
+ * server is configured with (see `selfOrigin`).
+ */
+export function stepOriginFor(origin: string | undefined): string | null {
+  let host: string | null = null;
+  try {
+    host = origin ? new URL(origin).host : null;
+  } catch {
+    host = null;
+  }
+  return selfOrigin(host);
+}
+
+/**
+ * Run a job's steps from here and, when the job ends in this call, start the
+ * next source of its run. A job handed to another call for its next step is
+ * left alone: that call does the same when it ends the job.
+ */
+export async function runJobThenContinueChain(
+  jobId: string,
+  options: StepOptions,
+  stepOrigin: string | null,
+  chainOrigin: string | undefined,
+  resume?: GenerationRunState | null,
+): Promise<void> {
+  const ended = await runGenerationStepsInBackground(jobId, options, stepOrigin, resume);
+  if (ended) await continueGenerationChain(jobId, chainOrigin);
+}
+
 /** Process a waiting job that was claimed here, then start the next source of its run. */
 export async function processClaimedJob(jobId: string, origin: string | undefined): Promise<void> {
   const service = createServiceClient();
   if (!(await claimPendingJob(service, jobId))) return;
-  await processJobSafely(jobId, service);
-  await continueGenerationChain(jobId, origin);
+  await runJobThenContinueChain(jobId, {}, stepOriginFor(origin), origin);
 }
 
 /**

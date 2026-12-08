@@ -12,6 +12,8 @@ export type GenerationChoice = {
   detailLevel: DetailLevel;
   qualityLevel: QualityLevel;
   cardTypes: CardMix[];
+  /** Also make image-occlusion cards from a source's labelled diagrams. */
+  imageOcclusion: boolean;
   focusPreset: FocusPreset;
   clozeHints: boolean;
   /** Write lists and sequences as one-by-one cloze cards. */
@@ -24,6 +26,7 @@ export const DEFAULT_GENERATION_CHOICE: GenerationChoice = {
   detailLevel: "medium",
   qualityLevel: "medium",
   cardTypes: ["basic"],
+  imageOcclusion: false,
   focusPreset: DEFAULT_FOCUS_PRESET,
   clozeHints: true,
   clozeOneByOne: false,
@@ -39,6 +42,7 @@ export function choiceFromSettings(raw: unknown, fallbackFocus: FocusPreset): Ge
     detailLevel: parsed.detailLevel,
     qualityLevel: parsed.qualityLevel,
     cardTypes: parsed.cardTypes.length > 0 ? parsed.cardTypes : ["basic"],
+    imageOcclusion: parsed.autoImageOcclusion,
     focusPreset: parsed.focusPreset ?? fallbackFocus,
     clozeHints: parsed.clozeHints,
     clozeOneByOne: parsed.clozeOneByOne,
@@ -66,5 +70,6 @@ export function writeNewDeckChoice(choice: GenerationChoice): void {
 
 /** Fields the deck PATCH accepts; `cardMix` keeps older clients reading the right type. */
 export function choiceSettingsPatch(choice: GenerationChoice) {
-  return { ...choice, cardMix: choice.cardTypes[0] ?? "basic" };
+  const { imageOcclusion, ...settings } = choice;
+  return { ...settings, autoImageOcclusion: imageOcclusion, cardMix: choice.cardTypes[0] ?? "basic" };
 }

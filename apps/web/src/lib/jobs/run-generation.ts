@@ -12,33 +12,10 @@ import {
   releaseAiCredits,
   reserveAiCredits,
 } from "@/lib/credits/service";
-import { processGenerationJob } from "@/lib/jobs/processor";
+import { runGenerationSteps, selfOrigin } from "@/lib/jobs/run-steps";
 import { recordRunInstruction } from "@/lib/generation-style/service";
 import { titleFromText } from "@/lib/sources/text-title";
-import { createServiceClient } from "@/lib/supabase/server";
-import { continueGenerationChain } from "@/lib/jobs/generation-chain";
-
-/** Process a job, marking it failed if processing throws before it could close itself. */
-export async function processJobSafely(
-  jobId: string,
-  service: SupabaseClient,
-  processOptions: { chunkIndices?: number[]; scopeText?: string } = {},
-): Promise<void> {
-  try {
-    await processGenerationJob(jobId, service, processOptions);
-  } catch (err) {
-    console.error("[generation] processing failed", err);
-    await service
-      .from("generation_jobs")
-      .update({
-        status: "failed",
-        progress: 100,
-        error: err instanceof Error ? err.message : "Generation failed",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", jobId);
-  }
-}
+import { runJobThenContinueChain } from "@/lib/jobs/generation-chain";
 
 export async function createTextSource(
   supabase: SupabaseClient,
@@ -299,6 +276,17 @@ export async function insertGenerationJob(
   return job;
 }
 
+/** The host the current request named, when there is a request. */
+async function requestHost(): Promise<string | null> {
+  try {
+    const { headers } = await import("next/headers");
+    const list = await headers();
+    return list.get("x-forwarded-host") ?? list.get("host");
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Create a generation job and process it. With `{ async: true }` the job is
  * processed in the background (Next.js `after`) and this returns immediately
@@ -322,18 +310,14 @@ export async function runGenerationJob(
 
   if (options?.async) {
     const jobId = job.id as string;
-    after(async () => {
-      const service = createServiceClient();
-      await processJobSafely(jobId, service, processOptions);
-      // A run over several sources goes on to its next source here, not in the page.
-      if (options.chain?.queuedSourceIds.length) {
-        await continueGenerationChain(jobId, options.origin);
-      }
-    });
+    // A long source is written in steps, each in its own server call; whichever
+    // call ends the job goes on to the next source of a run over several.
+    const stepOrigin = selfOrigin(await requestHost());
+    after(() => runJobThenContinueChain(jobId, processOptions, stepOrigin, options.origin));
     return { job, cards: [] as unknown[] };
   }
 
-  await processGenerationJob(job.id, supabase, processOptions);
+  await runGenerationSteps(job.id, supabase, processOptions, null);
 
   const { data: updatedJob } = await supabase
     .from("generation_jobs")

@@ -169,7 +169,8 @@ export function GenerationProgress({
       {previews.length > 0 ? (
         <ul className="dhc-gen__cards" aria-label="Newest cards">
           <AnimatePresence initial={false}>
-            {previews.slice(0, 3).map((text) => (
+            {/* Two sections of a book can write the same question; a row is keyed by its text. */}
+            {[...new Set(previews)].slice(0, 3).map((text) => (
               <m.li
                 key={text}
                 layout={!reducedMotion}

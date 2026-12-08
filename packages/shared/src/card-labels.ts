@@ -39,6 +39,18 @@ export const GENERATION_CARD_TYPE_OPTIONS: Array<{
   },
 ];
 
+/**
+ * The picture card type offered beside the text types when generating. It is
+ * not a text type: turning it on makes cards from the labelled diagrams in a
+ * source, on top of whichever text cards are chosen.
+ */
+export const IMAGE_OCCLUSION_GENERATION_OPTION = {
+  label: "Image Occlusion",
+  shortLabel: "Occlusion",
+  description: "Turn labelled diagrams in your sources into cards that hide one label at a time.",
+  icon: "ri-image-line",
+} as const;
+
 export const DETAIL_LEVEL_OPTIONS: Array<{ value: DetailLevel; label: string }> = [
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },

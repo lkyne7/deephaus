@@ -1,11 +1,12 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   CARD_MODEL_NAME,
   DETAIL_LEVEL_OPTIONS,
   FOCUS_PRESET_OPTIONS,
   GENERATION_CARD_TYPE_OPTIONS,
+  IMAGE_OCCLUSION_GENERATION_OPTION,
   QUALITY_LEVEL_OPTIONS,
   detailLevelLabel,
   focusPresetOption,
@@ -24,6 +25,9 @@ export type GenerationControls = {
   onQualityLevelChange: (level: QualityLevel) => void;
   selectedTypes: Set<GenerationCardType>;
   onToggleCardType: (type: GenerationCardType) => void;
+  /** Also make image-occlusion cards from the labelled diagrams in a source. */
+  imageOcclusion: boolean;
+  onImageOcclusionChange: (next: boolean) => void;
   focusPreset: FocusPreset;
   onFocusPresetChange: (preset: FocusPreset) => void;
   clozeHints: boolean;
@@ -60,10 +64,32 @@ const FLYOUT_GAP = 4;
 /** Matches `.dhc-menu` padding, so the panel's first choice lines up with its row. */
 const FLYOUT_PADDING = 6;
 
-function typeLabels(controls: Pick<GenerationControls, "selectedTypes">) {
-  return GENERATION_CARD_TYPE_OPTIONS.filter((o) => controls.selectedTypes.has(o.value)).map((o) =>
-    o.value === "cloze" ? "Blanks" : o.label,
+/** Whether this account's plan makes occlusion cards; asked once per page. */
+let occlusionPlanCheck: Promise<boolean> | null = null;
+
+function occlusionOnPlan(): Promise<boolean> {
+  occlusionPlanCheck ??= fetch("/api/billing/status", { credentials: "include" })
+    .then((response) => response.json())
+    .then((status: { features?: { automaticOcclusion?: boolean } }) => status?.features?.automaticOcclusion !== false)
+    // If billing can't be read, offer it; generation still checks the plan.
+    .catch(() => true);
+  return occlusionPlanCheck;
+}
+
+function typeLabels(controls: Pick<GenerationControls, "selectedTypes" | "imageOcclusion">) {
+  const labels: string[] = GENERATION_CARD_TYPE_OPTIONS.filter((o) => controls.selectedTypes.has(o.value)).map(
+    (o) => (o.value === "cloze" ? "Blanks" : o.label),
   );
+  if (controls.imageOcclusion) labels.push(IMAGE_OCCLUSION_GENERATION_OPTION.shortLabel);
+  return labels;
+}
+
+/** The Card types row's value: "Both" text types, "All" three, else by name. */
+function typeSummaryLabel(labels: string[], imageOcclusion: boolean): string {
+  if (labels.length === 0) return "None";
+  if (labels.length === GENERATION_CARD_TYPE_OPTIONS.length + 1) return "All";
+  if (labels.length === 2 && !imageOcclusion) return "Both";
+  return labels.join(" + ");
 }
 
 /**
@@ -109,10 +135,20 @@ export function CardSettingsMenu({
   const flyoutRef = useRef<HTMLDivElement>(null);
   const flyoutAnchorRef = useRef<HTMLButtonElement | null>(null);
 
+  const [occlusionAllowed, setOcclusionAllowed] = useState(true);
+  useEffect(() => {
+    let current = true;
+    void occlusionOnPlan().then((allowed) => {
+      if (current) setOcclusionAllowed(allowed);
+    });
+    return () => {
+      current = false;
+    };
+  }, []);
+
   const quality = QUALITY_LEVEL_OPTIONS.find((o) => o.value === controls.qualityLevel)!;
   const labels = typeLabels(controls);
-  const typeSummary =
-    controls.selectedTypes.size === GENERATION_CARD_TYPE_OPTIONS.length ? "Both" : (labels[0] ?? "None");
+  const typeSummary = typeSummaryLabel(labels, controls.imageOcclusion);
   const clozeSelected = controls.selectedTypes.has("cloze");
 
   function openSubmenu(view: SubmenuView, row: HTMLButtonElement, focusFirst: boolean) {
@@ -207,25 +243,40 @@ export function CardSettingsMenu({
         />
       ));
     }
-    return GENERATION_CARD_TYPE_OPTIONS.map((option) => {
-      const selected = controls.selectedTypes.has(option.value);
-      const lastOne = selected && controls.selectedTypes.size === 1;
-      return (
-        <OptionItem
-          key={option.value}
-          role="menuitemcheckbox"
-          icon={option.icon}
-          label={option.label}
-          description={option.description}
-          checked={selected}
-          locked={lastOne}
-          lockedHint="Keep at least one card type."
-          onClick={() => {
-            if (!lastOne) controls.onToggleCardType(option.value);
-          }}
-        />
-      );
-    });
+    return [
+      ...GENERATION_CARD_TYPE_OPTIONS.map((option) => {
+        const selected = controls.selectedTypes.has(option.value);
+        const lastOne = selected && controls.selectedTypes.size === 1;
+        return (
+          <OptionItem
+            key={option.value}
+            role="menuitemcheckbox"
+            icon={option.icon}
+            label={option.label}
+            description={option.description}
+            checked={selected}
+            locked={lastOne}
+            lockedHint="Keep at least one of Front/Back and Fill-in-the-Blank."
+            onClick={() => {
+              if (!lastOne) controls.onToggleCardType(option.value);
+            }}
+          />
+        );
+      }),
+      <OptionItem
+        key="image-occlusion"
+        role="menuitemcheckbox"
+        icon={IMAGE_OCCLUSION_GENERATION_OPTION.icon}
+        label={IMAGE_OCCLUSION_GENERATION_OPTION.label}
+        description={IMAGE_OCCLUSION_GENERATION_OPTION.description}
+        checked={controls.imageOcclusion && occlusionAllowed}
+        locked={!occlusionAllowed}
+        lockedHint="Image Occlusion cards need the Plus plan."
+        onClick={() => {
+          if (occlusionAllowed) controls.onImageOcclusionChange(!controls.imageOcclusion);
+        }}
+      />,
+    ];
   }
 
   const settingRows: Array<{ view: SubmenuView; icon: string; value: string }> = [

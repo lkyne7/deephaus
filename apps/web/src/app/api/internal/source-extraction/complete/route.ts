@@ -12,6 +12,9 @@ import {
 } from "@/lib/credits/service";
 import { createServiceClient } from "@/lib/supabase/server";
 
+// The source's cards are written after the response, in steps that each assume 300 s (lib/jobs/run-state.ts).
+export const maxDuration = 300;
+
 const bodySchema = z.object({ extraction_job_id: z.string().uuid() });
 
 function authorized(request: Request): boolean {

@@ -59,7 +59,7 @@ export async function downloadPdf(
 }
 
 /** Image uploads in flight at once. */
-const IMAGE_UPLOAD_CONCURRENCY = 6;
+const IMAGE_UPLOAD_CONCURRENCY = 12;
 
 export async function persistExtractedImages(
   supabase: SupabaseClient,

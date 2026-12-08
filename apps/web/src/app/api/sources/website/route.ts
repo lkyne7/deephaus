@@ -18,7 +18,8 @@ import {
   fetchAndExtractWebsite,
 } from "@/lib/websites/fetch-and-extract";
 
-export const maxDuration = 60;
+// The page's cards are written after the response, in steps that each assume 300 s (lib/jobs/run-state.ts).
+export const maxDuration = 300;
 
 const bodySchema = z
   .object({

@@ -76,4 +76,14 @@ describe("running-job queries past the API's 1,000-row cap", () => {
     expect(updates).toMatchObject([{ id: "stuck", patch: { status: "failed" } }]);
     expect(releaseAiCredits).toHaveBeenCalledWith({ userId: "user-1", idempotencyKey: "generation:stuck" });
   });
+
+  it("also frees what a cut-off run held for picture cards, and copes when it held nothing", async () => {
+    const stuck: Job = { id: "stuck", status: "generating", updated_at: longAgo, credit_transaction_id: null };
+    const { client } = jobsTable([stuck]);
+    vi.mocked(releaseAiCredits).mockClear();
+    vi.mocked(releaseAiCredits).mockRejectedValueOnce(new Error("AI usage record not found."));
+    await expect(reconcileStuckJobs(client, "user-1")).resolves.toBe(1);
+    expect(releaseAiCredits).toHaveBeenCalledTimes(1);
+    expect(releaseAiCredits).toHaveBeenCalledWith({ userId: "user-1", idempotencyKey: "generation-occlusion:stuck" });
+  });
 });

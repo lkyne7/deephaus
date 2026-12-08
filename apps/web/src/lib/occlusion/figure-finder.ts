@@ -20,7 +20,7 @@ export type SourceFiguresResult = {
   done: boolean;
 };
 
-type FigureRow = {
+export type FigureRow = {
   image_url: string;
   labels: number;
   is_diagram: boolean;
@@ -71,7 +71,7 @@ export function ownedImageDownloadUrl(imageUrl: string, userId: string, supabase
   return `${origin.origin}${prefix}${path.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-async function download(url: string): Promise<Buffer> {
+export async function downloadFigure(url: string): Promise<Buffer> {
   const response = await fetch(url, { redirect: "error" });
   if (!response.ok) throw new Error(`Could not load the picture (${response.status}).`);
   const declared = Number(response.headers.get("content-length") ?? "0");
@@ -104,7 +104,10 @@ async function loadSource(supabase: SupabaseClient, sourceId: string, userId: st
   return data as { id: string; edited_content: unknown } | null;
 }
 
-async function loadRows(supabase: SupabaseClient, sourceId: string): Promise<Map<string, FigureRow>> {
+export async function loadSourceFigureRows(
+  supabase: SupabaseClient,
+  sourceId: string,
+): Promise<Map<string, FigureRow>> {
   const rows = new Map<string, FigureRow>();
   // Pages of 1,000, the API's row cap; a textbook can have well over that many pictures.
   for (let from = 0; ; from += 1000) {
@@ -120,6 +123,90 @@ async function loadRows(supabase: SupabaseClient, sourceId: string): Promise<Map
   return rows;
 }
 
+/** Read one picture, save what the finder learned about it, and hand the row back. */
+async function readAndSaveFigure(
+  supabase: SupabaseClient,
+  session: OcrSession,
+  sourceId: string,
+  userId: string,
+  url: string,
+  supabaseUrl: string,
+): Promise<FigureRow> {
+  let row: Record<string, unknown>;
+  try {
+    const downloadUrl = ownedImageDownloadUrl(url, userId, supabaseUrl);
+    if (!downloadUrl) throw new Error("Picture is not stored with this account.");
+    const score = await scoreFigure(session, await downloadFigure(downloadUrl));
+    row = score
+      ? {
+          labels: score.labels,
+          words: score.words,
+          drawing: score.drawing,
+          is_diagram: score.isDiagram,
+          sample: score.sample,
+          error: null,
+        }
+      : { error: "Picture could not be read." };
+  } catch (error) {
+    row = { error: error instanceof Error ? error.message.slice(0, 200) : "Picture could not be read." };
+  }
+  const record = {
+    source_id: sourceId,
+    image_url: url,
+    labels: 0,
+    words: 0,
+    drawing: 0,
+    is_diagram: false,
+    sample: [] as string[],
+    ...row,
+    scanned_at: new Date().toISOString(),
+  };
+  const { error } = await supabase.from("source_figures").upsert(record, { onConflict: "source_id,image_url" });
+  if (error) throw new Error(error.message);
+  return {
+    image_url: url,
+    labels: record.labels as number,
+    is_diagram: record.is_diagram as boolean,
+    sample: record.sample as string[],
+  };
+}
+
+/**
+ * Read the given pictures of a source that the finder hasn't looked at yet,
+ * a few at a time, until `shouldStop` says so. Returns every row it knows for
+ * the source afterwards. Free: OCR only. A picture that can't be read is
+ * recorded as not a diagram; a failure to save ends the pass quietly.
+ */
+export async function scoreSourceFigureUrls(
+  supabase: SupabaseClient,
+  sourceId: string,
+  userId: string,
+  urls: string[],
+  options: { supabaseUrl: string; concurrency?: number; shouldStop: () => boolean },
+): Promise<Map<string, FigureRow>> {
+  const rows = await loadSourceFigureRows(supabase, sourceId);
+  const queue = [...new Set(urls)].filter((url) => !rows.has(url));
+  if (queue.length === 0) return rows;
+  let next = 0;
+  const worker = async () => {
+    let session: OcrSession | null = null;
+    try {
+      session = await createOcrSession();
+      while (next < queue.length && !options.shouldStop()) {
+        const url = queue[next++]!;
+        rows.set(url, await readAndSaveFigure(supabase, session, sourceId, userId, url, options.supabaseUrl));
+      }
+    } catch (error) {
+      console.warn("[figure-finder] scoring stopped early:", error instanceof Error ? error.message : error);
+    } finally {
+      await session?.close().catch(() => undefined);
+    }
+  };
+  const workers = Math.max(1, Math.min(options.concurrency ?? 2, queue.length));
+  await Promise.all(Array.from({ length: workers }, worker));
+  return rows;
+}
+
 /** What the finder knows about a source's pictures, without reading any. Null when the source isn't the user's. */
 export async function getSourceFigures(
   supabase: SupabaseClient,
@@ -128,7 +215,7 @@ export async function getSourceFigures(
 ): Promise<SourceFiguresResult | null> {
   const source = await loadSource(supabase, sourceId, userId);
   if (!source) return null;
-  return toResult(sourceDocumentImageUrls(source.edited_content), await loadRows(supabase, sourceId));
+  return toResult(sourceDocumentImageUrls(source.edited_content), await loadSourceFigureRows(supabase, sourceId));
 }
 
 /**
@@ -146,7 +233,7 @@ export async function scanSourceFigures(
   const source = await loadSource(supabase, sourceId, userId);
   if (!source) return null;
   const urls = sourceDocumentImageUrls(source.edited_content);
-  const rows = await loadRows(supabase, sourceId);
+  const rows = await loadSourceFigureRows(supabase, sourceId);
 
   const inDocument = new Set(urls);
   const preferred = (options.prefer ?? []).filter((url) => inDocument.has(url));
@@ -159,43 +246,7 @@ export async function scanSourceFigures(
     for (const url of queue) {
       // Out of time, or nobody is waiting for the answer any more.
       if (Date.now() - started > options.budgetMs || options.signal?.aborted) break;
-      let row: Record<string, unknown>;
-      try {
-        const downloadUrl = ownedImageDownloadUrl(url, userId, options.supabaseUrl);
-        if (!downloadUrl) throw new Error("Picture is not stored with this account.");
-        const score = await scoreFigure(session, await download(downloadUrl));
-        row = score
-          ? {
-              labels: score.labels,
-              words: score.words,
-              drawing: score.drawing,
-              is_diagram: score.isDiagram,
-              sample: score.sample,
-              error: null,
-            }
-          : { error: "Picture could not be read." };
-      } catch (error) {
-        row = { error: error instanceof Error ? error.message.slice(0, 200) : "Picture could not be read." };
-      }
-      const record = {
-        source_id: sourceId,
-        image_url: url,
-        labels: 0,
-        words: 0,
-        drawing: 0,
-        is_diagram: false,
-        sample: [] as string[],
-        ...row,
-        scanned_at: new Date().toISOString(),
-      };
-      const { error } = await supabase.from("source_figures").upsert(record, { onConflict: "source_id,image_url" });
-      if (error) throw new Error(error.message);
-      rows.set(url, {
-        image_url: url,
-        labels: record.labels as number,
-        is_diagram: record.is_diagram as boolean,
-        sample: record.sample as string[],
-      });
+      rows.set(url, await readAndSaveFigure(supabase, session, sourceId, userId, url, options.supabaseUrl));
     }
   } finally {
     await session?.close();

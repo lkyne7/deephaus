@@ -14,7 +14,8 @@ import { detectOcclusionRectsByOcr } from "./ocr";
  */
 export const AUTO_OCCLUSION_CREDITS = 4;
 
-function occlusionKeys() {
+/** Model keys for label detection, or null in mock mode or when none is set. */
+export function occlusionKeys() {
   if (process.env.DEEPHAUS_USE_MOCK_LLM === "true") return null;
   const keys = {
     openaiApiKey: process.env.OPENAI_API_KEY || undefined,

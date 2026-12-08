@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { extractMistralPages } from "../mistral.js";
+import { extractMistralPages, inlineMathDollars, isOcrCommentary } from "../mistral.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -158,5 +158,93 @@ describe("Mistral OCR adapter", () => {
       latex:
         "\\operatorname{Attention}(Q,K,V)=\\operatorname{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V \\tag{1}",
     });
+  });
+});
+
+describe("Mistral OCR structure", () => {
+  const read = async (page: Record<string, unknown>) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      pages: [{ index: 0, ...page }],
+    }), { status: 200 })));
+    const [result] = await extractMistralPages({ documentUrl: "https://example.test/book.pdf",
+      pageNumbers: [1], inspections: [], apiKey: "test-key" });
+    return result!;
+  };
+
+  it("takes a heading's level from its markdown marker", async () => {
+    const page = await read({
+      markdown: "# Cardiology\n\n## Heart failure\n\n#### Staging",
+      blocks: [
+        { type: "heading", content: "# Cardiology" },
+        { type: "heading", content: "## Heart failure" },
+        { type: "heading", content: "#### Staging" },
+        { type: "heading", content: "No marker" },
+      ],
+    });
+    expect(page.blocks.map((block) => block.level)).toEqual([1, 2, 3, 2]);
+  });
+
+  it("keeps the text of a page whose only blocks are pictures, with each picture in place", async () => {
+    const page = await read({
+      markdown: "## Anatomy\n\nThe heart has four chambers.\n\n![img-0.jpeg](img-0.jpeg)\n\nBlood leaves by the aorta.",
+      images: [{ id: "img-0.jpeg", image_base64: "AAAA", mime_type: "image/jpeg" }],
+    });
+    expect(page.blocks.map((block) => block.kind)).toEqual(["heading", "paragraph", "image", "paragraph"]);
+    expect(page.blocks[3]?.text).toContain("aorta");
+  });
+
+  it("records where each picture sits on its page, as fractions of the page", async () => {
+    const page = await read({
+      markdown: "![img-0.jpeg](img-0.jpeg)",
+      dimensions: { dpi: 94, width: 800, height: 1000 },
+      images: [{ id: "img-0.jpeg", image_base64: "AAAA", top_left_x: 80, top_left_y: 100, bottom_right_x: 400, bottom_right_y: 350 }],
+    });
+    expect(page.blocks[0]?.image?.region).toEqual({ x: 0.1, y: 0.1, width: 0.4, height: 0.25 });
+  });
+
+  it("writes inline maths with dollar signs, as documents and cards read it", async () => {
+    expect(inlineMathDollars("Fig. 1.7 Na \\( ^{+} \\) -glucose and \\( [Ca^{2+}] \\).")).toBe(
+      "Fig. 1.7 Na $^{+}$ -glucose and $[Ca^{2+}]$.",
+    );
+    const page = await read({
+      markdown: "## \\( Na^{+}-K^{+} \\) ATPase",
+      blocks: [{ type: "heading", content: "## \\( Na^{+}-K^{+} \\) ATPase" }],
+    });
+    expect(page.blocks[0]?.text).toBe("## $Na^{+}-K^{+}$ ATPase");
+    expect(page.markdown).toBe("## $Na^{+}-K^{+}$ ATPase");
+  });
+
+  it("writes the maths in a table cell with dollar signs too", async () => {
+    const page = await read({
+      markdown: "[tbl-0.html](tbl-0.html)",
+      tables: [
+        {
+          id: "tbl-0.html",
+          content: "<table><tr><td>\\( \\alpha_{1} \\)</td><td>Norepinephrine</td></tr></table>",
+        },
+      ],
+    });
+    const table = page.blocks.find((block) => block.kind === "table");
+    expect(table?.html).toBe("<table><tr><td>$\\alpha_{1}$</td><td>Norepinephrine</td></tr></table>");
+  });
+
+  it("leaves out a page's running head and page number", async () => {
+    const page = await read({
+      markdown: "Synaptic input is summed.",
+      header: "1-Cellular Physiology\n29",
+      blocks: [
+        { type: "header", content: "1-Cellular Physiology" },
+        { type: "header", content: "29" },
+        { type: "text", content: "Synaptic input is summed." },
+        { type: "footer", content: "Downloaded for a student" },
+      ],
+    });
+    expect(page.blocks.map((block) => block.text)).toEqual(["Synaptic input is summed."]);
+  });
+
+  it("recognises the model's remarks about a page it could not read", () => {
+    expect(isOcrCommentary("The image is too blurry to recognize any text content.")).toBe(true);
+    expect(isOcrCommentary("The image contains no text.")).toBe(true);
+    expect(isOcrCommentary("The image shows a normal sinus rhythm.")).toBe(false);
   });
 });

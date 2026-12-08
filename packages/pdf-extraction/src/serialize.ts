@@ -199,6 +199,16 @@ export function documentToMarkdown(document: ExtractedDocument): string {
     .join("\n\n");
 }
 
+/**
+ * A picture's description for the plain text cards are written from. The
+ * stand-in names ("Figure on page 12", "img-0.jpeg") say nothing, and as text
+ * they read like a line of the book.
+ */
+function meaningfulImageAlt(alt: string | undefined): string {
+  const text = alt?.trim() ?? "";
+  return /^(?:figure on page \d+|page \d+ image|extracted figure|figure|img-\d+\.\w+)$/i.test(text) ? "" : text;
+}
+
 export function documentToPlainText(document: ExtractedDocument): string {
   return document.pages
     .map((page) => {
@@ -210,7 +220,7 @@ export function documentToPlainText(document: ExtractedDocument): string {
               .replace(/<\/(?:td|th)>/gi, "\t")
               .replace(/<\/tr>/gi, "\n"),
           );
-          if (block.kind === "image") return block.image?.alt ?? "";
+          if (block.kind === "image") return meaningfulImageAlt(block.image?.alt);
           if (block.kind === "list") return block.items?.join("\n") || block.text || block.markdown || "";
           return block.text ?? block.markdown ?? "";
         })

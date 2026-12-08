@@ -75,12 +75,16 @@ function countTableSignals(lines: Line[]): number {
 const PROSE_MIN_CHARS = 600;
 const PROSE_MAX_VECTOR_OPS_PER_CHAR = 5;
 
+/** A page with enough text for its drawing that the drawing is rules and shading, not a figure. */
+export function isProseDespiteVectors(textChars: number, vectorOps: number): boolean {
+  return textChars >= PROSE_MIN_CHARS && vectorOps <= textChars * PROSE_MAX_VECTOR_OPS_PER_CHAR;
+}
+
 function vectorOnlyProse(reasons: string[], textChars: number, vectorOps: number): boolean {
   return (
     reasons.length === 1 &&
     reasons[0] === "dense-vector-content" &&
-    textChars >= PROSE_MIN_CHARS &&
-    vectorOps <= textChars * PROSE_MAX_VECTOR_OPS_PER_CHAR
+    isProseDespiteVectors(textChars, vectorOps)
   );
 }
 

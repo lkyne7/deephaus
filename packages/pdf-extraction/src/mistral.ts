@@ -41,6 +41,9 @@ function number(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+/** Block types for a page's running head, foot and page number. */
+const RUNNING_HEAD_BLOCK = /^(?:page[-_ ]?)?(?:header|footer|number)$/i;
+
 function blockKind(type: string): ExtractedBlockKind {
   if (/title|heading/i.test(type)) return "heading";
   if (/formula|equation|math/i.test(type)) return "equation";
@@ -50,6 +53,37 @@ function blockKind(type: string): ExtractedBlockKind {
   if (/list/i.test(type)) return "list";
   if (/code/i.test(type)) return "code";
   return "paragraph";
+}
+
+/** A heading's level from its markdown ("## Title" is 2), capped at 3; undefined without a marker. */
+function markdownHeadingLevel(value: string): 1 | 2 | 3 | undefined {
+  const marker = /^\s*(#{1,6})\s+\S/.exec(value);
+  return marker ? (Math.min(3, marker[1]!.length) as 1 | 2 | 3) : undefined;
+}
+
+/**
+ * Lines the OCR model writes about a page instead of reading it ("The image
+ * is too blurry to recognize any text content."). They are not in the book.
+ */
+const OCR_COMMENTARY =
+  /^the (?:image|page|picture) (?:is too blurry to recogni[sz]e any text(?: content)?|contains no (?:readable |visible )?text|does not contain any (?:readable |visible )?text)\b[^\n]*$/i;
+
+export function isOcrCommentary(text: string): boolean {
+  return OCR_COMMENTARY.test(text.trim());
+}
+
+const INLINE_MATH_OPEN = "\\(";
+/** Backslash-parenthesis maths on one line, with no dollar sign inside. */
+const INLINE_MATH = /\\\(\s*([^$\n]+?)\s*\\\)/g;
+
+/**
+ * Inline maths as the rest of the app writes it. The service writes it between
+ * backslash-parentheses; documents and cards read dollar signs, so without
+ * this the backslashes showed as text in headings, captions and cards.
+ */
+export function inlineMathDollars(value: string): string {
+  if (!value.includes(INLINE_MATH_OPEN)) return value;
+  return value.replace(INLINE_MATH, (_match, formula: string) => `$${formula}$`);
 }
 
 function displayLatex(value: string): string | undefined {
@@ -125,6 +159,60 @@ function blocksFromMarkdown(markdown: string, pageNumber: number): ExtractedBloc
     });
 }
 
+/**
+ * A page's blocks read from its markdown, with each picture where the markdown
+ * refers to it ("![img-0.jpeg](img-0.jpeg)"). Pictures the markdown never
+ * mentions go last.
+ */
+function blocksInMarkdownOrder(
+  markdown: string,
+  imageBlocks: ExtractedBlock[],
+  pageNumber: number,
+): ExtractedBlock[] {
+  const unplaced = new Set(imageBlocks);
+  const ordered: ExtractedBlock[] = [];
+  let text: string[] = [];
+  const flushText = () => {
+    if (!text.length) return;
+    ordered.push(...blocksFromMarkdown(text.join("\n\n"), pageNumber));
+    text = [];
+  };
+  for (const part of markdown.split(/\n{2,}/).map((value) => value.trim()).filter(Boolean)) {
+    const reference = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(part);
+    if (!reference) {
+      text.push(part);
+      continue;
+    }
+    const target = reference[1]!.replace(/^\.\//, "");
+    const image = [...unplaced].find((block) => block.image?.id === target);
+    if (!image) continue;
+    flushText();
+    unplaced.delete(image);
+    ordered.push(image);
+  }
+  flushText();
+  ordered.push(...unplaced);
+  return ordered.map((block, order) => ({ ...block, id: `p${pageNumber}-ocr-${order}`, order }));
+}
+
+/** A picture's box as fractions of its page, from the corner pixels the service reports. */
+function imageRegion(
+  image: Record<string, unknown>,
+  pageWidth: number | undefined,
+  pageHeight: number | undefined,
+): { x: number; y: number; width: number; height: number } | undefined {
+  const left = number(image.top_left_x);
+  const top = number(image.top_left_y);
+  const right = number(image.bottom_right_x);
+  const bottom = number(image.bottom_right_y);
+  if (left == null || top == null || right == null || bottom == null || !pageWidth || !pageHeight) return undefined;
+  const x = Math.max(0, Math.min(1, left / pageWidth));
+  const y = Math.max(0, Math.min(1, top / pageHeight));
+  const width = Math.min(1 - x, (right - left) / pageWidth);
+  const height = Math.min(1 - y, (bottom - top) / pageHeight);
+  return width > 0.01 && height > 0.01 ? { x, y, width, height } : undefined;
+}
+
 function parseMistralPage(
   value: unknown,
   inspections: Map<number, PdfPageInspection>,
@@ -133,21 +221,29 @@ function parseMistralPage(
   const page = object(value);
   const index = number(page.index) ?? number(page.page_number) ?? 0;
   const pageNumber = pageNumberForIndex?.(index) ?? index + 1;
-  const markdown = string(page.markdown) ?? "";
+  const markdown = inlineMathDollars(string(page.markdown) ?? "");
   const dimensions = object(page.dimensions);
-  const rawBlocks = Array.isArray(page.blocks) ? page.blocks : [];
+  // Running heads, feet and page numbers repeat on every page and are not the
+  // book's text; the service already leaves them out of the page's markdown.
+  const rawBlocks = (Array.isArray(page.blocks) ? page.blocks : []).filter(
+    (raw) => !RUNNING_HEAD_BLOCK.test(string(object(raw).type) ?? ""),
+  );
   const blocks: ExtractedBlock[] = rawBlocks.map((raw, order) => {
     const block = object(raw);
     const kind = blockKind(string(block.type) ?? "paragraph");
-    const content =
+    const rawContent =
       string(block.markdown) ??
       string(block.content) ??
       string(block.text) ??
       string(object(block.content).text) ??
       "";
+    const content = kind === "equation" || kind === "code" ? rawContent : inlineMathDollars(rawContent);
     const bboxValue = object(block.bbox ?? block.bounding_box);
     const listItems = Array.isArray(block.items)
-      ? block.items.map((item) => string(item) ?? string(object(item).text) ?? string(object(item).content) ?? "").filter(Boolean)
+      ? block.items
+          .map((item) => string(item) ?? string(object(item).text) ?? string(object(item).content) ?? "")
+          .filter(Boolean)
+          .map(inlineMathDollars)
       : [];
     const bbox =
       Object.keys(bboxValue).length > 0
@@ -174,13 +270,17 @@ function parseMistralPage(
             .map((line) => line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "").trim())
             .filter(Boolean))
         : undefined,
-      markdown: string(block.markdown) ?? content,
+      markdown: content,
       html: kind === "table" ? content : undefined,
       table: kind === "table" ? tableShape(content) : undefined,
       latex: kind === "equation" ? cleanLatex(content) : undefined,
+      // The block carries no level of its own; its markdown does ("# Chapter",
+      // "## Section"). Without this every heading in a book came out the same size.
       level:
         kind === "heading"
-          ? (Math.max(1, Math.min(3, number(block.level) ?? 2)) as 1 | 2 | 3)
+          ? number(block.level) != null
+            ? (Math.max(1, Math.min(3, number(block.level)!)) as 1 | 2 | 3)
+            : (markdownHeadingLevel(content) ?? 2)
           : undefined,
       bbox,
       confidence:
@@ -204,6 +304,7 @@ function parseMistralPage(
       alt: string(image.alt_text) ?? string(image.caption) ?? `Figure on page ${pageNumber}`,
       width: number(image.width),
       height: number(image.height),
+      region: imageRegion(image, number(dimensions.width), number(dimensions.height)),
     };
     const existing = blocks.find(
       (block) =>
@@ -228,8 +329,10 @@ function parseMistralPage(
   for (const rawTable of tables) {
     const table = object(rawTable);
     const id = string(table.id) ?? `table-${blocks.length}`;
-    const html = string(table.html) ?? string(table.content);
-    if (!html) continue;
+    const rawHtml = string(table.html) ?? string(table.content);
+    if (!rawHtml) continue;
+    // Maths in a cell reads like maths anywhere else on the page.
+    const html = inlineMathDollars(rawHtml);
     // OCR 4.1 may provide the same HTML in both blocks and tables, using
     // different IDs. Keep one copy in the editor and generation source.
     if (blocks.some((block) => block.kind === "table" &&
@@ -245,7 +348,14 @@ function parseMistralPage(
     });
   }
 
-  const resolvedBlocks = blocks.length ? blocks : blocksFromMarkdown(markdown, pageNumber);
+  // Pictures alone are not the page's blocks: with no text blocks from the
+  // service, the text is read from its markdown and the pictures follow it.
+  const hasTextBlocks = blocks.some((block) => block.kind !== "image");
+  const parsedBlocks = hasTextBlocks ? blocks : blocksInMarkdownOrder(markdown, blocks, pageNumber);
+  const resolvedBlocks = parsedBlocks.filter(
+    (block) =>
+      !(["paragraph", "caption"].includes(block.kind) && isOcrCommentary(block.text ?? block.markdown ?? "")),
+  );
   const inspection = inspections.get(pageNumber);
   return {
     pageNumber,
@@ -258,7 +368,12 @@ function parseMistralPage(
       Math.max(0.75, inspection?.qualityScore ?? 0.75),
     blocks: resolvedBlocks,
     markdown:
-      markdown || resolvedBlocks.map((block) => block.markdown ?? block.text ?? "").join("\n\n"),
+      (markdown
+        ? markdown
+            .split(/\n{2,}/)
+            .filter((part) => !isOcrCommentary(part))
+            .join("\n\n")
+        : "") || resolvedBlocks.map((block) => block.markdown ?? block.text ?? "").join("\n\n"),
     inspection,
   };
 }
