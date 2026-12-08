@@ -2613,3 +2613,26 @@ Release source: `0b0a1bde` on `main` (#182, on top of the #181 release `4c39f54a
 **Seen by another session:** production's `ANTHROPIC_API_KEY` answers 401, so Claude backups and Claude-first helpers fall back or fail on production too, not only on staging.
 
 Rollback reference: web `dpl_BbThZtYahGw4BZnLG6Sh6QFzUaqx` (source `4c39f54a`); Anki worker `dep-dc8gb03rjlhs73f905m0` (`29227ed`).
+
+## Web release — December 8, 2026: a long generation run closes cleanly when its next step can't be reached
+
+Release source: `e3013907` on `main` (#184, on top of the #182 release `0b0a1bde` and its record `794235ac`). Web only. No migration, no PowerSync change, no environment change, no worker redeploy.
+
+**Why:** the first whole-book run on production (Costanzo, 503 pages; job `4e4a6683` in Luke's account, deck "Full book on production (Costanzo)") handed off five steps (16:39:56 → 16:43:25, 16:46:11, 16:48:59, 16:51:55 UTC, all 202). The sixth hand-off never reached Vercel: there is no request record, so it failed at the network level three times in about 3 s. The step then wrote the rest itself with about 2 minutes left and was killed at 300 s. The job was stuck at 86% with 1,809 cards and no trim, until the stuck-job check marked it failed at 17:11:53 and released its 1,000-credit hold (cards kept, text cards not charged; picture cards charged 120). Extraction in that run was fine: 62 s on the Render worker, 501 OCR pages, 1.74M characters, 324 pictures, 1,002 credits.
+
+- **Hand-off:** retries for up to 40 s with doubling pauses (0.5 s up to 8 s) and logs each failure's status or error cause. It returns handed / unavailable / failed; only "unavailable" (no address or secret, as on local and test runs) still does every step in the same call.
+- **Closing step:** after a failed hand-off, `processGenerationJob(..., { finish: true })` writes no new sections, trims and charges the cards written once, and ends the job ready with "The run stopped before N of M sections. Generate again to cover them."
+
+**Validation:** web vitest 212 files, 1,513 tests; launch suite 83 files, 673 tests; web `tsc` and `typecheck:e2e` clean, all on the tree merged with #182. GitHub `checks` passed on the merged head `2529b952` (5m 5s) before the merge. Local dev against staging data, with 8 s steps and the hand-off temporarily pointed at a closed port: 9 tries over about 35 s, each logged, then the job closed ready with 54 cards from 8 sections, the note above, and usage settled once (54). An unforced local run of 30 sections handed off three times and finished normally (181 cards).
+
+**Staging:** `dpl_EuToknUw5w2V1CQgLfhPFVbVkNgU`: `/login` 200; `/api/health` 503 only because staging has no workers (as before); continue route 401 unsigned. A signed-in run of 3 sections at Low in "Full book on hosted staging 3 (Costanzo)" ended ready with 18 cards, settled once (5).
+
+**Production:** `dpl_ENwiPSw9YQUXqkqDLwct7sj2ULGp`, aliases `www.deephaus.ai`, `deephaus.ai` and `beta.dekki.ai`. `/login` 200; `/api/health` 200 (database, extraction and Anki workers ok); continue route 401 unsigned; no error rows on the new deployment in the first minutes.
+
+**Not tested:** a failed hand-off on Vercel itself (it can't be forced there); a second whole-book run on production.
+
+**Also found in the production test:** production's `ANTHROPIC_API_KEY` answers 401 "invalid x-api-key" (30 Claude Sonnet 5.5 picture-card checks fell back to GPT-6.1 Terra, one Claude Haiku 5.5 call to GPT-6 Luna). Replacing it is Luke's call.
+
+**Left on production:** deck "Full book on production (Costanzo)" with 1,809 cards in Luke's account. **Left on staging:** extra cards from the test runs in "Full book on hosted staging 3 (Costanzo)".
+
+Rollback reference: web `dpl_HXNCNgNNuo4Ua3NUC6dZa52z34NT` (source `0b0a1bde`).
