@@ -2504,3 +2504,22 @@ Release source: `7bfd716a` on `main` (#174, merged on top of #173's release `427
 **Not tested:** signed-in pages and a drawn picture on the production build; the phone; the desktop app.
 
 Rollback reference: web `dpl_2cmaUGWYYbSkSDUSRBVovyxf9Nrr` (source `42738241`, the #173 release). Rolling back the web leaves the migration in place, which older builds work with.
+
+## Web release — December 8, 2026: generation keeps going when people leave the app
+
+Release source: `047ff690` on `main` (#177, merged on top of #174's release `7bfd716a`). Web plus the phone side (which reaches testers only in a new TestFlight build). Migration `20261228120000_durable_agent_turns` on staging (`durable_agent_turns`) and production (`20261208061658 durable_agent_turns`) before the deploy, plus `durable_agent_turns_grants` on both: Supabase's older defaults had granted every privilege on the new tables, so they were revoked to `select` and `update (cancel_requested_at)` for signed-in users (service role keeps full access). The migration file in the repo now includes that revoke.
+
+- **Assistant replies survive leaving:** a Create message carries a client-made `turnId`; the server saves the reply as it runs (`agent_turns`, `agent_turn_events`). Clients read live, then carry on from the saved turn when the stream stalls, drops or the app wakes (`GET /api/projects/:id/agent/turns/:turnId?after=N`). Pages and the phone pick running replies back up on return, including ones sent just before closing or from another device (`GET .../agent/turns`). Stop is `POST .../turns/:turnId/cancel`, from any device.
+- **Server starts the card runs replies ask for** (`generation_started`) and makes the deletes a departed client never saw.
+- **Runs over several sources are chained on the server** (`generation_jobs.queued_source_ids` / `next_job_id`, HMAC-signed self-call to `/api/internal/generation/run`, in-process fallback). The web starts them with `POST /api/generate/sources`; stopping a job stops the rest of its run.
+- **Web keeps running tasks across reloads** (localStorage per user); saved conversations on web and phone hand back running turns and jobs.
+
+**Validation:** web vitest 208 files, 1,466 tests; mobile 44 files, 388 tests; web and mobile typecheck clean; CI `checks` passed on the PR. Before merging, on a local dev server against staging: a reply cut off after 4 of 60 events finished on the server; a Create page reloaded 3 s after sending showed the whole reply; cancel gave `stopped` in ~1 s; resending a turn gave 409.
+
+**Staging:** `dpl_54RRbtP9qVb4ZYssqabT3x4uwRhp` (its `releaseSource` meta was mistyped as `047ff69087`; the build's release ID is `047ff690`). Deployed after the Create page development session confirmed its staging test had ended. `/login` 200; turn, internal and sources routes 401 without a session or signature. Signed in: the agent request answered 402 (the account's monthly AI limit on staging is used up, the same for requests without a turn), and the saved turn was recorded as `error`, read back, listed, and the stop route ran under the narrowed grants (`{"stopping":false}`).
+
+**Production:** `dpl_3kDa2qGd512jrYrCSQUzn6zH4vZY`, aliases `www.deephaus.ai`, `deephaus.ai` (307 to www) and `beta.dekki.ai` (not resolving yet). `/login` 200 serving the new `dpl` id; `/api/health` 200 (database, extraction and Anki workers ok); turn, internal and sources routes 401 without a session or signature. The login page logs React error #418 (hydration mismatch); #177 does not touch that page, and whether it predates this release was not checked.
+
+**Not tested:** a full reply and a chained multi-source run on the hosted builds (staging AI limit, no signed-in production session); the phone; the desktop app.
+
+Rollback reference: web `dpl_BheAtT5u14VvyBVvhyLKVLVbPkTH` (source `7bfd716a`, the #174 release). Rolling back the web leaves the migration in place, which older builds ignore; replies already running when rolled back end as they would have before.
