@@ -2719,3 +2719,22 @@ Release source: `62964cfa` on `main` (#189, on top of the `8ae227f6` release). W
 **Production:** `dpl_EQom1qnrEaePAhxPd73MGSZDW5H3`, aliased to `www.deephaus.ai` and `beta.dekki.ai` (`deephaus.ai` redirects to www). `/login` 200; `/api/health` 200 (database, extraction and Anki workers ok). Whole book: in a fresh deck ("Full book on production 3, workflow (Costanzo)"), started 21:06 UTC from the extraction-complete call on this deployment: one workflow run (`wrun_41M9BQP55J0GR1SP730TMHP1DA`), 6 write steps (past the 5th, where the self-call chain was refused) + the next-source step, no retries, ready in 14 min 48 s; 1,037 cards (918 basic, 82 cloze, 37 occlusion), 392 of 393 sections (only section 0, the front matter, has none), 0 duplicate questions; credits settled (1,000 generation; occlusion 148 of 160 reserved). No warnings or errors on the deployment during the run. The release-testing session held its #190 production deploy until the run ended.
 
 Rollback reference: web `dpl_2ArAzMDj35xyfibQsVXfC45yvh9k` (source `8ae227f6`). Runs started on this release keep running on its deployment after a rollback (workflow runs are pinned to the deployment that started them).
+
+## Web release — December 8, 2026: offline page reloads when the connection returns
+
+Release source: `ab806e23` on `main` (#190, plus #187's staging-journeys workflow, e2e and docs changes, which carry no app code; on top of the `62964cfa` release). Web only: no migration, no PowerSync change, no environment change, no worker redeploy.
+
+- **What was wrong:** the offline fallback (`/~offline`), served for pages never downloaded, did not reload when the connection came back, and its "Try again" did nothing. Its `online` listener and button handler lived in a client component, and offline the page's own route chunk fails to load, so they never attached. Found by the nightly staging journeys (`e2e/web/service-worker.spec.ts`).
+- **Fix:** `OfflineReconnect` renders a plain button and a small inline script that reloads on `online` and on "Try again", so it works without React. Unit tests in `apps/web/src/components/__tests__/offline-reconnect.test.tsx`.
+
+**Validation:** GitHub `checks` passed on #190; web typecheck; `service-worker.spec.ts` (both tests) in Chrome against a local production build.
+
+**Staging:** `dpl_9oGDa38NUkWGi8HSjBniw1FBmx7c`, aliased to `deephaus-staging.vercel.app`. Both inline pieces in the `/~offline` HTML. In Chrome: open an uncached page offline, then reconnect; the page reloads (the previous staging build, `dpl_Fh34dXS8…`, stayed on the offline screen).
+
+**Production:** `dpl_GXfsgcLq2zrXJyLn4CPWe5X8bXUP`, aliased to `www.deephaus.ai` and `beta.dekki.ai` (`deephaus.ai` redirects to www). `/login` 200 and serves the release id; `/api/health` 200 (database, extraction and Anki workers ok); the same offline-then-reconnect check reloads the page. Deployed after the Create page development session's production book run for #189 ended (21:22 UTC).
+
+**Known issue, not fixed by this release:** on hosted builds the uncached page offline shows "This screen could not load" rather than "You're offline". Chunk requests carry Vercel's `?dpl=<deployment>` query; the service worker precaches `/_next/static/chunks/app/~offline/page-*.js` without it and only ignores `utm_*` and `fbclid` when matching, so the page's chunk misses the precache, hydration fails, and the root error boundary replaces the page. Reconnecting still reloads it (the inline script's listener survives). Local production builds have no `?dpl=`, so the spec passes there. Fix: add `/^dpl$/` to Serwist's `precacheOptions.ignoreURLParametersMatching` in `sw.ts`. Until then the nightly staging service-worker test fails on its "You're offline" check.
+
+**Not tested:** a signed-in production session.
+
+Rollback reference: web `dpl_EQom1qnrEaePAhxPd73MGSZDW5H3` (source `62964cfa`, #189). Workflow runs stay pinned to the deployment that started them.
