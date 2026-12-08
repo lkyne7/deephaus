@@ -40,12 +40,7 @@ if (process.env.CHECKLY_SLACK_WEBHOOK_URL) {
 }
 
 /** One retry from another region before alerting, so a single network blip doesn't page anyone. */
-const retryOnce = RetryStrategyBuilder.linearStrategy({
-  baseBackoffSeconds: 30,
-  maxRetries: 1,
-  maxDurationSeconds: 300,
-  sameRegion: false,
-});
+const retryOnce = RetryStrategyBuilder.singleRetry({ baseBackoffSeconds: 30, sameRegion: false });
 
 const shared = {
   locations: ["us-east-1", "eu-west-2"] as const,
