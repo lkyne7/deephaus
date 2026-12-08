@@ -113,7 +113,7 @@ describe("generation credit accounting", () => {
         source: { type: "text", raw_text: Array(1500).fill("word").join(" ") },
         settings: parseGenerationSettings({ detailLevel: "medium" }),
       }),
-    ).toBe(8);
+    ).toBe(15);
   });
 
   it("scales reservations by quality level", () => {
@@ -121,8 +121,8 @@ describe("generation credit accounting", () => {
     const estimate = (qualityLevel: "low" | "medium" | "high") =>
       estimateGenerationCredits({ source, settings: parseGenerationSettings({ detailLevel: "medium", qualityLevel }) });
     expect(estimate("low")).toBe(4);
-    expect(estimate("medium")).toBe(8);
-    expect(estimate("high")).toBe(80);
+    expect(estimate("medium")).toBe(15);
+    expect(estimate("high")).toBe(30);
   });
 
   it("reserves before inserting a linked generation job", async () => {
@@ -148,7 +148,7 @@ describe("generation credit accounting", () => {
       expect.objectContaining({
         userId: "user-1",
         action: "generation",
-        reservedCredits: 5,
+        reservedCredits: 10,
         resourceType: "generation_job",
       }),
     );

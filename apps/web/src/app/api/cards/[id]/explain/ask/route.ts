@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { EXPLAIN_THREAD_LIMIT, type ExplainThreadMessage } from "@deephaus/shared";
-import { answerFollowUp, createMockFollowUp } from "@deephaus/llm";
+import { answerFollowUp, createMockFollowUp, WEB_SEARCH_MAX_USES } from "@deephaus/llm";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { runChargedTutorCall } from "@/lib/cards/explain-charge";
+import { followUpCredits, runChargedTutorCall } from "@/lib/cards/explain-charge";
 import {
   isStale,
   loadExplainCard,
@@ -17,7 +17,7 @@ import {
   tutorIsMocked,
 } from "@/lib/cards/explain-store";
 
-/** A follow-up question about a card after its explanation, 1 credit each. */
+/** A follow-up question about a card after its explanation; see followUpCredits for its charge. */
 
 const bodySchema = z.object({ message: z.string().trim().min(1).max(1000) });
 
@@ -57,6 +57,8 @@ export const POST = withApiTiming(async function POST(
     operation: `card-explain-ask:${id}:${thread.length}`,
     cardId: id,
     charge: !mock,
+    hold: followUpCredits(WEB_SEARCH_MAX_USES),
+    settle: ({ searches }) => followUpCredits(searches),
     work: async () => {
       const reply = mock
         ? { ...createMockFollowUp(body.message), model: "mock" }
@@ -79,9 +81,10 @@ export const POST = withApiTiming(async function POST(
           created_at: now,
         },
       ];
-      return saveExplanation(supabase, user!.id, card, row, { thread: next, model: reply.model });
+      const saved = await saveExplanation(supabase, user!.id, card, row, { thread: next, model: reply.model });
+      return { saved, searches: "searches" in reply ? reply.searches : 0 };
     },
   });
   if ("response" in outcome) return outcome.response;
-  return NextResponse.json(await toState(supabase, card, outcome.result, { kind: "explain" }));
+  return NextResponse.json(await toState(supabase, card, outcome.result.saved, { kind: "explain" }));
 }, "POST /api/cards/[id]/explain/ask");

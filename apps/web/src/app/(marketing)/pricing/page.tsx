@@ -14,7 +14,7 @@ const plans = [
   {
     name: "Basic",
     description: "Everything you need to make cards manually and study with FSRS.",
-    monthly: "C$0",
+    monthly: "US$0",
     cadence: "forever",
     annual: "No credit card required",
     features: ["Unlimited manual flashcards", "Adaptive FSRS scheduling", "Anki import and export"],
@@ -23,9 +23,9 @@ const plans = [
   {
     name: "Plus",
     description: "20× the AI usage of Basic for regular classes and study projects.",
-    monthly: "C$9.99",
+    monthly: "US$9.99",
     cadence: "per month",
-    annual: "or C$99.99 billed yearly",
+    annual: "or US$99.99 billed yearly",
     features: [
       "Everything in Basic",
       "Cloud sources and automatic occlusion",
@@ -36,9 +36,9 @@ const plans = [
   {
     name: "Pro",
     description: "Our highest AI usage limit for intensive study.",
-    monthly: "C$19.99",
+    monthly: "US$19.99",
     cadence: "per month",
-    annual: "or C$199.99 billed yearly",
+    annual: "or US$199.99 billed yearly",
     features: [
       "Everything in Plus",
       "50× the AI usage of Basic",
@@ -59,8 +59,8 @@ const matrix = [
   ["Priority processing", false, false, true],
   ["Video transcription", true, true, true],
   ["MCP access", false, false, true],
-  ["Monthly subscription", false, "C$9.99", "C$19.99"],
-  ["Annual subscription", false, "C$99.99", "C$199.99"],
+  ["Monthly subscription", false, "US$9.99", "US$19.99"],
+  ["Annual subscription", false, "US$99.99", "US$199.99"],
 ] as const;
 
 export default async function PricingPage() {

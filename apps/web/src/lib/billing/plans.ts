@@ -32,7 +32,7 @@ export const BILLING_PLANS = {
   basic: {
     key: "basic",
     name: "Basic",
-    monthlyCredits: 150,
+    monthlyCredits: 100,
     priority: 0,
     features: {
       ...CORE_FEATURES,
@@ -47,7 +47,7 @@ export const BILLING_PLANS = {
   plus: {
     key: "plus",
     name: "Plus",
-    monthlyCredits: 3000,
+    monthlyCredits: 2000,
     priority: 0,
     features: {
       ...CORE_FEATURES,
@@ -62,7 +62,7 @@ export const BILLING_PLANS = {
   pro: {
     key: "pro",
     name: "Pro",
-    monthlyCredits: 7500,
+    monthlyCredits: 5000,
     priority: 1,
     features: {
       ...CORE_FEATURES,

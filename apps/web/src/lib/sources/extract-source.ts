@@ -16,6 +16,9 @@ import {
 } from "@/lib/video/transcribe";
 import { detectSourceType, fileExtension } from "@/lib/sources/file-types";
 
+/** gpt-transcribe runs about US$0.006 a minute, so 3 credits a minute covers it (2026-12-08 pricing). */
+const TRANSCRIPTION_CREDITS_PER_MINUTE = 3;
+
 export type ExtractedSource = {
   sourceType: SourceType;
   text: string;
@@ -100,7 +103,7 @@ export async function extractSourceFromFile(
       throw new Error("Could not determine the media duration before transcription.");
     }
 
-    const chargedCredits = Math.max(1, Math.ceil(durationSeconds / 60)) * 6;
+    const chargedCredits = Math.max(1, Math.ceil(durationSeconds / 60)) * TRANSCRIPTION_CREDITS_PER_MINUTE;
     await reserveAiCredits({
       userId: options.creditContext.userId,
       idempotencyKey: options.creditContext.idempotencyKey,

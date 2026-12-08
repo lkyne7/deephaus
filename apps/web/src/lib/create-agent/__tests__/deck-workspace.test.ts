@@ -467,21 +467,22 @@ describe("rewrite_cards", () => {
 
 describe("writer pricing", () => {
   it("charges the quality level's per-card rate, and half for rewrites", () => {
-    expect(writeCredits(3, "low")).toBe(2);
+    expect(writeCredits(3, "low")).toBe(1);
     expect(writeCredits(3, "medium")).toBe(3);
-    expect(writeCredits(3, "high")).toBe(30);
+    expect(writeCredits(3, "high")).toBe(6);
     expect(rewriteCredits(3, "medium")).toBe(2);
-    expect(rewriteCredits(3, "high")).toBe(15);
+    expect(rewriteCredits(3, "high")).toBe(3);
     expect(rewriteCredits(0, "high")).toBe(0);
   });
 });
 
 describe("agentTurnCredits", () => {
-  it("charges one per message plus one per 10 changed cards, up to the hold", () => {
-    expect(agentTurnCredits(0)).toBe(1);
-    expect(agentTurnCredits(1)).toBe(2);
-    expect(agentTurnCredits(10)).toBe(2);
-    expect(agentTurnCredits(11)).toBe(3);
-    expect(agentTurnCredits(200)).toBe(3);
+  it("charges two per message plus one per 10 changed cards, up to the hold", () => {
+    expect(agentTurnCredits(0)).toBe(2);
+    expect(agentTurnCredits(1)).toBe(3);
+    expect(agentTurnCredits(10)).toBe(3);
+    expect(agentTurnCredits(11)).toBe(4);
+    expect(agentTurnCredits(21)).toBe(5);
+    expect(agentTurnCredits(200)).toBe(5);
   });
 });

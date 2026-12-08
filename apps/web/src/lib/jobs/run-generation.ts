@@ -98,7 +98,13 @@ type GenerationRunOptions = {
 };
 
 const TOPIC_CREDITS = { low: 8, medium: 15, high: 25 } as const;
-const SOURCE_CREDITS_PER_1K_WORDS = { low: 2, medium: 5, high: 10 } as const;
+/**
+ * The most cards a source run is charged for, per 1,000 words, by detail
+ * level. Twice the prompt's target (DETAIL_LEVEL_CARDS_PER_1K): models write
+ * close to double it, and a run is charged for the cards it wrote, so this
+ * only stops a runaway run.
+ */
+const SOURCE_CREDITS_PER_1K_WORDS = { low: 4, medium: 10, high: 20 } as const;
 
 /** Credits to hold for a run: its expected card count at its quality level's rate. */
 export function estimateGenerationCredits(input: {

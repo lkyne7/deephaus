@@ -8,8 +8,11 @@ import {
 import { detectOcclusionRegions, type OcclusionDetection } from "./detect";
 import { detectOcclusionRectsByOcr } from "./ocr";
 
-/** One image through the occlusion model (about 1¢ on Claude Sonnet 5.5). */
-export const AUTO_OCCLUSION_CREDITS = 1;
+/**
+ * One image through the occlusion model: about 1¢ on Claude Sonnet 5.5, which
+ * at about US$0.0025 a credit (2026-12-08 pricing) is 4 credits.
+ */
+export const AUTO_OCCLUSION_CREDITS = 4;
 
 function occlusionKeys() {
   if (process.env.DEEPHAUS_USE_MOCK_LLM === "true") return null;

@@ -48,6 +48,28 @@ function getRevenueCatModule(): Promise<RevenueCatModule> {
   return modulePromise;
 }
 
+/**
+ * Prices are listed in US dollars (2026-12-08 pricing). Until the web billing
+ * products carry a USD price, RevenueCat has no USD offering to give, so the
+ * Canadian prices they were set up with stand in.
+ */
+const WEB_BILLING_CURRENCY = "USD";
+const FALLBACK_WEB_BILLING_CURRENCY = "CAD";
+
+function hasPackages(offerings: Offerings | null | undefined): boolean {
+  return Boolean(offerings && Object.values(offerings.all).some((offering) => offering.availablePackages.length > 0));
+}
+
+async function loadOfferings(purchases: PurchasesInstance): Promise<Offerings> {
+  try {
+    const offerings = await purchases.getOfferings({ currency: WEB_BILLING_CURRENCY });
+    if (hasPackages(offerings)) return offerings;
+  } catch (error) {
+    console.warn(`[billing] no ${WEB_BILLING_CURRENCY} offerings; using ${FALLBACK_WEB_BILLING_CURRENCY}`, error);
+  }
+  return purchases.getOfferings({ currency: FALLBACK_WEB_BILLING_CURRENCY });
+}
+
 async function getPurchases(appUserId: string): Promise<PurchasesInstance> {
   if (!purchasesPromise) {
     purchasesPromise = (async () => {
@@ -115,7 +137,7 @@ export function RevenueCatWebProvider({
     if (!WEB_API_KEY) return null;
     try {
       const purchases = await getPurchases(appUserId);
-      const nextOfferings = await purchases.getOfferings({ currency: "CAD" });
+      const nextOfferings = await loadOfferings(purchases);
       setOfferings(nextOfferings);
       setError(null);
       return nextOfferings;
@@ -153,7 +175,7 @@ export function RevenueCatWebProvider({
       try {
         const purchases = await getPurchases(appUserId);
         const [offeringsResult, customerInfoResult] = await Promise.allSettled([
-          purchases.getOfferings({ currency: "CAD" }),
+          loadOfferings(purchases),
           purchases.getCustomerInfo(),
         ]);
         if (!active) return;

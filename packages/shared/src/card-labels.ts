@@ -59,20 +59,18 @@ export const QUALITY_LEVEL_OPTIONS: Array<{ value: QualityLevel; label: string; 
 ];
 
 /**
- * Credits charged per generated card at each quality level. Medium keeps the
- * original one credit per card. A run is charged at most its up-front estimate
- * (cards per 1,000 words for its detail level) times this rate, and models
- * write more cards than the estimate, so in practice the rate prices source
- * words. Measured model cost per 1,000 words (2026-11-08) against a Pro credit
- * worth about US$0.0018 gives break-even rates of 0.27 (low), 1.19 (medium)
- * and 8.0 (high) credits per estimated card; high keeps a margin above that.
- * High moved from Opus 5.5 to GPT-6.2 Sol on 2026-12-07, which costs about
- * 1.5 times Terra per source word, so high's break-even is now about 2 credits.
+ * Credits charged per generated card at each quality level. A run is charged
+ * for the cards it wrote, held to a cap well above what models write (see
+ * SOURCE_CREDITS_PER_1K_WORDS in run-generation.ts), so this rate prices cards.
+ * Repriced 2026-12-08 against measured cost per card: GPT-6 Luna about
+ * $0.0003, GPT-6.1 Terra about $0.0025, GPT-6.2 Sol about $0.0042 (with
+ * production overhead), and a credit worth about US$0.0025 at full use of
+ * Pro. High costs about 1.7 times Medium per card, so it charges 2.
  */
 export const QUALITY_LEVEL_CREDITS_PER_CARD: Record<QualityLevel, number> = {
-  low: 0.5,
+  low: 0.25,
   medium: 1,
-  high: 10,
+  high: 2,
 };
 
 /** Whole credits for `cards` cards at a quality level (credits are integers). */
