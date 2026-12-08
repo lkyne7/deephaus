@@ -1,9 +1,14 @@
 import {
+  DEFAULT_DESIRED_RETENTION,
+  normalizeAidUsed,
+  normalizeDesiredRetention,
   normalizeExamId,
   normalizeResponseMs,
   normalizeReviewContext,
+  normalizeReviewSurface,
   studyNow,
   type ReviewContext,
+  type ReviewSurface,
 } from "@deephaus/shared";
 import type { AbstractPowerSyncDatabase } from "@powersync/common";
 import {
@@ -38,6 +43,18 @@ export interface GradeCardInput extends EasyDaysOptions {
   examId?: string | null;
   /** Time from the card being shown to the grade, in ms. */
   responseMs?: number | null;
+  /** A hint was on screen before the answer was revealed. */
+  hintUsed?: boolean | null;
+  /** An explanation was on screen before the card was graded. */
+  explainUsed?: boolean | null;
+  /** Which app recorded the review. */
+  surface?: ReviewSurface | null;
+}
+
+/** SQLite keeps booleans as 0/1; null stays "not recorded". */
+function aidColumn(value: unknown): number | null {
+  const used = normalizeAidUsed(value);
+  return used === null ? null : used ? 1 : 0;
 }
 
 export interface GradeCardResult {
@@ -163,8 +180,9 @@ export async function gradeCardLocally(
          id, card_id, user_id, cloze_ord, rating, state, due, stability,
          difficulty, elapsed_days, last_elapsed_days, scheduled_days, review,
          base_version, created_at, next_state, previous_state, raw_review,
-         context, exam_id, response_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         context, exam_id, response_ms, hint_used, explain_used, surface,
+         desired_retention
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         logId,
         input.cardId,
@@ -188,6 +206,11 @@ export async function gradeCardLocally(
         normalizeReviewContext(input.context),
         normalizeExamId(input.examId),
         normalizeResponseMs(input.responseMs),
+        aidColumn(input.hintUsed),
+        aidColumn(input.explainUsed),
+        normalizeReviewSurface(input.surface),
+        // The target the scheduler above aimed for.
+        normalizeDesiredRetention(input.desiredRetention ?? DEFAULT_DESIRED_RETENTION),
       ],
     );
   });

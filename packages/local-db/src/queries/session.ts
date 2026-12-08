@@ -6,6 +6,7 @@ import {
   parsePartialReviewOrder,
   resolveReviewOrder,
   type ReviewContext,
+  type ReviewSurface,
   MAX_SESSION_NEW_LIMIT,
   type NewCardPosition,
   type ReviewOrderSettings,
@@ -308,6 +309,9 @@ export async function submitLocalReview(
     context?: ReviewContext;
     examId?: string | null;
     responseMs?: number | null;
+    hintUsed?: boolean | null;
+    explainUsed?: boolean | null;
+    surface?: ReviewSurface | null;
   },
 ): Promise<LocalSubmitReviewResult> {
   const clozeOrd = input.clozeOrd ?? 0;
@@ -381,6 +385,9 @@ export async function submitLocalReview(
     context: input.context,
     examId: input.examId,
     responseMs: input.responseMs,
+    hintUsed: input.hintUsed,
+    explainUsed: input.explainUsed,
+    surface: input.surface,
   });
 
   const logRow = await db.get<Record<string, unknown>>(

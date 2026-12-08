@@ -63,6 +63,19 @@ describe("ankiRevlogToFsrsLogs", () => {
     expect(logs.map((l) => l.state)).toEqual([2, 2, 1]);
   });
 
+  it("keeps the time spent on each card, and none where Anki recorded none", () => {
+    const logs = ankiRevlogToFsrsLogs(
+      [
+        { id: at(9), ease: 3, ivl: 1, lastIvl: 0, type: 0, time: 6400 },
+        { id: at(8), ease: 3, ivl: 3, lastIvl: 1, type: 1, time: 0 },
+        { id: at(5), ease: 3, ivl: 8, lastIvl: 3, type: 1 },
+        { id: at(1), ease: 3, ivl: 20, lastIvl: 8, type: 1, time: 9_999_999 },
+      ],
+      now,
+    );
+    expect(logs.map((l) => l.response_ms)).toEqual([6400, null, null, 3_600_000]);
+  });
+
   it("never dates a review after the import", () => {
     const [log] = ankiRevlogToFsrsLogs([{ id: now.getTime() + 60_000, ease: 3, ivl: 1, lastIvl: 0, type: 0 }], now);
     expect(log.review).toBe(now.toISOString());
@@ -125,6 +138,19 @@ describe("parseApkgCollectionBytes review history", () => {
 
     expect(cloze.history.map((h) => [h.clozeOrd, h.logs.length])).toEqual([[1, 2], [2, 3]]);
     expect(parsed.stats.reviewLogCount).toBe(8);
+  });
+
+  it("keeps each note's Anki id and note type, the same on every import of the deck", async () => {
+    const { bytes } = await fixtureCollection();
+    const cards = (await parseApkgCollectionBytes(bytes, { fsrsParamCount: 21 })).decks.flatMap((d) => d.cards);
+    const again = (await parseApkgCollectionBytes(bytes, { fsrsParamCount: 21 })).decks.flatMap((d) => d.cards);
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card.ankiGuid).toMatch(/\S/);
+      expect(card.ankiNoteType).toMatch(/\S/);
+    }
+    expect(new Set(cards.map((c) => c.ankiGuid)).size).toBe(2);
+    expect(again.map((c) => c.ankiGuid)).toEqual(cards.map((c) => c.ankiGuid));
   });
 
   it("reads no history when includeHistory is false", async () => {

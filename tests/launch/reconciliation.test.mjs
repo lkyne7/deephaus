@@ -456,3 +456,132 @@ test("accounts outside the rollout record the same details", async () => {
     await db.close();
   }
 });
+
+const modellingDetails = async (db, id) =>
+  (
+    await db.query(
+      "select hint_used, explain_used, surface, desired_retention from review_logs where id=$1",
+      [event(id)],
+    )
+  ).rows[0];
+const NOT_RECORDED = { hint_used: null, explain_used: null, surface: null, desired_retention: null };
+
+test("a review records the help on screen, the app and the recall target", async () => {
+  const db = await setup();
+  try {
+    const recorded = { hint_used: true, explain_used: false, surface: "ios", desired_retention: 0.85 };
+    await answer(db, 2, 2, u, state(2), recorded);
+    assert.deepEqual(await modellingDetails(db, 2), recorded);
+    // An older answer arriving late is kept as history only, with its own details.
+    const late = { hint_used: false, explain_used: true, surface: "mcp", desired_retention: 0.9 };
+    assert.equal((await answer(db, 1, 1, u, state(1), late)).reconciliation, "history_only");
+    assert.deepEqual(await modellingDetails(db, 1), late);
+    // A replay returns the stored response and leaves the recorded details alone.
+    await answer(db, 2, 2, u, state(2), { hint_used: false, surface: "web" });
+    assert.equal((await modellingDetails(db, 2)).hint_used, true);
+    assert.equal((await modellingDetails(db, 2)).surface, "ios");
+    // Undo and redo leave them alone too.
+    await restore(db, 2, true);
+    await restore(db, 2, false);
+    assert.equal((await modellingDetails(db, 2)).surface, "ios");
+  } finally {
+    await db.close();
+  }
+});
+
+test("reviews from apps that report none of it are stored, and unusable values are left out", async () => {
+  const db = await setup();
+  try {
+    await answer(db, 1, 1);
+    assert.deepEqual(await modellingDetails(db, 1), NOT_RECORDED);
+    await answer(db, 2, 2, u, state(2), {
+      hint_used: "yes",
+      explain_used: 1,
+      surface: "smart-fridge",
+      desired_retention: 1.5,
+    });
+    assert.deepEqual(await modellingDetails(db, 2), NOT_RECORDED);
+    await answer(db, 3, 3, u, state(3), { surface: 7, desired_retention: "0.9" });
+    assert.deepEqual(await modellingDetails(db, 3), NOT_RECORDED);
+    await answer(db, 4, 4, u, state(4), { desired_retention: 0 });
+    assert.equal((await modellingDetails(db, 4)).desired_retention, null);
+    // The database refuses values written around the function.
+    await assert.rejects(db.query("update review_logs set surface='smart-fridge'"), /check constraint/);
+    await assert.rejects(db.query("update review_logs set desired_retention=1"), /check constraint/);
+  } finally {
+    await db.close();
+  }
+});
+
+test("accounts outside the rollout record the same modelling details", async () => {
+  const db = await setup();
+  try {
+    await db.exec("update launch_features set enabled=false");
+    const recorded = { hint_used: true, explain_used: true, surface: "desktop", desired_retention: 0.9 };
+    await legacyAnswer(db, 1, 1, 0, recorded);
+    assert.deepEqual(await modellingDetails(db, 1), recorded);
+    await legacyAnswer(db, 2, 2, 1, { surface: "quiz" });
+    assert.deepEqual(await modellingDetails(db, 2), NOT_RECORDED);
+    // A replay must not rewrite what was recorded.
+    await legacyAnswer(db, 1, 1, 0, { hint_used: false });
+    assert.equal((await modellingDetails(db, 1)).hint_used, true);
+  } finally {
+    await db.close();
+  }
+});
+
+const versions = async (db) =>
+  (await db.query("select card_id, user_id, content, replaced_at from card_content_versions order by replaced_at, id")).rows;
+
+test("the wording a reviewed card had is kept when its text changes", async () => {
+  const db = await setup();
+  try {
+    // Nobody has answered this card yet, so no answer depends on its old wording.
+    await db.exec(`update cards set front='Question, reworded' where id='${c}'`);
+    assert.deepEqual(await versions(db), []);
+
+    await answer(db, 1, 1);
+    // Tags and order are not wording.
+    await db.exec(`update cards set tags='{a}', sort_order=4 where id='${c}'`);
+    // Saving the same text again is not a change.
+    await db.exec(`update cards set front='Question, reworded' where id='${c}'`);
+    assert.deepEqual(await versions(db), []);
+
+    await db.exec(`update cards set back='Answer, corrected' where id='${c}'`);
+    const [first, ...rest] = await versions(db);
+    assert.deepEqual(rest, []);
+    assert.equal(first.card_id, c);
+    assert.equal(first.user_id, u);
+    assert.deepEqual(first.content, {
+      type: "basic",
+      front: "Question, reworded",
+      back: "Answer",
+      cloze_text: null,
+      extra: null,
+    });
+
+    // An edit made offline keeps the time it was made; a future stamp does not.
+    await db.exec(`update cards set extra='note', updated_at='2026-03-01T10:00:00Z' where id='${c}'`);
+    await db.exec(`update cards set extra='note 2', updated_at='2999-01-01T00:00:00Z' where id='${c}'`);
+    const all = await versions(db);
+    assert.equal(all.length, 3);
+    assert.equal(new Date(all[0].replaced_at).toISOString(), "2026-03-01T10:00:00.000Z");
+    assert.equal(all[0].content.extra, null);
+    assert.ok(all.every((row) => new Date(row.replaced_at).getTime() <= Date.now() + 1000));
+
+    // Another account sees none of it.
+    await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub','${other}',false);`);
+    assert.deepEqual(await versions(db), []);
+    await assert.rejects(
+      db.query(`insert into card_content_versions(card_id,user_id,content) values('${c}','${other}','{}')`),
+      /permission denied/,
+    );
+    await db.exec(`reset role; select set_config('request.jwt.claim.sub','${u}',false);`);
+
+    // The versions go when the card goes.
+    await db.exec(`delete from cards where id='${c}'`);
+    assert.deepEqual(await versions(db), []);
+  } finally {
+    await db.close();
+  }
+});

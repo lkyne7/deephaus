@@ -63,6 +63,8 @@ describe("local review durability", () => {
       expect(JSON.parse(row.next_state).due).toBe(result.next.due);
       // A review that says nothing else is ordinary, untimed study.
       expect(row).toMatchObject({ context: "study", exam_id: null, response_ms: null });
+      // Help and app were not reported; the recall target always is.
+      expect(row).toMatchObject({ hint_used: null, explain_used: null, surface: null, desired_retention: 0.9 });
       await restoreLocalReviewState(db, {
         userId: "a",
         cardId: "card",
@@ -253,8 +255,18 @@ it("records where a card was answered and how long it took, and keeps both throu
       context: "exam",
       examId,
       responseMs: 4200,
+      hintUsed: true,
+      explainUsed: false,
+      surface: "ios",
     });
-    const recorded = { context: "exam", exam_id: examId, response_ms: 4200 };
+    const recorded = {
+      context: "exam",
+      exam_id: examId,
+      response_ms: 4200,
+      hint_used: 1,
+      explain_used: 0,
+      surface: "ios",
+    };
     expect(await db.get("SELECT * FROM review_logs")).toMatchObject(recorded);
     for (const logAction of ["delete_latest", "insert"] as const)
       await restoreLocalReviewState(db, {
@@ -278,11 +290,16 @@ it("records where a card was answered and how long it took, and keeps both throu
       context: "quiz" as never,
       examId: "not-a-uuid",
       responseMs: 3_600_001,
+      hintUsed: "yes" as never,
+      surface: "smart-fridge" as never,
     });
     expect(await db.get("SELECT * FROM review_logs WHERE id='bad-values'")).toMatchObject({
       context: "study",
       exam_id: null,
       response_ms: null,
+      hint_used: null,
+      explain_used: null,
+      surface: null,
     });
   } finally {
     sqlite.close();

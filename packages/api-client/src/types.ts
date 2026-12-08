@@ -1,4 +1,4 @@
-import type { AiUsageStatus, EasyDays, ReviewContext, ReviewOrderSettings } from "@deephaus/shared";
+import type { AiUsageStatus, EasyDays, ReviewContext, ReviewOrderSettings, ReviewSurface } from "@deephaus/shared";
 import type {
   DraftCard,
   GenerationJob,
@@ -80,6 +80,12 @@ export type SubmitReviewBody = (
   exam_id?: string | null;
   /** Time from the card being shown to the grade, in ms (0 to 3,600,000). */
   response_ms?: number | null;
+  /** A hint was on screen before the answer was revealed. */
+  hint_used?: boolean | null;
+  /** An explanation was on screen before the card was graded. */
+  explain_used?: boolean | null;
+  /** Which app recorded the review. */
+  surface?: ReviewSurface | null;
 };
 
 export type ReviewReconciliationMetadata = {

@@ -55,6 +55,13 @@ export interface ImportedCard {
   sortOrder: number;
   reviews: ImportedReview[];
   history: ImportedReviewHistory[];
+  /**
+   * The note's id in Anki, the same in every copy of a shared deck, so one
+   * card can be recognised across the people who imported it.
+   */
+  ankiGuid?: string;
+  /** The name of the note's Anki note type. */
+  ankiNoteType?: string;
 }
 
 export interface ImportedDeck {
@@ -253,6 +260,7 @@ function normalizeTag(tag: string): string {
 }
 
 interface NoteRow {
+  guid: string;
   mid: string;
   fields: string[];
   tags: string[];
@@ -264,17 +272,18 @@ interface NotetypeMeta {
   stockKind?: number;
   /** Field names in field order. */
   fieldNames: string[];
+  name?: string;
 }
 
 function readNotetypes(db: Database, newSchema: boolean, col: Record<string, SqlValue>): Map<string, NotetypeMeta> {
   const types = new Map<string, NotetypeMeta>();
   if (newSchema && tableExists(db, "notetypes")) {
-    for (const row of queryRows(db, "select id, config from notetypes")) {
+    for (const row of queryRows(db, "select id, name, config from notetypes")) {
       const config = asBytes(row.config);
       const stock = config
         ? scanProtoFields(config).find((f) => f.field === NOTETYPE_CONFIG_STOCK_KIND_FIELD && f.wire === 0)
         : undefined;
-      types.set(asString(row.id), { stockKind: stock?.value, fieldNames: [] });
+      types.set(asString(row.id), { stockKind: stock?.value, fieldNames: [], name: asString(row.name) });
     }
     for (const row of queryRows(db, "select ntid, ord, name from fields order by ntid, ord")) {
       types.get(asString(row.ntid))?.fieldNames.push(asString(row.name));
@@ -285,13 +294,13 @@ function readNotetypes(db: Database, newSchema: boolean, col: Record<string, Sql
   try {
     const json = JSON.parse(asString(col.models)) as Record<
       string,
-      { originalStockKind?: number; flds?: Array<{ name?: string; ord?: number }> }
+      { name?: string; originalStockKind?: number; flds?: Array<{ name?: string; ord?: number }> }
     >;
     for (const [id, model] of Object.entries(json)) {
       const fieldNames = [...(model.flds ?? [])]
         .sort((a, b) => (a.ord ?? 0) - (b.ord ?? 0))
         .map((f) => f.name ?? "");
-      types.set(id, { stockKind: model.originalStockKind, fieldNames });
+      types.set(id, { stockKind: model.originalStockKind, fieldNames, name: model.name });
     }
   } catch {
     // ignore
@@ -301,8 +310,9 @@ function readNotetypes(db: Database, newSchema: boolean, col: Record<string, Sql
 
 function readNotes(db: Database): Map<string, NoteRow> {
   const notes = new Map<string, NoteRow>();
-  for (const row of queryRows(db, "select id, mid, flds, tags from notes")) {
+  for (const row of queryRows(db, "select id, guid, mid, flds, tags from notes")) {
     notes.set(asString(row.id), {
+      guid: asString(row.guid),
       mid: asString(row.mid),
       fields: asString(row.flds).split(FIELD_SEPARATOR),
       tags: parseTags(asString(row.tags)).map(normalizeTag).filter(Boolean),
@@ -350,7 +360,7 @@ function readCards(db: Database): CardRow[] {
 function readRevlog(db: Database): Map<number, AnkiRevlogRow[]> {
   const byCard = new Map<number, AnkiRevlogRow[]>();
   if (!tableExists(db, "revlog")) return byCard;
-  for (const row of queryRows(db, "select id, cid, ease, ivl, lastIvl, type from revlog")) {
+  for (const row of queryRows(db, "select id, cid, ease, ivl, lastIvl, type, time from revlog")) {
     const cid = asNumber(row.cid);
     const entry: AnkiRevlogRow = {
       id: asNumber(row.id),
@@ -358,6 +368,7 @@ function readRevlog(db: Database): Map<number, AnkiRevlogRow[]> {
       ivl: asNumber(row.ivl),
       lastIvl: asNumber(row.lastIvl),
       type: asNumber(row.type),
+      time: asNumber(row.time),
     };
     const list = byCard.get(cid);
     if (list) list.push(entry);
@@ -553,7 +564,10 @@ export async function parseApkgCollectionBytes(
     let occlusionNotesSkipped = 0;
     let clozeOrdinalsSkipped = 0;
 
-    const pushCard = (deckId: string, card: ImportedCard) => {
+    const pushCard = (deckId: string, card: ImportedCard, note: NoteRow) => {
+      if (note.guid) card.ankiGuid = note.guid;
+      const noteType = notetypes.get(note.mid)?.name?.trim();
+      if (noteType) card.ankiNoteType = noteType;
       const list = deckCards.get(deckId);
       if (list) list.push(card);
       else deckCards.set(deckId, [card]);
@@ -605,7 +619,7 @@ export async function parseApkgCollectionBytes(
           sortOrder: sorted[0].id,
           reviews,
           history,
-        });
+        }, note);
         cardCount += 1;
         occlusionNoteCount += 1;
         continue;
@@ -669,7 +683,7 @@ export async function parseApkgCollectionBytes(
           sortOrder: sorted[0].id,
           reviews,
           history,
-        });
+        }, note);
         cardCount += 1;
       } else {
         // Basic: first non-empty field -> front, every other one -> back. A
@@ -703,7 +717,7 @@ export async function parseApkgCollectionBytes(
           sortOrder: primary.id,
           reviews,
           history,
-        });
+        }, note);
         cardCount += 1;
       }
     }

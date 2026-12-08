@@ -130,7 +130,7 @@ export function registerDeepHausTools(server: McpServer, getApi: GetApi) {
     async ({ card_id, grade, cloze_ord }, extra) => {
       try {
         const api = await getApi(extra);
-        const data = await api.submitReview(card_id, { grade, cloze_ord });
+        const data = await api.submitReview(card_id, { grade, cloze_ord, surface: "mcp" });
         return jsonResult(data);
       } catch (error) {
         return toolError(error);

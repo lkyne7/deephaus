@@ -232,6 +232,48 @@ describe("POST /api/cards/[id]/review", () => {
     );
   });
 
+  it("records the help on screen, the app and the recall target", async () => {
+    const response = await POST(
+      request(mutationId, { hint_used: true, explain_used: false, surface: "desktop" }),
+      { params: Promise.resolve({ id: "card-1" }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith(
+      "apply_card_review",
+      expect.objectContaining({
+        p_log: expect.objectContaining({
+          hint_used: true,
+          explain_used: false,
+          surface: "desktop",
+          desired_retention: 0.9,
+        }),
+      }),
+    );
+  });
+
+  it("saves a review from an app that reports none of them, or something unusable", async () => {
+    await POST(request(mutationId), { params: Promise.resolve({ id: "card-1" }) });
+    expect(rpc).toHaveBeenLastCalledWith(
+      "apply_card_review",
+      expect.objectContaining({
+        p_log: expect.objectContaining({ hint_used: null, explain_used: null, surface: null }),
+      }),
+    );
+
+    const response = await POST(
+      request(mutationId, { hint_used: "yes", explain_used: 2, surface: "smart-fridge" }),
+      { params: Promise.resolve({ id: "card-1" }) },
+    );
+    expect(response.status).toBe(200);
+    expect(rpc).toHaveBeenLastCalledWith(
+      "apply_card_review",
+      expect.objectContaining({
+        p_log: expect.objectContaining({ hint_used: null, explain_used: null, surface: null }),
+      }),
+    );
+  });
+
   it("saves the review without a timing it cannot use", async () => {
     const response = await POST(request(mutationId, { response_ms: 3_600_001 }), {
       params: Promise.resolve({ id: "card-1" }),

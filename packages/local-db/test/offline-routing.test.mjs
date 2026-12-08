@@ -235,6 +235,10 @@ test("queued card reviews replay atomically with their mutation UUID", async () 
             context: "exam",
             exam_id: "22222222-2222-4222-8222-222222222222",
             response_ms: 4200,
+            hint_used: 1,
+            explain_used: 0,
+            surface: "ios",
+            desired_retention: 0.9,
           },
         },
       ],
@@ -255,6 +259,11 @@ test("queued card reviews replay atomically with their mutation UUID", async () 
   assert.equal(rpcCall.args.p_log.context, "exam");
   assert.equal(rpcCall.args.p_log.exam_id, "22222222-2222-4222-8222-222222222222");
   assert.equal(rpcCall.args.p_log.response_ms, 4200);
+  // Help on screen is stored as 0/1 on the device and sent as true/false.
+  assert.equal(rpcCall.args.p_log.hint_used, true);
+  assert.equal(rpcCall.args.p_log.explain_used, false);
+  assert.equal(rpcCall.args.p_log.surface, "ios");
+  assert.equal(rpcCall.args.p_log.desired_retention, 0.9);
 });
 
 test("sparse card review PATCHes hydrate unchanged fields before replay", async () => {

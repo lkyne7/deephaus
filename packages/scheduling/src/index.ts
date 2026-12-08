@@ -10,3 +10,6 @@ export * from "./memory.js";
 export * from "./exam/index.js";
 export * from "./reminders.js";
 export * from "./study-finish.js";
+
+/** Offline scoring of memory models on recorded reviews. */
+export * as memoryEval from "./eval/index.js";

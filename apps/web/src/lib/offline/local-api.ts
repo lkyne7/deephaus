@@ -4,6 +4,7 @@ import {
   parseStudyQueueOptions,
   type LibraryCardMedia,
   type ReviewContext,
+  type ReviewSurface,
 } from "@deephaus/shared";
 import { mediaDownloadsEnabled } from "./media";
 
@@ -324,6 +325,9 @@ const routes: Array<{
         context: body.context as ReviewContext | undefined,
         examId: body.exam_id as string | null | undefined,
         responseMs: body.response_ms as number | null | undefined,
+        hintUsed: body.hint_used as boolean | null | undefined,
+        explainUsed: body.explain_used as boolean | null | undefined,
+        surface: body.surface as ReviewSurface | null | undefined,
       });
       return json(result);
     },
