@@ -1,6 +1,7 @@
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
 import { defaultCache, PAGES_CACHE_NAME } from "@serwist/next/worker";
 import { ExpirationPlugin, NetworkFirst, NetworkOnly, Serwist } from "serwist";
+import { precacheIgnoredQueryParameters } from "./sw-precache";
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
@@ -59,6 +60,7 @@ async function refreshSavedPages(): Promise<void> {
 
 const serwist = new Serwist({
   precacheEntries: self.__SW_MANIFEST,
+  precacheOptions: { ignoreURLParametersMatching: precacheIgnoredQueryParameters },
   skipWaiting: true,
   clientsClaim: true,
   navigationPreload: true,

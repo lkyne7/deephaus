@@ -2738,3 +2738,20 @@ Release source: `ab806e23` on `main` (#190, plus #187's staging-journeys workflo
 **Not tested:** a signed-in production session.
 
 Rollback reference: web `dpl_EQom1qnrEaePAhxPd73MGSZDW5H3` (source `62964cfa`, #189). Workflow runs stay pinned to the deployment that started them.
+
+## Web release — December 8, 2026: offline page loads on hosted builds (Vercel `?dpl=` precache miss)
+
+Release source: `515ac2c5` on `main` (#191, on top of the `ab806e23` release). Web only: no migration, no PowerSync change, no environment change, no worker redeploy.
+
+- **What was wrong:** on hosted builds, a page never opened online showed "This screen could not load" offline instead of "You're offline" (the known issue in the #190 record). Vercel's skew protection adds `?dpl=<deployment id>` to every `/_next/static` request; the precache lists those files without it, and Serwist only ignores `utm_*` and `fbclid` when matching. So no script was ever served from the precache on Vercel, the fallback's own chunk failed to load offline (`ChunkLoadError`), and the root error boundary replaced the page.
+- **Fix:** `precacheOptions.ignoreURLParametersMatching` is `[/^utm_/, /^fbclid$/, /^dpl$/]` (`apps/web/src/app/sw-precache.ts`). The files are content-hashed, so the deployment id never changes what they hold. Unit tests run Serwist's own `PrecacheRoute` lookup.
+
+**Validation:** GitHub `checks` passed on #191; web typecheck. Branch test build on staging first (`c814f3bd`, `dpl_DyvB6h3iZzYZu8giKgNtV9NCDT2g`): `service-worker.spec.ts` 2/2 in Chrome through the deployment URL and the alias.
+
+**Staging:** `dpl_6zfY1U7MRBY1tmTdMMsGZBbseZJc`, aliased to `deephaus-staging.vercel.app`. `/login` 200 and serves the release id; `dpl` is in the served `sw.js`; `service-worker.spec.ts` 2/2; offline, an uncached page shows "You're offline" and reloads on reconnect. `/api/health` 503 only because the staging workers (run on the Mac) were stopped.
+
+**Production:** `dpl_3bJtg2r28tnJ9XUT8n2CQXzn8VYk`, aliased to `www.deephaus.ai` and `beta.dekki.ai` (`deephaus.ai` redirects to www). `/login` 200 and serves the release id; `/api/health` 200 (database, extraction and Anki workers ok); `service-worker.spec.ts` 2/2 against `www.deephaus.ai`; the same offline-then-reconnect check shows "You're offline" and reloads.
+
+**Not tested:** a signed-in production session offline.
+
+Rollback reference: web `dpl_GXfsgcLq2zrXJyLn4CPWe5X8bXUP` (source `ab806e23`, #190).
