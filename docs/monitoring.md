@@ -101,7 +101,8 @@ MONITOR_BASE_URL=http://localhost:3007 MONITOR_SIGN_IN_SECRET=<secret> PW_CHANNE
 
   The workflow runs two clients. `powersync` uses `STAGING_WEB_URL`. `network-only` needs a second staging site
   built with sync off (`STAGING_NETWORK_WEB_URL`); hosted staging has none, so that client is skipped with a
-  warning. Staging's Supabase CAPTCHA is off on purpose so these password sign-ins work.
+  warning. Staging's Supabase CAPTCHA is off and its Turnstile site key is Cloudflare's always-pass test key
+  (`1x00000000000000000000AA`), so these password sign-ins work. Production keeps the real key.
 
 ## Daily Claude summary
 

@@ -2675,3 +2675,12 @@ No code change. Luke replaced `ANTHROPIC_API_KEY` (Production) in both Vercel pr
 **Still to do (Luke):** revoke the two organisation-level keys made at 17:44 and 17:46 in the Claude Console.
 
 Rollback reference: web `dpl_3SG5BHqoKwaKM6TnmPyxU49Hxq4L` (same source; it has the org-level key, so rolling back brings back the 400s).
+
+## Environment change — December 8, 2026: Turnstile test key on staging (redeploy of 562b7c47)
+
+No code change. `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (Production) on `deephaus-staging` is now Cloudflare's always-pass test key `1x00000000000000000000AA`, so the nightly staging journeys in GitHub Actions can sign in: the real widget asked headless Chrome to "Verify you are human" and the sign-in button stays disabled until it answers. Staging's Supabase CAPTCHA was already off, so the real widget protected nothing there. Production keeps the real key; to restore staging, copy `deephaus-web`'s value back and redeploy. Phone staging builds' `/captcha` sheet now returns Cloudflare's dummy token, which staging Supabase ignores.
+
+- **Staging:** `dpl_J6i44dea1x7f2eitVCNZomMR84Cf`, a fresh snapshot of `562b7c47` (still the #185 release), aliases `deephaus-staging.vercel.app`. `/login` 200 and the test key is in the served bundle.
+- **Production:** unchanged.
+
+Rollback reference: staging `dpl_BpkMhzmPA5hDuziyQmwppYHx8gE5` (same source, real key).
