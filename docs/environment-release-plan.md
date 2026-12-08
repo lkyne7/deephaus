@@ -2523,3 +2523,27 @@ Release source: `047ff690` on `main` (#177, merged on top of #174's release `7bf
 **Not tested:** a full reply and a chained multi-source run on the hosted builds (staging AI limit, no signed-in production session); the phone; the desktop app.
 
 Rollback reference: web `dpl_BheAtT5u14VvyBVvhyLKVLVbPkTH` (source `7bfd716a`, the #174 release). Rolling back the web leaves the migration in place, which older builds ignore; replies already running when rolled back end as they would have before.
+
+## Web release — December 8, 2026: every quality level on OpenAI, and new pricing
+
+Release source: `968a2dd0` on `main` (#176 and #178, merged on top of #177's release `047ff690`). Web, the extraction worker and the phone side (which reaches testers only in a new TestFlight build). Migration `20261229120000_pricing_allowances_1208` on staging and production before the production deploy. No PowerSync change, no environment change.
+
+- **Models (#176):** Low runs on GPT-6 Luna @medium, Medium on GPT-6.1 Terra @medium, High on GPT-6.2 Sol @medium. Each falls back to a Claude model (Haiku 5.5, Sonnet 5.5, Opus 5.5 @low) when there is no OpenAI key or a request throws. Card pictures use `gpt-image-2.6-flare`. Own-plan generation in the desktop app is removed.
+- **Pricing (#178):** prices listed in US dollars (Plus US$9.99 / US$99.99, Pro US$19.99 / US$199.99). Monthly credits 100 / 2,000 / 5,000 (was 150 / 3,000 / 7,500; still 1× / 20× / 50×). Generation is charged for the cards written, capped at 4 / 10 / 20 per 1,000 words, at 0.25 / 1 / 2 credits per card for Low / Medium / High (was 0.5 / 1 / 10). Create chat turn 2 + 1 per 10 changed cards (max 5); Explain follow-up 1 + 1 per web search; automatic occlusion 4; drawn picture 4; photo to text 3; scanned PDF page 2 (worker); transcription 3 per minute.
+- **Web checkout** asks RevenueCat for USD offerings and falls back to the CAD ones, because the Stripe/RevenueCat and App Store products still carry only CAD prices.
+
+**Validation:** on the release commit in a clean worktree: web tsc clean; web vitest 206 files, 1,449 tests; launch suite 82 files, 665 tests; extraction worker 23 tests. GitHub `checks` passed on both PRs.
+
+**Migration:** before applying it, `md5(pg_get_functiondef)` of `private.plan_credit_allowance` matched the repo's previous definition on staging and production (`beefa037…`). Afterwards both databases give `d3fab93f…`, Basic 100 and Pro 5,000. No production account had used more than 80% of its new limit this month.
+
+**Staging:** `dpl_3NuTYwL3GAeMnEbgM6xy97m7Be12`, deployed after the Create page development session ended its test on staging. `/login` 200 serving release ID `968a2dd0…`; `/pricing` shows the US$ prices and no C$. Signed in with the kept test account: `/api/billing/status` 200 (Pro, 2% used). A Medium card run on a 270-word passage ran on Terra, wrote 8 cards and settled at its 3-credit cap; the smoke project was deleted afterwards. Staging's Anthropic key answers 401 (reported by the Create page session on its earlier build), so Claude backups and Claude-first helpers fail on staging until it is replaced. The Create page session then deployed its own test build over staging.
+
+**Production:** `dpl_6ETZPPV69skWqcn9EyKSodY6htru`, aliases `www.deephaus.ai`, `deephaus.ai` and `beta.dekki.ai` (not resolving yet). `/login` 200 serving the release ID; `/pricing` shows US$ prices and no C$; `/api/health` 200 (database, extraction and Anki workers ok); 73 requests on the new deployment in the first minutes, all 200.
+
+**Extraction worker:** `srv-d9eomddaeets73bkpk0g` deployed `dd3cd64` → `968a2dd0` (`dep-dcbqhr5g1s2s73ae2s1g`, live in 1m 13s) from the built-in browser, with no extraction job running.
+
+**Still to do (Luke):** add USD prices in Stripe (live and the staging sandbox) and import them into RevenueCat web billing; set App Store Connect base prices in USD; replace the staging Anthropic key.
+
+**Not tested:** a signed-in production session, a High or Low run on a hosted build, the phone, the desktop app.
+
+Rollback reference: web `dpl_3kDa2qGd512jrYrCSQUzn6zH4vZY` (source `047ff690`, the #177 release). Rolling back the web leaves the lower allowances in place; revert them with the `20261219120000` definition of `private.plan_credit_allowance` if needed.
