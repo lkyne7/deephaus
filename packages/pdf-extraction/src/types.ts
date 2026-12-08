@@ -1,4 +1,4 @@
-export const EXTRACTION_VERSION = "pdf-v2.2.1";
+export const EXTRACTION_VERSION = "pdf-v2.3.0";
 
 export type ExtractionProvider = "local-pdfjs" | "mistral-ocr" | "local-fallback";
 export type ExtractionRoute = "local" | "ocr";
@@ -22,6 +22,11 @@ export type ExtractedImage = {
   alt?: string;
   width?: number;
   height?: number;
+  /**
+   * Where the picture sits on its page, as fractions of the page (0–1), when
+   * the reader said. Lets the picture be cut from the PDF again at full sharpness.
+   */
+  region?: { x: number; y: number; width: number; height: number };
 };
 
 export type ExtractedBlock = {

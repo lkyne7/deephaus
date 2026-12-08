@@ -442,6 +442,7 @@ export function CreateDeckView({
   );
   const [clozeHints, setClozeHints] = useState(true);
   const [clozeOneByOne, setClozeOneByOne] = useState(false);
+  const [imageOcclusion, setImageOcclusion] = useState(false);
   const [autoTags, setAutoTags] = useState(true);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [existingDecks, setExistingDecks] = useState<DeckOption[]>([]);
@@ -1084,6 +1085,7 @@ export function CreateDeckView({
     setFocusPreset(choice.focusPreset);
     setClozeHints(choice.clozeHints);
     setClozeOneByOne(choice.clozeOneByOne);
+    setImageOcclusion(choice.imageOcclusion);
     setAutoTags(choice.autoTags);
   }, []);
 
@@ -1311,6 +1313,7 @@ export function CreateDeckView({
     detailLevel,
     qualityLevel,
     cardTypes: textCardTypes,
+    imageOcclusion,
     focusPreset,
     clozeHints,
     clozeOneByOne,
@@ -1371,12 +1374,13 @@ export function CreateDeckView({
       cardTypes: textCardTypes,
       clozeHints: clozeSelected ? clozeHints : false,
       clozeOneByOne: clozeSelected ? clozeOneByOne : false,
+      autoImageOcclusion: imageOcclusion,
       autoTags,
       detailLevel,
       qualityLevel,
       focusPreset,
     }),
-    [textCardTypes, clozeSelected, clozeHints, clozeOneByOne, autoTags, detailLevel, qualityLevel, focusPreset],
+    [textCardTypes, clozeSelected, clozeHints, clozeOneByOne, imageOcclusion, autoTags, detailLevel, qualityLevel, focusPreset],
   );
 
   /** Saves the deck's style guide, which every later card in it follows. */
@@ -3832,6 +3836,11 @@ export function CreateDeckView({
     },
     selectedTypes,
     onToggleCardType: toggleCardType,
+    imageOcclusion,
+    onImageOcclusionChange: (value) => {
+      setImageOcclusion(value);
+      rememberChoice({ imageOcclusion: value });
+    },
     focusPreset,
     onFocusPresetChange: (value) => {
       setFocusPreset(value);

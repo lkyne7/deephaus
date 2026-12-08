@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { releaseAiCredits } from "@/lib/credits/service";
 import { TERMINAL_JOB_STATUSES, isJobTerminal } from "@/lib/jobs/limits";
+import { occlusionCreditKey } from "@/lib/jobs/run-state";
 
 /** Jobs non-terminal for longer than this are marked failed. */
 const STALE_JOB_MS = 15 * 60 * 1000;
@@ -47,12 +48,16 @@ export async function reconcileStuckJobs(
           updated_at: now,
         })
         .eq("id", job.id);
-      if (!error && job.credit_transaction_id) {
+      if (error) return;
+      if (job.credit_transaction_id) {
         await releaseAiCredits({
           userId,
           idempotencyKey: `generation:${job.id}`,
         });
       }
+      // A run with picture cards holds usage for them separately, and a run
+      // that was cut off never gave it back. Most runs have no such hold.
+      await releaseAiCredits({ userId, idempotencyKey: occlusionCreditKey(job.id) }).catch(() => undefined);
     }),
   );
 

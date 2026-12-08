@@ -155,8 +155,8 @@ const generationSettingsBaseSchema = z.object({
    */
   cardTypes: z.array(cardMixSchema).optional(),
   /**
-   * @deprecated Retained only to parse older stored project settings. Global
-   * generation no longer creates image-occlusion cards.
+   * Make image-occlusion cards from the labelled diagrams in a source, on top
+   * of the text cards ("Image Occlusion" under Card types). Off by default.
    */
   autoImageOcclusion: z.boolean().optional(),
   /**

@@ -34,7 +34,8 @@ export function developmentEnvironment(config, inherited = {}, dotenvKeys = [], 
   for (const key of dotenvKeys) env[key] = '';
   // The VAPID keys are for browser push; without them it is simply off.
   // Local stand-ins for the consent region and Turnstile (Cloudflare's always-pass test key works here).
-  for (const key of ['DEEPHAUS_CONSENT_COUNTRY', 'NEXT_PUBLIC_TURNSTILE_SITE_KEY']) {
+  // GENERATION_STEP_SECONDS shortens a generation step (150 s on a server), to watch a run hand itself on locally.
+  for (const key of ['DEEPHAUS_CONSENT_COUNTRY', 'NEXT_PUBLIC_TURNSTILE_SITE_KEY', 'GENERATION_STEP_SECONDS']) {
     const value = inherited[key] ?? config[key];
     if (value) env[key] = value;
   }

@@ -11,7 +11,8 @@ import { detectOcclusionRectsByOcr } from "./ocr";
 /** One image through the occlusion model (about 1¢ on Claude Sonnet 5.5). */
 export const AUTO_OCCLUSION_CREDITS = 1;
 
-function occlusionKeys() {
+/** Model keys for label detection, or null in mock mode or when none is set. */
+export function occlusionKeys() {
   if (process.env.DEEPHAUS_USE_MOCK_LLM === "true") return null;
   const keys = {
     openaiApiKey: process.env.OPENAI_API_KEY || undefined,

@@ -153,11 +153,20 @@ const nextConfig: NextConfig = {
       // The loader picks its platform package at runtime, which tracing cannot follow.
       "../../node_modules/.pnpm/@open-spaced-repetition+binding-*@*/node_modules/@open-spaced-repetition/binding-*/**/*",
     ],
-    "/api/sources/file": pdfRuntimeFiles,
+    // Routes that can start a generation: with "Image Occlusion" under Card
+    // types the run reads the source's pictures, which needs the OCR engine.
+    // Without its files a picture read never answers on Vercel.
+    "/api/generate": occlusionRuntimeFiles,
+    "/api/generate/text": occlusionRuntimeFiles,
+    "/api/internal/source-extraction/complete": occlusionRuntimeFiles,
+    "/api/sources/file": occlusionRuntimeFiles,
+    "/api/sources/file/from-storage": occlusionRuntimeFiles,
+    "/api/sources/pdf": occlusionRuntimeFiles,
+    "/api/sources/website": occlusionRuntimeFiles,
+    "/api/sources/notion": occlusionRuntimeFiles,
+    "/api/sources/google-drive": occlusionRuntimeFiles,
     // Only an image over the model's size limit loads the canvas, to shrink it.
     "/api/sources/image": pdfRuntimeFiles,
-    "/api/sources/file/from-storage": pdfRuntimeFiles,
-    "/api/sources/pdf": pdfRuntimeFiles,
     "/api/sources/occlusion-scan": occlusionRuntimeFiles,
     "/api/sources/[id]/occlusion/auto-detect": occlusionRuntimeFiles,
     "/api/sources/[id]/figures": occlusionRuntimeFiles,

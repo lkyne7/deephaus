@@ -82,6 +82,8 @@ export function useGenerationChoice(deckId: string | null) {
       }
       update({ cardTypes: [...next] as GenerationChoice["cardTypes"] });
     },
+    imageOcclusion: choice.imageOcclusion,
+    onImageOcclusionChange: (imageOcclusion) => update({ imageOcclusion }),
     focusPreset: choice.focusPreset,
     onFocusPresetChange: (focusPreset) => update({ focusPreset }),
     clozeHints: choice.clozeHints,

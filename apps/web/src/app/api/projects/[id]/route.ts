@@ -47,6 +47,7 @@ const patchSchema = z.object({
       // Create's generation controls, saved as they change so the deck keeps them.
       cardMix: cardMixSchema.optional(),
       cardTypes: z.array(cardMixSchema).min(1).optional(),
+      autoImageOcclusion: z.boolean().optional(),
       detailLevel: detailLevelSchema.optional(),
       qualityLevel: qualityLevelSchema.optional(),
       focusPreset: focusPresetSchema.optional(),

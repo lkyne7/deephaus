@@ -91,3 +91,31 @@ describe("editable extraction output", () => {
     expect(shouldSeedExtractedContent("2026-07-19T12:00:00.000Z")).toBe(false);
   });
 });
+
+describe("plain text for generation", () => {
+  it("leaves out the stand-in descriptions of pictures that have none of their own", () => {
+    const text = documentToPlainText({
+      version: "test",
+      pageCount: 1,
+      pages: [
+        {
+          pageNumber: 4,
+          width: 612,
+          height: 792,
+          provider: "mistral-ocr",
+          qualityScore: 0.9,
+          markdown: "",
+          blocks: [
+            { id: "p", kind: "paragraph", order: 0, text: "The brachial plexus arises from C5 to T1." },
+            { id: "a", kind: "image", order: 1, image: { id: "a", mime: "image/png", alt: "Figure on page 4" } },
+            { id: "b", kind: "image", order: 2, image: { id: "b", mime: "image/png", alt: "img-0.jpeg" } },
+            { id: "c", kind: "image", order: 3, image: { id: "c", mime: "image/png", alt: "Roots and trunks of the plexus" } },
+          ],
+        },
+      ],
+    });
+    expect(text).toContain("brachial plexus");
+    expect(text).toContain("Roots and trunks of the plexus");
+    expect(text).not.toMatch(/Figure on page 4|img-0/);
+  });
+});

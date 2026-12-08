@@ -13,10 +13,9 @@ import {
   releaseAiCredits,
   reserveAiCredits,
 } from "@/lib/credits/service";
-import { processGenerationJob } from "@/lib/jobs/processor";
+import { runGenerationSteps, runGenerationStepsInBackground, selfOrigin } from "@/lib/jobs/run-steps";
 import { recordRunInstruction } from "@/lib/generation-style/service";
 import { titleFromText } from "@/lib/sources/text-title";
-import { createServiceClient } from "@/lib/supabase/server";
 
 export async function createTextSource(
   supabase: SupabaseClient,
@@ -266,6 +265,17 @@ async function insertGenerationJob(
   return job;
 }
 
+/** The host the current request named, when there is a request. */
+async function requestHost(): Promise<string | null> {
+  try {
+    const { headers } = await import("next/headers");
+    const list = await headers();
+    return list.get("x-forwarded-host") ?? list.get("host");
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Create a generation job and process it. With `{ async: true }` the job is
  * processed in the background (Next.js `after`) and this returns immediately
@@ -287,27 +297,13 @@ export async function runGenerationJob(
 
   if (options?.async) {
     const jobId = job.id as string;
-    after(async () => {
-      const service = createServiceClient();
-      try {
-        await processGenerationJob(jobId, service, processOptions);
-      } catch (err) {
-        console.error("[generation after()] failed", err);
-        await service
-          .from("generation_jobs")
-          .update({
-            status: "failed",
-            progress: 100,
-            error: err instanceof Error ? err.message : "Generation failed",
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", jobId);
-      }
-    });
+    // A long source is written in steps, each in its own server call.
+    const origin = selfOrigin(await requestHost());
+    after(() => runGenerationStepsInBackground(jobId, processOptions, origin));
     return { job, cards: [] as unknown[] };
   }
 
-  await processGenerationJob(job.id, supabase, processOptions);
+  await runGenerationSteps(job.id, supabase, processOptions, null);
 
   const { data: updatedJob } = await supabase
     .from("generation_jobs")
