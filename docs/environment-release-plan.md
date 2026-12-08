@@ -2588,3 +2588,28 @@ Release source: `4c39f54a` on `main` (#181, on top of `f57bf895` and two record-
 **Found:** every Render Blueprint sync since `3ffeb78c` (2026-12-01) has failed ("max shutdown delay is not supported for services with a disk" on the Anki worker), so `render.yaml` changes, including #181's `POSTHOG_KEY`, haven't reached the workers. #183 removes the setting.
 
 Rollback reference: web `dpl_Hj1M8wxsSRQtd4hLdEqY7R3RGevP` (source `f57bf895`). Rolling back only removes the monitor route; the Checkly journey would then fail.
+
+## Web release — December 8, 2026: formula clozes and dollar amounts (22-subject card test)
+
+Release source: `0b0a1bde` on `main` (#182, on top of the #181 release `4c39f54a` and two record-only commits). Web and the Anki worker; the phone parser change reaches testers only in a new TestFlight build. No migration, no PowerSync change, no environment change.
+
+- **Formula clozes:** the "missing closing brace" repair in `normalizeClozeText` also fired inside LaTeX, so `{{c1::\frac{dy}{dx}}}` became `{{c1::\frac{dy}}{dx}}}` (about 1 in 15 science cards at every level, and on card edits and regeneration). It now repairs only deletions with no braces of their own. `stripClozeHints`, `ensureClozeHints` and `stripClozeMarkup` find a deletion's end by matching braces.
+- **Dollar amounts:** `$12,000 a year and $5,000` was drawn as one formula on web, phone, Anki export and in the editor. A `$` before a digit now opens a formula only when its closing `$` has no space before it and no digit after it; `\$` is a dollar sign everywhere.
+- **Smaller:** `&lt;` / `&gt;` / `&amp;` inside generated maths are decoded; generated cards with control characters are dropped.
+- **Reusable test:** 22 subject passages in `tests/fixtures/subjects/` (rerun steps in `README.txt`) and `packages/rich-text/scripts/check-card-rendering.mjs`.
+
+**Validation:** launch suite 83 files, 673 tests; `tests/launch/*.test.mjs` 142; rich-text 119; typecheck clean for rich-text, shared, llm, apkg and mobile. On the 22-subject rerun, rendering problems went from 29 of 448 cards to 0 of 737. GitHub `checks` passed on #182 (6m 5s) before the merge.
+
+**Staging:** `dpl_FqRQrRxURMQkeszYDmpj3Au5qDRP`: `/login` 200; `/api/health` 503 only because staging has no workers (as before); monitor route 404; internal generation continue route 401 unsigned. Signed in with the kept test account, a basic + cloze text run on a calculus and depreciation passage wrote 5 correct cards, and a cloze-only run wrote 5 cards including `{{c1::\frac{f'g-fg'}{g^2}}}` intact and the dollar amounts as text.
+
+**Production:** `dpl_HXNCNgNNuo4Ua3NUC6dZa52z34NT`, aliases `www.deephaus.ai`, `deephaus.ai` and `beta.dekki.ai`. `/login` 200; `/api/health` 200 (database, extraction and Anki workers ok); monitor route 404 without the secret; continue route 401 unsigned; no error rows in the runtime log in the first minutes. The extraction worker uses none of the changed packages and was not redeployed.
+
+**Anki worker:** `srv-d8i35pnlk1mc73fnuqig` deployed `29227ed` → `0b0a1bde` (`dep-dcc3s4jl550s73etflig`, live in 1m 17s) from the built-in browser, for the Anki export dollar-amount fix. Production `/api/health` still reports the Anki worker ok afterwards. This also brings the worker #181's crash reporting code, which stays quiet until `POSTHOG_KEY` reaches the worker (#183).
+
+**Not tested:** a signed-in production run; the phone; an Anki export containing dollar amounts on a hosted worker (unit test only).
+
+**Left on staging:** test decks "Release smoke 0b0a1bde" (two) in the test account.
+
+**Seen by another session:** production's `ANTHROPIC_API_KEY` answers 401, so Claude backups and Claude-first helpers fall back or fail on production too, not only on staging.
+
+Rollback reference: web `dpl_BbThZtYahGw4BZnLG6Sh6QFzUaqx` (source `4c39f54a`); Anki worker `dep-dc8gb03rjlhs73f905m0` (`29227ed`).
