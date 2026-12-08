@@ -54,7 +54,7 @@ describe("monitorSignInPath", () => {
 
   it("returns a callback path for the marked monitor account", async () => {
     const admin = adminWith(vi.fn().mockResolvedValue(linkFor(monitorUser)));
-    const path = await monitorSignInPath(admin as never, "monitor@dekki.ai", now);
+    const path = await monitorSignInPath(admin as never, "monitor@dekki.ai", () => now);
     expect(admin.generateLink).toHaveBeenCalledWith({ type: "magiclink", email: "monitor@dekki.ai" });
     expect(admin.createUser).not.toHaveBeenCalled();
     expect(admin.updateUserById).not.toHaveBeenCalled();
@@ -68,11 +68,32 @@ describe("monitorSignInPath", () => {
   it("marks an account the first link just signed up, and keeps the signup type", async () => {
     const fresh = { id: "monitor-2", created_at: "2026-12-08T11:59:30Z", user_metadata: {} };
     const admin = adminWith(vi.fn().mockResolvedValue(linkFor(fresh, "signup")));
-    const path = await monitorSignInPath(admin as never, "monitor@dekki.ai", now);
+    const path = await monitorSignInPath(admin as never, "monitor@dekki.ai", () => now);
     expect(admin.updateUserById).toHaveBeenCalledWith("monitor-2", {
       user_metadata: { synthetic_monitor: true, onboarding_completed: true },
     });
     expect(new URL(path, "https://app.test").searchParams.get("type")).toBe("signup");
+  });
+
+  it("accepts an account the link made a moment 'ahead' of this server's clock", async () => {
+    const ahead = { id: "monitor-3", created_at: "2026-12-08T12:00:00.250Z", user_metadata: {} };
+    const admin = adminWith(vi.fn().mockResolvedValue(linkFor(ahead, "signup")));
+    await monitorSignInPath(admin as never, "monitor@dekki.ai", () => now);
+    expect(admin.updateUserById).toHaveBeenCalledWith("monitor-3", {
+      user_metadata: { synthetic_monitor: true, onboarding_completed: true },
+    });
+  });
+
+  it("refuses a new account someone has already signed in to", async () => {
+    const used = {
+      id: "person-2",
+      created_at: "2026-12-08T11:59:00Z",
+      last_sign_in_at: "2026-12-08T11:59:30Z",
+      user_metadata: {},
+    };
+    const admin = adminWith(vi.fn().mockResolvedValue(linkFor(used)));
+    await expect(monitorSignInPath(admin as never, "monitor@dekki.ai", () => now)).rejects.toThrow("isn't the monitor's");
+    expect(admin.updateUserById).not.toHaveBeenCalled();
   });
 
   it("creates the confirmed, passwordless account when the link can't", async () => {
@@ -82,7 +103,7 @@ describe("monitorSignInPath", () => {
         .mockResolvedValueOnce({ data: { user: null, properties: null }, error: { status: 404, message: "User not found" } })
         .mockResolvedValueOnce(linkFor(monitorUser)),
     );
-    await monitorSignInPath(admin as never, "monitor@dekki.ai", now);
+    await monitorSignInPath(admin as never, "monitor@dekki.ai", () => now);
     expect(admin.createUser).toHaveBeenCalledWith({
       email: "monitor@dekki.ai",
       email_confirm: true,
@@ -94,7 +115,7 @@ describe("monitorSignInPath", () => {
   it("refuses an older account that isn't the monitor's", async () => {
     const person = { id: "person-1", created_at: "2026-10-01T00:00:00Z", user_metadata: { onboarding_completed: true } };
     const admin = adminWith(vi.fn().mockResolvedValue(linkFor(person)));
-    await expect(monitorSignInPath(admin as never, "someone@example.com", now)).rejects.toThrow("isn't the monitor's");
+    await expect(monitorSignInPath(admin as never, "someone@example.com", () => now)).rejects.toThrow("isn't the monitor's");
     expect(admin.updateUserById).not.toHaveBeenCalled();
   });
 
@@ -102,7 +123,7 @@ describe("monitorSignInPath", () => {
     const admin = adminWith(
       vi.fn().mockResolvedValue({ data: { user: null, properties: null }, error: { status: 500, message: "boom" } }),
     );
-    await expect(monitorSignInPath(admin as never, "monitor@dekki.ai", now)).rejects.toThrow("boom");
+    await expect(monitorSignInPath(admin as never, "monitor@dekki.ai", () => now)).rejects.toThrow("boom");
     expect(admin.createUser).not.toHaveBeenCalled();
   });
 });
