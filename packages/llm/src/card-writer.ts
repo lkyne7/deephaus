@@ -5,6 +5,7 @@ import {
   type GenerationKeys,
   type GenerationModel,
 } from "./generation-models.js";
+import { decodeEntitiesInMath } from "./generate.js";
 import { CARD_QUALITY_RULES, MARKDOWN_LATEX_RULES, styleGuidanceBlock } from "./prompts.js";
 
 /**
@@ -241,7 +242,7 @@ ${CARD_FORMAT}
 ${CARD_QUALITY_RULES}`;
 
 function text(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
+  return typeof value === "string" && value.trim() ? decodeEntitiesInMath(value.trim()) : null;
 }
 
 /** Whether some cloze number hides two or more items: only then is one by one worth anything. */
