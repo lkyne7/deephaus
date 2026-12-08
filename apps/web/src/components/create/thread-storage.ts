@@ -7,7 +7,7 @@ export const MAX_SAVED_MESSAGES = 200;
 
 type SavedTask = Pick<
   BackgroundTask,
-  "id" | "kind" | "title" | "status" | "cardsAdded" | "error" | "stopped" | "note"
+  "id" | "kind" | "title" | "status" | "cardsAdded" | "error" | "stopped" | "note" | "jobId" | "projectId"
 >;
 
 export type SavedConversation = {
@@ -19,10 +19,16 @@ export type SavedConversation = {
 const INTERRUPTED_NOTE = "This was still running when you left. Any cards it finished are in the deck.";
 const AGENT_INTERRUPTED_NOTE = "This was still running when you left. Any changes it finished are in the deck.";
 /**
- * A turn left so recently it may still be working on the server: moving to
- * another page in the app leaves it running, while a reload or closed tab stops it.
+ * A turn left so recently it may still be working on the server (one saved
+ * before turns had ids: a reload or closed tab stopped those).
  */
 const AGENT_STILL_WORKING_NOTE = "This was still running when you left. Anything it finishes shows up in the deck.";
+
+/**
+ * A reply with a saved turn is followed again when the page opens, for as long
+ * as the server keeps the turn (two days); after that it reads as interrupted.
+ */
+const RESUME_TURN_MS = 24 * 60 * 60 * 1000;
 
 /** Saved conversations stay under this (the server refuses 512 KB), measured as JSON characters. */
 export const SAVED_MESSAGES_BUDGET = 360 * 1024;
@@ -92,7 +98,7 @@ export function serializeConversation(
   );
   const savedTasks = [...tasks.values()]
     .filter((task) => taskIds.has(task.id))
-    .map(({ id, kind, title, status, cardsAdded, error, stopped, note }) => ({
+    .map(({ id, kind, title, status, cardsAdded, error, stopped, note, jobId, projectId }) => ({
       id,
       kind,
       title,
@@ -101,6 +107,8 @@ export function serializeConversation(
       error,
       stopped,
       note,
+      // A run still going is picked up again by its job, on this device or another.
+      ...(status === "running" && jobId ? { jobId, projectId } : {}),
     }));
   return { version: 1, messages: kept, tasks: savedTasks };
 }
@@ -108,8 +116,11 @@ export function serializeConversation(
 /**
  * Rebuild a conversation from storage. Work that was in flight is picked up
  * from `live` (the app's background tasks, which keep following a run after
- * the page is left) so it shows its progress or real result; only work this
- * session no longer knows about is replaced with a note.
+ * the page is left, and pick it up again after a reload) so it shows its
+ * progress or real result. A card run nothing here follows yet but whose job
+ * is known is handed back in `resumeJobs`, and a reply whose saved turn can
+ * still be read in `resumeTurns`, for the page to follow; only work that
+ * can't be found again is replaced with a note.
  */
 export function restoreConversation(
   saved: unknown,
@@ -120,6 +131,10 @@ export function restoreConversation(
   tasks: Map<string, BackgroundTask>;
   /** Until when (ms) an assistant turn left running could still be saving changes, so the cards keep refreshing. */
   followUntil?: number;
+  /** Replies still running when the page was left, with the saved turn to follow. */
+  resumeTurns: Array<{ messageId: string; turnId: string }>;
+  /** Card runs still running when the page was left, by their job. */
+  resumeJobs: Array<{ taskId: string; jobId: string; title: string; cardsAdded?: number }>;
 } | null {
   const value = saved as Partial<SavedConversation> | null;
   if (value?.version !== 1 || !Array.isArray(value.messages) || !Array.isArray(value.tasks)) {
@@ -127,21 +142,33 @@ export function restoreConversation(
   }
 
   const tasks = new Map<string, BackgroundTask>();
+  const resumeJobs: Array<{ taskId: string; jobId: string; title: string; cardsAdded?: number }> = [];
   for (const task of value.tasks) {
     const current = live.get(task.id);
     if (current) {
       tasks.set(task.id, current);
       continue;
     }
-    if (task.status === "running") continue;
+    if (task.status === "running") {
+      if (!task.jobId) continue;
+      // Shown as running until the page has picked its job up again.
+      resumeJobs.push({ taskId: task.id, jobId: task.jobId, title: task.title, cardsAdded: task.cardsAdded });
+      tasks.set(task.id, { ...task, phase: "generating", progress: 50, createdAt: now });
+      continue;
+    }
     tasks.set(task.id, { ...task, phase: "generating", progress: 100, createdAt: 0 });
   }
 
   let followUntil: number | undefined;
+  const resumeTurns: Array<{ messageId: string; turnId: string }> = [];
   const messages = value.messages.flatMap((message): ThreadMessage[] => {
     if (message.role !== "assistant") return [message];
     if (message.kind === "edit" && message.status === "running") {
       return [{ id: message.id, role: "assistant", kind: "note", text: INTERRUPTED_NOTE }];
+    }
+    if (message.kind === "agent" && message.status === "running" && message.turnId && (message.startedAt ?? 0) + RESUME_TURN_MS > now) {
+      resumeTurns.push({ messageId: message.id, turnId: message.turnId });
+      return [{ ...message, canUndo: false }];
     }
     if (message.kind === "agent" && message.status === "running") {
       const until = (message.startedAt ?? 0) + AGENT_TURN_MAX_MS;
@@ -159,5 +186,7 @@ export function restoreConversation(
     ];
   });
 
-  return followUntil ? { messages, tasks, followUntil } : { messages, tasks };
+  return followUntil
+    ? { messages, tasks, followUntil, resumeTurns, resumeJobs }
+    : { messages, tasks, resumeTurns, resumeJobs };
 }
