@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { signIn } from "./fixtures";
 const required = (key: string) => {
   const value = process.env[key];
   if (!value)
@@ -21,13 +22,7 @@ test("sign in, browse the study library, and prevent cross-account reads", async
   page,
   request,
 }) => {
-  await page.goto("/login");
-  await page.getByLabel("Email", { exact: true }).fill(required("E2E_EMAIL"));
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill(required("E2E_PASSWORD"));
-  await page.getByRole("button", { name: /sign in/i, exact: true }).click();
-  await expect(page).toHaveURL(/dashboard/, { timeout: 30000 });
+  await signIn(page);
   await page.goto(`/decks?deck=${required("E2E_DECK_ID")}`);
   await expect(
     page.getByText(required("E2E_DECK_NAME"), { exact: true }).first(),
