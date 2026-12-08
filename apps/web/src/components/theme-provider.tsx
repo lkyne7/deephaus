@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { THEME_STORAGE_KEY } from "@/lib/ui/theme-init";
 
 /**
  * Theme handling
@@ -10,7 +11,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
  *
  * The chosen theme is persisted in `localStorage`. To avoid a flash of
  * the wrong theme on first paint, we ship a synchronous pre-hydration
- * snippet (see `themeInitScript`) that runs before React mounts and
+ * snippet (`themeInitScript` in lib/ui/theme-init.ts) that runs before React mounts and
  * sets `data-theme` on `<html>` directly.
  *
  * We deliberately *don't* use React Context here. @types/react 19 +
@@ -22,7 +23,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 export type Theme = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 
-const STORAGE_KEY = "deephaus.theme";
+const STORAGE_KEY = THEME_STORAGE_KEY;
 
 interface ThemeState {
   theme: Theme;
@@ -156,21 +157,6 @@ export function useTheme(): {
 
   return { ...snap, setTheme, toggleTheme };
 }
-
-/**
- * Sync script — injected via `<Script strategy="beforeInteractive">` in
- * the root layout. Reads `localStorage`, falls back to the OS preference,
- * and sets `data-theme` BEFORE React hydrates so there's no flash of the
- * wrong palette. Keep this string self-contained: it runs in isolation.
- */
-export const themeInitScript = `(() => {
-  try {
-    var stored = localStorage.getItem("${STORAGE_KEY}");
-    if (stored === "light" || stored === "dark") {
-      document.documentElement.setAttribute("data-theme", stored);
-    }
-  } catch (_) {}
-})();`;
 
 /**
  * Theme toggle button — a 32x32 icon button suitable for sidebars,

@@ -17,7 +17,12 @@ const ERROR_SCREEN = /This screen could not load|Dekki could not load/;
 /**
  * React's recoverable hydration errors (server HTML differed; React re-rendered
  * in the browser and the page works). They're recorded on the run, not failed
- * on: this check is for crashes. /create showed #418 now and then (2026-12-08).
+ * on: this check is for crashes. /create showed #418 now and then (2026-12-08):
+ * the root <head> waited on client chunks (its pre-paint scripts came from
+ * "use client" modules via next/script), and when those arrived late hydration
+ * of the whole page broke. Fixed by inlining those scripts from server-safe
+ * modules; once that has been live without a recorded #418 for a while, fail
+ * on these again.
  */
 const RECOVERABLE = /Minified React error #(418|423|425)\b/;
 
