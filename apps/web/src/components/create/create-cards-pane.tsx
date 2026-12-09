@@ -22,7 +22,7 @@ import {
   type DraftCard,
 } from "@deephaus/shared";
 import { CardContentRenderer } from "@/components/rich-text/card-content-renderer";
-import { CardListSkeleton } from "@/components/ui/skeleton-patterns";
+import { CreateCardsSkeleton } from "@/components/create/create-skeleton";
 import { cardAnswerText, cardPreviewText, type BrowseCardState } from "@/lib/browse/cards";
 import { TagFilterMenu } from "@/components/browse/tag-filter-menu";
 import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
@@ -690,9 +690,7 @@ export function CreateCardsPane({
       ) : null}
 
       {cardsLoading || (cardsRefreshing && cards.length === 0 && !generating) ? (
-        <div className="dhc-card-skeleton">
-          <CardListSkeleton rows={8} />
-        </div>
+        <CreateCardsSkeleton filters={!showFilterRow} />
       ) : cards.length === 0 && generating && !filtered ? (
         <div className="dhc-writing" role="status">
           <div>

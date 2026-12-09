@@ -5,17 +5,54 @@ export type AdminUser = {
   email: string | null;
   created_at: string;
   last_sign_in_at: string | null;
+  last_studied_at: string | null;
+  /** The latest of the last sign-in, review and AI request. */
+  last_active_at: string | null;
   username: string | null;
   full_name: string | null;
+  avatar_url: string | null;
+  university_name: string | null;
+  university_verified: boolean;
+  /** The plan the account has now: a lapsed Pro account is "basic". */
   plan: string;
   billing_status: string;
+  will_renew: boolean;
   is_admin: boolean;
   deletion_status: string | null;
+  review_count: number;
+  deck_count: number;
+  published_count: number;
 };
+
+export type AdminUserList = { users: AdminUser[]; total: number };
 
 export type AdminUserDetail = {
   user: AdminUser;
-  deck_count: number;
+  sign_in: {
+    /** How they sign in: "email", "google", "apple". Null when it couldn't be read. */
+    methods: string[] | null;
+    email_confirmed: boolean | null;
+  };
+  study: {
+    timezone: string | null;
+    new_cards_per_day: number | null;
+    desired_retention: number | null;
+    /** Where they studied in the last 90 days: "web", "desktop", "ios", "android", "mcp". */
+    surfaces: string[];
+    upcoming_exams: number;
+    community_decks: number;
+  };
+  billing: {
+    plan: string;
+    status: string;
+    source: string | null;
+    will_renew: boolean;
+    expires_at: string | null;
+    sandbox: boolean;
+    /** Percent of this month's AI usage limit. */
+    ai_percent_used: number;
+    ai_resets_at: string;
+  };
   publications: Array<{
     id: string;
     title: string;
@@ -24,13 +61,6 @@ export type AdminUserDetail = {
     subscriber_count: number;
     verified_at: string | null;
   }>;
-  billing: {
-    plan: string;
-    status: string;
-    source: string | null;
-    will_renew: boolean;
-    expires_at: string | null;
-  } | null;
 };
 
 export type AdminDeck = {

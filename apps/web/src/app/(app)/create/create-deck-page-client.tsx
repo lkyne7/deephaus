@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { CreatePageSkeleton } from "@/components/create/create-skeleton";
 import type { DeckImportMode } from "@/components/deck-import-view";
 import { OfflineNotice } from "@/components/offline-gate";
 import type { CreateComposerParams } from "@/lib/decks/create-link";
@@ -8,7 +9,7 @@ import { useOnline } from "@/lib/offline/use-online";
 
 const CreateDeckView = dynamic(
   () => import("@/components/create-deck-view").then((m) => m.CreateDeckView),
-  { ssr: false },
+  { ssr: false, loading: () => <CreatePageSkeleton /> },
 );
 
 type Props = {
