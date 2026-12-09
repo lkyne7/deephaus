@@ -148,6 +148,64 @@ describe("AI credit service", () => {
     });
   });
 
+  it("holds what is left of the limit when a run may stop part way", async () => {
+    const held = { ...transaction(), reserved_credits: 1498 };
+    const { client, insert } = clientWithResults([
+      { data: null, error: null },
+      { data: null, error: { message: "AI_CREDITS_EXHAUSTED:5000:3502:3700" } },
+      { data: held, error: null },
+    ]);
+    createServiceClient.mockReturnValue(client);
+
+    await expect(
+      reserveAiCredits({
+        userId: "user-1",
+        idempotencyKey: "test:key",
+        action: "test",
+        reservedCredits: 3700,
+        allowPartial: true,
+      }),
+    ).resolves.toEqual(held);
+    expect(insert).toHaveBeenCalledTimes(2);
+    expect(insert.mock.calls[1]![0]).toMatchObject({ reserved_credits: 1498 });
+  });
+
+  it("still refuses a partial hold when nothing is left", async () => {
+    const { client, insert } = clientWithResults([
+      { data: null, error: null },
+      { data: null, error: { message: "AI_CREDITS_EXHAUSTED:5000:5000:3700" } },
+    ]);
+    createServiceClient.mockReturnValue(client);
+
+    await expect(
+      reserveAiCredits({
+        userId: "user-1",
+        idempotencyKey: "test:key",
+        action: "test",
+        reservedCredits: 3700,
+        allowPartial: true,
+      }),
+    ).rejects.toBeInstanceOf(AiCreditsExhaustedError);
+    expect(insert).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns an earlier smaller hold for the same partial request", async () => {
+    const held = { ...transaction(), reserved_credits: 1498 };
+    const { client, insert } = clientWithResults([{ data: held, error: null }]);
+    createServiceClient.mockReturnValue(client);
+
+    await expect(
+      reserveAiCredits({
+        userId: "user-1",
+        idempotencyKey: "test:key",
+        action: "test",
+        reservedCredits: 3700,
+        allowPartial: true,
+      }),
+    ).resolves.toEqual(held);
+    expect(insert).not.toHaveBeenCalled();
+  });
+
   it("settles a reserved transaction with the actual charge", async () => {
     const reserved = transaction();
     const settled = transaction("settled");

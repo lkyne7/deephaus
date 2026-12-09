@@ -408,6 +408,8 @@ type Props = {
   taskPreviews?: ReadonlyMap<string, string[]>;
   /** Stop one running generation. */
   onStopTask?: (task: BackgroundTask) => void;
+  /** Carry on a run that ended with sections unwritten. */
+  onContinueTask?: (task: BackgroundTask) => void;
   /** Send the items ticked in an agent message's pick list. */
   onUsePickList?: (messageId: string, items: AgentPickItem[]) => void;
   /** Accept or skip changes an agent message suggested. */
@@ -550,7 +552,16 @@ function Done({ children, generated }: { children: ReactNode; generated?: boolea
   );
 }
 
-function Failure({ message, onOpenBilling }: { message: string; onOpenBilling: () => void }) {
+function Failure({
+  message,
+  onOpenBilling,
+  onContinue,
+}: {
+  message: string;
+  onOpenBilling: () => void;
+  /** The run kept the sections it had not written: carry on over them. */
+  onContinue?: () => void;
+}) {
   const limitReached = isAiCreditsExhaustedMessage(message);
   const limit = useUsageLimitCopy();
   return (
@@ -566,8 +577,53 @@ function Failure({ message, onOpenBilling }: { message: string; onOpenBilling: (
             </button>
           </>
         ) : null}
+        {onContinue ? (
+          <>
+            {" "}
+            <button type="button" className="dhc-link" onClick={onContinue}>
+              Continue
+            </button>
+          </>
+        ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * What a run that ended short offers: carry on over the sections it left and,
+ * when the usage limit is what ended it, a way to a higher one.
+ */
+function RunNoteActions({
+  limitReached,
+  onContinue,
+  onOpenBilling,
+}: {
+  limitReached: boolean;
+  onContinue?: () => void;
+  onOpenBilling: () => void;
+}) {
+  const limit = useUsageLimitCopy();
+  if (!onContinue && !limitReached) return null;
+  return (
+    <>
+      {onContinue ? (
+        <>
+          {" "}
+          <button type="button" className="dhc-link" onClick={onContinue}>
+            Continue
+          </button>
+        </>
+      ) : null}
+      {limitReached ? (
+        <>
+          {" "}
+          <button type="button" className="dhc-link" onClick={onOpenBilling}>
+            {limit.actionLabel}
+          </button>
+        </>
+      ) : null}
+    </>
   );
 }
 
@@ -577,6 +633,7 @@ function TaskRow({
   topic,
   previews,
   onStop,
+  onContinue,
   onOpenBilling,
 }: {
   task: BackgroundTask;
@@ -584,9 +641,12 @@ function TaskRow({
   topic?: boolean;
   previews?: string[];
   onStop?: () => void;
+  /** Carry on a run that ended with sections unwritten. */
+  onContinue?: () => void;
   onOpenBilling: () => void;
 }) {
   const title = label ?? task.title;
+  const continueRun = task.continueJobId ? onContinue : undefined;
   if (task.status === "running") {
     return <GenerationProgress task={task} title={title} previews={previews} onStop={onStop} />;
   }
@@ -595,6 +655,7 @@ function TaskRow({
       <Failure
         message={shortTaskError(task.error?.trim() || `${title} failed. Please try again.`)}
         onOpenBilling={onOpenBilling}
+        onContinue={continueRun}
       />
     );
   }
@@ -617,11 +678,23 @@ function TaskRow({
         ) : (
           "No cards were added."
         )}
+        <RunNoteActions limitReached={false} onContinue={continueRun} onOpenBilling={onOpenBilling} />
       </Done>
     );
   }
-  // What the run left out (sections the model failed on), so it isn't read as full coverage.
-  const note = task.note ? <> {task.note}</> : null;
+  // What the run left out (sections the model failed on, or the usage limit
+  // came before), so it isn't read as full coverage, and the way to finish it.
+  const note =
+    task.note || continueRun ? (
+      <>
+        {task.note ? <> {task.note}</> : null}
+        <RunNoteActions
+          limitReached={isAiCreditsExhaustedMessage(task.note)}
+          onContinue={continueRun}
+          onOpenBilling={onOpenBilling}
+        />
+      </>
+    ) : null;
   if (count === 0) {
     return <Done>No new cards. This deck already covers everything here.{note}</Done>;
   }
@@ -659,6 +732,7 @@ export function CreateThread({
   onShowSource,
   taskPreviews,
   onStopTask,
+  onContinueTask,
   onUsePickList,
   onAcceptProposals,
   onSkipProposals,
@@ -809,6 +883,7 @@ export function CreateThread({
                 topic={message.topic}
                 previews={taskPreviews?.get(task.id)}
                 onStop={onStopTask && task.kind === "generation" && task.jobId ? () => onStopTask(task) : undefined}
+                onContinue={onContinueTask ? () => onContinueTask(task) : undefined}
                 onOpenBilling={onOpenBilling}
               />
             ))}

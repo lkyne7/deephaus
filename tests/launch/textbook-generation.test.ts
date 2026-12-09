@@ -21,21 +21,23 @@ describe("textbook generation coverage", () => {
   }));
   it("keeps early and late chapters when the model exceeds the job cap", async () => {
     const progress = vi.fn();
-    const result = await generateCardsFromChunks(chunks(150), parseGenerationSettings({}), { apiKey: "test" }, progress);
-    expect(create).toHaveBeenCalledTimes(150);
+    // 8 cards a section: 700 sections write 5,600, past the 5,000-card cap.
+    const result = await generateCardsFromChunks(chunks(700), parseGenerationSettings({}), { apiKey: "test" }, progress);
+    expect(create).toHaveBeenCalledTimes(700);
     expect(result.cards).toHaveLength(MAX_CARDS_PER_JOB);
-    expect(new Set(result.cards.map(card => card.chunkIndex)).size).toBe(150);
-    expect(result.cards.some(card => card.chunkIndex === 149)).toBe(true);
-    expect(progress).toHaveBeenLastCalledWith(150, 150);
-    expect(result.tokenUsage).toBe(1500);
+    expect(new Set(result.cards.map(card => card.chunkIndex)).size).toBe(700);
+    expect(result.cards.some(card => card.chunkIndex === 699)).toBe(true);
+    expect(progress).toHaveBeenLastCalledWith(700, 700);
+    expect(result.tokenUsage).toBe(7000);
   });
   it("spreads coverage through the final chapter even with more chunks than card slots", async () => {
-    const result = await generateCardsFromChunks(chunks(1001), parseGenerationSettings({}), { apiKey: "test" });
-    expect(create).toHaveBeenCalledTimes(1001);
+    const sections = MAX_CARDS_PER_JOB + 1;
+    const result = await generateCardsFromChunks(chunks(sections), parseGenerationSettings({}), { apiKey: "test" });
+    expect(create).toHaveBeenCalledTimes(sections);
     expect(result.cards).toHaveLength(MAX_CARDS_PER_JOB);
     expect(result.cards.some(card => card.chunkIndex === 0)).toBe(true);
-    expect(result.cards.some(card => card.chunkIndex === 1000)).toBe(true);
-  });
+    expect(result.cards.some(card => card.chunkIndex === sections - 1)).toBe(true);
+  }, 60_000);
   it("keeps all cards and source order for a small document", async () => {
     const result = await generateCardsFromChunks(chunks(2), parseGenerationSettings({}), { apiKey: "test" });
     expect(result.cards).toHaveLength(16);

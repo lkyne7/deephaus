@@ -82,12 +82,19 @@ export async function deleteProject(
           }>,
         };
 
-  const { data: cards } =
-    jobIds.length > 0
-      ? await supabase.from("cards").select("id").in("job_id", jobIds)
-      : { data: [] as Array<{ id: string }> };
-
-  const cardIds = (cards ?? []).map((row) => row.id as string);
+  // Read in pages: a response stops at 1,000 rows, and a deck made from a
+  // whole book has several thousand cards whose files need clearing.
+  const cardIds: string[] = [];
+  for (let offset = 0; jobIds.length > 0; offset += 1000) {
+    const { data: cards } = await supabase
+      .from("cards")
+      .select("id")
+      .in("job_id", jobIds)
+      .order("id", { ascending: true })
+      .range(offset, offset + 999);
+    cardIds.push(...(cards ?? []).map((row) => row.id as string));
+    if ((cards?.length ?? 0) < 1000) break;
+  }
 
   await releaseProjectCreditReservations(
     userId,

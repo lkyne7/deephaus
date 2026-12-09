@@ -11,6 +11,13 @@ function isCreditsExhausted(message: string): boolean {
   return message.includes("AI_CREDITS_EXHAUSTED");
 }
 
+/** What is left of the limit, from the database's AI_CREDITS_EXHAUSTED:allowance:used:asked error. */
+export function remainingFromExhausted(message: string): number {
+  const match = message.match(/AI_CREDITS_EXHAUSTED:(\d+):(\d+):(\d+)/);
+  if (!match) return 0;
+  return Math.max(0, Number(match[1]) - Number(match[2]));
+}
+
 export async function reserveWorkerCredits(
   supabase: SupabaseClient,
   input: {
@@ -21,22 +28,36 @@ export async function reserveWorkerCredits(
     resourceType: string;
     resourceId: string;
     metadata?: Record<string, unknown>;
+    /**
+     * Hold whatever is left of the limit when less than `credits` is, instead
+     * of refusing; the charge is then capped at that hold. Still refused when
+     * nothing is left.
+     */
+    allowPartial?: boolean;
   },
 ): Promise<string> {
   const credits = Math.max(1, Math.ceil(input.credits));
-  const { data, error } = await supabase
-    .from("ai_credit_transactions")
-    .insert({
-      user_id: input.userId,
-      idempotency_key: input.idempotencyKey,
-      action: input.action,
-      reserved_credits: credits,
-      resource_type: input.resourceType,
-      resource_id: input.resourceId,
-      metadata: input.metadata ?? {},
-    })
-    .select("id")
-    .single();
+  const insert = (reserved: number) =>
+    supabase
+      .from("ai_credit_transactions")
+      .insert({
+        user_id: input.userId,
+        idempotency_key: input.idempotencyKey,
+        action: input.action,
+        reserved_credits: reserved,
+        resource_type: input.resourceType,
+        resource_id: input.resourceId,
+        metadata: input.metadata ?? {},
+      })
+      .select("id")
+      .single();
+
+  let { data, error } = await insert(credits);
+  if (error && input.allowPartial && isCreditsExhausted(error.message)) {
+    // The refused insert wrote nothing, so the same key takes the smaller hold.
+    const remaining = remainingFromExhausted(error.message);
+    if (remaining >= 1 && remaining < credits) ({ data, error } = await insert(remaining));
+  }
 
   if (!error && data?.id) return data.id as string;
 
@@ -50,7 +71,9 @@ export async function reserveWorkerCredits(
     if (!existingError && existing?.id) {
       if (
         existing.action !== input.action ||
-        existing.reserved_credits !== credits ||
+        (input.allowPartial
+          ? existing.reserved_credits > credits
+          : existing.reserved_credits !== credits) ||
         existing.resource_type !== input.resourceType ||
         existing.resource_id !== input.resourceId ||
         existing.status === "released"
@@ -74,7 +97,17 @@ export async function settleWorkerCredits(
   transactionId: string,
   chargedCredits: number,
 ): Promise<void> {
-  const charged = Math.max(0, Math.ceil(chargedCredits));
+  // A hold can be smaller than the work (it took what was left of the limit);
+  // the database refuses a charge above it, so the charge stops at the hold.
+  const { data: hold, error: holdError } = await supabase
+    .from("ai_credit_transactions")
+    .select("reserved_credits")
+    .eq("id", transactionId)
+    .maybeSingle();
+  if (holdError) throw new Error(holdError.message);
+  const reserved = Number(hold?.reserved_credits);
+  const wanted = Math.max(0, Math.ceil(chargedCredits));
+  const charged = Number.isFinite(reserved) ? Math.min(wanted, reserved) : wanted;
   const { error } = await supabase
     .from("ai_credit_transactions")
     .update({

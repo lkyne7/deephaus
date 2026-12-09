@@ -271,7 +271,7 @@ export function DeckSummaryPanel({
 
           {generating ? (
             <div className="dhk-panel__blank" aria-live="polite">
-              <p>Generating your flashcards… This usually takes a few seconds.</p>
+              <p>Generating your flashcards…</p>
               <div className="dh-meter">
                 <span style={{ width: `${Math.max(summary?.job?.progress ?? 0, 30)}%` }} />
               </div>
