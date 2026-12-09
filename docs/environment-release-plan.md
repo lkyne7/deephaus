@@ -2839,8 +2839,8 @@ Release source: `0fef2e7c` on `main` (#193, on top of the `8a0664d6` release). M
 - `/login` 200 and serves the release id; `/api/health` 200 with both workers ok.
 - `/api/generate` (continue) and `/api/jobs/:id` answer 401 signed out; no errors logged in the first minutes.
 
-**Still to do:** redeploy the Render extraction worker (`srv-d9eomddaeets73bkpk0g`) to this source. Until then, reading scanned pages is refused when the usage left does not cover all of them, as before, instead of starting with what is left.
+**Extraction worker:** `srv-d9eomddaeets73bkpk0g` deployed `cfd5349a` → `d3691769` (this release plus its record; `dep-dcculfs0916s73bcso8g`, live in 1m 56s). No job was waiting or running. It logged ready and polling, and `/api/health` reports it ok. Reading scanned pages now starts with whatever usage is left.
 
-**Not tested:** a card run on production, the phone screens, and live estimates for PDF reading, Anki import and export.
+**Not tested:** a card run or a PDF on production, the phone screens, and live estimates for PDF reading, Anki import and export.
 
-Rollback reference: web `dpl_8Xeu7XE9hCwAd2g6H38w7A29YgrW` (source `8a0664d6`, #194). Both migrations only add nullable columns the old build ignores.
+Rollback reference: web `dpl_8Xeu7XE9hCwAd2g6H38w7A29YgrW` (source `8a0664d6`, #194); extraction worker source `cfd5349a`. Both migrations only add nullable columns the old build ignores.
