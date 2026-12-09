@@ -114,6 +114,24 @@ describe("ResizableImage", () => {
     editor.destroy();
   });
 
+  it("shows the menu on a picture that was selected while the field was locked", () => {
+    const editor = new Editor({
+      extensions: getSourceDocumentExtensions({ imageActions: ["crop", "download"] }),
+      content: { type: "doc", content: [{ type: "image", attrs: { src: "https://cdn.example.com/cell.png" } }, { type: "paragraph" }] },
+    });
+    const menu = () => editor.view.dom.querySelector<HTMLElement>("[data-image-actions]")?.style.display;
+
+    editor.commands.setTextSelection(2);
+    editor.setEditable(false);
+    editor.commands.setNodeSelection(0);
+    expect(menu()).toBe("none");
+    editor.setEditable(true);
+    expect(menu()).toBe("inline-flex");
+    editor.commands.setTextSelection(2);
+    expect(menu()).toBe("none");
+    editor.destroy();
+  });
+
   it("keeps ordinary markdown images full-width markdown", () => {
     const content = markdownToRichText(
       "![cell](https://cdn.example.com/cell.png)",

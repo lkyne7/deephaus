@@ -19,8 +19,8 @@ vi.mock("@deephaus/rich-text", () => ({
     json: { type: "doc" },
   }),
 }));
-vi.mock("@/components/image-crop-dialog", () => ({
-  ImageCropDialog: () => null,
+vi.mock("@/components/image-editor/image-editor", () => ({
+  ImageEditor: () => null,
 }));
 vi.mock("@/components/rich-text/floating-editor-toolbar", () => ({
   FloatingEditorToolbar: () => null,

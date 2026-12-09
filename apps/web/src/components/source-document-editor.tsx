@@ -17,12 +17,14 @@ import {
   setSourceCardLinks,
   type SourceCardLink,
 } from "@/components/source-card-links";
-import { downloadImage, ImageCropDialog } from "@/components/image-crop-dialog";
+import { ImageEditor } from "@/components/image-editor/image-editor";
 import { LinkHoverEditor } from "@/components/rich-text/link-hover-editor";
 import { RichTextBubbleToolbar } from "@/components/rich-text/rich-text-bubble-toolbar";
 import { useSlashMenu } from "@/components/rich-text/slash-command-menu";
 import { TableMenu } from "@/components/rich-text/table-menu";
 import { DocumentSkeleton } from "@/components/ui/skeleton-patterns";
+import { downloadImage } from "@/lib/image-editor/render";
+import { replaceEditedImage, type ImageTarget } from "@/lib/image-editor/replace-image";
 import { formatShortcut, useModKeyLabel } from "@/lib/keyboard-shortcuts";
 import {
   getCachedSourceDocument,
@@ -341,7 +343,7 @@ function SourceDocumentEditorInner({
   createOcclusionDisabled?: boolean;
 }) {
   const [status, setStatus] = useState<SaveStatus>("idle");
-  const [cropTarget, setCropTarget] = useState<{ src: string; pos: number } | null>(null);
+  const [editTarget, setEditTarget] = useState<ImageTarget | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
    * The edit waiting to be saved: a JSON document, or the editor document it
@@ -739,7 +741,7 @@ function SourceDocumentEditorInner({
         editor.commands.setNodeSelection(detail.pos);
         void createOcclusionFromSelectedImage();
       } else if (detail.action === "crop") {
-        setCropTarget({ src: detail.src, pos: detail.pos });
+        setEditTarget({ src: detail.src, pos: detail.pos });
       } else {
         const attrs = editor.state.doc.nodeAt(detail.pos)?.attrs;
         const filename =
@@ -753,9 +755,9 @@ function SourceDocumentEditorInner({
     return () => root.removeEventListener("deephaus:image-action", onImageAction);
   }, [createOcclusionFromSelectedImage, editor]);
 
-  const saveCroppedImage = useCallback(
+  const saveEditedImage = useCallback(
     async (file: File) => {
-      if (!editor || !cropTarget) return;
+      if (!editor || !editTarget) return;
       setStatus("saving");
       try {
         const form = new FormData();
@@ -765,29 +767,19 @@ function SourceDocumentEditorInner({
           credentials: "include",
           body: form,
         });
-        if (!response.ok) throw new Error(await response.text());
-        const { url } = (await response.json()) as { url: string };
-        const node = editor.state.doc.nodeAt(cropTarget.pos);
-        if (!node || node.type.name !== "image") {
-          throw new Error("The image is no longer available.");
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(body?.error ?? "Could not upload this image.");
         }
+        const { url } = (await response.json()) as { url: string };
         markEdited();
-        editor.view.dispatch(
-          editor.state.tr
-            .setNodeMarkup(
-              cropTarget.pos,
-              undefined,
-              { ...node.attrs, src: url, aspectRatio: null },
-              node.marks,
-            )
-            .setMeta("resizableImage", true),
-        );
+        replaceEditedImage(editor, editTarget, url);
       } catch (cause) {
         setStatus("error");
         throw cause;
       }
     },
-    [cropTarget, editor, markEdited, sourceId],
+    [editTarget, editor, markEdited, sourceId],
   );
 
   return (
@@ -846,11 +838,11 @@ function SourceDocumentEditorInner({
         <div className="dh-source-doc__scroll-shield" aria-hidden />
         {editor ? <EditorContent editor={editor} /> : null}
       </div>
-      {cropTarget ? (
-        <ImageCropDialog
-          imageUrl={cropTarget.src}
-          onClose={() => setCropTarget(null)}
-          onCrop={saveCroppedImage}
+      {editTarget ? (
+        <ImageEditor
+          imageUrl={editTarget.src}
+          onClose={() => setEditTarget(null)}
+          onSave={saveEditedImage}
         />
       ) : null}
     </div>
