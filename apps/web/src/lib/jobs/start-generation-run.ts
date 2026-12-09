@@ -35,7 +35,11 @@ export async function startGenerationRun(input: GenerationRunInput): Promise<voi
 /** The workflow's loop without the workflow: each step is an ordinary call here. */
 async function writeRunHere(input: GenerationRunInput): Promise<void> {
   let jobId: string | null = input.jobId;
-  let options: StepOptions = { chunkIndices: input.chunkIndices, scopeText: input.scopeText };
+  let options: StepOptions = {
+    chunkIndices: input.chunkIndices,
+    scopeText: input.scopeText,
+    continued: input.continued,
+  };
   let state = input.resume ?? null;
   let claim = input.claim ?? false;
   while (jobId) {

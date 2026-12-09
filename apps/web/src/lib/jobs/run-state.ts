@@ -16,6 +16,8 @@ export const generationRunStateSchema = z.object({
   tokenUsage: z.number().min(0),
   /** Sections the model failed on so far. */
   failedChunks: z.number().int().min(0),
+  /** Which sections those were, so the run can be continued over them. */
+  failed: z.array(z.number().int().min(0)).max(50_000).optional(),
   /** Text cards saved by earlier steps. */
   savedCards: z.number().int().min(0),
   occlusionCards: z.number().int().min(0),

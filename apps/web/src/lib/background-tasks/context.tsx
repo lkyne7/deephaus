@@ -115,6 +115,11 @@ export type BackgroundTask = {
   note?: string;
   /** The learner ended this run early; cards saved so far stay in the deck. */
   stopped?: boolean;
+  /**
+   * The job of a run that ended with sections unwritten (stopped, at the usage
+   * limit, cut off): a new run can continue it over just those sections.
+   */
+  continueJobId?: string;
   /** The source created by an add-source task (kind "source"). */
   sourceId?: string;
   error?: string | null;
@@ -271,6 +276,9 @@ function readSavedTasks(userId: string): SavedBackgroundTask[] {
   }
 }
 
+/** A run to carry on: a live task, or one restored from a saved conversation. */
+export type ContinueGenerationInput = Pick<BackgroundTask, "id" | "title" | "continueJobId" | "deckName" | "projectId">;
+
 type BackgroundTasksContextValue = {
   tasks: BackgroundTask[];
   activeCount: number;
@@ -286,6 +294,13 @@ type BackgroundTasksContextValue = {
   ) => string;
   /** End a running generation, keeping the cards it has saved. */
   stopGeneration: (taskId: string, jobId: string) => Promise<void>;
+  /**
+   * Carry on a run that ended with sections unwritten, over just those
+   * sections. Returns the new task, or null when the task has nothing to
+   * continue. `onNotStarted` runs when the new run could not start and the old
+   * one can still be continued (the usage limit is still reached, say).
+   */
+  continueGeneration: (from: ContinueGenerationInput, onNotStarted?: () => void) => string | null;
   /**
    * Follow a card run the server started (an assistant reply's), or one this
    * page knew of before it reloaded, by its job. Returns the task following
@@ -605,10 +620,13 @@ function AccountBackgroundTasks({
 
   const finishGeneration = useCallback(
     (taskId: string, job: GenerationJob, cardsAdded: number, runNote?: string) => {
+      // What the run left can be continued, whether it failed or finished short.
+      const continueJobId = job.unfinished_chunks?.length ? job.id : undefined;
       if (job.status === "failed") {
         updateTask(taskId, {
           status: "failed",
           error: job.error ?? "Generation failed",
+          continueJobId,
         });
         return;
       }
@@ -623,6 +641,7 @@ function AccountBackgroundTasks({
         note: [job.error?.trim(), runNote].filter(Boolean).join(" ") || undefined,
         // Stopped from another page or device.
         ...(job.cancel_requested_at ? { stopped: true } : {}),
+        continueJobId,
         error: null,
       });
     },
@@ -873,6 +892,8 @@ function AccountBackgroundTasks({
                 // A run over several sources keeps the cards its earlier sources made.
                 cardsAdded: (task.runCardsBefore ?? 0) + cardCount,
                 stopped: true,
+                // The sections it had not reached can be written later.
+                continueJobId: jobId,
                 error: null,
               }
             : task,
@@ -1508,6 +1529,62 @@ function AccountBackgroundTasks({
     [appendTask, fetchWithDeadline, startPolling, updateTask],
   );
 
+  const continueGeneration = useCallback(
+    (from: ContinueGenerationInput, onNotStarted?: () => void): string | null => {
+      const fromTaskId = from.id;
+      const continueJobId = from.continueJobId;
+      if (!continueJobId) return null;
+      const taskId = createTaskId();
+      appendTask({
+        id: taskId,
+        kind: "generation",
+        title: from.title,
+        deckName: from.deckName,
+        phase: "generating",
+        status: "running",
+        progress: 12,
+        projectId: from.projectId,
+        createdAt: Date.now(),
+      });
+      // One continuation per run: the offer goes as soon as it is taken.
+      updateTask(fromTaskId, { continueJobId: undefined });
+      void (async () => {
+        try {
+          const res = await fetchWithDeadline("/api/generate", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ continue_job_id: continueJobId }),
+          });
+          // 409: the server has nothing left for this run (it was continued
+          // elsewhere), unless the run is only still winding down after a stop.
+          const refusal =
+            res.status === 409
+              ? ((await res.clone().json().catch(() => null)) as { code?: string } | null)
+              : null;
+          const gone = res.status === 409 && refusal?.code !== "RUN_STILL_ENDING";
+          try {
+            handleGenerationResponse(taskId, await readJson<GenerateResponse>(res));
+          } catch (error) {
+            // The run did not start (the usage limit, say), so it can still be continued.
+            if (!gone) {
+              updateTask(fromTaskId, { continueJobId });
+              onNotStarted?.();
+            }
+            throw error;
+          }
+        } catch (error) {
+          updateTask(taskId, {
+            status: "failed",
+            error: error instanceof Error ? error.message : "Generation failed",
+          });
+        }
+      })();
+      return taskId;
+    },
+    [appendTask, fetchWithDeadline, handleGenerationResponse, updateTask],
+  );
+
   const followGenerationRun = useCallback(
     (input: FollowGenerationRunInput) => {
       const following = tasksRef.current.find(
@@ -1933,6 +2010,7 @@ function AccountBackgroundTasks({
       startDeckGeneration,
       startMultiSourceGeneration,
       stopGeneration,
+      continueGeneration,
       followGenerationRun,
       startAnkiImport,
       startAnkiExport,
@@ -1945,6 +2023,7 @@ function AccountBackgroundTasks({
       startDeckGeneration,
       startMultiSourceGeneration,
       stopGeneration,
+      continueGeneration,
       followGenerationRun,
       startAnkiImport,
       startAnkiExport,

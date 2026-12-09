@@ -6,6 +6,7 @@ import {
   isTopicSource,
   parseGenerationSettings,
   type GenerationSettings,
+  type SourceType,
 } from "@deephaus/shared";
 import {
   releaseAiCredits,
@@ -13,6 +14,7 @@ import {
 } from "@/lib/credits/service";
 import { runGenerationSteps } from "@/lib/jobs/run-steps";
 import { recordRunInstruction } from "@/lib/generation-style/service";
+import { buildGenerationChunks, filterChunksByIndices } from "@/lib/sources/chunks";
 import { titleFromText } from "@/lib/sources/text-title";
 import { startGenerationRun } from "@/lib/jobs/start-generation-run";
 
@@ -88,6 +90,8 @@ export async function createTopicSource(
 type GenerationRunOptions = {
   chunkIndices?: number[];
   scopeText?: string;
+  /** The run carries on an earlier one over the sections it left (lib/jobs/continue-run.ts). */
+  continued?: boolean;
   /**
    * When true, insert the job and write it in a workflow of its own so the
    * HTTP response can return immediately and the client can poll live
@@ -122,6 +126,7 @@ export function estimateGenerationCredits(input: {
   source: { type: string; raw_text?: string | null };
   settings: GenerationSettings;
   scopeText?: string;
+  chunkIndices?: number[];
 }): number {
   return Math.max(1, creditsForCards(estimateGenerationCards(input), input.settings.qualityLevel));
 }
@@ -130,12 +135,13 @@ function estimateGenerationCards(input: {
   source: { type: string; raw_text?: string | null };
   settings: GenerationSettings;
   scopeText?: string;
+  chunkIndices?: number[];
 }): number {
   if (isTopicSource(input.source)) {
     return TOPIC_CREDITS[input.settings.detailLevel];
   }
 
-  const text = input.scopeText?.trim() || input.source.raw_text?.trim() || "";
+  const text = input.scopeText?.trim() || sectionsText(input.source, input.chunkIndices);
   const words = text ? text.split(/\s+/).length : 0;
   const estimated = Math.max(
     1,
@@ -146,6 +152,19 @@ function estimateGenerationCards(input: {
   return Math.min(MAX_CARDS_PER_JOB, estimated);
 }
 
+/** The text a run over some of a source's sections reads; the whole source without a selection. */
+function sectionsText(
+  source: { type: string; raw_text?: string | null },
+  chunkIndices: number[] | undefined,
+): string {
+  const whole = source.raw_text?.trim() || "";
+  if (!whole || !chunkIndices?.length) return whole;
+  // Throws for a selection that matches no section, as the run itself would.
+  return filterChunksByIndices(buildGenerationChunks(source.type as SourceType, whole), chunkIndices)
+    .map((chunk) => chunk.text)
+    .join(" ");
+}
+
 function firstRelated<T>(value: T | T[] | null | undefined): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
 }
@@ -154,7 +173,7 @@ export async function insertGenerationJob(
   supabase: SupabaseClient,
   sourceId: string,
   settings?: Partial<GenerationSettings>,
-  options?: Pick<GenerationRunOptions, "chunkIndices" | "scopeText" | "chain">,
+  options?: Pick<GenerationRunOptions, "chunkIndices" | "scopeText" | "chain" | "continued">,
 ) {
   const { data: source, error: sourceError } = await supabase
     .from("sources")
@@ -187,7 +206,10 @@ export async function insertGenerationJob(
     ...storedSettings,
     ...runSettings,
     // Typed instructions belong to one run: never inherit a previous run's.
-    customInstructions: settings?.customInstructions,
+    // A continued run is the same run, so it keeps the ones it began with.
+    customInstructions: options?.continued
+      ? (settings?.customInstructions ?? (storedSettings.customInstructions as string | undefined))
+      : settings?.customInstructions,
   });
 
   // The processor reads settings back from the project, so a stale stored
@@ -225,8 +247,13 @@ export async function insertGenerationJob(
     source,
     settings: resolvedSettings,
     scopeText: options?.scopeText,
+    chunkIndices: options?.chunkIndices,
   });
 
+  // A source run starts with whatever is left of the usage limit and stops
+  // writing when it has used that up (processor.ts). A topic or a selection is
+  // written in one call that can't stop part way, so it needs its whole hold.
+  const canStopAtLimit = !isTopicSource(source) && !options?.scopeText?.trim();
   const creditTransaction = mock
     ? null
     : await reserveAiCredits({
@@ -236,10 +263,12 @@ export async function insertGenerationJob(
         reservedCredits,
         resourceType: "generation_job",
         resourceId: jobId,
+        allowPartial: canStopAtLimit,
         metadata: {
           source_id: sourceId,
           detail_level: resolvedSettings.detailLevel,
           quality_level: resolvedSettings.qualityLevel,
+          requested_credits: reservedCredits,
         },
       });
 
@@ -294,6 +323,7 @@ export async function runGenerationJob(
   const processOptions = {
     chunkIndices: options?.chunkIndices,
     scopeText: options?.scopeText,
+    continued: options?.continued,
   };
 
   if (options?.async) {

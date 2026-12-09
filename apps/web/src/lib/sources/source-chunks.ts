@@ -48,6 +48,8 @@ async function loadPersistedChunks(
   }
 }
 
+const CHUNK_SAVE_BATCH = 100;
+
 /**
  * Ensure a source's text is chunked, embedded, and persisted in `source_chunks`.
  * Idempotent — returns existing rows if already persisted. Best-effort: any
@@ -89,11 +91,15 @@ export async function ensureSourceChunks(
       };
     });
 
-    const { error } = await supabase
-      .from("source_chunks")
-      .upsert(rows, { onConflict: "source_id,chunk_index" });
-    if (error) {
-      console.warn("[source-chunks] upsert failed:", error.message);
+    // A whole textbook's sections with their embeddings are tens of megabytes:
+    // too much for one request, so they are saved a hundred at a time.
+    for (let start = 0; start < rows.length; start += CHUNK_SAVE_BATCH) {
+      const { error } = await supabase
+        .from("source_chunks")
+        .upsert(rows.slice(start, start + CHUNK_SAVE_BATCH), { onConflict: "source_id,chunk_index" });
+      if (error) {
+        console.warn("[source-chunks] upsert failed:", error.message);
+      }
     }
 
     return await loadPersistedChunks(supabase, source.id);

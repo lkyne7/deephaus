@@ -20,6 +20,8 @@ function makeChain(result: QueryResult) {
     "select",
     "eq",
     "in",
+    "order",
+    "range",
     "delete",
     "maybeSingle",
     "single",

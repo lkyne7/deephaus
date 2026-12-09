@@ -161,7 +161,7 @@ const CARD_PANEL_MOTION_MS = 180;
 const LEFT_OPEN_KEY = "dh-create-chat-open";
 /** Pause after typing before a card search runs. */
 const SEARCH_DELAY_MS = 250;
-/** Most cards of a new batch fetched at once to count and step through. */
+/** Cards of the New list fetched per page. */
 const BATCH_CARD_LIMIT = 200;
 /** How long a deletion can be undone before it's final. */
 const UNDO_WINDOW_MS = 8000;
@@ -428,6 +428,7 @@ export function CreateDeckView({
     startDeckGeneration,
     startMultiSourceGeneration,
     stopGeneration,
+    continueGeneration,
     followGenerationRun,
   } = useBackgroundTasks();
   const { openSettings } = useSettings();
@@ -610,6 +611,8 @@ export function CreateDeckView({
   const flashTimersRef = useRef<Map<string, number>>(new Map());
   const cardsRef = useRef<CreateListCard[]>([]);
   const cardsLengthRef = useRef(0);
+  /** Rows of the New list asked for so far: where its next page starts. */
+  const newListFetchedRef = useRef(0);
   const loadingMoreCardsRef = useRef(false);
   const activeSourceIdRef = useRef<string | null>(null);
   const pendingSourceSelectRef = useRef<string | null>(initialSourceId);
@@ -954,10 +957,12 @@ export function CreateDeckView({
         const newList = query.filter === "new";
         const params = new URLSearchParams({
           deck_id: deckId,
-          // The New list is one batch (at most BATCH_CARD_LIMIT cards), fetched
-          // whole so leaving out opened cards can't leave a page looking empty.
+          // The New list is fetched in large pages so leaving out opened cards
+          // can't leave a page looking empty. Its next page starts after the
+          // rows already asked for, not after the cards shown: opened cards are
+          // left out of the list, so the two differ.
           limit: String(newList ? BATCH_CARD_LIMIT : CARD_PAGE_SIZE),
-          offset: String(append ? cardsLengthRef.current : 0),
+          offset: String(append ? (newList ? newListFetchedRef.current : cardsLengthRef.current) : 0),
           origin: "1",
           sort: query.sort,
         });
@@ -973,6 +978,7 @@ export function CreateDeckView({
         const data = await readJson<{ cards: BrowseCardRow[]; total: number }>(res);
         // Another deck opened, or a newer search or filter, while this was loading.
         if (stale()) return [] as CreateListCard[];
+        if (newList) newListFetchedRef.current = (append ? newListFetchedRef.current : 0) + data.cards.length;
         const hidden = hiddenCardIdsRef.current;
         const seenAtStart = newList ? new Set(query.seenIds) : null;
         const fetched = data.cards.map(browseRowToDraft).filter((card) => !hidden.has(card.id));
@@ -982,7 +988,12 @@ export function CreateDeckView({
         // it can reach. Without saying so, the list would ask for that page
         // again and again for as long as its end is on screen.
         const loadedIds = append ? new Set(cardsRef.current.map((c) => c.id)) : null;
-        const pagingDone = loadedIds !== null && !nextCards.some((c) => !loadedIds.has(c.id));
+        // The New list leaves opened cards out, so one of its pages can hold
+        // nothing to show while later pages still do: it ends when the server
+        // has no more rows.
+        const pagingDone = newList
+          ? append && data.cards.length === 0
+          : loadedIds !== null && !nextCards.some((c) => !loadedIds.has(c.id));
         if (append) {
           setCards((prev) => {
             const existing = new Set(prev.map((c) => c.id));
@@ -3557,12 +3568,14 @@ export function CreateDeckView({
     let cancelled = false;
     void (async () => {
       try {
-        const params = new URLSearchParams({ deck_id: projectId, limit: String(BATCH_CARD_LIMIT) });
+        // Every card of the batch by id, in deck order: a whole book's run is
+        // thousands of cards, and all of them are new until they are opened.
+        const params = new URLSearchParams({ deck_id: projectId, select_all: "1" });
         if (batchJobsKey) params.set("job_ids", batchJobsKey);
         if (batchCardsKey) params.set("card_ids", batchCardsKey);
         const res = await apiFetch(`/api/browse/cards?${params}`, { credentials: "include" });
-        const data = await readJson<{ cards: BrowseCardRow[] }>(res);
-        if (!cancelled) setBatch({ key: batchKey, ids: data.cards.map((card) => card.id) });
+        const data = await readJson<{ ids: string[] }>(res);
+        if (!cancelled) setBatch({ key: batchKey, ids: data.ids });
       } catch {
         // Counting can wait for the next change; the cards themselves are fine.
       }
@@ -3726,6 +3739,38 @@ export function CreateDeckView({
     },
     [stopGeneration],
   );
+
+  /** Carry on a run that ended short (stopped, at the usage limit, cut off) over the sections it left. */
+  function continueTask(task: BackgroundTask) {
+    const continueJobId = task.continueJobId;
+    // A run restored from the saved conversation is not in the app's task list,
+    // so its offer is taken, and put back if the new run can't start, here.
+    const setOffer = (value: string | undefined) =>
+      setThreadTasks((prev) => {
+        const current = prev.get(task.id);
+        if (!current || current.continueJobId === value) return prev;
+        return new Map(prev).set(task.id, { ...current, continueJobId: value });
+      });
+    const taskId = continueGeneration(
+      { ...task, projectId: task.projectId ?? projectId ?? undefined },
+      () => setOffer(continueJobId),
+    );
+    if (!taskId) return;
+    setOffer(undefined);
+    setError(null);
+    setActiveTaskId(taskId);
+    // The new run reads as the same source the first one named.
+    const label = thread
+      .flatMap((message) => (message.role === "assistant" && message.kind === "tasks" ? [message.labels?.[task.id]] : []))
+      .find(Boolean);
+    appendThread({
+      id: messageId(),
+      role: "assistant",
+      kind: "tasks",
+      taskIds: [taskId],
+      ...(label ? { labels: { [taskId]: label } } : {}),
+    });
+  }
 
   /** Stop the assistant's reply, like Claude's stop button. */
   function stopAgentTurn() {
@@ -4517,6 +4562,7 @@ export function CreateDeckView({
                     onShowSource={(sourceId, snippet) => handleViewSource({ sourceId, snippet })}
                     taskPreviews={taskPreviews}
                     onStopTask={stopTask}
+                    onContinueTask={continueTask}
                   />
                   </>
                 )}
