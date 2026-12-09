@@ -36,7 +36,8 @@ import {
 } from "@deephaus/shared";
 import { AnkiImportOverlay } from "@/components/anki-import-overlay";
 import type { DeckImportMode } from "@/components/deck-import-view";
-import { CreateStartSkeleton } from "@/components/create/create-start-skeleton";
+import { CreateLeftSkeleton, CreateWorkspaceSkeleton } from "@/components/create/create-skeleton";
+import { LEFT_WIDTH, useLeftPane } from "@/components/create/left-pane";
 import { CardPanelEmptyPreview, CreateWelcome } from "@/components/create/create-empty";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
 import { CardEditorContent, type OverlayCard } from "@/components/card-edit-overlay";
@@ -148,8 +149,6 @@ async function fetchCreateRecentIds(): Promise<string[]> {
 const CARD_PAGE_SIZE = 50;
 
 /** Column widths in px, remembered in this browser. The card list takes what's left. */
-const LEFT_WIDTH_KEY = "dh-create-left-width";
-const LEFT_WIDTH = { initial: 400, min: 340, max: 760 };
 const SIDE_WIDTH_KEY = "dh-create-side-width";
 const SIDE_WIDTH = { initial: 380, min: 320, max: 820 };
 /** At or below this width the page shows one column at a time. */
@@ -158,7 +157,6 @@ const NARROW_WIDTH = 720;
 const CARDS_MIN_WIDTH = 280;
 /** How long the card panel takes to slide in or out (matches --motion-panel in globals.css). */
 const CARD_PANEL_MOTION_MS = 180;
-const LEFT_OPEN_KEY = "dh-create-chat-open";
 /** Pause after typing before a card search runs. */
 const SEARCH_DELAY_MS = 250;
 /** Cards of the New list fetched per page. */
@@ -483,6 +481,8 @@ export function CreateDeckView({
   const [cardsRefreshing, setCardsRefreshing] = useState(false);
   const [loadingMoreCards, setLoadingMoreCards] = useState(false);
   const [decksLoading, setDecksLoading] = useState(true);
+  /** A deck being opened whose sources haven't arrived, so whether it opens on a source or the chat isn't known. */
+  const [openingDeckId, setOpeningDeckId] = useState<string | null>(null);
   const [cards, setCards] = useState<CreateListCard[]>([]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [overlayOpen, setOverlayOpen] = useState(false);
@@ -511,11 +511,9 @@ export function CreateDeckView({
   const pendingGenerationsRef = useRef<PendingGeneration[]>([]);
   /** Left pane tab picked by hand; null shows the source whenever the deck has one. */
   const [leftTabChoice, setLeftTabChoice] = useState<LeftTab | null>(null);
-  /** The left pane takes the card list's space too (a full-width reader or chat). */
-  const [leftOpen, setLeftOpen] = useState(true);
   /** Latest assistant message already seen in the Chat tab. */
   const [chatSeenId, setChatSeenId] = useState<string | null>(null);
-  const leftPane = usePaneWidth(LEFT_WIDTH_KEY, LEFT_WIDTH.initial, LEFT_WIDTH.min, LEFT_WIDTH.max);
+  const { pane: leftPane, open: leftOpen, setOpen: setLeftOpenPersisted } = useLeftPane();
   /** Brings the left pane into view (unfolds it, or floats it over the cards). Set after layout. */
   const revealLeftRef = useRef<() => void>(() => {});
   const sidePane = usePaneWidth(SIDE_WIDTH_KEY, SIDE_WIDTH.initial, SIDE_WIDTH.min, SIDE_WIDTH.max);
@@ -1217,7 +1215,10 @@ export function CreateDeckView({
       // A reload of the deck already open (e.g. right after it was created)
       // keeps its conversation; switching decks starts a fresh one.
       const switching = projectIdRef.current !== deckId;
-      if (switching) resetConversation({ keepDraft: true });
+      if (switching) {
+        setOpeningDeckId(deckId);
+        resetConversation({ keepDraft: true });
+      }
       projectIdRef.current = deckId;
       if (switching) void loadConversation(deckId);
 
@@ -1256,7 +1257,9 @@ export function CreateDeckView({
       await Promise.all([
         loadSettings(),
         loadDeckCards(deckId, { soft: true }),
-        loadProjectSources(deckId),
+        loadProjectSources(deckId).finally(() =>
+          setOpeningDeckId((current) => (current === deckId ? null : current)),
+        ),
       ]);
     },
     [applyChoice, loadConversation, loadDeckCards, loadProjectSources, resetCardView, resetConversation],
@@ -3368,24 +3371,6 @@ export function CreateDeckView({
 
   // --- Columns ---------------------------------------------------------------
 
-  // Whether the left pane is open is remembered in this browser.
-  useEffect(() => {
-    try {
-      if (window.localStorage.getItem(LEFT_OPEN_KEY) === "0") setLeftOpen(false);
-    } catch {
-      // Ignore storage access issues (private mode, etc.).
-    }
-  }, []);
-
-  const setLeftOpenPersisted = useCallback((next: boolean) => {
-    setLeftOpen(next);
-    try {
-      window.localStorage.setItem(LEFT_OPEN_KEY, next ? "1" : "0");
-    } catch {
-      // Ignore storage access issues.
-    }
-  }, []);
-
   // Columns give way as the page narrows, so the card list keeps a usable width.
   const workspaceObserverRef = useRef<ResizeObserver | null>(null);
   const attachWorkspace = useCallback((el: HTMLDivElement | null) => {
@@ -4351,12 +4336,12 @@ export function CreateDeckView({
   /** Nothing in the deck yet: the left pane offers ways to start. */
   const showWelcome =
     thread.length === 0 && !hasSources && cardCount === 0 && !deckLoading && !working;
+  const openingLeft = Boolean(projectId) && openingDeckId === projectId && leftTabChoice === null && !working;
   const leftRendered = narrow || layout.leftShown;
 
   return (
     <div
       className="dhc-shell"
-      style={s.shell}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) e.preventDefault();
       }}
@@ -4372,9 +4357,7 @@ export function CreateDeckView({
       <PageHeaderSlot menuItems={headerMenuItems} />
 
       {booting ? (
-        <div role="status" aria-label="Loading deck">
-          <CreateStartSkeleton />
-        </div>
+        <CreateWorkspaceSkeleton />
       ) : (
         <>
           {narrow ? (
@@ -4508,7 +4491,7 @@ export function CreateDeckView({
                         </button>
                       </Hint>
                     </div>
-                  ) : projectId && !showWelcome ? (
+                  ) : projectId && !showWelcome && !openingLeft ? (
                     <button
                       type="button"
                       className="dhc-add-source"
@@ -4523,6 +4506,8 @@ export function CreateDeckView({
 
                 {leftTab === "source" ? (
                   sourceView
+                ) : openingLeft ? (
+                  <CreateLeftSkeleton />
                 ) : showWelcome ? (
                   <CreateWelcome
                     disabled={working}
@@ -4591,7 +4576,7 @@ export function CreateDeckView({
 
                 <div className="dhc-dock">
                   {errorBanner}
-                  {showSuggestions && leftTab === "chat" ? (
+                  {showSuggestions && leftTab === "chat" && !openingLeft ? (
                     <div className="dhc-suggest">
                       {ASSISTANT_EDIT_SUGGESTIONS.slice(0, EDIT_SUGGESTION_COUNT).map(
                         (suggestion) => (
@@ -4805,14 +4790,6 @@ export function CreateDeckView({
 }
 
 const s: Record<string, React.CSSProperties> = {
-  shell: {
-    display: "flex",
-    flexDirection: "column",
-    flex: 1,
-    minHeight: 0,
-    height: "100%",
-    boxSizing: "border-box",
-  },
   sourceEmpty: {
     flex: 1,
     position: "relative",

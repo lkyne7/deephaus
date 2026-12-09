@@ -1027,8 +1027,75 @@
   white-space: nowrap;
 }
 
-.dhc-card-skeleton {
-  padding: 0 8px;
+/* Loading: the page's own columns and rows with bars in them (create-skeleton.tsx),
+   so nothing moves when the deck arrives. */
+
+.dhc-workspace--skeleton {
+  /* The left pane gives way as the page does, keeping 280px for the card list. */
+  grid-template-columns: clamp(340px, var(--dhc-left-width), 100% - 281px) 1px minmax(0, 1fr);
+}
+
+.dhc-workspace--skeleton[data-left="closed"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dhc-workspace--skeleton[data-left="closed"] > :not(.dhc-cards-col),
+.dhc-pane-switch--skeleton {
+  display: none;
+}
+
+.dhc-workspace__line {
+  background: var(--border-secondary);
+}
+
+.dhc-cards-head-skeleton {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  height: 56px;
+  padding: 12px 16px 10px;
+  box-sizing: border-box;
+}
+
+.dhc-rows-skeleton {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 8px 0 10px;
+}
+
+/* Lines up with the rows' text, which sits after their checkbox. */
+.dhc-rows-skeleton .dh-bench-row {
+  padding-left: 40px;
+}
+
+/* A column, so the bars' margins add up to a real row's height instead of collapsing. */
+.dhc-rows-skeleton .dh-bench-row__body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* One column at a time, as in the page itself (NARROW_WIDTH in create-deck-view.tsx). */
+@container dhc-shell (max-width: 720px) {
+  .dhc-pane-switch--skeleton {
+    display: block;
+  }
+
+  .dhc-workspace--skeleton,
+  .dhc-workspace--skeleton[data-left="closed"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dhc-workspace--skeleton > .dhc-chat,
+  .dhc-workspace--skeleton[data-left="closed"] > .dhc-chat {
+    display: flex;
+  }
+
+  .dhc-workspace--skeleton > :not(.dhc-chat),
+  .dhc-workspace--skeleton[data-left="closed"] > :not(.dhc-chat) {
+    display: none;
+  }
 }
 
 /* Cards pane while the first cards are being written */
@@ -1057,6 +1124,12 @@
 
 .dhc-shell {
   container: dhc-shell / inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
 }
 
 /* Only rendered when the page is narrow enough for one column at a time. */

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** Arrow-key step when resizing a pane from the keyboard. */
 const KEY_STEP_PX = 24;
@@ -20,8 +20,9 @@ function clamp(value: number, min: number, max: number): number {
 export function usePaneWidth(storageKey: string, initial: number, min: number, max: number): PaneWidth {
   const [width, setWidthState] = useState(initial);
 
-  // Read the stored width after mount, so the first render matches the server's.
-  useEffect(() => {
+  // Read the stored width after mount, so the first render matches the server's,
+  // but before paint, so the columns don't visibly jump.
+  useLayoutEffect(() => {
     try {
       const stored = Number(window.localStorage.getItem(storageKey));
       if (Number.isFinite(stored) && stored > 0) setWidthState(clamp(stored, min, max));

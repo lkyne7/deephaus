@@ -33,27 +33,6 @@ export function SkeletonStatGrid({ count = 4, columns = 4 }: { count?: number; c
   );
 }
 
-export function CardListSkeleton({ rows = 6 }: { rows?: number }) {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 8 }}>
-      {Array.from({ length: rows }, (_, i) => (
-        <SkeletonBlock
-          key={i}
-          style={{
-            padding: "12px 14px",
-            borderRadius: 8,
-            border: "1px solid var(--border-secondary)",
-            background: "var(--bg-surface-2)",
-          }}
-        >
-          <SkeletonBar width="70%" height={14} />
-          <SkeletonBar width="40%" height={10} style={{ marginTop: 8 }} />
-        </SkeletonBlock>
-      ))}
-    </div>
-  );
-}
-
 export function PreviewCardsSkeleton({ count = 3 }: { count?: number }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
