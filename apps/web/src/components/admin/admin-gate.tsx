@@ -81,10 +81,10 @@ export function AdminGate({ children }: { children: ReactNode }) {
     <div className="dh-admin-gate">
       <div className="dh-admin-gate__card">
         <h1 className="dh-title">Admin</h1>
-        {state.kind === "checking" ? <p className="dh-sd-quiet">Checking your sign-in…</p> : null}
+        {state.kind === "checking" ? <p className="dh-admin-quiet">Checking your sign-in…</p> : null}
         {state.kind === "error" ? (
           <>
-            <p className="dh-sd-error">{state.message}</p>
+            <p className="dh-admin-error">{state.message}</p>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => void check()}>
               Try again
             </button>
@@ -98,10 +98,10 @@ export function AdminGate({ children }: { children: ReactNode }) {
             </p>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img className="dh-admin-gate__qr" src={state.qr} alt="QR code for your authenticator app" />
-            <p className="dh-sd-quiet">
+            <p className="dh-admin-quiet">
               Or enter this key: <code className="dh-admin-gate__secret">{state.secret}</code>
             </p>
-            <p className="dh-sd-quiet">Finishing set-up signs you out on your other devices, once.</p>
+            <p className="dh-admin-quiet">Finishing set-up signs you out on your other devices, once.</p>
           </>
         ) : null}
         {state.kind === "challenge" ? <p>Enter the code from your authenticator app.</p> : null}
@@ -123,7 +123,7 @@ export function AdminGate({ children }: { children: ReactNode }) {
             </button>
           </form>
         ) : null}
-        {error ? <p className="dh-sd-error">{error}</p> : null}
+        {error ? <p className="dh-admin-error">{error}</p> : null}
       </div>
     </div>
   );
