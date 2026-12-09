@@ -2788,3 +2788,32 @@ Release source: `2dd38122` on `main` (#192, on top of the `515ac2c5` release). M
 **Not tested:** the admin screens past the authenticator step, and the Verified badge rendering. Both need the founder's own authenticator, which wasn't enrolled during the release.
 
 Rollback reference: web `dpl_3bJtg2r28tnJ9XUT8n2CQXzn8VYk` (source `515ac2c5`, #191). The migration is additive; the old build ignores the new tables and columns.
+
+## Web release — December 9, 2026: Admin user details and filters, one Create loading skeleton
+
+Release source: `8a0664d6` on `main` (#194, on top of the `2dd38122` release). Migration `20270102120000_admin_list_users` applied to staging, then to production before the production deploy. No PowerSync change, no environment change, no worker redeploy, no phone change.
+
+- **Admin users:** filters (plan, subscription, activity, join date, type), sorting and paging through `admin_list_users` (service role only). It returns the plan in effect now, so lapsed subscriptions no longer show as paid.
+- **User details:** `/api/admin/users/:id` and `/api/admin/users/:id/stats` (the same loader as the person's own Insights page; counts and deck names, never card content). Both need the admin role and an authenticator code.
+- **Admin design:** Users, Community decks and Log on the shared workbench list, side panel and filters.
+- **Create:** one loading skeleton that matches the current columns, replacing the old start-screen one; the left pane waits for a deck's sources instead of flashing an empty chat.
+
+**Validation:**
+- GitHub `checks` passed on #194.
+- `pnpm test:launch` 154/154 and 675/675; typecheck, `typecheck:e2e`, eslint; web vitest 1541/1541.
+- Local dev against staging, signed in as an admin: every tab, filter totals compared with the database, dark mode, a narrow window.
+- `md5(prosrc)` of `admin_list_users` matches on staging and production.
+
+**Staging (branch build `e284c098`, same files as the merge):** `dpl_4ASEcKu2tDwX2FWm5kEWJZH5zNSc`, aliased to `deephaus-staging.vercel.app`.
+- `/login` 200 and serves the release id; `/api/health` 503 only because staging has no workers (as before).
+- Admin APIs: 401 signed out, 404 for the signed-in test account; `/admin` 404 for it.
+- `/create` signed in: one skeleton, then the page, with the columns and composer in the same place.
+
+**Production:** `dpl_8Xeu7XE9hCwAd2g6H38w7A29YgrW`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok.
+- Admin APIs, including the new details and statistics routes, 401 signed out; `/admin` redirects to `/login`.
+- `admin_list_users` returns every account in about 10 ms.
+
+**Not tested:** the Admin screens signed in on production, and an actual account deletion, deck verification or deck removal from the new screens.
+
+Rollback reference: web `dpl_9osg3J1gxbTPec65k3Q5HZhe2p9h` (source `2dd38122`, #192). The migration only adds a function the old build doesn't call.
