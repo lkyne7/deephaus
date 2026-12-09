@@ -115,7 +115,11 @@ export function GenerationProgress({
             {title}
           </span>
         </div>
-        <span className="dhc-gen__time">{formatElapsed(now - started)}</span>
+        {/* Up here it is never cut short; the row below gives way to its buttons in a narrow pane. */}
+        <span className="dhc-gen__time">
+          {formatElapsed(now - started)}
+          {eta != null ? <span className="dhc-gen__eta"> · {formatTaskEta(eta)}</span> : null}
+        </span>
       </div>
 
       <div
@@ -147,7 +151,6 @@ export function GenerationProgress({
           ) : task.kind === "generation" ? (
             "New cards show up here as they're written"
           ) : null}
-          {eta != null ? <span className="dhc-gen__eta"> · {formatTaskEta(eta)}</span> : null}
         </span>
         <NotifyWhenDone />
         {onStop ? (

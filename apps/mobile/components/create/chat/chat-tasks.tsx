@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { ReadyBlock } from "@/components/create/create-run-view";
 import { MakingRing } from "@/components/home/up-next";
 import { Icon } from "@/components/ui/icon";
+import { isUsageLimitMessage } from "@deephaus/shared";
 import { formatElapsed, generationPhaseText, taskLine, type ChatTask } from "@/lib/create-chat";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
@@ -105,6 +106,8 @@ export function ChatTasks({
   deckId,
   deckTitle,
   onStop,
+  onContinue,
+  onOpenUsage,
 }: {
   taskIds: string[];
   tasks: ReadonlyMap<string, ChatTask>;
@@ -113,9 +116,50 @@ export function ChatTasks({
   deckId: string;
   deckTitle: string;
   onStop: (taskId: string) => void;
+  /** Carry on a run that ended with sections unwritten. */
+  onContinue?: (taskId: string) => void;
+  /** Open the plan and usage screen, offered when the usage limit ended a run. */
+  onOpenUsage?: () => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  /** What a run that ended short left, and the ways to finish it. */
+  const ending = (task: ChatTask, showNote = true) => {
+    const canContinue = Boolean(task.continueJobId && onContinue);
+    const limitReached = isUsageLimitMessage(task.note) || isUsageLimitMessage(task.error);
+    const note = showNote ? task.note : undefined;
+    if (!note && !canContinue && !(limitReached && onOpenUsage)) return null;
+    return (
+      <View style={styles.ending}>
+        {note ? <Text style={styles.endingText}>{note}</Text> : null}
+        {canContinue || (limitReached && onOpenUsage) ? (
+          <View style={styles.endingActions}>
+            {canContinue ? (
+              <Pressable
+                onPress={() => onContinue?.(task.id)}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Continue making cards"
+                style={({ pressed }) => [styles.endingButton, pressed ? styles.pressed : null]}
+              >
+                <Text style={styles.endingButtonText}>Continue</Text>
+              </Pressable>
+            ) : null}
+            {limitReached && onOpenUsage ? (
+              <Pressable
+                onPress={onOpenUsage}
+                hitSlop={6}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.endingButton, pressed ? styles.pressed : null]}
+              >
+                <Text style={styles.endingButtonText}>View usage</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  };
   return (
     <View style={styles.list}>
       {taskIds.map((id) => {
@@ -136,24 +180,30 @@ export function ChatTasks({
         }
         if (task.status === "ready" && task.kind === "generation" && !task.stopped && (task.cardsAdded ?? 0) > 0) {
           return (
-            <ReadyBlock
-              key={id}
-              deckId={task.projectId ?? deckId}
-              deckTitle={deckTitle}
-              jobId={task.jobId}
-              cardsAdded={task.cardsAdded ?? 0}
-            />
+            <View key={id} style={styles.ended}>
+              <ReadyBlock
+                deckId={task.projectId ?? deckId}
+                deckTitle={deckTitle}
+                jobId={task.jobId}
+                cardsAdded={task.cardsAdded ?? 0}
+              />
+              {ending(task)}
+            </View>
           );
         }
         const line = taskLine(task, labels?.[id], topic);
         return (
-          <View key={id} style={styles.line}>
-            <Icon
-              name={line.error ? "warning" : task.stopped ? "stop" : "checkCircle"}
-              size={15}
-              color={line.error ? colors.fgError : task.stopped ? colors.fgTertiary : colors.accent}
-            />
-            <Text style={[styles.lineText, line.error ? styles.lineError : null]}>{line.text}</Text>
+          <View key={id} style={styles.ended}>
+            <View style={styles.line}>
+              <Icon
+                name={line.error ? "warning" : task.stopped ? "stop" : "checkCircle"}
+                size={15}
+                color={line.error ? colors.fgError : task.stopped ? colors.fgTertiary : colors.accent}
+              />
+              <Text style={[styles.lineText, line.error ? styles.lineError : null]}>{line.text}</Text>
+            </View>
+            {/* A failed run's line is already its reason; a finished one's note is extra. */}
+            {ending(task, !line.error)}
           </View>
         );
       })}
@@ -198,5 +248,17 @@ function createStyles(colors: ThemeColors) {
     line: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
     lineText: { flex: 1, fontSize: 15, lineHeight: 21, color: colors.fgPrimary },
     lineError: { color: colors.fgError },
+    ended: { gap: 8 },
+    ending: { gap: 8 },
+    endingText: { fontSize: 14, lineHeight: 20, color: colors.fgSecondary },
+    endingActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    endingButton: {
+      height: 32,
+      justifyContent: "center",
+      paddingHorizontal: 14,
+      borderRadius: 16,
+      backgroundColor: colors.bgSunken,
+    },
+    endingButtonText: { fontSize: 14, fontWeight: "500", color: colors.fgPrimary },
   });
 }

@@ -7,7 +7,17 @@ export const MAX_SAVED_MESSAGES = 200;
 
 type SavedTask = Pick<
   BackgroundTask,
-  "id" | "kind" | "title" | "status" | "cardsAdded" | "error" | "stopped" | "note" | "jobId" | "projectId"
+  | "id"
+  | "kind"
+  | "title"
+  | "status"
+  | "cardsAdded"
+  | "error"
+  | "stopped"
+  | "note"
+  | "jobId"
+  | "projectId"
+  | "continueJobId"
 >;
 
 export type SavedConversation = {
@@ -98,7 +108,7 @@ export function serializeConversation(
   );
   const savedTasks = [...tasks.values()]
     .filter((task) => taskIds.has(task.id))
-    .map(({ id, kind, title, status, cardsAdded, error, stopped, note, jobId, projectId }) => ({
+    .map(({ id, kind, title, status, cardsAdded, error, stopped, note, jobId, projectId, continueJobId }) => ({
       id,
       kind,
       title,
@@ -107,6 +117,8 @@ export function serializeConversation(
       error,
       stopped,
       note,
+      // A run that ended short can be carried on later, from any device.
+      ...(continueJobId ? { continueJobId } : {}),
       // A run still going is picked up again by its job, on this device or another.
       ...(status === "running" && jobId ? { jobId, projectId } : {}),
     }));

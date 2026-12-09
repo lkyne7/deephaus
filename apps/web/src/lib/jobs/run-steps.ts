@@ -3,7 +3,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { processGenerationJob } from "@/lib/jobs/processor";
 import type { GenerationRunState } from "@/lib/jobs/run-state";
 
-export type StepOptions = { chunkIndices?: number[]; scopeText?: string };
+export type StepOptions = {
+  chunkIndices?: number[];
+  scopeText?: string;
+  /** The run carries on an earlier one over the sections it left (see lib/jobs/continue-run.ts). */
+  continued?: boolean;
+};
 
 type Env = Record<string, string | undefined>;
 

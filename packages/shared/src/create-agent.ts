@@ -567,6 +567,8 @@ export type SavedCreateTask = {
   error?: string | null;
   stopped?: boolean;
   note?: string;
+  /** A run that ended with sections unwritten: the job a new run can continue. */
+  continueJobId?: string;
   /** A run still going when saved: its current job, so any device can pick it up again. */
   jobId?: string;
   projectId?: string;

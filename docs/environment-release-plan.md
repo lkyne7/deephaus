@@ -2817,3 +2817,30 @@ Release source: `8a0664d6` on `main` (#194, on top of the `2dd38122` release). M
 **Not tested:** the Admin screens signed in on production, and an actual account deletion, deck verification or deck removal from the new screens.
 
 Rollback reference: web `dpl_9osg3J1gxbTPec65k3Q5HZhe2p9h` (source `2dd38122`, #192). The migration only adds a function the old build doesn't call.
+
+## Web release — December 9, 2026: 5,000-card runs, Continue, accurate time left
+
+Release source: `0fef2e7c` on `main` (#193, on top of the `8a0664d6` release). Migrations `20270101120000_generation_job_unfinished_chunks` and `20270103120000_generation_job_section_progress` applied to staging, then to production before the production deploy; job updates name their columns. No PowerSync change, no environment change. The phone part needs a new build.
+
+- **Large runs:** up to 5,000 cards a run. A run starts with whatever usage is left, stops when its cards reach it, and keeps every card.
+- **Continue:** a run that ended short (stopped, at the usage limit, cut off) can be continued over just the sections it left.
+- **Time left:** one estimator for web and phone (`packages/shared/src/task-eta.ts`), from sections written out of sections total. Steps with nothing to measure show no estimate.
+
+**Validation:**
+- GitHub `checks` passed on #193 (`bbb27407`, same files as the merge).
+- `pnpm test:launch` 154/154 and 696/696; web vitest 1556/1556; extraction worker 27/27; web, phone and worker typecheck.
+- Whole textbook on hosted staging (earlier build `0bc103e6`) as three runs: stopped at the usage limit, stopped by hand, continued to the end. 2,665 cards, no section written twice, no duplicate questions.
+
+**Staging:** `dpl_6o2w7srwBJ3zeb6ur5YyewyJapeM`, aliased to `deephaus-staging.vercel.app`.
+- `/login` 200 and serves the release id; `/api/health` reports both workers down because staging has none running.
+- A stopped 32-section run continued from the Create page: 165 cards in 68 seconds, 32 of 32 sections, charged 165. The time left shown was off by 24% on average, mostly too long by 5 to 15 seconds.
+
+**Production:** `dpl_CkwzZJkZkTDm4F4tHfvx1kP4PACx`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok.
+- `/api/generate` (continue) and `/api/jobs/:id` answer 401 signed out; no errors logged in the first minutes.
+
+**Still to do:** redeploy the Render extraction worker (`srv-d9eomddaeets73bkpk0g`) to this source. Until then, reading scanned pages is refused when the usage left does not cover all of them, as before, instead of starting with what is left.
+
+**Not tested:** a card run on production, the phone screens, and live estimates for PDF reading, Anki import and export.
+
+Rollback reference: web `dpl_8Xeu7XE9hCwAd2g6H38w7A29YgrW` (source `8a0664d6`, #194). Both migrations only add nullable columns the old build ignores.

@@ -185,7 +185,7 @@ export function serializeChat(messages: ChatMessage[], tasks: ReadonlyMap<string
   );
   const saved: SavedCreateTask[] = [...tasks.values()]
     .filter((task) => taskIds.has(task.id))
-    .map(({ id, kind, title, status, cardsAdded, error, stopped, note, jobId, projectId }) => ({
+    .map(({ id, kind, title, status, cardsAdded, error, stopped, note, jobId, projectId, continueJobId }) => ({
       id,
       kind,
       title,
@@ -194,6 +194,8 @@ export function serializeChat(messages: ChatMessage[], tasks: ReadonlyMap<string
       error,
       stopped,
       note,
+      // A run that ended short can be carried on later, from any device.
+      ...(continueJobId ? { continueJobId } : {}),
       // A run still going is picked up again by its job, on this phone or another device.
       ...(status === "running" && jobId ? { jobId, ...(projectId ? { projectId } : {}) } : {}),
     }));

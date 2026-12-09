@@ -434,6 +434,8 @@ export default function CreateScreen() {
                   onSuggestion={sendSuggestion}
                   onGenerateOutline={chat.generateFromOutline}
                   onStopTask={chat.stopTask}
+                  onContinueTask={chat.continueTask}
+                  onOpenUsage={() => router.push("/profile")}
                 />
                 {elsewhere.length > 0 && deck ? (
                   <ChatTasks

@@ -55,6 +55,7 @@ function liveTask(task: BackgroundTask): ChatTask {
     error: task.error ?? null,
     stopped: task.stopped,
     ...(task.note ? { note: task.note } : {}),
+    ...(task.continueJobId ? { continueJobId: task.continueJobId } : {}),
     progress: task.progress,
     phase: task.phase,
     jobId: task.jobId,
@@ -81,7 +82,8 @@ export function useCreateChat({
   onRenamed: (deckId: string, name: string) => void;
 }) {
   const background = useBackgroundTasks();
-  const { tasks: liveTasks, startGenerationFromSource, stopGeneration, followGenerationRun } = background;
+  const { tasks: liveTasks, startGenerationFromSource, stopGeneration, continueGeneration, followGenerationRun } =
+    background;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [savedTasks, setSavedTasks] = useState<Map<string, ChatTask>>(new Map());
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
@@ -129,7 +131,8 @@ export function useCreateChat({
           old.cardsAdded !== current.cardsAdded ||
           old.title !== current.title ||
           old.stopped !== current.stopped ||
-          old.note !== current.note
+          old.note !== current.note ||
+          old.continueJobId !== current.continueJobId
         ) {
           next ??= new Map(prev);
           next.set(task.id, current);
@@ -555,6 +558,36 @@ export function useCreateChat({
     [stopGeneration],
   );
 
+  /** Carry on a run that ended short (stopped, at the usage limit, cut off) over the sections it left. */
+  const continueTask = useCallback(
+    (fromTaskId: string) => {
+      const from = tasksRef.current.get(fromTaskId);
+      const continueJobId = from?.continueJobId;
+      if (!from || !continueJobId || !deckId) return;
+      // A run restored from the saved conversation is not in the app's task
+      // list, so its offer is taken, and put back if the new run can't start, here.
+      const setOffer = (value: string | undefined) =>
+        setSavedTasks((prev) => {
+          const current = prev.get(fromTaskId);
+          if (!current || current.continueJobId === value) return prev;
+          dirtyRef.current = true;
+          return new Map(prev).set(fromTaskId, { ...current, continueJobId: value });
+        });
+      const taskId = continueGeneration(
+        { id: from.id, title: from.title, continueJobId, projectId: from.projectId ?? deckId, deckName: deckTitle },
+        () => setOffer(continueJobId),
+      );
+      if (!taskId) return;
+      haptics.light();
+      setOffer(undefined);
+      const label = messagesRef.current
+        .flatMap((entry) => (entry.role === "assistant" && entry.kind === "tasks" ? [entry.labels?.[fromTaskId]] : []))
+        .find(Boolean);
+      addRun(null, taskId, label);
+    },
+    [addRun, continueGeneration, deckId, deckTitle],
+  );
+
   /** Put back what the latest reply changed. */
   const undo = useCallback(
     async (replyId: string) => {
@@ -700,6 +733,7 @@ export function useCreateChat({
     addRun,
     whenLoaded,
     stopTask,
+    continueTask,
     stop: replying ? stopReply : runningTaskIds.length > 0 ? () => void stopRuns() : undefined,
     undo,
     rate,
