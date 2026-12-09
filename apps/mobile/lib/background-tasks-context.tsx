@@ -1,5 +1,15 @@
 import { posthog } from "@/lib/posthog";
-import { ankiExportReadyLabel, nextInGenerationRun, startSerialPolling } from "@deephaus/shared";
+import {
+  ankiExportReadyLabel,
+  etaLeftMs,
+  extractionEta,
+  generationEta,
+  nextInGenerationRun,
+  percentEta,
+  startSerialPolling,
+  updateTaskEta,
+  usualAnkiImportMs,
+} from "@deephaus/shared";
 import type {
   AnkiExportJobResponse,
   AnkiImportJobResponse,
@@ -8,7 +18,7 @@ import type {
 } from "@deephaus/api-client";
 import * as Sharing from "expo-sharing";
 import * as Linking from "expo-linking";
-import type { GenerationJob, GenerationSettings } from "@deephaus/shared";
+import type { EtaModel, EtaReading, EtaTrack, GenerationJob, GenerationSettings } from "@deephaus/shared";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 // The resumable download task with progress callbacks lives in the legacy API.
 import * as LegacyFileSystem from "expo-file-system/legacy";
@@ -113,6 +123,8 @@ export type BackgroundTask = {
   serverJobOpen?: boolean;
   createdAt: number;
   progressStartedAt?: number;
+  /** The measured pace of the work in hand, and when it should end (time-left estimate). */
+  eta?: EtaTrack;
 };
 
 /** What every server job has in common, as far as polling it goes. */
@@ -381,11 +393,13 @@ function AccountBackgroundTasks({
   }, []);
 
   const updateTask = useCallback(
-    (taskId: string, patch: Partial<BackgroundTask>) => {
-      if (patch.status === "failed") posthog.capture("background_job_failed");
+    (taskId: string, change: Partial<BackgroundTask> | ((task: BackgroundTask) => Partial<BackgroundTask>)) => {
+      if (typeof change !== "function" && change.status === "failed") posthog.capture("background_job_failed");
       if (!active.current) return;
       setTasks((prev) =>
-        prev.map((task) => (task.id === taskId ? { ...task, ...patch } : task)),
+        prev.map((task) =>
+          task.id === taskId ? { ...task, ...(typeof change === "function" ? change(task) : change) } : task,
+        ),
       );
     },
     [],
@@ -589,6 +603,17 @@ function AccountBackgroundTasks({
                 : job.status === "chunking"
                   ? "chunking"
                   : "generating";
+            const now = Date.now();
+            const reading = generationEta(
+              {
+                progress: job.progress ?? 0,
+                sections_total: job.sections_total,
+                sections_done: job.sections_done,
+                queued: job.queued_source_ids?.length ?? 0,
+              },
+              now,
+              jobStartedAt(job, now),
+            );
             setTasks((prev) =>
               prev.map((task) => {
                 if (task.id !== taskId) return task;
@@ -600,7 +625,8 @@ function AccountBackgroundTasks({
                   cardsAdded: run.cardsBefore + (job.card_count ?? 0) || task.cardsAdded,
                   progressStartedAt:
                     task.progressStartedAt ??
-                    (progress >= 10 ? Date.now() : undefined),
+                    (progress >= 10 ? now : undefined),
+                  eta: nextEta(task, reading),
                 };
               }),
             );
@@ -666,11 +692,18 @@ function AccountBackgroundTasks({
             return true;
           },
           show: (job) =>
-            updateTask(taskId, {
+            updateTask(taskId, (task) => ({
               phase: "extracting",
               progress:
                 18 + Math.round(Math.min(100, Math.max(0, job.progress)) * 0.27),
-            }),
+              eta: nextEta(
+                task,
+                extractionEta(
+                  { progress: job.progress, pages_total: job.pages_total, thenGenerates: task.kind === "generation" },
+                  Date.now(),
+                ),
+              ),
+            })),
         },
         options,
       );
@@ -709,11 +742,13 @@ function AccountBackgroundTasks({
             return false;
           },
           show: (job) =>
-            updateTask(taskId, {
+            updateTask(taskId, (task) => ({
               phase: "importing",
               progress:
                 55 + Math.round(Math.min(100, Math.max(0, job.progress)) * 0.44),
-            }),
+              // Waiting its turn says nothing about how long the import will take.
+              eta: job.status === "pending" ? undefined : nextEta(task, percentEta("importing", job.progress, Date.now())),
+            })),
         },
         options,
       );
@@ -1284,11 +1319,12 @@ function AccountBackgroundTasks({
             return true;
           },
           show: (job) =>
-            updateTask(taskId, {
+            updateTask(taskId, (task) => ({
               phase: "exporting",
               exportPhase: job.phase ?? undefined,
               progress: Math.max(6, Math.min(89, Math.round((job.progress ?? 0) * 0.85))),
-            }),
+              eta: nextEta(task, percentEta("exporting", job.progress ?? 0, Date.now())),
+            })),
         },
         options,
       );
@@ -1387,10 +1423,12 @@ function AccountBackgroundTasks({
               resumeKey: prepared.resumeKey,
               contentType: opts?.mimeType ?? "application/octet-stream",
               onProgress: (fraction) =>
-                updateTask(taskId, {
+                updateTask(taskId, (task) => ({
                   phase: "uploading",
                   progress: Math.min(54, 6 + Math.round(fraction * 48)),
-                }),
+                  // The upload at its own pace, then the server's work on a package this size.
+                  eta: nextEta(task, percentEta("uploading", fraction * 100, Date.now(), usualAnkiImportMs(size))),
+                })),
             });
             const queued = await api.enqueueAnkiImport({
               storage_path: prepared.storagePath,
@@ -1710,20 +1748,34 @@ export function generationSourceLabel(task: BackgroundTask): string {
   return task.title;
 }
 
+/**
+ * Time a running task still needs, or null when there is nothing to measure
+ * it by. The estimate itself is kept on the task as it is polled
+ * (packages/shared/src/task-eta.ts); this only reads it against the clock.
+ */
 export function estimateTaskEtaMs(task: BackgroundTask): number | null {
   if (task.status !== "running") return null;
-  const progress = Math.min(Math.max(task.progress, 0), 99.5);
-  if (progress < 12) return null;
-  const started = task.progressStartedAt ?? task.createdAt;
-  const elapsed = Date.now() - started;
-  if (elapsed < 2500) return null;
-  const remaining = (elapsed * (100 - progress)) / progress;
-  return Math.min(Math.max(remaining, 1000), 30 * 60 * 1000);
+  return etaLeftMs(task.eta, Date.now());
 }
 
-export function formatTaskEta(ms: number): string {
-  const sec = Math.max(1, Math.ceil(ms / 1000));
-  if (sec < 60) return `~${sec}s left`;
-  const min = Math.ceil(sec / 60);
-  return min === 1 ? "~1 min left" : `~${min} min left`;
+export { formatTaskEta } from "@deephaus/shared";
+
+/** A task's estimate after a new reading of its work; none when the reading says nothing. */
+function nextEta(
+  task: BackgroundTask,
+  input: { reading: EtaReading; model: EtaModel } | null,
+): EtaTrack | undefined {
+  return input ? updateTaskEta(task.eta, input.reading, input.model) : undefined;
+}
+
+/**
+ * When a job began, on this device's clock: the server's own count of how long
+ * it had run at its last update, taken back from now, so a clock that is set
+ * wrong on either side does not matter.
+ */
+function jobStartedAt(job: { created_at?: string; updated_at?: string }, now: number): number | undefined {
+  const created = Date.parse(job.created_at ?? "");
+  const updated = Date.parse(job.updated_at ?? "");
+  if (!Number.isFinite(created) || !Number.isFinite(updated) || updated < created) return undefined;
+  return now - (updated - created);
 }

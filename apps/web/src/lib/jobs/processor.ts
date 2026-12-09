@@ -1,5 +1,7 @@
 import {
   CardQuestionIndex,
+  GENERATION_WRITING_SPAN,
+  GENERATION_WRITING_START,
   MAX_CARDS_PER_JOB,
   cardQuestionKey,
   cardsForCredits,
@@ -616,10 +618,17 @@ export async function processGenerationJob(
         );
       }
 
-      if (!resume) await updateJob("generating", { progress: 30 });
+      // A topic or a highlighted passage is one section; a source's sections are counted below.
+      const oneSection = isTopic || Boolean(scopeText);
+      if (!resume) {
+        await updateJob("generating", {
+          progress: GENERATION_WRITING_START,
+          ...(oneSection ? { sections_total: 1, sections_done: 0 } : {}),
+        });
+      }
 
       let cards: GeneratedCard[];
-      const textProgressSpan = 60;
+      const textProgressSpan = GENERATION_WRITING_SPAN;
 
       if (isTopic) {
         if (USE_MOCK_LLM || !process.env.OPENAI_API_KEY) {
@@ -630,7 +639,7 @@ export async function processGenerationJob(
           cards = result.cards;
           tokenUsage = result.tokenUsage;
           generationDetail = result.detail;
-          void updateJob("generating", { progress: 30 + textProgressSpan });
+          void updateJob("generating", { progress: GENERATION_WRITING_START + textProgressSpan, sections_done: 1 });
         }
       } else if (scopeText) {
         if (scopeText.length < 20) {
@@ -662,8 +671,8 @@ export async function processGenerationJob(
             generationConfig(),
             (completed, total) => {
               if (terminal) return;
-              const progress = 30 + Math.round((completed / total) * textProgressSpan);
-              void updateJob("generating", { progress });
+              const progress = GENERATION_WRITING_START + Math.round((completed / total) * textProgressSpan);
+              void updateJob("generating", { progress, sections_done: completed >= total ? 1 : 0 });
             },
             { style },
           );
@@ -768,6 +777,8 @@ export async function processGenerationJob(
           const clock = stepClock({ stepStarted, writeStarted: Date.now(), workMs: stepWorkMs() });
           const doneBefore = runChunks.length - chunks.length;
           const closing = Boolean(options?.finish && resume);
+          // Real counts for the apps' time-left estimate.
+          await updateJob("generating", { sections_total: runChunks.length, sections_done: doneBefore });
           const result = closing
             ? { tokenUsage: 0, failedChunks: 0, failed: [] as number[], unfinished: [] as number[], detail: undefined }
             : await generateCardsFromChunks(
@@ -776,8 +787,9 @@ export async function processGenerationJob(
             generationConfig(),
             (completed) => {
               if (terminal) return;
-              const progress = 30 + Math.round(((doneBefore + completed) / runChunks.length) * textProgressSpan);
-              void updateJob("generating", { progress });
+              const progress =
+                GENERATION_WRITING_START + Math.round(((doneBefore + completed) / runChunks.length) * textProgressSpan);
+              void updateJob("generating", { progress, sections_done: doneBefore + completed });
             },
             {
               avoidByChunk,

@@ -407,6 +407,9 @@ export interface GenerationJob {
    * continued over exactly those; null once it was, or when none were left.
    */
   unfinished_chunks?: number[] | null;
+  /** Source sections the run set out to write, and how many are written; null when not counted. */
+  sections_total?: number | null;
+  sections_done?: number | null;
 }
 
 /** What a finished job of a run over several sources leads to. */
