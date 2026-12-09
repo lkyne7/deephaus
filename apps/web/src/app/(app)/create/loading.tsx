@@ -1,5 +1,5 @@
-import { CreateStartSkeleton } from "@/components/create/create-start-skeleton";
+import { CreatePageSkeleton } from "@/components/create/create-skeleton";
 
 export default function NewDeckLoading() {
-  return <CreateStartSkeleton />;
+  return <CreatePageSkeleton />;
 }
