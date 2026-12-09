@@ -104,11 +104,12 @@ describe("decideJobPoll", () => {
     expect(shouldPollNow(state, 5_000)).toBe(true);
   });
 
-  it("times out only on an answer that the job is still going", () => {
+  it("times out only when the job has stopped moving", () => {
     const options = { timeoutMs: GENERATION_TIMEOUT_MS };
     const state = createJobPollState(0);
-    const late = GENERATION_TIMEOUT_MS + 60_000;
-    // Back from 31 minutes suspended: a failed request is no reason to give up.
+    expect(decideJobPoll(state, running(60), { ...options, now: 1_000 })).toEqual({ action: "show" });
+    const late = 1_000 + GENERATION_TIMEOUT_MS;
+    // A failed request is no reason to give up.
     expect(
       decideJobPoll(state, { kind: "error", error: networkError }, { ...options, now: late }),
     ).toEqual({ action: "keep-polling" });
@@ -119,12 +120,24 @@ describe("decideJobPoll", () => {
     });
   });
 
-  it("does not time out a job that is within its allowance", () => {
+  it("never times out a long run that keeps moving", () => {
+    const options = { timeoutMs: GENERATION_TIMEOUT_MS };
     const state = createJobPollState(0);
+    // A whole textbook: three hours, a little further along every ten minutes.
+    for (let minute = 10; minute <= 180; minute += 10) {
+      expect(
+        decideJobPoll(state, running(minute / 2), { ...options, now: minute * 60_000 }),
+      ).toEqual({ action: "show" });
+    }
+  });
+
+  it("does not give up on the first look after a long time away", () => {
+    const state = createJobPollState(0);
+    // Back from 31 minutes suspended: the first answer is where waiting starts.
     expect(
       decideJobPoll(state, running(60), {
         timeoutMs: GENERATION_TIMEOUT_MS,
-        now: GENERATION_TIMEOUT_MS - 1,
+        now: GENERATION_TIMEOUT_MS + 60_000,
       }),
     ).toEqual({ action: "show" });
   });
@@ -148,6 +161,7 @@ describe("decideJobPoll", () => {
   it("shows a job running again when it moves after the phone gave up", () => {
     const options = { timeoutMs: GENERATION_TIMEOUT_MS };
     const state = createJobPollState(0);
+    expect(decideJobPoll(state, running(40), { ...options, now: 0 }).action).toBe("show");
     const gaveUpAt = GENERATION_TIMEOUT_MS;
     expect(decideJobPoll(state, running(40), { ...options, now: gaveUpAt }).action).toBe("fail");
     const later = gaveUpAt + SLOW_WATCH_INTERVAL_MS;

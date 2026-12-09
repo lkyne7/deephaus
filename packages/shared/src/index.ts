@@ -38,6 +38,7 @@ export * from "./card-explain.js";
 export * from "./community.js";
 export * from "./card-sort.js";
 export * from "./study-finish.js";
+export * from "./task-eta.js";
 export * from "./text-diff.js";
 export * from "./card-style.js";
 export * from "./anki-export-copy.js";

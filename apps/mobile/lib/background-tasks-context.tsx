@@ -1,5 +1,15 @@
 import { posthog } from "@/lib/posthog";
-import { ankiExportReadyLabel, nextInGenerationRun, startSerialPolling } from "@deephaus/shared";
+import {
+  ankiExportReadyLabel,
+  etaLeftMs,
+  extractionEta,
+  generationEta,
+  nextInGenerationRun,
+  percentEta,
+  startSerialPolling,
+  updateTaskEta,
+  usualAnkiImportMs,
+} from "@deephaus/shared";
 import type {
   AnkiExportJobResponse,
   AnkiImportJobResponse,
@@ -8,7 +18,7 @@ import type {
 } from "@deephaus/api-client";
 import * as Sharing from "expo-sharing";
 import * as Linking from "expo-linking";
-import type { GenerationJob, GenerationSettings } from "@deephaus/shared";
+import type { EtaModel, EtaReading, EtaTrack, GenerationJob, GenerationSettings } from "@deephaus/shared";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 // The resumable download task with progress callbacks lives in the legacy API.
 import * as LegacyFileSystem from "expo-file-system/legacy";
@@ -101,6 +111,11 @@ export type BackgroundTask = {
   /** A note on a finished run, such as sources that didn't start. */
   note?: string;
   /**
+   * The job of a run that ended with sections unwritten (stopped, at the usage
+   * limit, cut off): a new run can continue it over just those sections.
+   */
+  continueJobId?: string;
+  /**
    * On a failed task: the phone stopped waiting, but the server job had not ended.
    * It is still looked at now and then, so the row can put itself right if the job
    * finishes after all.
@@ -108,6 +123,8 @@ export type BackgroundTask = {
   serverJobOpen?: boolean;
   createdAt: number;
   progressStartedAt?: number;
+  /** The measured pace of the work in hand, and when it should end (time-left estimate). */
+  eta?: EtaTrack;
 };
 
 /** What every server job has in common, as far as polling it goes. */
@@ -147,6 +164,15 @@ export type FollowGenerationRunInput = {
 };
 
 export type GenerationTaskMeta = { deckName?: string };
+
+/** A run to carry on: a live task, or one restored from a saved conversation. */
+export type ContinueGenerationInput = {
+  id: string;
+  title: string;
+  continueJobId?: string;
+  projectId?: string;
+  deckName?: string;
+};
 
 /** The latest finished generation run for a deck, shown on its Cards tab. */
 export type RecentGenerationRun = {
@@ -222,6 +248,13 @@ type BackgroundTasksContextValue = {
   ) => string;
   /** Stops a running generation; the cards it already made stay. */
   stopGeneration: (taskId: string) => Promise<void>;
+  /**
+   * Carries on a run that ended with sections unwritten, over just those
+   * sections; returns the new task, or null when there is nothing to continue.
+   * `onNotStarted` runs when the new run could not start and the old one can
+   * still be continued (the usage limit is still reached, say).
+   */
+  continueGeneration: (from: ContinueGenerationInput, onNotStarted?: () => void) => string | null;
   /**
    * Follows a card run the server started (the Create assistant's), or picks
    * one back up by its job; returns the task id. Calling it again for the same
@@ -360,11 +393,13 @@ function AccountBackgroundTasks({
   }, []);
 
   const updateTask = useCallback(
-    (taskId: string, patch: Partial<BackgroundTask>) => {
-      if (patch.status === "failed") posthog.capture("background_job_failed");
+    (taskId: string, change: Partial<BackgroundTask> | ((task: BackgroundTask) => Partial<BackgroundTask>)) => {
+      if (typeof change !== "function" && change.status === "failed") posthog.capture("background_job_failed");
       if (!active.current) return;
       setTasks((prev) =>
-        prev.map((task) => (task.id === taskId ? { ...task, ...patch } : task)),
+        prev.map((task) =>
+          task.id === taskId ? { ...task, ...(typeof change === "function" ? change(task) : change) } : task,
+        ),
       );
     },
     [],
@@ -538,7 +573,10 @@ function AccountBackgroundTasks({
                 cardsAdded: cards,
                 error: null,
                 ...(job.cancel_requested_at ? { stopped: true } : {}),
-                ...(step.note ? { note: step.note } : {}),
+                // What the run left out (sections it could not read, or the usage
+                // limit came before), and sources that didn't start.
+                note: [job.error?.trim(), step.note].filter(Boolean).join(" ") || undefined,
+                continueJobId: job.unfinished_chunks?.length ? job.id : undefined,
               });
               return true;
             }
@@ -548,6 +586,7 @@ function AccountBackgroundTasks({
                 status: "failed",
                 cardsAdded: cards,
                 error: job.error ?? "Generation failed",
+                continueJobId: job.unfinished_chunks?.length ? job.id : undefined,
               });
               return true;
             }
@@ -564,6 +603,17 @@ function AccountBackgroundTasks({
                 : job.status === "chunking"
                   ? "chunking"
                   : "generating";
+            const now = Date.now();
+            const reading = generationEta(
+              {
+                progress: job.progress ?? 0,
+                sections_total: job.sections_total,
+                sections_done: job.sections_done,
+                queued: job.queued_source_ids?.length ?? 0,
+              },
+              now,
+              jobStartedAt(job, now),
+            );
             setTasks((prev) =>
               prev.map((task) => {
                 if (task.id !== taskId) return task;
@@ -575,7 +625,8 @@ function AccountBackgroundTasks({
                   cardsAdded: run.cardsBefore + (job.card_count ?? 0) || task.cardsAdded,
                   progressStartedAt:
                     task.progressStartedAt ??
-                    (progress >= 10 ? Date.now() : undefined),
+                    (progress >= 10 ? now : undefined),
+                  eta: nextEta(task, reading),
                 };
               }),
             );
@@ -641,11 +692,18 @@ function AccountBackgroundTasks({
             return true;
           },
           show: (job) =>
-            updateTask(taskId, {
+            updateTask(taskId, (task) => ({
               phase: "extracting",
               progress:
                 18 + Math.round(Math.min(100, Math.max(0, job.progress)) * 0.27),
-            }),
+              eta: nextEta(
+                task,
+                extractionEta(
+                  { progress: job.progress, pages_total: job.pages_total, thenGenerates: task.kind === "generation" },
+                  Date.now(),
+                ),
+              ),
+            })),
         },
         options,
       );
@@ -684,11 +742,13 @@ function AccountBackgroundTasks({
             return false;
           },
           show: (job) =>
-            updateTask(taskId, {
+            updateTask(taskId, (task) => ({
               phase: "importing",
               progress:
                 55 + Math.round(Math.min(100, Math.max(0, job.progress)) * 0.44),
-            }),
+              // Waiting its turn says nothing about how long the import will take.
+              eta: job.status === "pending" ? undefined : nextEta(task, percentEta("importing", job.progress, Date.now())),
+            })),
         },
         options,
       );
@@ -1098,10 +1158,55 @@ function AccountBackgroundTasks({
             ? (current?.runCardsBefore ?? 0) + result.card_count
             : (current?.cardsAdded ?? 0),
         stopped: true,
+        // The sections it had not reached can be written later.
+        continueJobId: jobId,
         error: null,
       });
     },
     [stopPolling, updateTask],
+  );
+
+  const continueGeneration = useCallback(
+    (from: ContinueGenerationInput, onNotStarted?: () => void) => {
+      const continueJobId = from.continueJobId;
+      if (!continueJobId) return null;
+      const taskId = createTaskId();
+      appendTask({
+        id: taskId,
+        kind: "generation",
+        title: from.title,
+        phase: "generating",
+        status: "running",
+        progress: 8,
+        projectId: from.projectId,
+        deckName: from.deckName,
+        createdAt: Date.now(),
+      });
+      // One continuation per run: the offer goes as soon as it is taken.
+      updateTask(from.id, { continueJobId: undefined });
+      void (async () => {
+        try {
+          const result = await api.continueGeneration(continueJobId);
+          handleGenerationJob(taskId, result.job);
+        } catch (error) {
+          // 409: the server has nothing left for this run (it was continued
+          // elsewhere), unless the run is only still winding down after a stop.
+          const refused = error as { status?: number; code?: string | null };
+          const gone = refused?.status === 409 && refused?.code !== "RUN_STILL_ENDING";
+          // Anything else (the usage limit, no connection) leaves it to try again.
+          if (!gone) {
+            updateTask(from.id, { continueJobId });
+            onNotStarted?.();
+          }
+          updateTask(taskId, {
+            status: "failed",
+            error: error instanceof Error ? error.message : "Generation failed",
+          });
+        }
+      })();
+      return taskId;
+    },
+    [appendTask, handleGenerationJob, updateTask],
   );
 
   const followGenerationRun = useCallback(
@@ -1214,11 +1319,12 @@ function AccountBackgroundTasks({
             return true;
           },
           show: (job) =>
-            updateTask(taskId, {
+            updateTask(taskId, (task) => ({
               phase: "exporting",
               exportPhase: job.phase ?? undefined,
               progress: Math.max(6, Math.min(89, Math.round((job.progress ?? 0) * 0.85))),
-            }),
+              eta: nextEta(task, percentEta("exporting", job.progress ?? 0, Date.now())),
+            })),
         },
         options,
       );
@@ -1317,10 +1423,12 @@ function AccountBackgroundTasks({
               resumeKey: prepared.resumeKey,
               contentType: opts?.mimeType ?? "application/octet-stream",
               onProgress: (fraction) =>
-                updateTask(taskId, {
+                updateTask(taskId, (task) => ({
                   phase: "uploading",
                   progress: Math.min(54, 6 + Math.round(fraction * 48)),
-                }),
+                  // The upload at its own pace, then the server's work on a package this size.
+                  eta: nextEta(task, percentEta("uploading", fraction * 100, Date.now(), usualAnkiImportMs(size))),
+                })),
             });
             const queued = await api.enqueueAnkiImport({
               storage_path: prepared.storagePath,
@@ -1563,6 +1671,7 @@ function AccountBackgroundTasks({
       startGenerationFromTopic,
       startGenerationFromSource,
       stopGeneration,
+      continueGeneration,
       followGenerationRun,
       startAnkiImport,
       startAnkiExport,
@@ -1582,6 +1691,7 @@ function AccountBackgroundTasks({
       startGenerationFromTopic,
       startGenerationFromSource,
       stopGeneration,
+      continueGeneration,
       followGenerationRun,
       startAnkiImport,
       startAnkiExport,
@@ -1638,20 +1748,34 @@ export function generationSourceLabel(task: BackgroundTask): string {
   return task.title;
 }
 
+/**
+ * Time a running task still needs, or null when there is nothing to measure
+ * it by. The estimate itself is kept on the task as it is polled
+ * (packages/shared/src/task-eta.ts); this only reads it against the clock.
+ */
 export function estimateTaskEtaMs(task: BackgroundTask): number | null {
   if (task.status !== "running") return null;
-  const progress = Math.min(Math.max(task.progress, 0), 99.5);
-  if (progress < 12) return null;
-  const started = task.progressStartedAt ?? task.createdAt;
-  const elapsed = Date.now() - started;
-  if (elapsed < 2500) return null;
-  const remaining = (elapsed * (100 - progress)) / progress;
-  return Math.min(Math.max(remaining, 1000), 30 * 60 * 1000);
+  return etaLeftMs(task.eta, Date.now());
 }
 
-export function formatTaskEta(ms: number): string {
-  const sec = Math.max(1, Math.ceil(ms / 1000));
-  if (sec < 60) return `~${sec}s left`;
-  const min = Math.ceil(sec / 60);
-  return min === 1 ? "~1 min left" : `~${min} min left`;
+export { formatTaskEta } from "@deephaus/shared";
+
+/** A task's estimate after a new reading of its work; none when the reading says nothing. */
+function nextEta(
+  task: BackgroundTask,
+  input: { reading: EtaReading; model: EtaModel } | null,
+): EtaTrack | undefined {
+  return input ? updateTaskEta(task.eta, input.reading, input.model) : undefined;
+}
+
+/**
+ * When a job began, on this device's clock: the server's own count of how long
+ * it had run at its last update, taken back from now, so a clock that is set
+ * wrong on either side does not matter.
+ */
+function jobStartedAt(job: { created_at?: string; updated_at?: string }, now: number): number | undefined {
+  const created = Date.parse(job.created_at ?? "");
+  const updated = Date.parse(job.updated_at ?? "");
+  if (!Number.isFinite(created) || !Number.isFinite(updated) || updated < created) return undefined;
+  return now - (updated - created);
 }

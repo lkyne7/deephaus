@@ -35,6 +35,8 @@ export function ChatThread({
   onSuggestion,
   onGenerateOutline,
   onStopTask,
+  onContinueTask,
+  onOpenUsage,
 }: {
   messages: ChatMessage[];
   tasks: ReadonlyMap<string, ChatTask>;
@@ -47,6 +49,10 @@ export function ChatThread({
   onSuggestion: (text: string) => void;
   onGenerateOutline: (replyId: string, picked: number[]) => void;
   onStopTask: (taskId: string) => void;
+  /** Carry on a run that ended with sections unwritten. */
+  onContinueTask?: (taskId: string) => void;
+  /** Open the plan and usage screen. */
+  onOpenUsage?: () => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -112,6 +118,8 @@ export function ChatThread({
               deckId={deckId}
               deckTitle={deckTitle}
               onStop={onStopTask}
+              onContinue={onContinueTask}
+              onOpenUsage={onOpenUsage}
             />
           );
         } else if (message.kind === "note") {

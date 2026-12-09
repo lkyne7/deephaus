@@ -1,7 +1,10 @@
 import {
   CardQuestionIndex,
+  GENERATION_WRITING_SPAN,
+  GENERATION_WRITING_START,
   MAX_CARDS_PER_JOB,
   cardQuestionKey,
+  cardsForCredits,
   creditsForCards,
   isTopicSource,
   parseGenerationSettings,
@@ -20,6 +23,7 @@ import {
 } from "@deephaus/llm";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  AiCreditIdempotencyError,
   releaseAiCredits,
   settleAiCredits,
 } from "@/lib/credits/service";
@@ -64,8 +68,12 @@ export type CardRow = {
 
 /** Sort-order slots per chunk, so chunks that finish out of order still read in source order. */
 const SORT_SLOTS_PER_CHUNK = 256;
-/** Existing questions read per run, newest first. */
-const MAX_EXISTING_QUESTIONS = 5000;
+/**
+ * Existing questions read per step, newest first. A whole book writes up to
+ * 5,000 cards, so anything smaller would leave the run checking new cards
+ * against its own cards alone and let the deck's older ones be repeated.
+ */
+const MAX_EXISTING_QUESTIONS = 20_000;
 /** Existing questions shown to the model for one chunk, and how much of each. */
 const MAX_AVOID_QUESTIONS_PER_CHUNK = 40;
 const MAX_AVOID_QUESTION_CHARS = 160;
@@ -298,17 +306,17 @@ export async function trimJobCardsToLimit(
 /**
  * What a finished run says when the model failed on some of the source's
  * sections (rate limit, timeout, refusal), so the gap isn't taken for full
- * coverage. A second run fills it: cards the deck already has are skipped.
+ * coverage. The run keeps those sections, and Continue writes just them.
  */
 export function failedSectionsNote(failed: number, total: number): string | null {
   if (failed <= 0) return null;
-  return `${failed} of ${total} ${total === 1 ? "section" : "sections"} could not be read. Generate again to cover ${failed === 1 ? "it" : "them"}.`;
+  return `${failed} of ${total} ${total === 1 ? "section" : "sections"} could not be read.`;
 }
 
 /** Sections a run had to leave when it could not reach its next step. */
 export function unreachedSectionsNote(unreached: number, total: number): string | null {
   if (unreached <= 0) return null;
-  return `The run stopped before ${unreached} of ${total} ${total === 1 ? "section" : "sections"}. Generate again to cover ${unreached === 1 ? "it" : "them"}.`;
+  return `The run stopped before ${unreached} of ${total} ${total === 1 ? "section" : "sections"}.`;
 }
 
 function savedCardsNote(count: number): string {
@@ -346,19 +354,92 @@ export async function rollbackPersistedCards(
   );
 }
 
-/** The quality level stored on a run's credit reservation. */
-async function reservedQualityLevel(
+/**
+ * What a run's credit reservation allows: the quality level it was started at,
+ * and how many cards it may keep. A run that started with less than its whole
+ * hold (the rest of the usage limit) keeps only the cards that pays for.
+ */
+export async function reservedRunTerms(
   supabase: SupabaseClient,
   transactionId: string,
   fallback: QualityLevel,
-): Promise<QualityLevel> {
+): Promise<{ qualityLevel: QualityLevel; cardLimit: number; usageLimited: boolean }> {
   const { data } = await supabase
     .from("ai_credit_transactions")
-    .select("metadata")
+    .select("metadata, reserved_credits")
     .eq("id", transactionId)
     .maybeSingle();
-  const parsed = qualityLevelSchema.safeParse((data?.metadata as Record<string, unknown> | null)?.quality_level);
-  return parsed.success ? parsed.data : fallback;
+  const metadata = (data?.metadata as Record<string, unknown> | null) ?? {};
+  const parsed = qualityLevelSchema.safeParse(metadata.quality_level);
+  const qualityLevel = parsed.success ? parsed.data : fallback;
+  const reserved = Number(data?.reserved_credits);
+  const requested = Number(metadata.requested_credits);
+  const usageLimited =
+    Number.isFinite(reserved) && Number.isFinite(requested) && reserved > 0 && reserved < requested;
+  return {
+    qualityLevel,
+    cardLimit: usageLimited
+      ? Math.min(MAX_CARDS_PER_JOB, Math.max(1, cardsForCredits(reserved, qualityLevel)))
+      : MAX_CARDS_PER_JOB,
+    usageLimited,
+  };
+}
+
+/**
+ * The text cards a run has saved so far, and the sections they came from. A
+ * step that was cut off (its server was lost) is tried again from the same
+ * hand-off, so without this its sections would be written a second time.
+ */
+export async function loadJobProgress(
+  supabase: SupabaseClient,
+  jobId: string,
+  knownSaved: number,
+): Promise<{ saved: number; chunkIds: Set<string> } | null> {
+  const { count, error: countError } = await supabase
+    .from("cards")
+    .select("id", { count: "exact", head: true })
+    .eq("job_id", jobId)
+    .neq("type", "image-occlusion");
+  // Nothing beyond what the hand-off counted: no earlier try got further.
+  if (countError || (count ?? 0) <= knownSaved) return null;
+
+  const chunkIds = new Set<string>();
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabase
+      .from("cards")
+      .select("source_chunk_id")
+      .eq("job_id", jobId)
+      .neq("type", "image-occlusion")
+      .order("id", { ascending: true })
+      .range(offset, offset + 999);
+    if (error) throw error;
+    for (const row of data ?? []) {
+      if (row.source_chunk_id) chunkIds.add(row.source_chunk_id as string);
+    }
+    if ((data?.length ?? 0) < 1000) break;
+  }
+  return { saved: count ?? 0, chunkIds };
+}
+
+/**
+ * Whether a failed charge means the usage record was already closed: by a try
+ * of this step that charged and was then cut off, or by the check that gives
+ * up on a run that went quiet. The cards are then kept; deleting a whole
+ * book's cards over a record that is already final would be far worse.
+ */
+export function usageRecordAlreadyClosed(error: unknown): boolean {
+  return error instanceof AiCreditIdempotencyError;
+}
+
+/** Section indices, each once, in source order. */
+function sectionList(indices: number[]): number[] {
+  return [...new Set(indices)].sort((a, b) => a - b);
+}
+
+/** Sections a run left because the person reached their usage limit. */
+export function usageLimitSectionsNote(unwritten: number, total: number): string | null {
+  if (unwritten <= 0) return null;
+  return `You reached your usage limit with ${unwritten} of ${total} ${total === 1 ? "section" : "sections"} still to write.`;
 }
 
 /**
@@ -374,6 +455,8 @@ export async function processGenerationJob(
   options?: {
     chunkIndices?: number[];
     scopeText?: string;
+    /** The run carries on an earlier one over the sections it left. */
+    continued?: boolean;
     resume?: GenerationRunState | null;
     finish?: boolean;
   },
@@ -388,9 +471,22 @@ export async function processGenerationJob(
   let hasCreditReservation = false;
   /** Credits per card follow the level the run was quoted at. */
   let chargeLevel: QualityLevel = "medium";
+  /** The most text cards this run keeps: the cap, or what its hold pays for. */
+  let cardLimit = MAX_CARDS_PER_JOB;
+  let usageLimited = false;
   /** Cards saved by this step, chunk by chunk. */
   const savedCards: Array<{ id: string; key: string }> = [];
   let cardsRolledBack = false;
+  /**
+   * Sections this run has still to write, kept on the job so a run that ends
+   * early (stopped, at the usage limit, cut off) can be continued over them.
+   */
+  let runSections: number[] | null = null;
+  /** Of those, the ones this step set out with, and the ones it has written. */
+  let stepSections: number[] | null = null;
+  const writtenThisStep = new Set<number>();
+  /** Sections the run ends without: what a continued run writes. */
+  let leftSections: number[] = [];
   /** Image-occlusion cards made beside the text cards, when the deck asks for them. */
   let occlusion: SourceOcclusionRun | null = null;
   let occlusionCards = resume?.occlusionCards ?? 0;
@@ -428,11 +524,14 @@ export async function processGenerationJob(
     );
     // The deck's settings can change after the job was quoted; the reserved
     // level decides both the model and the charge.
+    const terms = hasCreditReservation
+      ? await reservedRunTerms(supabase, job.credit_transaction_id, storedSettings.qualityLevel)
+      : null;
+    cardLimit = terms?.cardLimit ?? MAX_CARDS_PER_JOB;
+    usageLimited = terms?.usageLimited ?? false;
     const settings = {
       ...storedSettings,
-      qualityLevel: hasCreditReservation
-        ? await reservedQualityLevel(supabase, job.credit_transaction_id, storedSettings.qualityLevel)
-        : storedSettings.qualityLevel,
+      qualityLevel: terms?.qualityLevel ?? storedSettings.qualityLevel,
     };
     chargeLevel = settings.qualityLevel;
 
@@ -519,10 +618,17 @@ export async function processGenerationJob(
         );
       }
 
-      if (!resume) await updateJob("generating", { progress: 30 });
+      // A topic or a highlighted passage is one section; a source's sections are counted below.
+      const oneSection = isTopic || Boolean(scopeText);
+      if (!resume) {
+        await updateJob("generating", {
+          progress: GENERATION_WRITING_START,
+          ...(oneSection ? { sections_total: 1, sections_done: 0 } : {}),
+        });
+      }
 
       let cards: GeneratedCard[];
-      const textProgressSpan = 60;
+      const textProgressSpan = GENERATION_WRITING_SPAN;
 
       if (isTopic) {
         if (USE_MOCK_LLM || !process.env.OPENAI_API_KEY) {
@@ -533,7 +639,7 @@ export async function processGenerationJob(
           cards = result.cards;
           tokenUsage = result.tokenUsage;
           generationDetail = result.detail;
-          void updateJob("generating", { progress: 30 + textProgressSpan });
+          void updateJob("generating", { progress: GENERATION_WRITING_START + textProgressSpan, sections_done: 1 });
         }
       } else if (scopeText) {
         if (scopeText.length < 20) {
@@ -565,8 +671,8 @@ export async function processGenerationJob(
             generationConfig(),
             (completed, total) => {
               if (terminal) return;
-              const progress = 30 + Math.round((completed / total) * textProgressSpan);
-              void updateJob("generating", { progress });
+              const progress = GENERATION_WRITING_START + Math.round((completed / total) * textProgressSpan);
+              void updateJob("generating", { progress, sections_done: completed >= total ? 1 : 0 });
             },
             { style },
           );
@@ -601,7 +707,27 @@ export async function processGenerationJob(
         const runChunks = filterChunksByIndices(allChunks, options?.chunkIndices);
         if (runChunks.length === 0) throw new Error("Could not chunk source text.");
         const pending = resume ? new Set(resume.pending) : null;
-        const chunks = pending ? runChunks.filter((chunk) => pending.has(chunk.index)) : runChunks;
+        let chunks = pending ? runChunks.filter((chunk) => pending.has(chunk.index)) : runChunks;
+        // An earlier try of this step may have saved some of its sections before it was cut off.
+        const earlier = await loadJobProgress(supabase, jobId, priorSaved);
+        if (earlier) {
+          const indexById = new Map(persistedChunks.map((chunk) => [chunk.id, chunk.chunk_index]));
+          const done = new Set([...earlier.chunkIds].map((id) => indexById.get(id)));
+          const before = chunks.length;
+          chunks = chunks.filter((chunk) => !done.has(chunk.index));
+          priorSaved = earlier.saved;
+          console.warn(
+            `[generation] job ${jobId}: an earlier try saved ${earlier.saved} cards; ${before - chunks.length} of its sections are not written again`,
+          );
+        }
+        const failedBefore = resume?.failed ?? [];
+        runSections = runChunks.map((chunk) => chunk.index);
+        stepSections = sectionList([...chunks.map((chunk) => chunk.index), ...failedBefore]);
+        // From the first moment the job says what it owes, so a run that dies
+        // before its first hand-off can still be continued.
+        if (!resume) await updateJob("generating", { unfinished_chunks: stepSections });
+        /** Sections whose cards a stop arrived too late to save. */
+        const droppedOnStop: number[] = [];
 
         if (USE_MOCK_LLM || !process.env.OPENAI_API_KEY) {
           const sourceRef = chunks[0]?.sourceRef ?? "Notes";
@@ -644,33 +770,44 @@ export async function processGenerationJob(
             });
           }
 
+          const reachedCardLimit = () => usageLimited && priorSaved + savedCards.length >= cardLimit;
+
           // One server call cannot write a whole book: after a while the step takes
           // no new sections, and whatever is left goes to the next step.
           const clock = stepClock({ stepStarted, writeStarted: Date.now(), workMs: stepWorkMs() });
           const doneBefore = runChunks.length - chunks.length;
           const closing = Boolean(options?.finish && resume);
+          // Real counts for the apps' time-left estimate.
+          await updateJob("generating", { sections_total: runChunks.length, sections_done: doneBefore });
           const result = closing
-            ? { tokenUsage: 0, failedChunks: 0, unfinished: [] as number[], detail: undefined }
+            ? { tokenUsage: 0, failedChunks: 0, failed: [] as number[], unfinished: [] as number[], detail: undefined }
             : await generateCardsFromChunks(
             chunks,
             settings,
             generationConfig(),
             (completed) => {
               if (terminal) return;
-              const progress = 30 + Math.round(((doneBefore + completed) / runChunks.length) * textProgressSpan);
-              void updateJob("generating", { progress });
+              const progress =
+                GENERATION_WRITING_START + Math.round(((doneBefore + completed) / runChunks.length) * textProgressSpan);
+              void updateJob("generating", { progress, sections_done: doneBefore + completed });
             },
             {
               avoidByChunk,
               style,
-              shouldStop: isStopRequested,
+              // At the usage limit the run takes no new sections, as a stop does.
+              shouldStop: async () => reachedCardLimit() || (await isStopRequested()),
               shouldPause: () => Date.now() > clock.pauseAt,
               deadline: AbortSignal.timeout(Math.max(1000, clock.deadlineAt - Date.now())),
               // The card budget is the whole run's, whichever step writes a section.
-              passes: chunkGenerationPasses(runChunks, settings),
+              // A continued run keeps the whole book's scale, not that of what is left.
+              passes: chunkGenerationPasses(options?.continued ? allChunks : runChunks, settings),
               // Save each chunk as it finishes so cards reach the learner during the run.
               onChunkCards: async (chunkIndex, chunkCards) => {
-                if (await isStopRequested()) return;
+                if (await isStopRequested()) {
+                  droppedOnStop.push(chunkIndex);
+                  return;
+                }
+                writtenThisStep.add(chunkIndex);
                 const position = chunkPosition.get(chunkIndex) ?? 0;
                 const rows = chunkCards
                   .filter((card) => !isRepeat(card))
@@ -690,14 +827,16 @@ export async function processGenerationJob(
           );
           tokenUsage = (resume?.tokenUsage ?? 0) + result.tokenUsage;
           let failedChunks = (resume?.failedChunks ?? 0) + (result.failedChunks ?? 0);
+          const failed = sectionList([...failedBefore, ...(result.failed ?? [])]);
           const unfinished = result.unfinished ?? [];
+          const limitReached = !closing && reachedCardLimit();
           const outcome = closing
             ? ({ next: "finish", abandoned: 0 } as const)
             : stepOutcome({
                 step: resume?.step ?? 0,
                 attempted: chunks.length,
                 unfinished: unfinished.length,
-                stopRequested: await isStopRequested(),
+                stopRequested: limitReached || (await isStopRequested()),
               });
           if (outcome.next === "continue") {
             // The diagram step belongs to the first step and closes with it.
@@ -708,22 +847,29 @@ export async function processGenerationJob(
               occlusionCards = diagrams.cards;
               occlusionNote = diagrams.note;
             }
+            await updateJob("generating", { unfinished_chunks: sectionList([...unfinished, ...failed]) });
             return {
               step: outcome.step,
               pending: unfinished,
               existingMin,
               tokenUsage,
               failedChunks,
+              failed,
               savedCards: priorSaved + savedCards.length,
               occlusionCards,
               occlusionNote,
             };
           }
           failedChunks += outcome.abandoned;
+          leftSections = sectionList([
+            ...(closing ? chunks.map((chunk) => chunk.index) : unfinished),
+            ...droppedOnStop,
+            ...failed,
+          ]);
 
-          // Chunks can overshoot the per-job cap; thin every section rather than cut the last ones.
-          if (priorSaved + savedCards.length > MAX_CARDS_PER_JOB) {
-            priorSaved = await trimJobCardsToLimit(supabase, jobId);
+          // Chunks can overshoot the run's limit; thin every section rather than cut the last ones.
+          if (priorSaved + savedCards.length > cardLimit) {
+            priorSaved = await trimJobCardsToLimit(supabase, jobId, cardLimit);
             savedCards.length = 0;
           }
           cards = [];
@@ -732,6 +878,7 @@ export async function processGenerationJob(
             [
               failedSectionsNote(failedChunks, runChunks.length),
               closing ? unreachedSectionsNote(chunks.length, runChunks.length) : null,
+              limitReached ? usageLimitSectionsNote(unfinished.length, runChunks.length) : null,
             ]
               .filter(Boolean)
               .join(" ") || null;
@@ -785,10 +932,14 @@ export async function processGenerationJob(
           });
         }
       } catch (settlementError) {
-        // The rollback deletes every card of this job, the chunk-saved ones too,
-        // so the failure path below must not charge for them.
-        cardsRolledBack = true;
-        await rollbackPersistedCards(supabase, jobId, settlementError);
+        if (usageRecordAlreadyClosed(settlementError)) {
+          console.warn(`[generation] job ${jobId}: its usage record was already closed; the cards are kept`, settlementError);
+        } else {
+          // The rollback deletes every card of this job, the chunk-saved ones too,
+          // so the failure path below must not charge for them.
+          cardsRolledBack = true;
+          await rollbackPersistedCards(supabase, jobId, settlementError);
+        }
       }
     }
     await (occlusion as SourceOcclusionRun | null)?.close(true);
@@ -801,7 +952,12 @@ export async function processGenerationJob(
       ? null
       : [coverageNote, occlusionNote].filter(Boolean).join(" ") || null;
     if (note) console.warn(`[generation] job ${jobId} finished with gaps: ${note}`);
-    await updateJob("ready", { progress: 100, token_usage: tokenUsage, error: note });
+    await updateJob("ready", {
+      progress: 100,
+      token_usage: tokenUsage,
+      error: note,
+      ...(runSections ? { unfinished_chunks: leftSections.length > 0 ? leftSections : null } : {}),
+    });
     return null;
   } catch (error) {
     // The diagram step winds down with the run; its cards share the text cards' fate.
@@ -833,7 +989,13 @@ export async function processGenerationJob(
     }
     terminal = true;
     const message = error instanceof Error ? error.message : "Generation failed";
+    // What the run still owes: everything when its cards were removed, else
+    // what this step had not written when it failed.
+    const owed: number[] | null = cardsRolledBack
+      ? runSections
+      : (stepSections as number[] | null)?.filter((index) => !writtenThisStep.has(index)) ?? null;
     await updateJob("failed", {
+      ...(owed ? { unfinished_chunks: owed.length > 0 ? owed : null } : {}),
       error:
         keptCards + (cardsRolledBack ? 0 : occlusionCards) > 0
           ? `${message} ${savedCardsNote(keptCards + (cardsRolledBack ? 0 : occlusionCards))}`

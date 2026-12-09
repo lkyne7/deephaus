@@ -87,15 +87,15 @@ describe("failedSectionsNote", () => {
   });
 
   it("counts the sections the model failed on", () => {
-    expect(failedSectionsNote(12, 40)).toBe("12 of 40 sections could not be read. Generate again to cover them.");
-    expect(failedSectionsNote(1, 3)).toBe("1 of 3 sections could not be read. Generate again to cover it.");
+    expect(failedSectionsNote(12, 40)).toBe("12 of 40 sections could not be read.");
+    expect(failedSectionsNote(1, 3)).toBe("1 of 3 sections could not be read.");
   });
 });
 
 describe("unreachedSectionsNote", () => {
   it("says how many sections a run had to leave", () => {
     expect(unreachedSectionsNote(0, 400)).toBeNull();
-    expect(unreachedSectionsNote(35, 400)).toBe("The run stopped before 35 of 400 sections. Generate again to cover them.");
-    expect(unreachedSectionsNote(1, 1)).toBe("The run stopped before 1 of 1 section. Generate again to cover it.");
+    expect(unreachedSectionsNote(35, 400)).toBe("The run stopped before 35 of 400 sections.");
+    expect(unreachedSectionsNote(1, 1)).toBe("The run stopped before 1 of 1 section.");
   });
 });
