@@ -3156,3 +3156,29 @@ Release source: `e594547e` on `main` (#207, on top of the `4e19ace5` release). N
 **Still to release:** the desktop shell fixes need a new desktop release, and the phone fixes need a new native build (one is a native Reanimated setting).
 
 Rollback reference: web `dpl_Dtm9PCyfkxQMSWDm7p4vkvNX1Epq` (source `4e19ace5`, #206); Anki worker `cfd5349a`. Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
+
+## December 10, 2026 new card order release
+
+Release source: `91d78f40` on `main` (#208, on top of the `e594547e` release). One migration, a PowerSync change and an Anki worker redeploy. The extraction worker was not redeployed.
+
+- **Study first / Study last:** unstudied cards can be moved to the front or back of their deck's new cards, with undo and a way to study them all that day.
+- **Add new cards:** cards made from now on join after the unstudied cards already in the deck. A study setting, with a per-deck override, puts them first as before. Cards already in a deck keep their place.
+- **Anki imports** keep the order new cards had in Anki.
+
+**Migration:** `20270108120000_new_card_order`, on staging and then production (`20261210181802`) before the web deploy. It adds one column and two functions. The production functions were checked against staging's in the same transaction, and signed-out users can't run them.
+
+**Validation:**
+- GitHub `checks` passed on #208 (`4cb0c889`). The merge adds nothing to it.
+- Locally on the same commit: type checks, web lint, `pnpm test:launch` (176 node tests, 818 vitest), web vitest 1782/1782, phone 437/437, and the local database, extraction worker and Anki import tests.
+
+**Staging:** `dpl_7BurctPFFpaAnEDwkqNbbGWKFFit` (source `4cb0c889`, same code). Signed in with the test account: moving cards first and last, the study order after a move, undo, a studied card staying put, and the saved setting all worked, and a card run's batch joined after the card already waiting. Thirteen pages loaded with no server errors, and Home opened offline. The test decks were deleted. `/api/health` is 503 there because neither worker was running for staging.
+
+**Production:** `dpl_2X5y6acXjpoHf3Rc6MH1oo4vh53U`, aliased to `www.deephaus.ai`. The public pages and `/sw.js` 200; the release id is served; `/api/health` 200 with both workers ok; the move route answers 401 signed out; the last 100 requests were all 200.
+
+**PowerSync:** `new_card_placement` added to the synced study settings. Staging v8 `3396`, production v9 `b51d`; both match `powersync/sync-streams.yaml`.
+
+**Anki worker:** `dep-dcderu8n74is738tisbg` (source `91d78f40`, was `e594547e`). No import or export was running. Live after 1m 7s.
+
+**Not tested:** signed-in use of production, an Anki import through the redeployed worker, and the phone screens in a simulator or on a device. The phone part needs a new build.
+
+Rollback reference: web `dpl_9vS3C5bJG2sa5vpdDHZ1oNXi1zr4` (source `e594547e`, #207); Anki worker `e594547e`. The migration and sync rules can stay in place. Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
