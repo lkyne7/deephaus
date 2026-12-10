@@ -166,6 +166,17 @@ async function broadestSchoolDomain(emailDomain: string, schoolName: string): Pr
   return broadest;
 }
 
+/**
+ * `jbs-swot-email` reads its list from a file beside itself and carries on with
+ * an empty one when the file is missing, which lets alumni and abused domains
+ * through. Keep it in `serverExternalPackages`, and stop here if it has no data.
+ */
+async function requireSchoolList(): Promise<void> {
+  if (!(await verify("student@mit.edu")).valid) {
+    throw new Error("The school email list did not load");
+  }
+}
+
 export async function resolveUniversityEmail(
   email: string,
   selectedUniversityId?: string,
@@ -199,6 +210,7 @@ export async function resolveUniversityEmail(
   }
 
   const university = selectedUniversity ?? findUniversityByEmailDomain(emailDomain);
+  await requireSchoolList();
   const result = await verify(normalized);
 
   if (result.status === "stoplist") {
