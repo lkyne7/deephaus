@@ -29,15 +29,9 @@ async function withAuth(init?: RequestInit): Promise<Headers> {
   return headers;
 }
 
-export async function apiFetch(
-  input: string,
-  init?: RequestInit,
-): Promise<Response> {
-  const local = await tryLocalApi(input, init);
-  if (local) return local;
-
+/** The request as the server answers it, falling back to the local replica when it can't. */
+async function serverFetch(input: string, init: RequestInit | undefined, method: string): Promise<Response> {
   const headers = await withAuth(init);
-  const method = (init?.method ?? "GET").toUpperCase();
   try {
     const sentAt = Date.now();
     const response = await fetchWithDeadline(input, {
@@ -63,6 +57,30 @@ export async function apiFetch(
     if (fallback) return fallback;
     throw error;
   }
+}
+
+export async function apiFetch(
+  input: string,
+  init?: RequestInit,
+): Promise<Response> {
+  const method = (init?.method ?? "GET").toUpperCase();
+
+  // An online read is the server's to answer unless changes made here are
+  // still waiting to upload, and finding that out means waiting on the local
+  // database, which is still opening while a page loads (up to 300 ms, on
+  // every first request). So the server is asked at once and the local check
+  // runs beside it; the local answer is used only if it turns out to apply.
+  if (method === "GET" && typeof navigator !== "undefined" && navigator.onLine) {
+    const server = serverFetch(input, init, method);
+    // Looked at below, or deliberately left unread when the local answer wins.
+    server.catch(() => {});
+    const local = await tryLocalApi(input, init).catch(() => null);
+    return local ?? server;
+  }
+
+  const local = await tryLocalApi(input, init);
+  if (local) return local;
+  return serverFetch(input, init, method);
 }
 
 /**

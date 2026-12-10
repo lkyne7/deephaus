@@ -24,6 +24,7 @@ import {
 } from "@/lib/native-sign-in";
 import {
   loadStoredSession,
+  peekStoredSession,
   prepareExplicitSignOut,
   completeExplicitSignOut,
   cancelExplicitSignOut,
@@ -31,6 +32,7 @@ import {
 import { configureBilling, logOutBilling } from "@/lib/billing";
 import { AUTH_SCHEME, SUPABASE_URL, authStorage, supabase } from "@/lib/config";
 import { clearInsights } from "@/lib/insights-cache";
+import { clearScreenCache } from "@/lib/screen-cache";
 import { signOutOrForgetSession } from "@/lib/sign-out";
 import { analyticsContext, posthog } from "@/lib/posthog";
 import { teardownPowerSync, waitForPowerSyncUploads } from "@/lib/powersync";
@@ -125,16 +127,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let mounted = true;
     let authRevision = 0;
 
+    // The saved sign-in first, straight from the device, so the app opens on
+    // its screens; the checked one (which may wait on the network to renew its
+    // token) replaces it when it arrives.
+    let checked = false;
+    void peekStoredSession().then((saved) => {
+      if (mounted && authRevision === 0 && !checked && saved) {
+        setSession(saved);
+        setLoading(false);
+      }
+    });
+
     void loadStoredSession()
       .then((nextSession) => {
+        checked = true;
         if (mounted && authRevision === 0) {
           setSession(nextSession);
           setLoading(false);
         }
       })
       .catch(() => {
+        checked = true;
         if (mounted && authRevision === 0) {
-          setSession(null);
+          // The saved sign-in stays on show if the check itself failed.
+          setSession((current) => current ?? null);
           setLoading(false);
         }
       });
@@ -332,6 +348,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await signOutNativeProviders();
       await teardownPowerSync();
       await clearInsights();
+      await clearScreenCache();
       await logOutBilling().catch(() => undefined);
       posthog.capture("user_signed_out");
       posthog.reset();

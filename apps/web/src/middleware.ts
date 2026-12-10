@@ -9,7 +9,23 @@ export async function middleware(request: NextRequest) {
   if (settingsTarget) return NextResponse.redirect(new URL(settingsTarget, request.nextUrl));
 
   const start = performance.now();
-  const response = await updateSession(request);
+  const session = await updateSession(request);
+  let response = session.response;
+  // Someone signed in who types the address, opens a bookmark or follows a
+  // link from another site goes straight to the app, without the landing page
+  // being rendered (and their sign-in looked up) just to send them on. Links
+  // inside the marketing site are same-origin and still show the page. The
+  // app's layout confirms the session and sends new accounts to onboarding.
+  if (
+    session.signedIn &&
+    request.method === "GET" &&
+    request.nextUrl.pathname === "/" &&
+    request.headers.get("sec-fetch-site") !== "same-origin"
+  ) {
+    response = NextResponse.redirect(new URL("/dashboard", request.nextUrl));
+    // A sign-in renewed on this request must still reach the browser.
+    for (const cookie of session.response.cookies.getAll()) response.cookies.set(cookie);
+  }
   // Vercel sets the visitor's country; DEEPHAUS_CONSENT_COUNTRY stands in for
   // it locally. The cookie only says "ask for analytics consent".
   const country = request.headers.get("x-vercel-ip-country") ?? process.env.DEEPHAUS_CONSENT_COUNTRY;
@@ -37,6 +53,7 @@ export const config = {
     // PowerSync's worker imports several public JS/WASM assets in sequence.
     // Running remote auth refresh for each one adds seconds to local DB startup.
     // Workflow's own route (/.well-known/workflow/...) is called by Vercel's queue, never a signed-in page.
-    "/((?!api|\\.well-known/workflow/|_next/static|_next/image|@powersync|sw\\.js|manifest\\.webmanifest|favicon\\.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    // The PDF viewer's and icon font's files are public and fetched in bulk.
+    "/((?!api|\\.well-known/workflow/|_next/static|_next/image|@powersync|pdfjs/|fonts/|sw\\.js|manifest\\.webmanifest|favicon\\.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

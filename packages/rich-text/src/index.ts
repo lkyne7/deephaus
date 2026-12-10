@@ -30,12 +30,12 @@ export {
   type SlashCommandOptions,
 } from "./extensions/slash-command.js";
 
+export { sourceDocToHtml } from "./serialize/source-doc.js";
 export {
-  sourceDocToHtml,
   sourceDocToPlainText,
   emptySourceDoc,
   isEmptySourceDoc,
-} from "./serialize/source-doc.js";
+} from "./serialize/source-doc-text.js";
 
 export {
   richTextToHtml,

@@ -1,4 +1,4 @@
-import { BrowserWindow, net, screen, session, shell, type Session } from "electron";
+import { BrowserWindow, nativeTheme, net, screen, session, shell, type Session } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DesktopConfig } from "./config";
@@ -11,6 +11,33 @@ const OFFLINE_PAGE = path.join(__dirname, "..", "..", "resources", "offline.html
 
 /** Chromium "aborted" (-3) fires for in-flight loads we replaced ourselves. */
 const ERR_ABORTED = -3;
+
+/** The web app's page colours: `--bg-canvas` in apps/web/src/app/globals.css. */
+const CANVAS = { light: "#FAF9F5", dark: "#262523" } as const;
+
+/**
+ * The window opens after this long even if the page hasn't painted. Until
+ * then nothing is on screen but a bouncing Dock icon (nothing at all on
+ * Windows), and the first paint waits on the network. An empty window in the
+ * page's own colour reads as the app opening; the page fills it in.
+ */
+const REVEAL_AFTER_MS = 250;
+
+/** The colour the page will paint, so the window never flashes another one. */
+function canvasColor(state: DesktopState): string {
+  const theme =
+    state.theme === "light" || state.theme === "dark"
+      ? state.theme
+      : nativeTheme.shouldUseDarkColors
+        ? "dark"
+        : "light";
+  return CANVAS[theme];
+}
+
+export interface AppWindowOptions {
+  /** True when closing the window should keep it, hidden, for a quick reopen. */
+  hideOnClose?(): boolean;
+}
 
 export interface AppWindow {
   window: BrowserWindow;
@@ -104,9 +131,22 @@ function initialBounds(state: DesktopState): Electron.Rectangle & { maximized: b
   };
 }
 
-export function createAppWindow(config: DesktopConfig, state: DesktopState): AppWindow {
+export function createAppWindow(
+  config: DesktopConfig,
+  state: DesktopState,
+  options: AppWindowOptions = {},
+): AppWindow {
   const appSession = session.fromPartition(config.partition);
   configureSession(config, appSession);
+  // Open the connection to the app's server while the window is being made,
+  // so the first request doesn't wait on DNS and the TLS handshake.
+  if (/^https?:/.test(config.origin)) {
+    try {
+      appSession.preconnect({ url: config.origin, numSockets: 2 });
+    } catch {
+      // Only a head start.
+    }
+  }
 
   const bounds = initialBounds(state);
   const window = new BrowserWindow({
@@ -119,7 +159,7 @@ export function createAppWindow(config: DesktopConfig, state: DesktopState): App
     minHeight: 520,
     show: false,
     autoHideMenuBar: false,
-    backgroundColor: "#0C0E12",
+    backgroundColor: canvasColor(state),
     webPreferences: {
       session: appSession,
       preload: PRELOAD,
@@ -128,10 +168,23 @@ export function createAppWindow(config: DesktopConfig, state: DesktopState): App
       sandbox: true,
       webSecurity: true,
       spellcheck: true,
+      // Keep compiled code for a script from its first run, not only once it
+      // has run a few times: each web release renames the app's scripts, so
+      // the launch after one would otherwise compile them all again.
+      v8CacheOptions: "bypassHeatCheck",
     },
   });
-  if (bounds.maximized) window.maximize();
-  window.once("ready-to-show", () => window.show());
+  let revealed = false;
+  const reveal = () => {
+    if (revealed || window.isDestroyed()) return;
+    revealed = true;
+    // Maximizing shows the window, so it waits until there is something to show.
+    if (bounds.maximized) window.maximize();
+    window.show();
+  };
+  window.once("ready-to-show", reveal);
+  const revealTimer = setTimeout(reveal, REVEAL_AFTER_MS);
+  window.once("closed", () => clearTimeout(revealTimer));
 
   const rememberBounds = () => {
     if (window.isDestroyed()) return;
@@ -144,9 +197,20 @@ export function createAppWindow(config: DesktopConfig, state: DesktopState): App
   window.on("move", rememberBounds);
   window.on("maximize", rememberBounds);
   window.on("unmaximize", rememberBounds);
-  window.on("close", () => {
+  window.on("close", (event) => {
     rememberBounds();
     saveState(state, true);
+    if (!options.hideOnClose?.()) return;
+    // Kept hidden rather than destroyed: reopening shows the same page at
+    // once instead of loading the app again.
+    event.preventDefault();
+    if (window.isFullScreen()) {
+      // A full-screen window hidden as it is leaves an empty black space behind.
+      window.once("leave-full-screen", () => window.hide());
+      window.setFullScreen(false);
+    } else {
+      window.hide();
+    }
   });
 
   const contents = window.webContents;
@@ -181,6 +245,16 @@ export function createAppWindow(config: DesktopConfig, state: DesktopState): App
     state.lastPath = appPathFromUrl(config, url) ?? state.lastPath;
     pendingPath = state.lastPath;
     saveState(state);
+    // Remember the theme chosen in the app for the next launch's window colour.
+    void contents
+      .executeJavaScript('document.documentElement.getAttribute("data-theme")')
+      .then((theme: unknown) => {
+        const next = theme === "light" || theme === "dark" ? theme : "system";
+        if (state.theme === next) return;
+        state.theme = next;
+        saveState(state);
+      })
+      .catch(() => {});
   });
   contents.on("did-navigate-in-page", (_event, url) => {
     const appPath = appPathFromUrl(config, url);

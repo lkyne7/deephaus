@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import useSWR from "swr";
 import { examStudyOverlap, type ExamListResponse } from "@deephaus/shared";
 import { BrandMark } from "@/components/brand-mark";
 import { nearestActiveExam, timeLeftLabel } from "@/components/exams/exam-helpers";
@@ -14,6 +13,7 @@ import { LoadErrorState } from "@/components/ui/load-error-state";
 import { useDashboardStats } from "@/lib/client-cache/hooks/use-dashboard-stats";
 import { useReviewHeatmap } from "@/lib/client-cache/hooks/use-review-heatmap";
 import { cacheKeys } from "@/lib/client-cache/keys";
+import { useSWRWithLastAnswer } from "@/lib/client-cache/last-answer";
 import { useAppShellUser } from "@/lib/client-cache/user-context";
 import { shortReviewedDate } from "@/lib/decks/deck-list";
 import { toIsoDateKey } from "@/lib/fsrs/date-utils";
@@ -44,7 +44,7 @@ function useLocalHour(): number | null {
 type ExamLink = { href: string; name: string | null; when: string | null };
 
 function useExamLink(): ExamLink {
-  const { data } = useSWR<ExamListResponse>(cacheKeys.exams);
+  const { data } = useSWRWithLastAnswer<ExamListResponse>(cacheKeys.exams);
   // While loading, the list: an exam that is running must not be skipped.
   if (!data) return { href: "/exams", name: null, when: null };
   const nearest = nearestActiveExam(data.exams);
@@ -219,7 +219,7 @@ function DeckPicker({
  * so Home never waits on it.
  */
 function useExamExtra(stats: DashboardStats | undefined): number {
-  const { data } = useSWR<ExamListResponse>(cacheKeys.exams);
+  const { data } = useSWRWithLastAnswer<ExamListResponse>(cacheKeys.exams);
   return useMemo(() => {
     if (!data || !stats) return 0;
     return examStudyOverlap(

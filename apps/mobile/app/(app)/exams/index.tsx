@@ -1,6 +1,6 @@
 import type { ExamAction, ExamDetailDto, ExamStatus, ExamSummaryDto } from "@deephaus/api-client";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -34,6 +34,8 @@ import {
 import { friendlyError, serverError } from "@/lib/friendly-error";
 import { haptics } from "@/lib/haptics";
 import { offlineData } from "@/lib/offline-data";
+import { useAuth } from "@/lib/auth-context";
+import { peekScreen, readScreen, saveScreen, SCREEN_KEYS } from "@/lib/screen-cache";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 
@@ -46,8 +48,16 @@ const SECTIONS: { status: ExamStatus; title: string | null }[] = [
 export default function ExamsScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const [exams, setExams] = useState<ExamSummaryDto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const userId = useAuth().session?.user?.id;
+  // Starts from the list as it was last shown, so it opens filled in.
+  const [exams, setExams] = useState<ExamSummaryDto[]>(
+    () => peekScreen<ExamSummaryDto[]>(userId, SCREEN_KEYS.exams) ?? [],
+  );
+  const [loading, setLoading] = useState(
+    () => peekScreen(userId, SCREEN_KEYS.exams) === undefined,
+  );
+  // Whether a fresh list has arrived; the saved one never replaces it.
+  const loaded = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -58,7 +68,9 @@ export default function ExamsScreen() {
     try {
       if (!quiet) setError(null);
       const { exams: items } = await offlineData.listExams();
+      loaded.current = true;
       setExams(items);
+      void saveScreen(SCREEN_KEYS.exams, items);
       setError(null);
     } catch (e) {
       if (quiet) return;
@@ -69,6 +81,19 @@ export default function ExamsScreen() {
       setRefreshing(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!userId) return;
+    let current = true;
+    void readScreen<ExamSummaryDto[]>(SCREEN_KEYS.exams).then((saved) => {
+      if (!current || !saved || loaded.current) return;
+      setExams(saved);
+      setLoading(false);
+    });
+    return () => {
+      current = false;
+    };
+  }, [userId]);
 
   // Loads on first show and again on every return (one load each time).
   useFocusEffect(

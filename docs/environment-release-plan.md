@@ -2869,3 +2869,25 @@ Release source: `2a2d7574` on `main` (#196, on top of the `0fef2e7c` release). W
 **Not tested:** the editor signed in on production, an animated GIF in the running app, and the phone card fields.
 
 Rollback reference: web `dpl_CkwzZJkZkTDm4F4tHfvx1kP4PACx` (source `0fef2e7c`, #193).
+
+## Database release — December 9, 2026: accounts that generated cards can be deleted
+
+Release source: `d4f69116` on `main` (#195). Migration `20270105120000_account_deletion_clears_credit_links` applied to staging, then to production. No web deploy, worker, PowerSync or environment change.
+
+- **Before:** deleting an account with a paid generation or extraction job failed with `GENERATION_JOB_OWNER_MISSING` (or the extraction equivalent), and the request was retried without end.
+- **Now:** the two billing guards let a job's credit link be cleared once its credit record is gone. Everything else they refuse is unchanged.
+
+**Validation:**
+- GitHub `checks` passed on #195 (`107fa957`).
+- `pnpm test:launch` 163/163 and 696/696; web vitest 1556/1556; extraction worker 27/27; web typecheck.
+- The new tests delete an account in the order the migrations create and in all six orders of the deck, credit and source cascades.
+
+**Staging:** through `DELETE /api/account`, an account got stuck before the migration and finished on its next retry after it; a second was deleted at the first try. Both were throwaway accounts.
+
+**Production:** applied 2026-12-10 00:12 UTC, with no account deletion requests waiting.
+- Beforehand the two functions matched the repo apart from comments and spacing; afterwards they match it exactly, with the same owner-only access and both triggers enabled.
+- `/login` 200; `/api/health` 200 with the database and both workers ok.
+
+**Not tested:** deleting an account on production.
+
+Rollback: reapply both functions from `20260722045511_billing_credit_followup_hardening.sql`.

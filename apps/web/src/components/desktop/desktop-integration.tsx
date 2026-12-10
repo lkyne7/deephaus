@@ -32,7 +32,9 @@ let warmedThisSession = false;
 export function DesktopIntegration() {
   const bridge = useDesktopBridge();
   const router = useRouter();
-  const { data: stats } = useDashboardStats();
+  // Only the desktop shell uses these (badge, offline warm-up); a browser tab
+  // should not ask for them on pages that never show them.
+  const { data: stats } = useDashboardStats(Boolean(bridge));
   const dueNow = bridge ? stats?.due_now : undefined;
   const deckIdsKey = bridge && stats ? stats.per_deck.map((deck) => deck.deck_id).join(",") : "";
   const warmupStarted = useRef(false);

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import withSerwistInit from "@serwist/next";
 import type { NextConfig } from "next";
@@ -36,6 +36,29 @@ if (!existsSync(path.join(pdfjsAssets, "pdf.worker.min.mjs"))) {
   copyFileSync(path.join(pdfjsRoot, "build/pdf.worker.min.mjs"), path.join(pdfjsAssets, "pdf.worker.min.mjs"));
 }
 
+// The icon font is served from this site rather than a CDN: one less server
+// to look up and connect to before the first paint, and the icons are there
+// offline. Only the format every supported browser uses is kept, in a folder
+// named after the installed version so it can be cached for good.
+const remixiconRoot = path.dirname(require.resolve("remixicon/package.json"));
+const remixiconVersion = (JSON.parse(readFileSync(path.join(remixiconRoot, "package.json"), "utf8")) as { version: string }).version;
+const remixiconPath = `/fonts/remixicon-${remixiconVersion}`;
+const remixiconAssets = path.join(__dirname, "public", remixiconPath);
+if (!existsSync(path.join(remixiconAssets, "remixicon.css"))) {
+  mkdirSync(remixiconAssets, { recursive: true });
+  copyFileSync(path.join(remixiconRoot, "fonts/remixicon.woff2"), path.join(remixiconAssets, "remixicon.woff2"));
+  const css = readFileSync(path.join(remixiconRoot, "fonts/remixicon.css"), "utf8").replace(
+    /@font-face\s*\{[^}]*\}/,
+    // "block", not "swap": an icon's fallback is an empty box, not readable text.
+    '@font-face { font-family: "remixicon"; src: url("remixicon.woff2") format("woff2"); font-display: block; }',
+  );
+  if (!css.includes('url("remixicon.woff2") format("woff2"); font-display: block')) {
+    throw new Error("remixicon.css no longer starts with the @font-face rule this build rewrites.");
+  }
+  // Last, so a copy that was cut short is made again.
+  writeFileSync(path.join(remixiconAssets, "remixicon.css"), css);
+}
+
 const withSerwist = withSerwistInit({
   swSrc: "src/app/sw.ts",
   swDest: "public/sw.js",
@@ -53,6 +76,8 @@ const withSerwist = withSerwistInit({
   additionalPrecacheEntries: [
     { url: "/~offline", revision: randomUUID() },
     ...powerSyncFiles.map(file => ({ url: `/@powersync/${powerSyncVersion}/${file}`, revision: null })),
+    { url: `${remixiconPath}/remixicon.css`, revision: null },
+    { url: `${remixiconPath}/remixicon.woff2`, revision: null },
   ],
 });
 
@@ -109,12 +134,14 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_POWERSYNC_WORKER_PATH: `/@powersync/${powerSyncVersion}/worker.js`,
     NEXT_PUBLIC_PDFJS_ASSETS: `/pdfjs/${pdfjsVersion}`,
+    NEXT_PUBLIC_REMIXICON_ASSETS: remixiconPath,
   },
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },
       { source: "/@powersync/:version(v-[a-f0-9]+)/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
       { source: "/pdfjs/:version/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
+      { source: "/fonts/:version/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
     ];
   },
   // Staging journeys and build checks must not overwrite the active simulator's

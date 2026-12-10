@@ -83,3 +83,17 @@ it("retains offline ownership when a sign-out request fails", async () => {
   expect((await auth.loadStoredSession())?.user.id).toBe("account-a");
   expect(state.identity?.user.id).toBe("account-a");
 });
+it("peeks at the saved sign-in from the device alone, without asking the server", async () => {
+  state.token = { user: { id: "account-a" }, access_token: "old", expires_at: 1 };
+  const auth = await import("../lib/auth-session");
+  expect((await auth.peekStoredSession())?.user.id).toBe("account-a");
+  expect(state.getSession).not.toHaveBeenCalled();
+});
+it("peeks at nothing when no sign-in is saved or after signing out", async () => {
+  const auth = await import("../lib/auth-session");
+  expect(await auth.peekStoredSession()).toBeNull();
+  state.token = { user: { id: "account-a" }, access_token: "old", expires_at: 1 };
+  expect((await auth.peekStoredSession())?.user.id).toBe("account-a");
+  await auth.prepareExplicitSignOut();
+  expect(await auth.peekStoredSession()).toBeNull();
+});

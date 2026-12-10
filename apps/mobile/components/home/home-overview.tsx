@@ -25,6 +25,7 @@ import { deckDisplayName } from "@/lib/deck-name";
 import { serifFont } from "@/lib/fonts";
 import { homeStudy, welcomeLine } from "@/lib/home-review";
 import { offlineData } from "@/lib/offline-data";
+import { peekScreen, readScreen, saveScreen, SCREEN_KEYS } from "@/lib/screen-cache";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 import { MAX_LINK_ROWS, upNext } from "@/lib/up-next";
@@ -68,12 +69,23 @@ function formatLoadError(err: unknown): string {
 export function useHomeStats() {
   const navigation = useNavigation();
   const { session } = useAuth();
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const userId = session?.user?.id;
+  // Each starts from what Home showed last, so it opens on real content
+  // (stale by a moment at most; the load below replaces it) instead of bars.
+  const [stats, setStats] = useState<DashboardStats | null>(
+    () => peekScreen<DashboardStats>(userId, SCREEN_KEYS.dashboardStats) ?? null,
+  );
+  const [projects, setProjects] = useState<Project[]>(
+    () => peekScreen<Project[]>(userId, SCREEN_KEYS.projects) ?? [],
+  );
   // Null until the exam list first arrives. Home never waits on it.
-  const [exams, setExams] = useState<ExamSummaryDto[] | null>(null);
+  const [exams, setExams] = useState<ExamSummaryDto[] | null>(
+    () => peekScreen<ExamSummaryDto[]>(userId, SCREEN_KEYS.exams) ?? null,
+  );
   const examsRequest = useRef(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => peekScreen(userId, SCREEN_KEYS.dashboardStats) === undefined,
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const loadInFlight = useRef(false);
@@ -90,7 +102,10 @@ export function useHomeStats() {
     const examsAsked = ++examsRequest.current;
     void offlineData
       .listExams()
-      .then((result) => result.exams)
+      .then((result) => {
+        void saveScreen(SCREEN_KEYS.exams, result.exams);
+        return result.exams;
+      })
       .catch(() => [])
       .then((next) => {
         if (examsAsked === examsRequest.current) setExams(next);
@@ -102,7 +117,11 @@ export function useHomeStats() {
         offlineData.listProjects().catch(() => null),
       ]);
       setStats(nextStats);
-      if (nextProjects) setProjects(nextProjects);
+      void saveScreen(SCREEN_KEYS.dashboardStats, nextStats);
+      if (nextProjects) {
+        setProjects(nextProjects);
+        void saveScreen(SCREEN_KEYS.projects, nextProjects);
+      }
     } catch (err) {
       setLoadError(formatLoadError(err));
     } finally {
@@ -111,6 +130,27 @@ export function useHomeStats() {
       loadInFlight.current = false;
     }
   }, [session]);
+
+  // After a restart the saved copy is on disk, a few milliseconds away;
+  // anything fresher that has already arrived wins.
+  useEffect(() => {
+    if (!userId) return;
+    let current = true;
+    void readScreen<DashboardStats>(SCREEN_KEYS.dashboardStats).then((saved) => {
+      if (!current || !saved) return;
+      setStats((shown) => shown ?? saved);
+      setLoading(false);
+    });
+    void readScreen<Project[]>(SCREEN_KEYS.projects).then((saved) => {
+      if (current && saved) setProjects((shown) => (shown.length > 0 ? shown : saved));
+    });
+    void readScreen<ExamSummaryDto[]>(SCREEN_KEYS.exams).then((saved) => {
+      if (current && saved) setExams((shown) => shown ?? saved);
+    });
+    return () => {
+      current = false;
+    };
+  }, [userId]);
 
   useEffect(() => {
     if (!session) {

@@ -53,6 +53,8 @@ apps/mobile/.expo-export-test/
 apps/web/public/@powersync/
 # PDF.js worker and fonts for the source viewer (copied when Next starts)
 apps/web/public/pdfjs/
+# Icon font (copied when Next starts)
+apps/web/public/fonts/
 apps/web/public/sw.js
 apps/web/public/swe-worker*.js
 

@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { loadStoredSession } from "@/lib/auth-session";
+import { peekStoredSession } from "@/lib/auth-session";
 
 /**
  * The last answers Insights showed, kept per account so the page opens on
@@ -18,7 +18,9 @@ let store: Store | null = null;
 let opening: Promise<Store | null> | null = null;
 
 async function openStore(): Promise<Store | null> {
-  const session = await loadStoredSession();
+  // From the device alone: a token being renewed over the network must not
+  // hold up answers that are already saved here.
+  const session = await peekStoredSession();
   const userId = session?.user?.id;
   if (!userId) return null;
   if (store?.userId === userId) return store;
