@@ -1,6 +1,6 @@
 "use client";
 import { useEffect } from "react";
-import posthog from "posthog-js";
+import { analytics } from "@/lib/analytics/client";
 
 // Catches errors thrown by the root layout itself, which error.tsx cannot.
 // It replaces the whole document, so it renders its own <html> and <body>.
@@ -12,7 +12,7 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
-    posthog.captureException(error, {
+    analytics.captureException(error, {
       release: process.env.NEXT_PUBLIC_RELEASE_ID ?? "development",
       surface: "root",
     });

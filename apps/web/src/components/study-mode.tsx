@@ -29,7 +29,7 @@ import {
 } from "@deephaus/shared";
 
 import Link from "next/link";
-import posthog from "posthog-js";
+import { analytics } from "@/lib/analytics/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api/fetch";
 import { getPowerSync, offlineEnabled } from "@/lib/offline/db";
@@ -550,11 +550,28 @@ export function StudyMode({
       const options = finishSession.options;
       const forward = Boolean(options.ahead || options.learning);
       // Decks picked on the Decks page are studied on their own, without exams.
+      const withExams = !single && !picked && !forward;
+      // The exam list is the slower of the two answers a combined session waits
+      // for, and most days it only says "no exam is ready". So the first
+      // deck's cards are asked for as soon as the decks are known, beside it,
+      // rather than after it. They are used only when no exam goes first: an
+      // exam's session can answer the same cards, and the deck is asked again
+      // when its turn comes.
+      const early: { deckId?: string; queue?: Promise<QueueResponse> } = {};
       const [decks, exams] = single
         ? [null, []]
         : await Promise.all([
-            forward ? fetchForwardDecks(options) : fetchReviewDecks(picked),
-            picked || forward ? Promise.resolve<ExamSummaryDto[]>([]) : fetchReadyExams(),
+            (forward ? fetchForwardDecks(options) : fetchReviewDecks(picked)).then((list) => {
+              const first = withExams ? list[0] : undefined;
+              if (first) {
+                early.deckId = first.id;
+                early.queue = fetchQueueFromNetwork(first.id, "deck", options);
+                // Unused when an exam goes first; its failure is nobody's problem then.
+                early.queue.catch(() => undefined);
+              }
+              return list;
+            }),
+            withExams ? fetchReadyExams() : Promise.resolve<ExamSummaryDto[]>([]),
           ]);
       const examIds = new Set(examId ? [examId] : exams.map((exam) => exam.id));
       // Use the queue warmed by the deck page / sidebar hover when available so
@@ -566,6 +583,16 @@ export function StudyMode({
         if (pending) {
           try {
             return (await pending) as QueueResponse;
+          } catch {
+            // Fall through to a fresh fetch.
+          }
+        }
+        if (early.queue && early.deckId === id && exams.length === 0) {
+          const asked = early.queue;
+          // Once only: a later page of the same deck is a new request.
+          early.queue = undefined;
+          try {
+            return await asked;
           } catch {
             // Fall through to a fresh fetch.
           }
@@ -750,7 +777,7 @@ export function StudyMode({
 
       setError(null);
       sessionStartedAt.current ??= Date.now();
-      posthog.capture("card_reviewed", {
+      analytics.capture("card_reviewed", {
         deck_id: gradedCard.deck_id,
         rating: gradeMeta.rating,
         grade: g,
@@ -1186,7 +1213,7 @@ export function StudyMode({
     sessionCapturedCount.current = reviewedThisSession;
     const startedAt = sessionStartedAt.current;
     sessionStartedAt.current = null;
-    posthog.capture("study_session_completed", {
+    analytics.capture("study_session_completed", {
       cards_reviewed: cards,
       duration_seconds: startedAt ? Math.round((Date.now() - startedAt) / 1000) : null,
       scope: examId ? "exam" : deckId ? "deck" : pickedKey ? "picked_decks" : "all",

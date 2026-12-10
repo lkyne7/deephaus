@@ -4,10 +4,41 @@ import type { DesktopConfig } from "./config";
 import { IPC } from "./ipc";
 
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
-const FIRST_CHECK_DELAY_MS = 15_000;
+// Well after launch: the check, and the download it can start, would
+// otherwise compete with the app's own first load and route warm-up.
+const FIRST_CHECK_DELAY_MS = 60_000;
 
 let current: DesktopUpdateState = { status: "idle" };
 let started = false;
+let variant: DesktopConfig["variant"] | null = null;
+let updater: Promise<typeof import("electron-updater").autoUpdater> | null = null;
+
+/**
+ * The updater library, loaded and set up once, the first time it is needed.
+ * Loading it is ~160 files on the main thread, so it waits for the first
+ * check instead of running while the page is still starting.
+ */
+function ensureUpdater() {
+  updater ??= import("electron-updater").then(({ autoUpdater }) => {
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+    if (variant === "staging") {
+      // Staging builds publish as GitHub pre-releases on their own channel.
+      autoUpdater.channel = "staging";
+      autoUpdater.allowPrerelease = true;
+    }
+
+    autoUpdater.on("update-available", (info) => broadcast({ status: "available", version: info.version }));
+    autoUpdater.on("download-progress", (progress) =>
+      broadcast({ status: "downloading", message: `${Math.round(progress.percent)}%` }),
+    );
+    autoUpdater.on("update-downloaded", (info) => broadcast({ status: "ready", version: info.version }));
+    autoUpdater.on("update-not-available", () => broadcast({ status: "idle", version: app.getVersion() }));
+    autoUpdater.on("error", (error) => broadcast({ status: "error", message: error.message }));
+    return autoUpdater;
+  });
+  return updater;
+}
 
 function broadcast(state: DesktopUpdateState): void {
   current = state;
@@ -30,9 +61,9 @@ export async function checkForUpdates(): Promise<DesktopUpdateState> {
     broadcast({ status: "unsupported", message: "Updates apply to installed builds only." });
     return current;
   }
-  const { autoUpdater } = await import("electron-updater");
   try {
     broadcast({ status: "checking" });
+    const autoUpdater = await ensureUpdater();
     const result = await autoUpdater.checkForUpdates();
     if (!result?.updateInfo || !result.isUpdateAvailable) {
       broadcast({ status: "idle", version: app.getVersion() });
@@ -43,26 +74,11 @@ export async function checkForUpdates(): Promise<DesktopUpdateState> {
   return current;
 }
 
-export async function startUpdater(config: DesktopConfig): Promise<void> {
+/** Schedules the update checks. Call once at startup, before any check. */
+export function startUpdater(config: DesktopConfig): void {
+  variant = config.variant;
   if (started || !app.isPackaged) return;
   started = true;
-  const { autoUpdater } = await import("electron-updater");
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-  if (config.variant === "staging") {
-    // Staging builds publish as GitHub pre-releases on their own channel.
-    autoUpdater.channel = "staging";
-    autoUpdater.allowPrerelease = true;
-  }
-
-  autoUpdater.on("update-available", (info) => broadcast({ status: "available", version: info.version }));
-  autoUpdater.on("download-progress", (progress) =>
-    broadcast({ status: "downloading", message: `${Math.round(progress.percent)}%` }),
-  );
-  autoUpdater.on("update-downloaded", (info) => broadcast({ status: "ready", version: info.version }));
-  autoUpdater.on("update-not-available", () => broadcast({ status: "idle", version: app.getVersion() }));
-  autoUpdater.on("error", (error) => broadcast({ status: "error", message: error.message }));
-
   setTimeout(() => void checkForUpdates(), FIRST_CHECK_DELAY_MS);
   setInterval(() => void checkForUpdates(), CHECK_INTERVAL_MS);
 }

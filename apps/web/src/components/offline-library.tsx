@@ -1,6 +1,6 @@
 "use client";
 import { getOfflineUserId } from "@/lib/offline/identity";
-import posthog from "posthog-js";
+import { analytics } from "@/lib/analytics/client";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@powersync/react";
@@ -189,7 +189,7 @@ function AccountLibrary({
   useEffect(() => {
     const failed = state?.state === "Needs attention";
     if (failed && !reportedFailure.current)
-      posthog.capture("offline_download_failed", {
+      analytics.capture("offline_download_failed", {
         media_total: state?.total,
         media_downloaded: state?.downloaded,
       });

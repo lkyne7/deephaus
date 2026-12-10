@@ -2,7 +2,7 @@
 
 import { AnimatePresence, m, useReducedMotion } from "motion/react";
 import { useRouter } from "next/navigation";
-import posthog from "posthog-js";
+import { analytics } from "@/lib/analytics/client";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { isDesktopApp } from "@deephaus/shared";
 import { BrandMark } from "@/components/brand-mark";
@@ -242,7 +242,7 @@ export function OnboardingFlow({
         return;
       }
 
-      posthog.capture("onboarding_completed", {
+      analytics.capture("onboarding_completed", {
         generated_starter_deck: deck != null,
       });
 

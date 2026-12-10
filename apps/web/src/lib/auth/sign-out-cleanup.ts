@@ -1,5 +1,7 @@
 "use client";
 
+import { clearLastAnswers } from "@/lib/client-cache/last-answer";
+
 /** Runtime caches the service worker fills with one account's pages and data (names from @serwist/next). */
 const ACCOUNT_CACHES = new Set([
   "pages",
@@ -50,6 +52,7 @@ async function deleteMediaManifests(): Promise<void> {
  * the network was unavailable. App code and assets stay cached. Never throws.
  */
 export async function clearAccountCaches(): Promise<void> {
+  clearLastAnswers();
   await Promise.all([deleteCaches(isAccountCache), deleteMediaManifests()]);
 }
 
@@ -61,5 +64,6 @@ export async function clearAccountCaches(): Promise<void> {
  * stays, so signing back in does not download it all again. Never throws.
  */
 export async function clearAccountPageCaches(): Promise<void> {
+  clearLastAnswers();
   await deleteCaches((name) => ACCOUNT_CACHES.has(name));
 }

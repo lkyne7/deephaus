@@ -263,8 +263,9 @@
   --cloze-c9-border: #22d3ee;
 
   /* Type */
-  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+  /* --font-inter and --font-newsreader are set on <html> by app/layout.tsx. */
+  --font-sans: var(--font-inter), "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: var(--font-newsreader), "Newsreader", "Iowan Old Style", Georgia, serif;
   --font-card: var(--font-serif);
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }

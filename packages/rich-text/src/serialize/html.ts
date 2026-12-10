@@ -6,7 +6,12 @@ import { replaceClozeSpans, unwrapClozeSyntax } from "./cloze-syntax.js";
 import { injectKatexIntoHtml } from "./inject-katex.js";
 import { sanitizeCardHtml } from "./sanitize.js";
 
-const extensions = getCardEditorExtensions();
+// Built on first use, so importing this file costs nothing until something is
+// actually rendered or parsed.
+let builtExtensions: ReturnType<typeof getCardEditorExtensions> | undefined;
+function cardExtensions() {
+  return (builtExtensions ??= getCardEditorExtensions());
+}
 
 /** `text` made safe to sit inside a formula's `\text{…}`. */
 function texText(text: string): string {
@@ -41,13 +46,13 @@ function formulaInClozeMode(
 export { sanitizeCardHtml } from "./sanitize.js";
 
 export function richTextToHtml(json: JSONContent): string {
-  const raw = generateHTML(json, extensions);
+  const raw = generateHTML(json, cardExtensions());
   const withLatex = injectKatexIntoHtml(raw);
   return sanitizeCardHtml(withLatex);
 }
 
 export function htmlToRichTextJson(html: string): JSONContent {
-  return generateJSON(html, extensions);
+  return generateJSON(html, cardExtensions());
 }
 
 export function emptyRichTextDoc(): JSONContent {
