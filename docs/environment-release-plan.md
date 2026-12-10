@@ -2844,3 +2844,28 @@ Release source: `0fef2e7c` on `main` (#193, on top of the `8a0664d6` release). M
 **Not tested:** a card run or a PDF on production, the phone screens, and live estimates for PDF reading, Anki import and export.
 
 Rollback reference: web `dpl_8Xeu7XE9hCwAd2g6H38w7A29YgrW` (source `8a0664d6`, #194); extraction worker source `cfd5349a`. Both migrations only add nullable columns the old build ignores.
+
+## Web release — December 9, 2026: image editor on the shared editing sheet
+
+Release source: `2a2d7574` on `main` (#196, on top of the `0fef2e7c` release). Web only: no migration, no PowerSync change, no environment change, no worker redeploy. Card fields in the phone app pick up the new picture outline and handles in the next build.
+
+- **Image editor:** crop (free or a fixed shape), turn, flip, undo/redo, zoom and reset for pictures in cards and sources, replacing the crop dialog. It shares its sheet and zoom with the image occlusion editor.
+- **Selected picture:** menu, outline and handles restyled to match the document viewer.
+- **Fixes:** edited photos stay JPEG and under the upload limit; a picture just added to a card shows its menu; the outline is no longer clipped in long sources; Escape in a menu closes only the menu.
+
+**Validation:**
+- GitHub `checks` passed on #196 (`21b75b1f`; the merge adds only a change to this document).
+- `pnpm test:launch` 154/154 and 696/696; web vitest 1573/1573; rich-text 120/120; web and e2e typecheck; eslint 0 errors.
+
+**Staging (branch build `21b75b1f`, same web files as the merge):** `dpl_GmxEBW3biymKj6UWZ7ufJhuYz5n1`, aliased to `deephaus-staging.vercel.app`.
+- `/login` 200 and serves the release id.
+- Signed in: turned and saved a picture in a source and one in a card (1280 × 720 → 720 × 1280), then restored both. No page errors.
+- `/api/browse/cards` answered 500 twice in one page load on the test account with a very large deck, while `/api/browse/filters` logged a database statement timeout. Later requests answered in about a second. This release doesn't change those routes.
+
+**Production:** `dpl_86MiapqSD8bJxjUXAZeWKjSgka7q`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok.
+- `/create` and `/cards` redirect to `/login` signed out; the first 63 requests all answered 200.
+
+**Not tested:** the editor signed in on production, an animated GIF in the running app, and the phone card fields.
+
+Rollback reference: web `dpl_CkwzZJkZkTDm4F4tHfvx1kP4PACx` (source `0fef2e7c`, #193).
