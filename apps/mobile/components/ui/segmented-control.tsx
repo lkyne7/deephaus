@@ -67,7 +67,8 @@ function createStyles(colors: ThemeColors) {
       alignItems: "center",
       justifyContent: "center",
       paddingVertical: 8,
-      paddingHorizontal: 10,
+      // Narrow enough for four options with "Extra high" on one line on small phones.
+      paddingHorizontal: 4,
       borderColor: "transparent",
       borderWidth: 1,
       borderRadius: radius.md,

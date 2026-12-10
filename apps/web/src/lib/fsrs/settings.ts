@@ -4,6 +4,7 @@ import {
   DEFAULT_NEW_CARDS_PER_DAY,
   DEFAULT_REVIEW_ORDER,
   parseGenerationSettings,
+  withOwnDetail,
   parsePartialReviewOrder,
   resolveReviewOrder,
   type GenerationSettings,
@@ -101,11 +102,16 @@ export async function loadDeckSettings(
 /** Apply a partial settings update onto the existing project.settings blob. */
 export function mergeSettings(
   existing: unknown,
-  patch: Partial<GenerationSettings> & { clearFsrsParams?: boolean },
+  // null clears a deck's exam or region.
+  patch: Partial<Omit<GenerationSettings, "targetExam" | "region">> & {
+    targetExam?: GenerationSettings["targetExam"] | null;
+    region?: GenerationSettings["region"] | null;
+    clearFsrsParams?: boolean;
+  },
 ): GenerationSettings {
   const parsedExisting = parseGenerationSettings(existing ?? {});
   const { clearFsrsParams, ...rest } = patch;
-  const merged = parseGenerationSettings({ ...parsedExisting, ...rest });
+  const merged = parseGenerationSettings({ ...parsedExisting, ...withOwnDetail(rest) });
   if (clearFsrsParams) {
     delete merged.fsrsParams;
   }

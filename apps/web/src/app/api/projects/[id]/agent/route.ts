@@ -15,7 +15,7 @@ import {
   generateCardImage,
   writeCards,
 } from "@deephaus/llm";
-import { parseGenerationSettings, resolveTtsVoice } from "@deephaus/shared";
+import { detailChoice, parseGenerationSettings, resolveTtsVoice } from "@deephaus/shared";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
 import {
@@ -197,7 +197,7 @@ export const POST = withApiTiming(async function POST(
         id: deck.id,
         name: deck.deck_name || deck.name || "Untitled deck",
         styleGuide: settings.styleGuide,
-        detailLevel: settings.detailLevel,
+        detailLevel: detailChoice(settings),
         cardTypes: settings.cardTypes,
       },
       body.view.hiddenIds,
@@ -349,6 +349,7 @@ export const POST = withApiTiming(async function POST(
           const written = await writeCards({
             // The deck's chosen card types, unless the agent's request names one.
             cardTypes: settings.cardTypes,
+            learner: { targetExam: settings.targetExam, region: settings.region },
             ...input,
             level: body.qualityLevel,
             keys,

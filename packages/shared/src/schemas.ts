@@ -44,6 +44,23 @@ export type CardMix = z.infer<typeof cardMixSchema>;
 
 export const detailLevelSchema = z.enum(["low", "medium", "high"]);
 export type DetailLevel = z.infer<typeof detailLevelSchema>;
+/**
+ * What the Detail menu offers. "extra" (Extra high) is saved as "high" with
+ * `extraDetail` set, never as a level of its own: an app from before it existed
+ * can't read a deck whose level it doesn't know, and would study the deck with
+ * default retention and limits. Use detailFields and detailChoice to convert.
+ */
+export type DetailChoice = DetailLevel | "extra";
+
+/** The settings fields a detail choice is saved and sent as. */
+export function detailFields(choice: DetailChoice): { detailLevel: DetailLevel; extraDetail: boolean } {
+  return choice === "extra" ? { detailLevel: "high", extraDetail: true } : { detailLevel: choice, extraDetail: false };
+}
+
+/** The detail choice some settings stand for. */
+export function detailChoice(settings: { detailLevel: DetailLevel; extraDetail?: boolean }): DetailChoice {
+  return settings.detailLevel === "high" && settings.extraDetail ? "extra" : settings.detailLevel;
+}
 
 /**
  * How capable a model writes the cards. Higher levels write better cards and
@@ -130,6 +147,137 @@ export function focusPresetOption(preset?: FocusPreset | null): FocusPresetOptio
 }
 
 /**
+ * The exam a deck is being made for. Medical and health-professions exams for
+ * now: each one tests the same material differently (a mechanism for Step 1,
+ * the next step for Step 2, the nurse's first action for NCLEX), and the card
+ * writer follows it when the material is medical.
+ */
+export const targetExamSchema = z.enum(["usmle_step1", "usmle_step2", "mccqe", "ukmla", "nclex", "naplex", "pance"]);
+export type TargetExam = z.infer<typeof targetExamSchema>;
+
+export interface TargetExamOption {
+  value: TargetExam;
+  label: string;
+  description: string;
+  /** What the exam asks for, written into the card-writing prompt. */
+  prompt: string;
+}
+
+export const TARGET_EXAM_OPTIONS: TargetExamOption[] = [
+  {
+    value: "usmle_step1",
+    label: "USMLE Step 1",
+    description: "Also COMLEX Level 1: mechanisms and basic science",
+    prompt:
+      "USMLE Step 1 or COMLEX Level 1. These test the basic science behind clinical findings: mechanisms of disease, physiology, pathology, pharmacology (mechanism of action, adverse effects), microbiology and clinically relevant anatomy. Prefer cards that give a finding or a short presentation and ask for the mechanism, structure, organism, enzyme or drug behind it.",
+  },
+  {
+    value: "usmle_step2",
+    label: "USMLE Step 2 CK",
+    description: "Also COMLEX Level 2: diagnosis and management",
+    prompt:
+      "USMLE Step 2 CK or COMLEX Level 2. These test clinical decisions: the most likely diagnosis, the best next step, the first test and the confirming test, first-line treatment, complications, screening and prevention. Prefer cards that give the presentation and ask for the decision.",
+  },
+  {
+    value: "mccqe",
+    label: "MCCQE Part I",
+    description: "Canada: clinical decisions, plus ethics and population health",
+    prompt:
+      "MCCQE Part I (Canada). It tests clinical decision-making by presentation: key features of the history and examination, investigations, diagnosis and management, including the next step and when to refer or admit. Where the material covers them, include health promotion, population health, ethics, and legal and organisational aspects of practice.",
+  },
+  {
+    value: "ukmla",
+    label: "UKMLA",
+    description: "UK: applied knowledge across presentations and conditions",
+    prompt:
+      "UKMLA applied knowledge test (UK). It tests applied knowledge across common presentations and conditions: the most likely diagnosis, the most appropriate investigation, first-line management and safe prescribing. Prefer cards that give the presentation and ask for the single best answer.",
+  },
+  {
+    value: "nclex",
+    label: "NCLEX",
+    description: "Nursing: priorities, safety and client teaching",
+    prompt:
+      "NCLEX (nursing). It tests clinical judgement in nursing care: which finding matters, which action comes first, safety and infection control, medication administration, what to report, delegation and client teaching. Write from the nurse's position, call the patient the client, and prefer cards that give a situation and ask for the priority action or the finding to report.",
+  },
+  {
+    value: "naplex",
+    label: "NAPLEX",
+    description: "Pharmacy: dosing, interactions, monitoring and counselling",
+    prompt:
+      "NAPLEX (pharmacy). It tests safe and effective drug therapy: indications and dosing, adjustments for kidney and liver function, interactions, contraindications, adverse effects, monitoring, storage and administration, and counselling points. Prefer cards that ask what a pharmacist must check, change or tell the patient.",
+  },
+  {
+    value: "pance",
+    label: "PANCE",
+    description: "Physician assistants: diagnosis and treatment",
+    prompt:
+      "PANCE (physician assistants). It tests the most likely diagnosis from history and examination, the diagnostic study to order, clinical intervention, drug therapy and health maintenance. Prefer cards that give the presentation and ask for the diagnosis, the test or the first-line treatment.",
+  },
+];
+
+export function targetExamOption(exam?: TargetExam | null): TargetExamOption | undefined {
+  return TARGET_EXAM_OPTIONS.find((option) => option.value === exam);
+}
+
+/**
+ * Where the learner trains, for the conventions that differ between
+ * countries: which unit system comes first, drug names and spelling. Unset
+ * means cards follow the source.
+ */
+export const cardRegionSchema = z.enum(["us", "canada", "uk", "australia"]);
+export type CardRegion = z.infer<typeof cardRegionSchema>;
+
+export interface CardRegionOption {
+  value: CardRegion;
+  label: string;
+  description: string;
+  /** Which unit system leads when the material gives a value in both, written into the card-writing prompt. */
+  units: string;
+  /** Drug names and spelling, written into the card-writing prompt. */
+  names: string;
+}
+
+const SI_FIRST = "Where the material gives two unit systems, keep both, SI units first: 13.9 mmol/L (250 mg/dL).";
+const CONVENTIONAL_FIRST = "Where the material gives two unit systems, keep both, conventional units first: 250 mg/dL (13.9 mmol/L).";
+const regionNames = (place: string, drugs: string, spelling: string, example: string) =>
+  `Use each drug's generic name as it is known in ${place} (${drugs}) and ${spelling}, whatever the material's own spelling. Where the material uses another name for a drug, add it in brackets the first time: ${example}. Give a brand name in brackets only where the material gives it.`;
+
+export const CARD_REGION_OPTIONS: CardRegionOption[] = [
+  {
+    value: "us",
+    label: "United States",
+    description: "mg/dL first, acetaminophen, epinephrine",
+    units: CONVENTIONAL_FIRST,
+    names: regionNames("the United States", "acetaminophen, epinephrine, albuterol", "American spelling (edema, hemoglobin, anemia)", "epinephrine (adrenaline)"),
+  },
+  {
+    value: "canada",
+    label: "Canada",
+    description: "mmol/L first, acetaminophen, epinephrine",
+    units: SI_FIRST,
+    names: regionNames("Canada", "acetaminophen, epinephrine, salbutamol", "Canadian spelling (edema, hemoglobin, centre)", "salbutamol (albuterol)"),
+  },
+  {
+    value: "uk",
+    label: "United Kingdom",
+    description: "mmol/L first, paracetamol, adrenaline",
+    units: SI_FIRST,
+    names: regionNames("the United Kingdom", "paracetamol, adrenaline, salbutamol", "British spelling (oedema, haemoglobin, anaemia)", "adrenaline (epinephrine)"),
+  },
+  {
+    value: "australia",
+    label: "Australia and New Zealand",
+    description: "mmol/L first, paracetamol, adrenaline",
+    units: SI_FIRST,
+    names: regionNames("Australia and New Zealand", "paracetamol, adrenaline, salbutamol", "British spelling (oedema, haemoglobin, anaemia)", "adrenaline (epinephrine)"),
+  },
+];
+
+export function cardRegionOption(region?: CardRegion | null): CardRegionOption | undefined {
+  return CARD_REGION_OPTIONS.find((option) => option.value === region);
+}
+
+/**
  * The focus instruction to inject into a generation prompt, resolved from the
  * new preset first and falling back to any legacy free-text focus prompt.
  * Returns `undefined` when no specific steering applies (default behavior).
@@ -172,6 +320,8 @@ const generationSettingsBaseSchema = z.object({
   /** Auto-generate flat topic/source tags on new cards. Defaults to true. */
   autoTags: z.boolean().optional(),
   detailLevel: detailLevelSchema.default("medium"),
+  /** With detailLevel "high": Extra high (see DetailChoice). */
+  extraDetail: z.boolean().optional(),
   /** Model strength for generation; defaults to medium. */
   qualityLevel: qualityLevelSchema.optional(),
   /** @deprecated Use detailLevel. Kept for legacy project settings. */
@@ -180,6 +330,14 @@ const generationSettingsBaseSchema = z.object({
   focusPreset: focusPresetSchema.optional(),
   /** @deprecated Use focusPreset. Legacy free-text focus steering. */
   focusPrompt: z.string().optional(),
+  /** The exam the deck is for; shapes what medical cards ask. Unset: no exam in mind. */
+  targetExam: targetExamSchema.nullish().catch(undefined),
+  /**
+   * Where the learner trains (units, drug names, spelling). Unset: follow the
+   * source. Both read a value this version does not know as unset, so a deck
+   * saved by a newer app still loads.
+   */
+  region: cardRegionSchema.nullish().catch(undefined),
   /**
    * Free-text instructions for a single generation run (Create composer).
    * Applied on top of the focus preset; never inherited by later runs.
@@ -221,10 +379,13 @@ export type GenerationSettings = {
   clozeOneByOne: boolean;
   autoTags: boolean;
   detailLevel: DetailLevel;
+  extraDetail?: boolean;
   qualityLevel: QualityLevel;
   density?: number;
   focusPreset?: FocusPreset;
   focusPrompt?: string;
+  targetExam?: TargetExam;
+  region?: CardRegion;
   customInstructions?: string;
   styleGuide?: string;
   desiredRetention: number;
@@ -296,10 +457,21 @@ export function parseGenerationSettings(raw: unknown): GenerationSettings {
     clozeOneByOne: data.clozeOneByOne ?? false,
     autoTags: data.autoTags ?? true,
     detailLevel,
+    extraDetail: detailLevel === "high" && data.extraDetail === true,
     qualityLevel: data.qualityLevel ?? "medium",
+    targetExam: data.targetExam ?? undefined,
+    region: data.region ?? undefined,
     customInstructions: data.customInstructions?.trim() || undefined,
     styleGuide: data.styleGuide?.trim() || undefined,
   };
+}
+
+/**
+ * A settings update ready to lay over saved settings. One that sets the level
+ * alone, as apps from before Extra high do, means exactly that level.
+ */
+export function withOwnDetail<T extends { detailLevel?: DetailLevel; extraDetail?: boolean }>(patch: T): T {
+  return patch.detailLevel !== undefined && patch.extraDetail === undefined ? { ...patch, extraDetail: false } : patch;
 }
 
 export function mergeGenerationSettingsPatch(

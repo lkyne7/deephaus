@@ -116,6 +116,7 @@ export const TOPIC_DETAIL_LEVEL_CARD_COUNT = {
   low: 8,
   medium: 15,
   high: 25,
+  extra: 40,
 } as const;
 
 /** Stored on text sources when the DB has not yet migrated to type `topic`. */

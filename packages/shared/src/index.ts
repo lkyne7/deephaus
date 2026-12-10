@@ -8,6 +8,7 @@ export * from "./card-media-url.js";
 export * from "./image-occlusion.js";
 export * from "./card-labels.js";
 export * from "./card-density.js";
+export * from "./medical-material.js";
 export * from "./card-tags.js";
 export * from "./heatmap-stats.js";
 export * from "./topic-presets.js";

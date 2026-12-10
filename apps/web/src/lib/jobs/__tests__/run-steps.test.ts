@@ -76,6 +76,14 @@ describe("stepClock", () => {
     expect(stepClock({ stepStarted: 0, writeStarted: 25_000, workMs: 8_000 }).pauseAt).toBe(33_000);
   });
 
+  it("gives long sections more time to finish without ending the step later", () => {
+    const step = { stepStarted: 0, writeStarted: 9_000, workMs: 150_000 };
+    expect(stepClock({ ...step, longSections: true })).toEqual({ pauseAt: 110_000, deadlineAt: 225_000 });
+    const slow = stepClock({ ...step, writeStarted: 140_000, longSections: true });
+    expect(slow.pauseAt).toBeGreaterThan(140_000);
+    expect(slow.deadlineAt).toBe(stepClock({ ...step, writeStarted: 140_000 }).deadlineAt);
+  });
+
   it("stays inside the 300 seconds a server call is allowed", () => {
     expect(stepClock({ stepStarted: 0, writeStarted: 140_000, workMs: 150_000 }).deadlineAt).toBeLessThan(260_000);
   });

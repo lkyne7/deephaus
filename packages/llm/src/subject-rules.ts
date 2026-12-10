@@ -3,7 +3,12 @@
  * general rules don't give them. A subject's rules are added only when the
  * material is about that subject, so other decks' prompts stay as they were.
  *
- * Chemistry is the first. What its students need, from how they study and the
+ * Chemistry's rules are here; medicine's are in medical-rules.ts, and material
+ * that is both (acid-base physiology, pharmacology) gets both. Biology that is
+ * not medicine has none: two versions were tried on 2026-12-10 and lost blind
+ * votes to the general rules at the Medium and High quality levels, and at Low
+ * won only where they wrote more cards. What chemistry
+ * students need, from how they study and the
  * education research (Master Organic Chemistry's review of 334 exam problems,
  * Anki forum practice, RSC and J. Chem. Educ. studies on retrieval practice,
  * interleaving and mechanism learning):
@@ -15,6 +20,9 @@
  * - the reason behind every trend, not only its direction;
  * - the method of a calculation, never one worked example's numbers.
  */
+
+import type { QualityLevel } from "@deephaus/shared";
+import { medicalNotationRules, medicalRules, medicalTutorRules, type MedicalLearner } from "./medical-rules.js";
 
 /** Element symbols, for telling `H2SO4` from `MP3` or `B12`. */
 const ELEMENTS = new Set(
@@ -177,10 +185,12 @@ ${CHEMISTRY_CARD_RULES}`;
  * system prompt, or "" when no subject's rules apply. Pass every piece of text
  * that shows the subject: the source chunk or topic, the request, the deck name.
  */
-export function subjectRules(...texts: Array<string | null | undefined>): string {
-  const material = texts.filter(Boolean).join("\n");
-  if (!looksLikeChemistry(material)) return "";
-  return `\n\n${CHEMISTRY_RULES}${looksLikeOrganicChemistry(material) ? `\n${ORGANIC_CARD_RULES}` : ""}`;
+export function subjectRules(text: string | null | undefined, level?: QualityLevel, learner?: MedicalLearner): string {
+  const material = text ?? "";
+  const chemistry = looksLikeChemistry(material)
+    ? `\n\n${CHEMISTRY_RULES}${looksLikeOrganicChemistry(material) ? `\n${ORGANIC_CARD_RULES}` : ""}`
+    : "";
+  return `${chemistry}${medicalRules(material, level, learner)}`;
 }
 
 /**
@@ -189,7 +199,7 @@ export function subjectRules(...texts: Array<string | null | undefined>): string
  */
 export function subjectNotationRules(...texts: Array<string | null | undefined>): string {
   const material = texts.filter(Boolean).join("\n");
-  return looksLikeChemistry(material) ? `\n\n${CHEMISTRY_NOTATION_RULES}` : "";
+  return `${looksLikeChemistry(material) ? `\n\n${CHEMISTRY_NOTATION_RULES}` : ""}${medicalNotationRules(material)}`;
 }
 
 /** How a tutor explains chemistry during review, on top of its usual voice. */
@@ -206,6 +216,10 @@ const ORGANIC_TUTOR_RULES = `- This is organic chemistry: walk through the mecha
 /** Subject guidance for the review tutor (hints, explanations, follow-ups), or "". */
 export function subjectTutorRules(...texts: Array<string | null | undefined>): string {
   const material = texts.filter(Boolean).join("\n");
-  if (!looksLikeChemistry(material)) return "";
-  return looksLikeOrganicChemistry(material) ? `${CHEMISTRY_TUTOR_RULES}\n${ORGANIC_TUTOR_RULES}` : CHEMISTRY_TUTOR_RULES;
+  const chemistry = !looksLikeChemistry(material)
+    ? ""
+    : looksLikeOrganicChemistry(material)
+      ? `${CHEMISTRY_TUTOR_RULES}\n${ORGANIC_TUTOR_RULES}`
+      : CHEMISTRY_TUTOR_RULES;
+  return [chemistry, medicalTutorRules(material)].filter(Boolean).join("\n");
 }

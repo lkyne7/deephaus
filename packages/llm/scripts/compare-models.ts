@@ -8,7 +8,7 @@
  *   pnpm --filter @deephaus/llm compare-models -- <book.pdf|notes.txt|notes.md>
  *     [--pages 20-80] [--chunks 8] [--types basic,cloze] [--detail medium]
  *     [--models gpt-5.4-mini,claude-haiku-5-5@low] [--blind] [--label name] [--density-scale 2]
- *     [--no-subject-rules] [--structures] [--env-file ../../apps/web/.env.local] [--out ../../test-results/...]
+ *     [--quality medium] [--one-by-one] [--exam nclex] [--region uk] [--no-subject-rules] [--structures] [--env-file ../../apps/web/.env.local] [--out ../../test-results/...]
  *
  * A model spec is `<model id>[@<reasoning effort>]`. Ids starting with
  * `claude-` go to Anthropic, everything else to OpenAI. Keys come from
@@ -104,7 +104,7 @@ async function runModel(
       // Same pass chaining as generateCardsFromChunks in production.
       const prompt = chunkCardPrompt(chunk, settings, { ...pass, avoid: avoidWithEarlierPasses(undefined, result.cards), structures: withStructures });
       const call = await callJson(clients, spec, {
-        system: withoutSubjectRules ? prompt.system.replace(subjectRules(chunk.text), "") : prompt.system,
+        system: withoutSubjectRules ? prompt.system.replace(subjectRules(chunk.text, settings.qualityLevel, settings), "") : prompt.system,
         user: prompt.user,
         schemaName: "flashcards",
         schema: GENERATED_CARDS_JSON_SCHEMA,
@@ -378,12 +378,16 @@ async function main() {
       types: { type: "string", default: "basic,cloze" },
       detail: { type: "string", default: "medium" },
       "cloze-hints": { type: "boolean", default: false },
+      "one-by-one": { type: "boolean", default: false },
+      exam: { type: "string" },
+      region: { type: "string" },
       models: { type: "string" },
       blind: { type: "boolean", default: false },
       "env-file": { type: "string", multiple: true },
       out: { type: "string" },
       label: { type: "string", default: "production" },
       "density-scale": { type: "string", default: "1" },
+      quality: { type: "string", default: "medium" },
       "no-subject-rules": { type: "boolean", default: false },
       structures: { type: "boolean", default: false },
     },
@@ -405,8 +409,12 @@ async function main() {
 
   const settings = parseGenerationSettings({
     cardTypes: values.types!.split(",").map((t) => t.trim()),
-    detailLevel: values.detail,
+    ...(values.detail === "extra" ? { detailLevel: "high", extraDetail: true } : { detailLevel: values.detail }),
+    qualityLevel: values.quality,
     clozeHints: values["cloze-hints"],
+    clozeOneByOne: values["one-by-one"],
+    targetExam: values.exam,
+    region: values.region,
   });
 
   const loaded = await Promise.all(files.map((file) => loadChunks(fromCaller(file), values.pages)));
