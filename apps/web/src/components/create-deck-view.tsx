@@ -36,7 +36,8 @@ import {
 } from "@deephaus/shared";
 import { AnkiImportOverlay } from "@/components/anki-import-overlay";
 import type { DeckImportMode } from "@/components/deck-import-view";
-import { CreateStartSkeleton } from "@/components/create/create-start-skeleton";
+import { CreateLeftSkeleton, CreateWorkspaceSkeleton } from "@/components/create/create-skeleton";
+import { LEFT_WIDTH, useLeftPane } from "@/components/create/left-pane";
 import { CardPanelEmptyPreview, CreateWelcome } from "@/components/create/create-empty";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
 import { CardEditorContent, type OverlayCard } from "@/components/card-edit-overlay";
@@ -148,8 +149,6 @@ async function fetchCreateRecentIds(): Promise<string[]> {
 const CARD_PAGE_SIZE = 50;
 
 /** Column widths in px, remembered in this browser. The card list takes what's left. */
-const LEFT_WIDTH_KEY = "dh-create-left-width";
-const LEFT_WIDTH = { initial: 400, min: 340, max: 760 };
 const SIDE_WIDTH_KEY = "dh-create-side-width";
 const SIDE_WIDTH = { initial: 380, min: 320, max: 820 };
 /** At or below this width the page shows one column at a time. */
@@ -158,10 +157,9 @@ const NARROW_WIDTH = 720;
 const CARDS_MIN_WIDTH = 280;
 /** How long the card panel takes to slide in or out (matches --motion-panel in globals.css). */
 const CARD_PANEL_MOTION_MS = 180;
-const LEFT_OPEN_KEY = "dh-create-chat-open";
 /** Pause after typing before a card search runs. */
 const SEARCH_DELAY_MS = 250;
-/** Most cards of a new batch fetched at once to count and step through. */
+/** Cards of the New list fetched per page. */
 const BATCH_CARD_LIMIT = 200;
 /** How long a deletion can be undone before it's final. */
 const UNDO_WINDOW_MS = 8000;
@@ -428,6 +426,7 @@ export function CreateDeckView({
     startDeckGeneration,
     startMultiSourceGeneration,
     stopGeneration,
+    continueGeneration,
     followGenerationRun,
   } = useBackgroundTasks();
   const { openSettings } = useSettings();
@@ -482,6 +481,8 @@ export function CreateDeckView({
   const [cardsRefreshing, setCardsRefreshing] = useState(false);
   const [loadingMoreCards, setLoadingMoreCards] = useState(false);
   const [decksLoading, setDecksLoading] = useState(true);
+  /** A deck being opened whose sources haven't arrived, so whether it opens on a source or the chat isn't known. */
+  const [openingDeckId, setOpeningDeckId] = useState<string | null>(null);
   const [cards, setCards] = useState<CreateListCard[]>([]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [overlayOpen, setOverlayOpen] = useState(false);
@@ -510,11 +511,9 @@ export function CreateDeckView({
   const pendingGenerationsRef = useRef<PendingGeneration[]>([]);
   /** Left pane tab picked by hand; null shows the source whenever the deck has one. */
   const [leftTabChoice, setLeftTabChoice] = useState<LeftTab | null>(null);
-  /** The left pane takes the card list's space too (a full-width reader or chat). */
-  const [leftOpen, setLeftOpen] = useState(true);
   /** Latest assistant message already seen in the Chat tab. */
   const [chatSeenId, setChatSeenId] = useState<string | null>(null);
-  const leftPane = usePaneWidth(LEFT_WIDTH_KEY, LEFT_WIDTH.initial, LEFT_WIDTH.min, LEFT_WIDTH.max);
+  const { pane: leftPane, open: leftOpen, setOpen: setLeftOpenPersisted } = useLeftPane();
   /** Brings the left pane into view (unfolds it, or floats it over the cards). Set after layout. */
   const revealLeftRef = useRef<() => void>(() => {});
   const sidePane = usePaneWidth(SIDE_WIDTH_KEY, SIDE_WIDTH.initial, SIDE_WIDTH.min, SIDE_WIDTH.max);
@@ -610,6 +609,8 @@ export function CreateDeckView({
   const flashTimersRef = useRef<Map<string, number>>(new Map());
   const cardsRef = useRef<CreateListCard[]>([]);
   const cardsLengthRef = useRef(0);
+  /** Rows of the New list asked for so far: where its next page starts. */
+  const newListFetchedRef = useRef(0);
   const loadingMoreCardsRef = useRef(false);
   const activeSourceIdRef = useRef<string | null>(null);
   const pendingSourceSelectRef = useRef<string | null>(initialSourceId);
@@ -954,10 +955,12 @@ export function CreateDeckView({
         const newList = query.filter === "new";
         const params = new URLSearchParams({
           deck_id: deckId,
-          // The New list is one batch (at most BATCH_CARD_LIMIT cards), fetched
-          // whole so leaving out opened cards can't leave a page looking empty.
+          // The New list is fetched in large pages so leaving out opened cards
+          // can't leave a page looking empty. Its next page starts after the
+          // rows already asked for, not after the cards shown: opened cards are
+          // left out of the list, so the two differ.
           limit: String(newList ? BATCH_CARD_LIMIT : CARD_PAGE_SIZE),
-          offset: String(append ? cardsLengthRef.current : 0),
+          offset: String(append ? (newList ? newListFetchedRef.current : cardsLengthRef.current) : 0),
           origin: "1",
           sort: query.sort,
         });
@@ -973,6 +976,7 @@ export function CreateDeckView({
         const data = await readJson<{ cards: BrowseCardRow[]; total: number }>(res);
         // Another deck opened, or a newer search or filter, while this was loading.
         if (stale()) return [] as CreateListCard[];
+        if (newList) newListFetchedRef.current = (append ? newListFetchedRef.current : 0) + data.cards.length;
         const hidden = hiddenCardIdsRef.current;
         const seenAtStart = newList ? new Set(query.seenIds) : null;
         const fetched = data.cards.map(browseRowToDraft).filter((card) => !hidden.has(card.id));
@@ -982,7 +986,12 @@ export function CreateDeckView({
         // it can reach. Without saying so, the list would ask for that page
         // again and again for as long as its end is on screen.
         const loadedIds = append ? new Set(cardsRef.current.map((c) => c.id)) : null;
-        const pagingDone = loadedIds !== null && !nextCards.some((c) => !loadedIds.has(c.id));
+        // The New list leaves opened cards out, so one of its pages can hold
+        // nothing to show while later pages still do: it ends when the server
+        // has no more rows.
+        const pagingDone = newList
+          ? append && data.cards.length === 0
+          : loadedIds !== null && !nextCards.some((c) => !loadedIds.has(c.id));
         if (append) {
           setCards((prev) => {
             const existing = new Set(prev.map((c) => c.id));
@@ -1206,7 +1215,10 @@ export function CreateDeckView({
       // A reload of the deck already open (e.g. right after it was created)
       // keeps its conversation; switching decks starts a fresh one.
       const switching = projectIdRef.current !== deckId;
-      if (switching) resetConversation({ keepDraft: true });
+      if (switching) {
+        setOpeningDeckId(deckId);
+        resetConversation({ keepDraft: true });
+      }
       projectIdRef.current = deckId;
       if (switching) void loadConversation(deckId);
 
@@ -1245,7 +1257,9 @@ export function CreateDeckView({
       await Promise.all([
         loadSettings(),
         loadDeckCards(deckId, { soft: true }),
-        loadProjectSources(deckId),
+        loadProjectSources(deckId).finally(() =>
+          setOpeningDeckId((current) => (current === deckId ? null : current)),
+        ),
       ]);
     },
     [applyChoice, loadConversation, loadDeckCards, loadProjectSources, resetCardView, resetConversation],
@@ -3357,24 +3371,6 @@ export function CreateDeckView({
 
   // --- Columns ---------------------------------------------------------------
 
-  // Whether the left pane is open is remembered in this browser.
-  useEffect(() => {
-    try {
-      if (window.localStorage.getItem(LEFT_OPEN_KEY) === "0") setLeftOpen(false);
-    } catch {
-      // Ignore storage access issues (private mode, etc.).
-    }
-  }, []);
-
-  const setLeftOpenPersisted = useCallback((next: boolean) => {
-    setLeftOpen(next);
-    try {
-      window.localStorage.setItem(LEFT_OPEN_KEY, next ? "1" : "0");
-    } catch {
-      // Ignore storage access issues.
-    }
-  }, []);
-
   // Columns give way as the page narrows, so the card list keeps a usable width.
   const workspaceObserverRef = useRef<ResizeObserver | null>(null);
   const attachWorkspace = useCallback((el: HTMLDivElement | null) => {
@@ -3557,12 +3553,14 @@ export function CreateDeckView({
     let cancelled = false;
     void (async () => {
       try {
-        const params = new URLSearchParams({ deck_id: projectId, limit: String(BATCH_CARD_LIMIT) });
+        // Every card of the batch by id, in deck order: a whole book's run is
+        // thousands of cards, and all of them are new until they are opened.
+        const params = new URLSearchParams({ deck_id: projectId, select_all: "1" });
         if (batchJobsKey) params.set("job_ids", batchJobsKey);
         if (batchCardsKey) params.set("card_ids", batchCardsKey);
         const res = await apiFetch(`/api/browse/cards?${params}`, { credentials: "include" });
-        const data = await readJson<{ cards: BrowseCardRow[] }>(res);
-        if (!cancelled) setBatch({ key: batchKey, ids: data.cards.map((card) => card.id) });
+        const data = await readJson<{ ids: string[] }>(res);
+        if (!cancelled) setBatch({ key: batchKey, ids: data.ids });
       } catch {
         // Counting can wait for the next change; the cards themselves are fine.
       }
@@ -3726,6 +3724,38 @@ export function CreateDeckView({
     },
     [stopGeneration],
   );
+
+  /** Carry on a run that ended short (stopped, at the usage limit, cut off) over the sections it left. */
+  function continueTask(task: BackgroundTask) {
+    const continueJobId = task.continueJobId;
+    // A run restored from the saved conversation is not in the app's task list,
+    // so its offer is taken, and put back if the new run can't start, here.
+    const setOffer = (value: string | undefined) =>
+      setThreadTasks((prev) => {
+        const current = prev.get(task.id);
+        if (!current || current.continueJobId === value) return prev;
+        return new Map(prev).set(task.id, { ...current, continueJobId: value });
+      });
+    const taskId = continueGeneration(
+      { ...task, projectId: task.projectId ?? projectId ?? undefined },
+      () => setOffer(continueJobId),
+    );
+    if (!taskId) return;
+    setOffer(undefined);
+    setError(null);
+    setActiveTaskId(taskId);
+    // The new run reads as the same source the first one named.
+    const label = thread
+      .flatMap((message) => (message.role === "assistant" && message.kind === "tasks" ? [message.labels?.[task.id]] : []))
+      .find(Boolean);
+    appendThread({
+      id: messageId(),
+      role: "assistant",
+      kind: "tasks",
+      taskIds: [taskId],
+      ...(label ? { labels: { [taskId]: label } } : {}),
+    });
+  }
 
   /** Stop the assistant's reply, like Claude's stop button. */
   function stopAgentTurn() {
@@ -4306,12 +4336,12 @@ export function CreateDeckView({
   /** Nothing in the deck yet: the left pane offers ways to start. */
   const showWelcome =
     thread.length === 0 && !hasSources && cardCount === 0 && !deckLoading && !working;
+  const openingLeft = Boolean(projectId) && openingDeckId === projectId && leftTabChoice === null && !working;
   const leftRendered = narrow || layout.leftShown;
 
   return (
     <div
       className="dhc-shell"
-      style={s.shell}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) e.preventDefault();
       }}
@@ -4327,9 +4357,7 @@ export function CreateDeckView({
       <PageHeaderSlot menuItems={headerMenuItems} />
 
       {booting ? (
-        <div role="status" aria-label="Loading deck">
-          <CreateStartSkeleton />
-        </div>
+        <CreateWorkspaceSkeleton />
       ) : (
         <>
           {narrow ? (
@@ -4463,7 +4491,7 @@ export function CreateDeckView({
                         </button>
                       </Hint>
                     </div>
-                  ) : projectId && !showWelcome ? (
+                  ) : projectId && !showWelcome && !openingLeft ? (
                     <button
                       type="button"
                       className="dhc-add-source"
@@ -4478,6 +4506,8 @@ export function CreateDeckView({
 
                 {leftTab === "source" ? (
                   sourceView
+                ) : openingLeft ? (
+                  <CreateLeftSkeleton />
                 ) : showWelcome ? (
                   <CreateWelcome
                     disabled={working}
@@ -4517,6 +4547,7 @@ export function CreateDeckView({
                     onShowSource={(sourceId, snippet) => handleViewSource({ sourceId, snippet })}
                     taskPreviews={taskPreviews}
                     onStopTask={stopTask}
+                    onContinueTask={continueTask}
                   />
                   </>
                 )}
@@ -4545,7 +4576,7 @@ export function CreateDeckView({
 
                 <div className="dhc-dock">
                   {errorBanner}
-                  {showSuggestions && leftTab === "chat" ? (
+                  {showSuggestions && leftTab === "chat" && !openingLeft ? (
                     <div className="dhc-suggest">
                       {ASSISTANT_EDIT_SUGGESTIONS.slice(0, EDIT_SUGGESTION_COUNT).map(
                         (suggestion) => (
@@ -4759,14 +4790,6 @@ export function CreateDeckView({
 }
 
 const s: Record<string, React.CSSProperties> = {
-  shell: {
-    display: "flex",
-    flexDirection: "column",
-    flex: 1,
-    minHeight: 0,
-    height: "100%",
-    boxSizing: "border-box",
-  },
   sourceEmpty: {
     flex: 1,
     position: "relative",

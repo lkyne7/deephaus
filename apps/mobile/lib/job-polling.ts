@@ -4,8 +4,10 @@
  * A dropped connection, a server hiccup or a token that could not be renewed says
  * nothing about the job, so polling carries on. Only the server saying the job is gone
  * ends the task, as on the web (apps/web/src/lib/background-tasks/job-gone.ts). When a
- * job runs too long the phone stops waiting, but it still looks in now and then, so a
- * job that finishes after all is shown as finished rather than sent a second time.
+ * job stops moving for too long the phone stops waiting, but it still looks in now and
+ * then, so a job that finishes after all is shown as finished rather than sent a second
+ * time. How long a job has been running is no reason to give up: a whole textbook takes
+ * well over half an hour and is making cards all the while.
  */
 import { checkJobStall, type StallTracker } from "@/lib/background-job-stall";
 
@@ -18,11 +20,15 @@ export const GONE_POLLS_TO_FAIL = 3;
 export const JOB_GONE_MESSAGE =
   "This job is no longer available. Its deck may have been deleted.";
 
-/** How long a generation may stay unfinished before the phone stops waiting on it. */
+/**
+ * How long a generation may go without moving (no new progress, no new cards) before
+ * the phone stops waiting on it. The server ends a run that has been silent for 15
+ * minutes, so this only covers a server that never says so.
+ */
 export const GENERATION_TIMEOUT_MS = 30 * 60_000;
 
 export const GENERATION_TIMEOUT_MESSAGE =
-  "Generation is taking too long. Check the deck for new cards before sending it again.";
+  "Generation stopped making progress. Check the deck for new cards before sending it again.";
 
 /** Failed polls in a row that keep the usual pace before the wait between them grows. */
 const QUICK_RETRIES = 3;
@@ -35,8 +41,12 @@ export const SLOW_WATCH_INTERVAL_MS = 30_000;
 export const SLOW_WATCH_LIMIT_MS = 6 * 60 * 60_000;
 
 export type JobPollState = {
-  /** When waiting began; the timeout is measured from here. */
+  /** When waiting began. */
   startedAt: number;
+  /** When the job last looked different from the poll before; the timeout is measured from here. */
+  lastMovedAt: number;
+  /** What the job looked like at the last poll. */
+  lastSignature: string | null;
   goneAnswers: number;
   failedPolls: number;
   /** No poll is sent before this time. */
@@ -53,6 +63,8 @@ export function createJobPollState(
 ): JobPollState {
   return {
     startedAt: now,
+    lastMovedAt: now,
+    lastSignature: null,
     goneAnswers: 0,
     failedPolls: 0,
     nextPollAt: 0,
@@ -136,6 +148,12 @@ export function decideJobPoll(
   state.goneAnswers = 0;
   state.failedPolls = 0;
   state.nextPollAt = 0;
+  // The first answer counts as movement: time the app spent suspended, or a run
+  // picked up after a restart, says nothing about whether the job is still going.
+  if (outcome.signature !== state.lastSignature) {
+    state.lastSignature = outcome.signature;
+    state.lastMovedAt = now;
+  }
 
   if (state.gaveUpAt != null) {
     // Picked up after a restart: the first look is what there is to compare with.
@@ -151,10 +169,10 @@ export function decideJobPoll(
     return { action: "revive" };
   }
 
-  // Only checked here, after an answer that the job is still going. Time the app spent
-  // suspended must not fail a job that finished in the meantime.
+  // Only checked here, after an answer that the job is still going, and measured
+  // from when it last moved: a long run that keeps making cards is never given up on.
   const timedOut =
-    options.timeoutMs != null && now - state.startedAt >= options.timeoutMs
+    options.timeoutMs != null && now - state.lastMovedAt >= options.timeoutMs
       ? (options.timeoutMessage ?? GENERATION_TIMEOUT_MESSAGE)
       : null;
   const reason = outcome.stalled ?? timedOut;

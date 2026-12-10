@@ -128,12 +128,22 @@ export const GET = withApiTiming(async function GET(request: Request) {
 
   if (!job) return NextResponse.json({ error: "Job not found" }, { status: 404 });
 
-  const { data, error } = await supabase
-    .from("cards")
-    .select("*")
-    .eq("job_id", jobId)
-    .order("sort_order", { ascending: true });
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json(data);
+  // A whole book's run has up to 5,000 cards and a response stops at 1,000
+  // rows, so the run is read in pages. `fields=id` asks for the ids alone,
+  // which is all a "new cards" list needs.
+  const idsOnly = new URL(request.url).searchParams.get("fields") === "id";
+  const rows: unknown[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabase
+      .from("cards")
+      .select(idsOnly ? "id" : "*")
+      .eq("job_id", jobId)
+      .order("sort_order", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + 999);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    rows.push(...(data ?? []));
+    if ((data?.length ?? 0) < 1000) break;
+  }
+  return NextResponse.json(rows);
 }, "GET /api/cards");

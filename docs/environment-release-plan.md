@@ -2788,3 +2788,84 @@ Release source: `2dd38122` on `main` (#192, on top of the `515ac2c5` release). M
 **Not tested:** the admin screens past the authenticator step, and the Verified badge rendering. Both need the founder's own authenticator, which wasn't enrolled during the release.
 
 Rollback reference: web `dpl_3bJtg2r28tnJ9XUT8n2CQXzn8VYk` (source `515ac2c5`, #191). The migration is additive; the old build ignores the new tables and columns.
+
+## Web release — December 9, 2026: Admin user details and filters, one Create loading skeleton
+
+Release source: `8a0664d6` on `main` (#194, on top of the `2dd38122` release). Migration `20270102120000_admin_list_users` applied to staging, then to production before the production deploy. No PowerSync change, no environment change, no worker redeploy, no phone change.
+
+- **Admin users:** filters (plan, subscription, activity, join date, type), sorting and paging through `admin_list_users` (service role only). It returns the plan in effect now, so lapsed subscriptions no longer show as paid.
+- **User details:** `/api/admin/users/:id` and `/api/admin/users/:id/stats` (the same loader as the person's own Insights page; counts and deck names, never card content). Both need the admin role and an authenticator code.
+- **Admin design:** Users, Community decks and Log on the shared workbench list, side panel and filters.
+- **Create:** one loading skeleton that matches the current columns, replacing the old start-screen one; the left pane waits for a deck's sources instead of flashing an empty chat.
+
+**Validation:**
+- GitHub `checks` passed on #194.
+- `pnpm test:launch` 154/154 and 675/675; typecheck, `typecheck:e2e`, eslint; web vitest 1541/1541.
+- Local dev against staging, signed in as an admin: every tab, filter totals compared with the database, dark mode, a narrow window.
+- `md5(prosrc)` of `admin_list_users` matches on staging and production.
+
+**Staging (branch build `e284c098`, same files as the merge):** `dpl_4ASEcKu2tDwX2FWm5kEWJZH5zNSc`, aliased to `deephaus-staging.vercel.app`.
+- `/login` 200 and serves the release id; `/api/health` 503 only because staging has no workers (as before).
+- Admin APIs: 401 signed out, 404 for the signed-in test account; `/admin` 404 for it.
+- `/create` signed in: one skeleton, then the page, with the columns and composer in the same place.
+
+**Production:** `dpl_8Xeu7XE9hCwAd2g6H38w7A29YgrW`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok.
+- Admin APIs, including the new details and statistics routes, 401 signed out; `/admin` redirects to `/login`.
+- `admin_list_users` returns every account in about 10 ms.
+
+**Not tested:** the Admin screens signed in on production, and an actual account deletion, deck verification or deck removal from the new screens.
+
+Rollback reference: web `dpl_9osg3J1gxbTPec65k3Q5HZhe2p9h` (source `2dd38122`, #192). The migration only adds a function the old build doesn't call.
+
+## Web release — December 9, 2026: 5,000-card runs, Continue, accurate time left
+
+Release source: `0fef2e7c` on `main` (#193, on top of the `8a0664d6` release). Migrations `20270101120000_generation_job_unfinished_chunks` and `20270103120000_generation_job_section_progress` applied to staging, then to production before the production deploy; job updates name their columns. No PowerSync change, no environment change. The phone part needs a new build.
+
+- **Large runs:** up to 5,000 cards a run. A run starts with whatever usage is left, stops when its cards reach it, and keeps every card.
+- **Continue:** a run that ended short (stopped, at the usage limit, cut off) can be continued over just the sections it left.
+- **Time left:** one estimator for web and phone (`packages/shared/src/task-eta.ts`), from sections written out of sections total. Steps with nothing to measure show no estimate.
+
+**Validation:**
+- GitHub `checks` passed on #193 (`bbb27407`, same files as the merge).
+- `pnpm test:launch` 154/154 and 696/696; web vitest 1556/1556; extraction worker 27/27; web, phone and worker typecheck.
+- Whole textbook on hosted staging (earlier build `0bc103e6`) as three runs: stopped at the usage limit, stopped by hand, continued to the end. 2,665 cards, no section written twice, no duplicate questions.
+
+**Staging:** `dpl_6o2w7srwBJ3zeb6ur5YyewyJapeM`, aliased to `deephaus-staging.vercel.app`.
+- `/login` 200 and serves the release id; `/api/health` reports both workers down because staging has none running.
+- A stopped 32-section run continued from the Create page: 165 cards in 68 seconds, 32 of 32 sections, charged 165. The time left shown was off by 24% on average, mostly too long by 5 to 15 seconds.
+
+**Production:** `dpl_CkwzZJkZkTDm4F4tHfvx1kP4PACx`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok.
+- `/api/generate` (continue) and `/api/jobs/:id` answer 401 signed out; no errors logged in the first minutes.
+
+**Extraction worker:** `srv-d9eomddaeets73bkpk0g` deployed `cfd5349a` → `d3691769` (this release plus its record; `dep-dcculfs0916s73bcso8g`, live in 1m 56s). No job was waiting or running. It logged ready and polling, and `/api/health` reports it ok. Reading scanned pages now starts with whatever usage is left.
+
+**Not tested:** a card run or a PDF on production, the phone screens, and live estimates for PDF reading, Anki import and export.
+
+Rollback reference: web `dpl_8Xeu7XE9hCwAd2g6H38w7A29YgrW` (source `8a0664d6`, #194); extraction worker source `cfd5349a`. Both migrations only add nullable columns the old build ignores.
+
+## Web release — December 9, 2026: image editor on the shared editing sheet
+
+Release source: `2a2d7574` on `main` (#196, on top of the `0fef2e7c` release). Web only: no migration, no PowerSync change, no environment change, no worker redeploy. Card fields in the phone app pick up the new picture outline and handles in the next build.
+
+- **Image editor:** crop (free or a fixed shape), turn, flip, undo/redo, zoom and reset for pictures in cards and sources, replacing the crop dialog. It shares its sheet and zoom with the image occlusion editor.
+- **Selected picture:** menu, outline and handles restyled to match the document viewer.
+- **Fixes:** edited photos stay JPEG and under the upload limit; a picture just added to a card shows its menu; the outline is no longer clipped in long sources; Escape in a menu closes only the menu.
+
+**Validation:**
+- GitHub `checks` passed on #196 (`21b75b1f`; the merge adds only a change to this document).
+- `pnpm test:launch` 154/154 and 696/696; web vitest 1573/1573; rich-text 120/120; web and e2e typecheck; eslint 0 errors.
+
+**Staging (branch build `21b75b1f`, same web files as the merge):** `dpl_GmxEBW3biymKj6UWZ7ufJhuYz5n1`, aliased to `deephaus-staging.vercel.app`.
+- `/login` 200 and serves the release id.
+- Signed in: turned and saved a picture in a source and one in a card (1280 × 720 → 720 × 1280), then restored both. No page errors.
+- `/api/browse/cards` answered 500 twice in one page load on the test account with a very large deck, while `/api/browse/filters` logged a database statement timeout. Later requests answered in about a second. This release doesn't change those routes.
+
+**Production:** `dpl_86MiapqSD8bJxjUXAZeWKjSgka7q`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok.
+- `/create` and `/cards` redirect to `/login` signed out; the first 63 requests all answered 200.
+
+**Not tested:** the editor signed in on production, an animated GIF in the running app, and the phone card fields.
+
+Rollback reference: web `dpl_CkwzZJkZkTDm4F4tHfvx1kP4PACx` (source `0fef2e7c`, #193).

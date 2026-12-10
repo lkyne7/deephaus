@@ -401,6 +401,15 @@ export interface GenerationJob {
   next_job_id?: string | null;
   /** Why the next source didn't start. */
   chain_error?: string | null;
+  /**
+   * Sections the run ended without writing (it was stopped, reached the usage
+   * limit, was cut off, or the model failed on them). A run with any can be
+   * continued over exactly those; null once it was, or when none were left.
+   */
+  unfinished_chunks?: number[] | null;
+  /** Source sections the run set out to write, and how many are written; null when not counted. */
+  sections_total?: number | null;
+  sections_done?: number | null;
 }
 
 /** What a finished job of a run over several sources leads to. */
@@ -576,7 +585,11 @@ export const TTS_CHARS_PER_CREDIT = 40;
 export function speechCredits(text: string): number {
   return Math.max(1, Math.ceil(text.length / TTS_CHARS_PER_CREDIT));
 }
-export const MAX_CARDS_PER_JOB = 1000;
+/**
+ * The most cards one source run keeps. Every section of a longer source still
+ * gets cards: each section's target is scaled down so the run fits.
+ */
+export const MAX_CARDS_PER_JOB = 5000;
 /** Max PDF pages or PPTX slides processed for notes, image extraction, and occlusion. */
 export const MAX_SOURCE_DOCUMENT_PAGES = 2000;
 export const CHUNK_TARGET_CHARS = 6000;

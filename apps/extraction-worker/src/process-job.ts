@@ -301,6 +301,8 @@ export async function processJob(
             idempotencyKey: `pdf-ocr:${job.id}`,
             action: "pdf_ocr",
             credits: pageNumbers.length * OCR_CREDITS_PER_PAGE,
+            // Read the whole book with whatever is left of the usage limit.
+            allowPartial: true,
             resourceType: "source_extraction_job",
             resourceId: job.id,
             metadata: { pageNumbers },

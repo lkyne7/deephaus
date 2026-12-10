@@ -413,16 +413,9 @@ function MakingRow({ task }: { task: BackgroundTask }) {
     const id = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(id);
   }, []);
-  // The estimate moves about as the run's pace changes; the row only ever
-  // counts down, so it never says "~14s left" and then "~38s left".
-  const finishBy = useRef<number | null>(null);
-  const estimate = estimateTaskEtaMs(task);
-  const now = Date.now();
-  if (estimate != null) {
-    const by = now + estimate;
-    finishBy.current = finishBy.current == null ? by : Math.min(finishBy.current, by);
-  }
-  const eta = finishBy.current == null ? null : finishBy.current - now;
+  // Already eased as the run is polled, so it does not leap about; taking the
+  // lowest figure seen, as this row used to, always ran early.
+  const eta = estimateTaskEtaMs(task);
   const deck = task.deckName ?? "your deck";
   const ready = task.status === "ready";
   return (
@@ -456,9 +449,7 @@ function MakingRow({ task }: { task: BackgroundTask }) {
           ? taskPhaseLabel(task)
           : eta == null
             ? taskPhaseLabel(task)
-            : eta > 1500
-              ? formatTaskEta(eta)
-              : "Almost done"}
+            : formatTaskEta(eta)}
       </Text>
     </PressableScale>
   );

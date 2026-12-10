@@ -1,138 +1,57 @@
-/* Admin page: accounts, Community decks and the admin log. Built on the
-   workbench list + panel; only what the workbench lacks is here. */
+/* Admin page: users, Community decks and the admin log. The list, panel and
+   filters are the shared workbench; row text, panel sections and the foot are
+   Community's; the charts are Insights'. Only what those lack is here. */
 
-.dh-admin-pad {
-  padding: 12px 16px;
-}
+.dh-admin .dh-bench-head { flex-wrap: wrap; }
+.dh-admin-pill--danger { background: var(--danger-soft); color: var(--danger); }
+.dh-admin-error { margin: 0; font: 400 13px/19px var(--font-sans); color: var(--danger); }
 
-.dh-admin-row {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  width: 100%;
-  padding: 11px 14px;
-  border: 0;
-  border-radius: var(--radius-xl);
-  background: transparent;
-  color: var(--fg-primary);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-}
-.dh-admin-row:hover {
-  background: var(--bg-hover, var(--bg-sunken));
-}
-.dh-admin-row.is-selected {
-  background: var(--bg-sunken);
-}
-.dh-admin-row--static {
-  cursor: default;
-}
-.dh-admin-row--static:hover {
-  background: transparent;
-}
+/* Users */
+.dh-admin-user .dh-pill { flex-shrink: 0; }
+.dh-admin-avatar { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; margin-top: 2px; border-radius: 50%; background: var(--active); color: var(--fg-secondary); font: 500 12px/1 var(--font-sans); object-fit: cover; text-transform: uppercase; }
+.dh-admin-avatar--lg { width: 44px; height: 44px; margin-top: 0; font-size: 15px; }
+.dh-bench-row.is-selected .dh-admin-avatar { background: var(--bg-surface); }
 
-.dh-admin-row__title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
-.dh-admin-row__meta {
-  font-size: 12.5px;
-  line-height: 18px;
-  color: var(--fg-tertiary);
-  font-variant-numeric: tabular-nums;
-}
+/* User panel */
+.dh-admin-who { display: flex; align-items: center; gap: 12px; }
+.dh-admin-who > div { min-width: 0; }
+.dh-admin-who h2, .dh-admin-who p { overflow-wrap: anywhere; }
+.dh-admin-who__email { margin: 0; font: 500 16px/22px var(--font-sans); color: var(--fg-primary); }
+.dh-admin-tiles { display: grid; flex: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; overflow: hidden; border: 1px solid var(--border-secondary); border-radius: 12px; background: var(--border-secondary); }
+.dh-admin-tiles > div { padding: 10px 14px; background: var(--bg-surface); }
+.dh-admin-tiles b { display: block; font: 400 22px/28px var(--font-serif); color: var(--fg-primary); font-variant-numeric: tabular-nums lining-nums; transition: opacity var(--motion-base) var(--motion-ease); }
+.dh-admin-tiles[data-loading] b { opacity: 0.55; }
+.dh-admin-tiles span { font: 400 12px/17px var(--font-sans); color: var(--fg-quaternary); }
 
-.dh-admin-panel__body {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  overflow: auto;
-}
+/* A section label strips its buttons' padding; the range switch needs it back. */
+.dh-admin .dh-section-label .dh-seg button { padding: 0 8px; }
+.dh-admin .dh-section-label .dh-seg button[aria-pressed="true"] { background: var(--seg-active-bg); }
 
-.dh-admin-facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 6px 14px;
-  margin: 0;
-  font-size: 13px;
-  line-height: 19px;
-}
-.dh-admin-facts dt {
-  color: var(--fg-tertiary);
-}
-.dh-admin-facts dd {
-  margin: 0;
-  color: var(--fg-primary);
-  overflow-wrap: anywhere;
-}
-.dh-admin-facts code,
-.dh-admin-gate__secret {
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
+.dh-admin-facts { display: flex; flex-direction: column; gap: 7px; margin: 0; font: 400 13px/19px var(--font-sans); }
+.dh-admin-facts > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; }
+.dh-admin-facts dt { color: var(--fg-quaternary); }
+.dh-admin-facts dd { margin: 0; color: var(--fg-primary); overflow-wrap: anywhere; font-variant-numeric: tabular-nums lining-nums; }
+.dh-admin-facts code { font: 400 12px/19px var(--font-mono); }
+.dh-admin-id { display: flex; align-items: baseline; gap: 8px; }
+.dh-admin-usage .dh-meter { margin: 7px 0 6px; }
 
-.dh-admin-label {
-  margin-bottom: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fg-secondary);
-}
+.dh-admin-list { display: flex; flex-direction: column; gap: 7px; margin: 0; padding: 0; list-style: none; font: 400 13px/19px var(--font-sans); color: var(--fg-primary); }
+.dh-admin-list li { display: flex; align-items: baseline; gap: 12px; }
+.dh-admin-list li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dh-admin-list small { flex: none; font: 400 12px/17px var(--font-sans); color: var(--fg-quaternary); font-variant-numeric: tabular-nums lining-nums; }
+.dh-admin-more { margin-top: 8px; }
 
-.dh-admin-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 13px;
-}
-.dh-admin-list li {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
+/* Deleting a user */
+.dh-admin-delete { display: flex; flex-direction: column; gap: 14px; font: 400 13.5px/20px var(--font-sans); color: var(--fg-tertiary); }
+.dh-admin-delete > p { margin: 0; }
+.dh-admin-delete > label:not(.dh-admin-check) { display: flex; flex-direction: column; gap: 6px; }
+.dh-admin-delete b { font-weight: 500; color: var(--fg-primary); overflow-wrap: anywhere; }
+.dh-admin-delete__foot { display: flex; justify-content: flex-end; gap: 8px; }
+.dh-admin-check { display: flex; align-items: flex-start; gap: 8px; }
+.dh-admin-check input { margin-top: 3px; }
 
-.dh-admin-danger {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border-secondary, var(--border-primary));
-}
-.dh-admin-danger p {
-  margin: 0;
-}
-
-.dh-admin-check {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 19px;
-  color: var(--fg-secondary);
-}
-.dh-admin-check input {
-  margin-top: 3px;
-}
-
-.dh-admin-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.dh-admin-remove {
-  color: var(--fg-error);
-}
+/* Log */
+.dh-admin-log-row > i { flex: none; margin-top: 1px; font-size: 17px; color: var(--fg-quaternary); }
 
 /* The authenticator step before the tools. */
 .dh-admin-gate {
@@ -151,6 +70,10 @@
   margin: 0;
   line-height: 22px;
 }
+.dh-admin-gate__secret {
+  font: 400 12px/17px var(--font-mono);
+  overflow-wrap: anywhere;
+}
 .dh-admin-gate__qr {
   width: 180px;
   height: 180px;
@@ -166,4 +89,8 @@
   flex: 1;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
+}
+.dh-admin-quiet {
+  font: 400 13px/19px var(--font-sans);
+  color: var(--fg-tertiary);
 }

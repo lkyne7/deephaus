@@ -101,6 +101,8 @@ export interface GenerateFromChunksResult {
   detail?: string;
   /** Chunks with a model call that failed (rate limit, timeout, refusal), so they have fewer cards or none. */
   failedChunks?: number;
+  /** Indices of those chunks, so a later run can write them again. */
+  failed?: number[];
   /** Indices of chunks this call did not write: it was stopped or paused first. */
   unfinished?: number[];
 }
@@ -467,6 +469,7 @@ export async function generateCardsFromChunks(
   let wrongTypeCount = 0;
   const apiErrors: string[] = [];
   let failedChunks = 0;
+  const failed: number[] = [];
 
   const requestedLabel = parseGenerationSettings(settings).cardTypes.join(" / ");
   const passes = hooks.passes ?? chunkGenerationPasses(chunks, settings);
@@ -517,7 +520,10 @@ export async function generateCardsFromChunks(
         chunkResults[index] = [];
         return;
       }
-      if (chunkFailed) failedChunks += 1;
+      if (chunkFailed) {
+        failedChunks += 1;
+        failed.push(chunk.index);
+      }
       await hooks.onChunkCards?.(chunk.index, deduplicateCards(chunkResults[index]!));
       written.add(index);
       completed += 1;
@@ -544,7 +550,7 @@ export async function generateCardsFromChunks(
   // A run that wrote cards still says how many chunks it lost, so a gap in
   // coverage isn't reported as a full run.
   if (deduped.length > 0) {
-    return { cards: deduped, tokenUsage, ...(failedChunks > 0 ? { failedChunks } : {}), ...leftOver };
+    return { cards: deduped, tokenUsage, ...(failedChunks > 0 ? { failedChunks, failed } : {}), ...leftOver };
   }
 
   const detailParts: string[] = [];
@@ -562,7 +568,7 @@ export async function generateCardsFromChunks(
     cards: [],
     tokenUsage,
     detail: detailParts.length > 0 ? detailParts.join(" ") : undefined,
-    ...(failedChunks > 0 ? { failedChunks } : {}),
+    ...(failedChunks > 0 ? { failedChunks, failed } : {}),
     ...leftOver,
   };
 }

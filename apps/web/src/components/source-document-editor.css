@@ -332,10 +332,9 @@
   border: 1px solid var(--border-2);
 }
 
-.dh-source-doc__content .ProseMirror img.ProseMirror-selectednode {
-  outline: 2px solid var(--brand-500);
-  outline-offset: 2px;
-}
+/* The margin sits on the block, so the selected picture's outline, handles and menu hug the picture. */
+.dh-source-doc__content .ProseMirror .dh-resizable-image { margin: 12px 0; }
+.dh-source-doc__content .ProseMirror .dh-resizable-image img { margin: 0; }
 
 .dh-source-doc__content .ProseMirror .tableWrapper {
   overflow-x: auto;

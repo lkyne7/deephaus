@@ -1,0 +1,119 @@
+/* Image editor: the crop on a picture. The sheet, the control bar and the tip
+   are the occlusion editor's (image-occlusion.css), and the crop's border and
+   handles match its masks. */
+
+.ie-size { font-variant-numeric: tabular-nums; }
+
+.ie-frame {
+  position: relative;
+  flex: none;
+  box-shadow: 0 0 0 1px var(--border-secondary);
+  background: var(--bg-surface);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: crosshair;
+}
+.ie-frame > img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+}
+
+/* What the crop leaves out fades into the well. */
+.ie-shade { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.ie-shade > div {
+  position: absolute;
+  box-shadow: 0 0 0 9999px color-mix(in srgb, var(--bg-surface-2) 78%, transparent);
+}
+
+.ie-crop {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--accent);
+  cursor: move;
+}
+/* Nothing cropped yet: dragging on the picture draws a crop. */
+.ie-crop.is-full { pointer-events: none; }
+.ie-crop.is-full .ie-handle { pointer-events: auto; }
+
+/* Thirds, while dragging. */
+.ie-crop__thirds {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--accent), var(--accent)) 33.333% 0 / 1px 100% no-repeat,
+    linear-gradient(var(--accent), var(--accent)) 66.667% 0 / 1px 100% no-repeat,
+    linear-gradient(var(--accent), var(--accent)) 0 33.333% / 100% 1px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) 0 66.667% / 100% 1px no-repeat;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}
+.ie-frame:is(.is-draw, .is-move, .is-resize) .ie-crop__thirds { opacity: 0.35; }
+
+.ie-handle {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--accent);
+  touch-action: none;
+}
+/* A bigger target than the mark. */
+.ie-handle::after { content: ""; position: absolute; inset: -9px; }
+.ie-handle:is(.ie-handle--nw, .ie-handle--ne, .ie-handle--sw, .ie-handle--se) { z-index: 2; width: 12px; height: 12px; border-radius: 3px; }
+.ie-handle:is(.ie-handle--n, .ie-handle--s) { left: 50%; width: 24px; height: 8px; margin-left: -12px; border-radius: 999px; cursor: ns-resize; }
+.ie-handle:is(.ie-handle--e, .ie-handle--w) { top: 50%; width: 8px; height: 24px; margin-top: -12px; border-radius: 999px; cursor: ew-resize; }
+.ie-handle--nw { left: -7px; top: -7px; cursor: nwse-resize; }
+.ie-handle--ne { right: -7px; top: -7px; cursor: nesw-resize; }
+.ie-handle--sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
+.ie-handle--se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+.ie-handle--n { top: -5px; }
+.ie-handle--s { bottom: -5px; }
+.ie-handle--e { right: -5px; }
+.ie-handle--w { left: -5px; }
+
+.io-focus__scroll.is-pan-ready :is(.ie-frame, .ie-crop, .ie-handle) { cursor: grab; }
+.io-focus__scroll.is-panning :is(.ie-frame, .ie-crop, .ie-handle) { cursor: grabbing; }
+
+.ie-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: auto;
+  color: var(--fg-quaternary);
+  font: 400 13px/20px var(--font-sans);
+}
+.ie-status i { font-size: 24px; }
+
+.ie-error {
+  position: fixed;
+  left: 50%;
+  top: 96px;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 64px);
+  margin: 0;
+  padding: 7px 14px 7px 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-secondary);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  color: var(--danger);
+  font: 400 13px/18px var(--font-sans);
+  transform: translateX(-50%);
+}
+.ie-error i { font-size: 16px; }
+
+/* A phone-width bar has no room for zoom, and the picture is already fitted. */
+@media (max-width: 480px) {
+  .ie-bar-zoom, .ie-bar-zoom ~ * { display: none; }
+}
