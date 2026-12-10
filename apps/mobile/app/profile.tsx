@@ -19,7 +19,7 @@ import {
   useSettingsModel,
 } from "@/components/settings/use-settings-model";
 import { usageLimitReachedMessage, usageResetLabel } from "@deephaus/shared";
-import { Redirect } from "expo-router";
+import { Redirect, router } from "expo-router";
 import { useMemo, type ReactNode } from "react";
 import {
   Platform,
@@ -446,6 +446,19 @@ export default function ProfileScreen() {
         </Section>
 
         <OfflineLibrarySettings />
+
+        <Section title="Feedback">
+          <UIText variant="muted">
+            Report a bug, request a feature, or vote on what we build next.
+          </UIText>
+          <Button
+            variant="secondary"
+            size="md"
+            label="Open feedback"
+            onPress={() => router.push("/feedback")}
+            fullWidth
+          />
+        </Section>
 
         <Section title="Delete account">
           <UIText variant="muted">

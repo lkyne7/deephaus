@@ -38,6 +38,12 @@ function shortTime(iso: string): string {
 
 /** Where an inbox item leads on the phone. */
 function openEntry(entry: InboxEntry) {
+  if (entry.kind === "feedback_update") {
+    const { feedback_id: item, idea_id: idea } = entry.data;
+    if (typeof item === "string") router.push({ pathname: "/feedback", params: { item } });
+    else router.push({ pathname: "/feedback", params: typeof idea === "string" ? { idea } : {} });
+    return;
+  }
   if (!entry.publication_id) return;
   if (entry.kind === "suggestion_received") {
     // Anchored on Community's list, so the page has a back button even when
@@ -50,7 +56,8 @@ function openEntry(entry: InboxEntry) {
 
 /**
  * The inbox, opened from Home's bell: suggestions to review, answers to the
- * user's own suggestions, mentions, deck updates and invitations.
+ * user's own suggestions, mentions, deck updates, invitations and replies to
+ * feedback.
  */
 export default function InboxScreen() {
   const { colors } = useTheme();
@@ -181,7 +188,7 @@ export default function InboxScreen() {
               <Text style={styles.emptyBody}>
                 {failed
                   ? "Pull down to try again."
-                  : "Suggestions, reviews and invitations for shared decks arrive here."}
+                  : "Suggestions, reviews and invitations for shared decks arrive here, and replies to feedback you send."}
               </Text>
             </View>
           }
@@ -205,7 +212,7 @@ export default function InboxScreen() {
               >
                 <View style={[styles.dot, item.read_at ? styles.dotOff : null]} />
                 <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>{(item.actor ?? "·").slice(0, 2).toUpperCase()}</Text>
+                  <Text style={styles.avatarText}>{item.kind === "feedback_update" ? "D" : (item.actor ?? "·").slice(0, 2).toUpperCase()}</Text>
                 </View>
                 <View style={styles.body}>
                   <Text style={[styles.title, item.read_at ? styles.titleRead : null]} numberOfLines={2}>

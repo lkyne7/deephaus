@@ -23,4 +23,12 @@ describe("inbox text", () => {
     expect(inboxTitle(reply)).toBe("@ana replied");
     expect(inboxDetail(reply)).toBe('"Yes, 6 mg then 12 mg." · Cardiology');
   });
+
+  it("says what happened to feedback the user sent, and to ideas they voted for", () => {
+    const reply = entry("feedback_update", { feedback_id: "f", feedback_kind: "bug", status: "open", excerpt: "It broke", note: "Fixed now" });
+    expect(inboxTitle(reply)).toBe("The Dekki team replied to your bug report");
+    expect(inboxTitle(entry("feedback_update", { feedback_id: "f", feedback_kind: "bug", status: "done" }))).toBe("A bug you reported is fixed");
+    expect(inboxTitle(entry("feedback_update", { feedback_id: "f", feedback_kind: "feature", status: "planned" }))).toBe("Your request is now planned");
+    expect(inboxTitle(entry("feedback_update", { idea_id: "i", status: "done" }))).toBe("An idea you voted for is ready");
+  });
 });

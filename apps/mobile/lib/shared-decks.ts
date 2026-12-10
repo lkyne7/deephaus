@@ -1,4 +1,5 @@
 import type { CardShareState, InboxEntry } from "@deephaus/api-client";
+import { feedbackUpdateTitle } from "@deephaus/shared";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, AppState } from "react-native";
@@ -74,6 +75,8 @@ export function inboxTitle(entry: InboxEntry): string {
       return entry.data.role === "learner" ? "You're invited to a deck" : "Invited to maintain a deck";
     case "member_joined":
       return entry.data.role === "learner" ? `${who(entry)} joined the deck` : `${who(entry)} joined as a maintainer`;
+    case "feedback_update":
+      return feedbackUpdateTitle(entry.data);
     case "mention":
       return `${who(entry)} mentioned you`;
     default:

@@ -2,7 +2,7 @@ import { removeStorageTree } from "@deephaus/shared";
 import { createServiceClient } from "@/lib/supabase/server";
 // Every bucket keyed by `${userId}/…`. apkg-exports files outlive their job rows
 // (the rows cascade away with the user), so the TTL sweep can no longer find them.
-const BUCKETS = ["avatars", "card-media", "pdfs", "apkg-imports", "apkg-exports"];
+const BUCKETS = ["avatars", "card-media", "pdfs", "apkg-imports", "apkg-exports", "feedback-media"];
 type Service = ReturnType<typeof createServiceClient>;
 type DeletionResult = { processed: boolean; complete?: boolean };
 

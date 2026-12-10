@@ -1,5 +1,6 @@
 "use client";
 
+import { feedbackUpdateTitle } from "@deephaus/shared";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import useSWR, { mutate as mutateGlobal } from "swr";
@@ -23,6 +24,7 @@ const FILTERS = [
   { key: "review", label: "To review", kinds: ["suggestion_received"] },
   { key: "mentions", label: "Mentions", kinds: ["mention", "discussion_reply"] },
   { key: "updates", label: "Deck updates", kinds: ["deck_updated"] },
+  { key: "feedback", label: "Feedback", kinds: ["feedback_update"] },
   { key: "invites", label: "Invites", kinds: ["member_invited", "member_joined"] },
 ] as const;
 
@@ -53,6 +55,8 @@ export function inboxTitle(entry: InboxEntry): string {
       return entry.data.role === "learner" ? `${who(entry)} joined the deck` : `${who(entry)} joined as a maintainer`;
     case "mention":
       return `${who(entry)} mentioned you`;
+    case "feedback_update":
+      return feedbackUpdateTitle(entry.data);
     default:
       return `${who(entry)} replied`;
   }
@@ -66,6 +70,7 @@ function text(value: unknown): string | null {
 function inboxLine(entry: InboxEntry): string {
   const deck = entry.deck_title ?? "";
   const what =
+    (entry.kind === "feedback_update" ? text(entry.data.excerpt) : null) ??
     text(entry.data.title) ?? text(entry.data.question) ?? entry.suggestion?.note ?? entry.suggestion?.first;
   return [what ? `"${what}"` : null, deck].filter(Boolean).join(" · ");
 }
@@ -78,6 +83,12 @@ function dayLabel(iso: string) {
 
 /** Where an entry leads: the suggestion on its deck's page, or the deck. */
 function entryHref(entry: InboxEntry): string | null {
+  if (entry.kind === "feedback_update") {
+    const item = text(entry.data.feedback_id);
+    const idea = text(entry.data.idea_id);
+    if (item) return `/feedback?item=${encodeURIComponent(item)}`;
+    return idea ? `/feedback?idea=${encodeURIComponent(idea)}` : "/feedback";
+  }
   if (!entry.publication_id) return null;
   if (entry.kind === "suggestion_received") return `/shared/${entry.publication_id}?tab=suggestions`;
   if (entry.suggestion_id) return `/shared/${entry.publication_id}?tab=suggestions`;
@@ -163,7 +174,7 @@ export function InboxView() {
           {data && visible.length === 0 ? (
             <div className="dh-empty">
               <h2>{items.length === 0 ? "Nothing here yet" : "Nothing in this view"}</h2>
-              <p>Suggestions, reviews and invitations for shared decks arrive here.</p>
+              <p>Suggestions and invitations for shared decks, and replies to your feedback, arrive here.</p>
             </div>
           ) : null}
           {groups.map((group) => (
@@ -180,7 +191,7 @@ export function InboxView() {
                 >
                   <span className={`dh-sd-dot${entry.read_at ? " dh-sd-dot--off" : ""}`} aria-label={entry.read_at ? undefined : "Unread"} />
                   <span className="dh-sd-avatar" aria-hidden>
-                    {(entry.actor ?? "·").slice(0, 2)}
+                    {entry.kind === "feedback_update" ? "D" : (entry.actor ?? "·").slice(0, 2)}
                   </span>
                   <span className="dh-sd-row__body">
                     <span className="dh-sd-row__title">{inboxTitle(entry)}</span>
@@ -233,7 +244,10 @@ function InboxPanel({ entry, onChanged }: { entry: InboxEntry; onChanged: () => 
     }
   };
 
-  const note = text(entry.data.note) ?? text(entry.data.excerpt) ?? suggestion?.resolution_note ?? null;
+  // On a feedback item the excerpt is what this person wrote, not an answer to it.
+  const feedback = entry.kind === "feedback_update";
+  const note =
+    text(entry.data.note) ?? (feedback ? null : text(entry.data.excerpt)) ?? suggestion?.resolution_note ?? null;
   const question = entry.data.fixed_flag ? text(entry.data.question) : null;
 
   return (
@@ -248,13 +262,21 @@ function InboxPanel({ entry, onChanged }: { entry: InboxEntry; onChanged: () => 
         {note ? (
           <div className="dh-sd-note">
             <span className="dh-sd-avatar" aria-hidden>
-              {(entry.actor ?? "·").slice(0, 2)}
+              {feedback ? "D" : (entry.actor ?? "·").slice(0, 2)}
             </span>
             <div>
-              <span className="dh-sd-quiet">{entry.actor ? `@${entry.actor}` : "A maintainer"}</span>
+              <span className="dh-sd-quiet">
+                {feedback ? "Dekki team" : entry.actor ? `@${entry.actor}` : "A maintainer"}
+              </span>
               <p className="dh-sd-serif">{note}</p>
             </div>
           </div>
+        ) : null}
+        {feedback && text(entry.data.excerpt) ? (
+          <p className="dh-sd-quiet">
+            {entry.data.feedback_id ? "You wrote: " : ""}
+            {text(entry.data.excerpt)}
+          </p>
         ) : null}
         {question ? (
           <div className="dh-sd-diff">
@@ -306,6 +328,10 @@ function InboxPanel({ entry, onChanged }: { entry: InboxEntry; onChanged: () => 
             <Link className="btn btn-primary btn-sm" href={href}>
               {entry.kind === "suggestion_received"
                 ? "Review"
+                : feedback
+                  ? entry.data.feedback_id
+                    ? "Open your feedback"
+                    : "See the idea"
                 : entry.kind === "mention" || entry.kind === "discussion_reply"
                   ? "Open the discussion"
                   : entry.data.fixed_flag

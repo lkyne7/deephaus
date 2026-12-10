@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import { consentChoiceAvailable, openConsentBanner } from "@/components/consent-banner";
 
 const GITHUB_REPO = "https://github.com/lkyne7/deephaus";
-const GITHUB_ISSUES = "https://github.com/lkyne7/deephaus/issues";
 
 type HelpLink = {
   id: string;
@@ -68,19 +67,18 @@ const HELP_LINKS: HelpLink[] = [
     href: "/#faq",
   },
   {
+    id: "ideas",
+    label: "Ideas",
+    description: "Vote on what we build next",
+    icon: "ri-lightbulb-line",
+    href: "/feedback",
+  },
+  {
     id: "github",
     label: "GitHub",
     description: "Source code & docs",
     icon: "ri-github-line",
     href: GITHUB_REPO,
-    external: true,
-  },
-  {
-    id: "issues",
-    label: "Report an issue",
-    description: "Bug reports & feedback",
-    icon: "ri-bug-line",
-    href: GITHUB_ISSUES,
     external: true,
   },
 ];

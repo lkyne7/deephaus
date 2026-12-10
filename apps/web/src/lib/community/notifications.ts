@@ -10,7 +10,8 @@ export type NotificationKind =
   | "member_invited"
   | "member_joined"
   | "mention"
-  | "discussion_reply";
+  | "discussion_reply"
+  | "feedback_update";
 
 export type NewNotification = {
   user_id: string;
