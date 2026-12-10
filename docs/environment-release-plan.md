@@ -2973,3 +2973,27 @@ Release source: `2452b8d1` on `main` (#199, on top of the `e543a8f4` release). N
 **Not tested:** a signed-in card run on production, and the phone changes on a device.
 
 Rollback reference: web `dpl_GFRjUFmPBPX8CsMBtdry11iXBxKY` (source `e543a8f4`, #197). Cards already made with drawings keep working after a rollback.
+
+## December 9, 2026 phone launch fixes release
+
+Release source: `672b66a9` on `main` (#200, on top of the `2452b8d1` release). Phone only: the web deploys carry no web change and keep the hosted release in step with `main`. No migration, no PowerSync change, no environment change, no worker redeploy. The fixes reach phones with the next phone build.
+
+- **Fewer requests at launch:** Home and its composer share one request when they ask for the stats, decks or exams at the same moment. A cold launch sends two stats and two deck requests instead of four each.
+- **No reload for the same person:** Home loads again when the account changes, not when its session is renewed.
+- **No false "Offline" label:** with a network, the sync label waits four seconds for sync to connect before it says Offline.
+
+**Validation:**
+- GitHub `checks` passed on #200 (`6592681c`).
+- On #200 merged with `3dcfc2cd` (the same tree as the merge commit): `pnpm test:launch` passed (vitest 750/750); phone vitest 413/413; phone typecheck.
+- iOS simulator with the staging test account, before #199 was merged in: cold launch, sign-out and sign-in.
+
+**Staging:** `dpl_3r8bKVTRJm2m4qw8BnxYM1zNjfMP`, aliased to `deephaus-staging.vercel.app`.
+- Serves the release id. Signed in, Home and seven other pages loaded with no server errors, and Home opened offline. `/api/health` 503 because the staging workers are off; the database is ok.
+
+**Production:** `dpl_DqxuYToW5HR3N1jHAXqaZR8iV54G`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/` and `/pricing` 200.
+- Signed out: `/dashboard` redirects and `/api/decks` answers 401. The 100 requests sampled all answered 200.
+
+**Not tested:** the fixes on a real iPhone, and the sync label with the network off.
+
+Rollback reference: web `dpl_9tuq5bYgF1i16bfKSSNsPpNAJhfL` (source `2452b8d1`, #199).
