@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { analytics } from "@/lib/analytics/client";
 import { fitDeckName } from "@/lib/projects/deck-name";
 import { consumeAutoSend } from "@/lib/create/auto-send";
+import { clearCreateHandoff, peekCreateHandoff } from "@/lib/create/handoff";
 import {
   choiceFromSettings,
   choiceSettingsPatch,
@@ -496,12 +497,17 @@ export function CreateDeckView({
   // The message text lives in a small store the composer subscribes to, so
   // typing doesn't re-render this whole page; the page tracks only whether
   // there is any text (for Send and the suggestions).
-  const [draftHasText, setDraftHasText] = useState(Boolean(initialPrompt?.trim()));
+  // Sent from Home with sources, or too long for the address.
+  const [handoff] = useState(peekCreateHandoff);
+  const handoffPendingRef = useRef(handoff);
+  useEffect(() => clearCreateHandoff(), []);
+  const startText = initialPrompt ?? handoff?.text ?? "";
+  const [draftHasText, setDraftHasText] = useState(Boolean(startText.trim()));
   const draftStoreRef = useRef<DraftStore | null>(null);
-  if (!draftStoreRef.current) draftStoreRef.current = createDraftStore(initialPrompt ?? "", setDraftHasText);
+  if (!draftStoreRef.current) draftStoreRef.current = createDraftStore(startText, setDraftHasText);
   const draft = draftStoreRef.current;
   const setDraftText = draft.set;
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>(() => handoff?.attachments ?? []);
   const [thread, setThread] = useState<ThreadMessage[]>([]);
   /** The thread as last rendered, for callbacks that shouldn't re-create on every message. */
   const threadRef = useRef(thread);
@@ -1167,8 +1173,11 @@ export function CreateDeckView({
     setAutoTags(choice.autoTags);
   }, []);
 
+  /** The saved card settings are in place, so a message sent from Home can run with them. */
+  const [choiceReady, setChoiceReady] = useState(false);
   // Storage is read after mount so the server and first client render agree.
   useEffect(() => {
+    setChoiceReady(true);
     if (initialDeckId) return;
     const stored = readNewDeckChoice(DEFAULT_FOCUS_PRESET);
     if (!stored) return;
@@ -1811,11 +1820,13 @@ export function CreateDeckView({
     [startDeckGeneration],
   );
 
+  const handedDeckNameRef = useRef(handoff?.deckName);
   /** Add the composer's sources to the deck, optionally writing cards from them. */
   const sendSources = useCallback(
     async (pending: ComposerAttachment[], message: string, generate: boolean) => {
       const instructions = generate ? message : "";
-      const fallbackName = suggestDeckName(pending, message);
+      const fallbackName = handedDeckNameRef.current ?? suggestDeckName(pending, message);
+      handedDeckNameRef.current = undefined;
       let pid = projectId;
       try {
         if (!pid) pid = await createProject(fallbackName);
@@ -3997,12 +4008,17 @@ export function CreateDeckView({
     );
   }
 
-  // A prompt sent from Home or a deck page runs as soon as the deck has loaded.
+  // A message sent from Home or a deck page runs as soon as the deck it is for
+  // has opened (until then it would start a new one) with its card settings.
+  const openingDeck = Boolean(initialDeckId) && decksLoading;
   useEffect(() => {
-    if (!initialPrompt || working || deckLoading) return;
-    if (consumeAutoSend(initialPrompt)) void handleSend();
+    if (working || deckLoading || openingDeck || !choiceReady) return;
+    if (handoffPendingRef.current) {
+      handoffPendingRef.current = null;
+      void handleSend();
+    } else if (initialPrompt && consumeAutoSend(initialPrompt)) void handleSend();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialPrompt, working, deckLoading]);
+  }, [initialPrompt, working, deckLoading, openingDeck, choiceReady]);
 
   const controls: GenerationControls = {
     detailLevel,

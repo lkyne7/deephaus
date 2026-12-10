@@ -1,12 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import { analytics } from "@/lib/analytics/client";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { examStudyOverlap, type ExamListResponse } from "@deephaus/shared";
+import {
+  ONBOARDING_EVENTS,
+  ONBOARDING_SAMPLES,
+  examStudyOverlap,
+  type ExamListResponse,
+} from "@deephaus/shared";
 import { BrandMark } from "@/components/brand-mark";
 import { nearestActiveExam, timeLeftLabel } from "@/components/exams/exam-helpers";
-import { HomeComposer } from "@/components/home/home-composer";
+import { HomeComposer, type HomeComposerHandle } from "@/components/home/home-composer";
 import { useSettings } from "@/components/settings/settings-context";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
 import { LoadErrorState } from "@/components/ui/load-error-state";
@@ -27,6 +33,7 @@ import type { DashboardStats } from "@/lib/fsrs/stats";
 import { timeOfDayGreeting } from "@/lib/user/display-name";
 import "./home.css";
 import { deckHref } from "@/lib/decks/deck-link";
+import { newExamHref, setupExamDate } from "@/lib/onboarding/setup-exam";
 
 const COMPOSER_PLACEHOLDER = "Make new cards: name a topic, paste notes, or add a source…";
 
@@ -45,11 +52,16 @@ type ExamLink = { href: string; name: string | null; when: string | null };
 
 function useExamLink(): ExamLink {
   const { data } = useSWRWithLastAnswer<ExamListResponse>(cacheKeys.exams);
+  const { setup } = useAppShellUser();
   // While loading, the list: an exam that is running must not be skipped.
   if (!data) return { href: "/exams", name: null, when: null };
   const nearest = nearestActiveExam(data.exams);
   // The exam that comes first, named with its countdown, or the form when none is coming up.
-  if (!nearest) return { href: "/exams/new", name: null, when: null };
+  if (!nearest) {
+    // The date given in setup waits here until it becomes an exam.
+    const date = data.exams.length === 0 ? setupExamDate(setup) : null;
+    return { href: newExamHref({ date }), name: date ? "Plan for your exam" : null, when: null };
+  }
   return {
     href: `/exams/${nearest.id}`,
     name: nearest.name.trim() || "Your exam",
@@ -262,7 +274,7 @@ function TodayCard({ stats }: { stats: DashboardStats }) {
   ].join(" · ");
 
   return (
-    <section className="dh-surface dh-surface--raised dh-home-today">
+    <section className="dh-surface dh-surface--raised dh-home-today" data-tour="home-today">
       <div className="dh-home-today__top">
         {/* Keyed on the deck so the numbers rise in when the scope changes. */}
         <div key={deckId ?? "all"} className="dh-home-today__copy dh-home-today__swap">
@@ -342,7 +354,7 @@ function CaughtUpCard({ stats }: { stats: DashboardStats }) {
     .join(" · ");
 
   return (
-    <section className="dh-surface dh-surface--raised dh-home-today dh-home-today--done">
+    <section className="dh-surface dh-surface--raised dh-home-today dh-home-today--done" data-tour="home-today">
       <div className="dh-home-today__top">
         <div className="dh-home-today__copy">
           <h2>You&apos;re all caught up</h2>
@@ -392,29 +404,60 @@ function DeckList({
   );
 }
 
+function captureSource(source: string, kind?: string) {
+  analytics.capture(ONBOARDING_EVENTS.sourcePicked, { source, ...(kind ? { kind } : {}), platform: "web" });
+}
+
+/** Home with no decks yet: where setup lands, and the one place the first cards start from. */
 function FirstRun() {
+  const { setup } = useAppShellUser();
+  const composer = useRef<HomeComposerHandle>(null);
+  const sample = ONBOARDING_SAMPLES[setup?.goal ?? "curious"];
+
   return (
     <div className="dh-home dh-home--first">
       <Greeting>What are we studying first?</Greeting>
-      <HomeComposer variant="start" placeholder="Name a topic, paste your notes, or add a source…" />
+      <HomeComposer
+        ref={composer}
+        variant="start"
+        placeholder="Name a topic, paste your notes, or drop in a file…"
+        onSend={({ attachments }) =>
+          attachments.length > 0 ? captureSource("attachment", attachments[0]!.kind) : captureSource("message")
+        }
+      />
       <div className="dh-home__chips">
-        <Link href="/create?new=1" className="dh-filter">
+        <button type="button" className="dh-filter" onClick={() => composer.current?.pickFiles()}>
           <i className="ri-file-text-line" aria-hidden />
-          Document
-        </Link>
-        <Link href="/create?new=1" className="dh-filter">
+          Upload files
+        </button>
+        <button type="button" className="dh-filter" onClick={() => composer.current?.addSource("youtube")}>
           <i className="ri-youtube-line" aria-hidden />
           YouTube
-        </Link>
-        <Link href="/create?import=anki" className="dh-filter">
+        </button>
+        <Link href="/create?import=anki" className="dh-filter" onClick={() => captureSource("import")}>
           <i className="ri-download-2-line" aria-hidden />
           Import Anki or Quizlet
         </Link>
-        <Link href="/community" className="dh-filter">
+        <Link href="/community" className="dh-filter" onClick={() => captureSource("community")}>
           <i className="ri-group-line" aria-hidden />
           Browse Community
         </Link>
       </div>
+      <button
+        type="button"
+        className="dh-home-tool dh-home__sample"
+        onClick={() => {
+          captureSource("sample");
+          composer.current?.send({
+            text: "",
+            attachments: [{ id: crypto.randomUUID(), kind: "text", text: sample.text }],
+            deckName: sample.title,
+          });
+        }}
+      >
+        <i className="ri-sparkling-line" aria-hidden />
+        Nothing to hand? Try a sample: {sample.title}
+      </button>
       <UpgradeLink />
     </div>
   );

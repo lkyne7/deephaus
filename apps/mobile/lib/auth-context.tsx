@@ -32,6 +32,7 @@ import {
 import { configureBilling, logOutBilling } from "@/lib/billing";
 import { AUTH_SCHEME, SUPABASE_URL, authStorage, supabase } from "@/lib/config";
 import { clearInsights } from "@/lib/insights-cache";
+import { signedInHref } from "@/lib/onboarding";
 import { clearScreenCache } from "@/lib/screen-cache";
 import { signOutOrForgetSession } from "@/lib/sign-out";
 import { analyticsContext, posthog } from "@/lib/posthog";
@@ -186,9 +187,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const outcome = await handleAuthCallback(url);
         if (!mounted || !outcome) return;
         setRecovering(outcome === "recovery");
-        router.replace(
-          outcome === "recovery" ? "/auth/reset-password" : "/home",
-        );
+        if (outcome === "recovery") {
+          router.replace("/auth/reset-password");
+          return;
+        }
+        // A new account sets up first, as the sign-in screen sends it.
+        const {
+          data: { session: linked },
+        } = await supabase.auth.getSession();
+        if (!mounted) return;
+        router.replace(linked ? signedInHref(linked.user) : "/home");
       } catch {
         if (mounted) {
           router.replace("/");

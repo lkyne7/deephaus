@@ -1,0 +1,191 @@
+/* The first study session after setup: the grading tip and the plan at the end. */
+
+.first-coach {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(520px, calc(100% - 48px));
+  padding: 12px 14px;
+  border: 1px solid var(--border-primary);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  transform: translateX(-50%);
+  animation: firstCoachIn var(--motion-slow) var(--motion-ease-out);
+}
+
+.first-coach p {
+  margin: 0;
+  color: var(--fg-secondary);
+  font: 400 13.5px/20px var(--font-sans);
+}
+
+.first-coach b {
+  color: var(--fg-primary);
+  font-weight: 500;
+}
+
+.first-coach .btn {
+  flex: none;
+}
+
+@keyframes firstCoachIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.first-finish {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 10vh 24px 48px;
+  font-family: var(--font-sans);
+  text-align: center;
+}
+
+.first-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font: 500 12px/1 var(--font-sans);
+}
+
+.first-finish h1 {
+  margin: 12px 0 0;
+  color: var(--fg-primary);
+  font: 400 34px/42px var(--font-serif);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.first-plan {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  margin: 26px 0 0;
+  padding: 16px 18px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 16px;
+  background: var(--bg-surface);
+  list-style: none;
+  text-align: left;
+}
+
+.first-plan:empty {
+  display: none;
+}
+
+.first-plan li,
+.first-reminder {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 10px;
+  color: var(--fg-secondary);
+  font: 400 14px/21px var(--font-sans);
+}
+
+.first-plan i,
+.first-reminder > i {
+  color: var(--fg-tertiary);
+  font-size: 17px;
+  line-height: 21px;
+}
+
+.first-plan b,
+.first-reminder b {
+  color: var(--fg-primary);
+  font-weight: 500;
+}
+
+.first-plan a {
+  color: var(--fg-primary);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.first-reminder {
+  width: 100%;
+  margin-top: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 16px;
+  box-sizing: border-box;
+  text-align: left;
+}
+
+.first-reminder[data-state="on"] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.first-reminder-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.first-reminder-body > span {
+  color: var(--fg-tertiary);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.first-reminder-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.first-reminder-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-tertiary);
+  font-size: 13.5px;
+}
+
+.first-reminder-row input {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 9px;
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  font: 400 14px/1 var(--font-sans);
+}
+
+.first-reminder-row input:focus {
+  border-color: var(--fg-quaternary);
+  outline: none;
+}
+
+.first-reminder-error {
+  margin-top: 6px;
+  color: var(--fg-danger, var(--grade-again));
+}
+
+.first-finish-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 24px;
+}

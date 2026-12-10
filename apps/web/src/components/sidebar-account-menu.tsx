@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { HelpLinksPanel, ShortcutsPanel } from "@/components/sidebar-help-menu";
 import { SidebarHoverLabel, type SidebarUser } from "@/components/sidebar";
@@ -11,6 +12,7 @@ import { useAppShellUser } from "@/lib/client-cache/user-context";
 import { releaseThisDeviceBeforeSignOut } from "@/lib/notifications/client";
 import { teardownPowerSync, waitForPowerSyncUploads } from "@/lib/offline/db";
 import { createClient } from "@/lib/supabase/client";
+import { PRODUCT_TOUR_REPLAY_HREF } from "@/lib/onboarding/product-tour";
 
 const THEME_OPTIONS: Array<{ id: Theme; label: string; icon: string }> = [
   { id: "system", label: "System", icon: "ri-computer-line" },
@@ -52,6 +54,7 @@ function Avatar({ user }: { user: SidebarUser }) {
 /** Account row at the foot of the sidebar: settings, theme, help and sign out. */
 export function SidebarAccountMenu({ user, collapsed, searchShortcut, sidebarShortcut }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [flyout, setFlyout] = useState<Flyout>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -109,7 +112,7 @@ export function SidebarAccountMenu({ user, collapsed, searchShortcut, sidebarSho
   }
 
   return (
-    <div ref={rootRef} className="dh-account">
+    <div ref={rootRef} className="dh-account" data-tour="account">
       {open ? (
         <div
           role="menu"
@@ -171,6 +174,18 @@ export function SidebarAccountMenu({ user, collapsed, searchShortcut, sidebarSho
             Help
             <span className="dh-menu-spacer" />
             <i className="ri-arrow-right-s-line" aria-hidden />
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="dh-menu-row"
+            onClick={() => {
+              close();
+              router.push(PRODUCT_TOUR_REPLAY_HREF);
+            }}
+          >
+            <i className="ri-route-line" aria-hidden />
+            Take the tour
           </button>
           <div className="dh-menu-sep" />
           <button
