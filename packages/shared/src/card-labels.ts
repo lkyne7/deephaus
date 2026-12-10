@@ -1,4 +1,4 @@
-import type { CardMix, CardType, DetailLevel, QualityLevel } from "./schemas.js";
+import type { CardMix, CardType, DetailChoice, DetailLevel, QualityLevel } from "./schemas.js";
 
 /** Per-card editor type control (basic, cloze, image occlusion). */
 export const CARD_EDITOR_TYPE_OPTIONS: Array<{
@@ -51,10 +51,11 @@ export const IMAGE_OCCLUSION_GENERATION_OPTION = {
   icon: "ri-image-line",
 } as const;
 
-export const DETAIL_LEVEL_OPTIONS: Array<{ value: DetailLevel; label: string }> = [
+export const DETAIL_LEVEL_OPTIONS: Array<{ value: DetailChoice; label: string }> = [
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },
   { value: "high", label: "High" },
+  { value: "extra", label: "Extra high" },
 ];
 
 /**
@@ -146,15 +147,17 @@ export function cardTypeLabel(type: CardType, style: "full" | "short" = "full"):
   return "Fill-in-the-Blank";
 }
 
-export function detailLevelLabel(level: DetailLevel): string {
+export function detailLevelLabel(level: DetailChoice): string {
   return DETAIL_LEVEL_OPTIONS.find((o) => o.value === level)?.label ?? level;
 }
 
 /** Target card count per 1,000 words of source text. */
-export const DETAIL_LEVEL_CARDS_PER_1K: Record<DetailLevel, number> = {
+export const DETAIL_LEVEL_CARDS_PER_1K: Record<DetailChoice, number> = {
   low: 2,
   medium: 5,
   high: 10,
+  // Four times High, yet about twice its cards: models write well over High's target and keep to this one.
+  extra: 40,
 };
 
 export function resolveDetailLevel(settings: {
@@ -168,12 +171,15 @@ export function resolveDetailLevel(settings: {
   return "high";
 }
 
-export function detailLevelInstructions(level: DetailLevel): string {
+export function detailLevelInstructions(level: DetailChoice): string {
   switch (level) {
     case "low":
       return "Detail level: LOW. Keep each card minimal — short question, short answer, and little or no extra context. Cover only the highest-yield facts.";
     case "high":
       return "Detail level: HIGH. Be thorough — finer-grained facts, richer answers, and useful context in the extra field (examples, brief explanations, source quotes when helpful).";
+    case "extra":
+      // "Leave nothing out" made models write 4 to 7 times the target, so the number is said to stand.
+      return "Detail level: EXTRA HIGH. The target above is high enough for supporting points to get cards as well as the main ones. Cover every main point first, then spend the rest of the target on mechanisms, exceptions, comparisons and smaller details from across the whole text. The target is still the limit: do not go past it to fit everything in. Add useful context in the extra field, and never test the same fact twice.";
     default:
       return "Detail level: MEDIUM. Balance brevity with enough context to learn from each card. Include extra notes when they aid recall.";
   }

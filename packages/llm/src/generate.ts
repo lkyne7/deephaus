@@ -3,6 +3,7 @@ import {
   deduplicateCards,
   generatedCardsResponseSchema,
   normalizeGeneratedTags,
+  detailChoice,
   parseGenerationSettings,
   stripClozeHints,
   ensureClozeHints,
@@ -373,7 +374,7 @@ export function chunkGenerationPasses(
 ): GenerateChunkOptions[] {
   const requestedTypes = parseGenerationSettings(settings).cardTypes;
   const estimatedCards = chunks.reduce(
-    (total, chunk) => total + cardTargetForText(chunk.text, settings.detailLevel), 0,
+    (total, chunk) => total + cardTargetForText(chunk.text, detailChoice(settings)), 0,
   );
   const budgetScale = Math.min(1, MAX_CARDS_PER_JOB / Math.max(1, estimatedCards));
   return requestedTypes.length > 1

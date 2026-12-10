@@ -1,4 +1,4 @@
-import { cardTargetForText, type DetailLevel, type TextChunk } from "@deephaus/shared";
+import { cardTargetForText, type DetailChoice, type TextChunk } from "@deephaus/shared";
 import { formatSegmentLabel, parseSegmentPageRange } from "@/lib/sources/chunks";
 import type { AgentOutlineSection } from "@/lib/create-agent/events";
 import { chunkHeading, openingWords, sectionSnippet } from "@/lib/sources/section-names";
@@ -35,7 +35,7 @@ export function chunkSpan(first: TextChunk, last: TextChunk): string | null {
 
 type Draft = { chunks: TextChunk[]; title: string | null; words: number };
 
-export function outlineSections(chunks: TextChunk[], detailLevel: DetailLevel): AgentOutlineSection[] {
+export function outlineSections(chunks: TextChunk[], detailLevel: DetailChoice): AgentOutlineSection[] {
   if (chunks.length === 0) return [];
   // A new section starts at every chunk that opens with a heading.
   let drafts: Draft[] = [];

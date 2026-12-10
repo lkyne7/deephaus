@@ -15,11 +15,14 @@ import {
 } from "@/lib/create/generation-choice";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  detailFields,
   parseGenerationSettings,
   DEFAULT_FOCUS_PRESET,
   MAX_CUSTOM_INSTRUCTIONS_CHARS,
+  type CardRegion,
   type FocusPreset,
-  type DetailLevel,
+  type TargetExam,
+  type DetailChoice,
   type QualityLevel,
   type DraftCard,
   type ImageOcclusionData,
@@ -444,7 +447,7 @@ export function CreateDeckView({
     sourceTitle: string | null;
     text: string;
   } | null>(null);
-  const [detailLevel, setDetailLevel] = useState<DetailLevel>(initialComposer?.detail ?? "medium");
+  const [detailLevel, setDetailLevel] = useState<DetailChoice>(initialComposer?.detail ?? "medium");
   const [qualityLevel, setQualityLevel] = useState<QualityLevel>("medium");
   const [selectedTypes, setSelectedTypes] = useState<Set<GenerationCardType>>(
     () => new Set<GenerationCardType>(["basic"]),
@@ -452,6 +455,8 @@ export function CreateDeckView({
   const [focusPreset, setFocusPreset] = useState<FocusPreset>(
     initialComposer?.focus ?? DEFAULT_FOCUS_PRESET,
   );
+  const [targetExam, setTargetExam] = useState<TargetExam | null>(null);
+  const [region, setRegion] = useState<CardRegion | null>(null);
   const [clozeHints, setClozeHints] = useState(true);
   const [clozeOneByOne, setClozeOneByOne] = useState(false);
   const [imageOcclusion, setImageOcclusion] = useState(false);
@@ -1167,6 +1172,8 @@ export function CreateDeckView({
     setQualityLevel(choice.qualityLevel);
     setSelectedTypes(new Set<GenerationCardType>(choice.cardTypes.length ? choice.cardTypes : ["basic"]));
     setFocusPreset(choice.focusPreset);
+    setTargetExam(choice.targetExam);
+    setRegion(choice.region);
     setClozeHints(choice.clozeHints);
     setClozeOneByOne(choice.clozeOneByOne);
     setImageOcclusion(choice.imageOcclusion);
@@ -1407,6 +1414,8 @@ export function CreateDeckView({
     cardTypes: textCardTypes,
     imageOcclusion,
     focusPreset,
+    targetExam,
+    region,
     clozeHints,
     clozeOneByOne,
     autoTags,
@@ -1468,11 +1477,13 @@ export function CreateDeckView({
       clozeOneByOne: clozeSelected ? clozeOneByOne : false,
       autoImageOcclusion: imageOcclusion,
       autoTags,
-      detailLevel,
+      ...detailFields(detailLevel),
       qualityLevel,
       focusPreset,
+      ...(targetExam ? { targetExam } : {}),
+      ...(region ? { region } : {}),
     }),
-    [textCardTypes, clozeSelected, clozeHints, clozeOneByOne, imageOcclusion, autoTags, detailLevel, qualityLevel, focusPreset],
+    [textCardTypes, clozeSelected, clozeHints, clozeOneByOne, imageOcclusion, autoTags, detailLevel, qualityLevel, focusPreset, targetExam, region],
   );
 
   /** Saves the deck's style guide, which every later card in it follows. */
@@ -4042,6 +4053,16 @@ export function CreateDeckView({
     onFocusPresetChange: (value) => {
       setFocusPreset(value);
       rememberChoice({ focusPreset: value });
+    },
+    targetExam,
+    onTargetExamChange: (value) => {
+      setTargetExam(value);
+      rememberChoice({ targetExam: value });
+    },
+    region,
+    onRegionChange: (value) => {
+      setRegion(value);
+      rememberChoice({ region: value });
     },
     clozeHints,
     onClozeHintsChange: (value) => {

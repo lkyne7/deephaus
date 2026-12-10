@@ -1,12 +1,12 @@
 import {
   DETAIL_LEVEL_OPTIONS,
   FOCUS_PRESET_OPTIONS,
-  type DetailLevel,
+  type DetailChoice,
   type FocusPreset,
 } from "@deephaus/shared";
 
 export type CreateComposerParams = {
-  detail?: DetailLevel;
+  detail?: DetailChoice;
   focus?: FocusPreset;
   intent?: "edit" | "generate";
 };
