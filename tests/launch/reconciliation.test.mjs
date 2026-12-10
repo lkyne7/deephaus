@@ -173,6 +173,22 @@ test("deletion blocks further writes and rate limits are shared and atomic", asy
     await db.close();
   }
 });
+test("a refunded use can be taken again, and an unused limit never goes below zero", async () => {
+  const db = await setup();
+  try {
+    const take = async () =>
+      (await db.query(`select consume_api_rate_limit('user:codes',2,60) as allowed`)).rows[0].allowed;
+    const refund = () => db.query(`select refund_api_rate_limit('user:codes')`);
+    await refund();
+    assert.deepEqual([await take(), await take()], [true, true]);
+    await refund();
+    assert.deepEqual([await take(), await take()], [true, false]);
+    for (let i = 0; i < 6; i += 1) await refund();
+    assert.deepEqual([await take(), await take(), await take()], [true, true, false]);
+  } finally {
+    await db.close();
+  }
+});
 test("future clocks are clamped once and replaying an old queued payload is idempotent", async () => {
   const db = await setup();
   try {
@@ -244,6 +260,10 @@ test("flag-off wrapper still enforces ownership and event history is read-only t
     );
     await assert.rejects(
       db.query(`select consume_api_rate_limit('bypass',100,60)`),
+      /permission denied/,
+    );
+    await assert.rejects(
+      db.query(`select refund_api_rate_limit('bypass')`),
       /permission denied/,
     );
   } finally {
