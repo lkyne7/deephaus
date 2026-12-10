@@ -166,6 +166,7 @@ export function OcclusionCanvas({
     <div className={`io-stage io-stage--${variant}${imageSize ? " is-sized" : ""}`}>
       <div
         ref={wrapRef}
+        data-zoom-frame=""
         className={`io-frame${drag?.kind === "draw" ? " is-drawing" : ""}${detecting ? " is-detecting" : ""}`}
         tabIndex={disabled ? -1 : 0}
         aria-label="Occlusion picture. Drag to draw a box."

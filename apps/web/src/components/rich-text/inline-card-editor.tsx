@@ -20,7 +20,9 @@ import {
   useState,
 } from "react";
 import { AudioRecorderDialog } from "@/components/audio-recorder-dialog";
-import { downloadImage, ImageCropDialog } from "@/components/image-crop-dialog";
+import { ImageEditor } from "@/components/image-editor/image-editor";
+import { downloadImage } from "@/lib/image-editor/render";
+import { replaceEditedImage, type ImageTarget } from "@/lib/image-editor/replace-image";
 import { FloatingEditorToolbar } from "./floating-editor-toolbar";
 import { LinkHoverEditor } from "./link-hover-editor";
 import "./rich-text.css";
@@ -153,10 +155,7 @@ function InlineCardEditorInner({
   const formatPluginKey = `formatToolbar:${instanceKey}`;
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [cropTarget, setCropTarget] = useState<{
-    src: string;
-    pos: number;
-  } | null>(null);
+  const [editTarget, setEditTarget] = useState<ImageTarget | null>(null);
 
   const normalized = useMemo(() => normalizeEditorValue(value), [value]);
   const initialContent = normalized.json;
@@ -311,7 +310,7 @@ function InlineCardEditorInner({
       const detail = (event as CustomEvent<ImageActionDetail>).detail;
       if (!detail?.src || !Number.isInteger(detail.pos)) return;
       if (detail.action === "crop") {
-        setCropTarget({ src: detail.src, pos: detail.pos });
+        setEditTarget({ src: detail.src, pos: detail.pos });
       } else {
         const attrs = editor.state.doc.nodeAt(detail.pos)?.attrs;
         const filename =
@@ -324,37 +323,21 @@ function InlineCardEditorInner({
       root.removeEventListener("deephaus:image-action", onImageAction);
   }, [editor, readOnly]);
 
-  const saveCroppedImage = useCallback(
+  const saveEditedImage = useCallback(
     async (file: File) => {
       const upload = uploadImageRef.current;
       const active = editorRef.current;
-      if (!upload || !active || active.isDestroyed || !cropTarget) return;
+      if (!upload || !active || active.isDestroyed || !editTarget) return;
       setUploading(true);
       setUploadError(null);
       try {
         const url = await upload(file);
-        const node = active.state.doc.nodeAt(cropTarget.pos);
-        if (!node || node.type.name !== "image") {
-          throw new Error("The image is no longer available.");
-        }
-        active.view.dispatch(
-          active.state.tr
-            .setNodeMarkup(
-              cropTarget.pos,
-              undefined,
-              { ...node.attrs, src: url, aspectRatio: null },
-              node.marks,
-            )
-            .setMeta("resizableImage", true),
-        );
-      } catch (cause) {
-        setUploadError(cause instanceof Error ? cause.message : "Crop failed");
-        throw cause;
+        replaceEditedImage(active, editTarget, url);
       } finally {
         setUploading(false);
       }
     },
-    [cropTarget],
+    [editTarget],
   );
 
   useLayoutEffect(() => {
@@ -463,11 +446,11 @@ function InlineCardEditorInner({
       {uploadError ? (
         <div className="dh-inline-card-editor__upload-error">{uploadError}</div>
       ) : null}
-      {cropTarget ? (
-        <ImageCropDialog
-          imageUrl={cropTarget.src}
-          onClose={() => setCropTarget(null)}
-          onCrop={saveCroppedImage}
+      {editTarget ? (
+        <ImageEditor
+          imageUrl={editTarget.src}
+          onClose={() => setEditTarget(null)}
+          onSave={saveEditedImage}
         />
       ) : null}
     </div>
