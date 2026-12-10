@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { Resend } from "resend";
 import { requireUser } from "@/lib/auth";
+import { captureServerException } from "@/lib/posthog-server";
 import { createServiceClient } from "@/lib/supabase/server";
 import {
   createUniversityVerificationCode,
@@ -12,9 +13,23 @@ import {
 import {
   CODE_TTL_MINUTES,
   loadPendingVerification,
+  returnDailyCode,
   takeDailyCode,
   universityCodeEmail,
 } from "@/lib/user/university-verification";
+
+/**
+ * These failures are answered here, so nothing else reports them, and they
+ * usually mean nobody can verify until someone fixes the email settings.
+ */
+async function reportSendFailure(userId: string, message: string, properties = {}) {
+  console.error(message);
+  await captureServerException(
+    new Error(message),
+    { route: "/api/profile/university-email/send", ...properties },
+    userId,
+  );
+}
 
 export async function POST(request: Request) {
   const { user, response } = await requireUser();
@@ -47,7 +62,7 @@ export async function POST(request: Request) {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.UNIVERSITY_VERIFICATION_FROM_EMAIL;
   if (!apiKey || !from) {
-    console.error("University verification email is not configured");
+    await reportSendFailure(user!.id, "University verification email is not configured");
     return NextResponse.json(
       { error: "University verification isn't available right now. Try again later." },
       { status: 503 },
@@ -93,6 +108,7 @@ export async function POST(request: Request) {
     expires_at: expiresAt.toISOString(),
   });
   if (saveError) {
+    await returnDailyCode(service, user!.id);
     console.error("Verification challenge save failed:", saveError.message);
     return NextResponse.json({ error: "Failed to send verification code" }, { status: 500 });
   }
@@ -105,9 +121,15 @@ export async function POST(request: Request) {
   });
   if (sendError) {
     await service.from("university_email_verifications").delete().eq("user_id", user!.id);
-    console.error("University verification email failed:", sendError.message);
+    await returnDailyCode(service, user!.id);
+    await reportSendFailure(
+      user!.id,
+      `University verification email failed: ${sendError.message}`,
+      { email_error: sendError.name, email_status: sendError.statusCode },
+    );
+    // The address already passed our checks, and Resend reports bounces later.
     return NextResponse.json(
-      { error: "We couldn't send the email. Check the address and try again." },
+      { error: "We couldn't send the email. The problem is on our side, not with your address. Try again later." },
       { status: 502 },
     );
   }

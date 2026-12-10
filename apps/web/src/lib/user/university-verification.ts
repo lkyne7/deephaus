@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 export const CODE_TTL_MINUTES = 15;
 const RESEND_COOLDOWN_MS = 60_000;
 const DAILY_CODE_LIMIT = 10;
+const dailyCodeKey = (userId: string) => `university-email:${userId}`;
 
 /** A code that was sent and can still be entered. */
 export type PendingUniversityVerification = {
@@ -48,12 +49,18 @@ export async function loadPendingVerification(
  */
 export async function takeDailyCode(service: SupabaseClient, userId: string): Promise<boolean> {
   const { data, error } = await service.rpc("consume_api_rate_limit", {
-    p_key: `university-email:${userId}`,
+    p_key: dailyCodeKey(userId),
     p_limit: DAILY_CODE_LIMIT,
     p_window_seconds: 86_400,
   });
   if (error) throw new Error(`Failed to check the code limit: ${error.message}`);
   return data === true;
+}
+
+/** Give back a code that was counted but never sent. Best effort. */
+export async function returnDailyCode(service: SupabaseClient, userId: string): Promise<void> {
+  const { error } = await service.rpc("refund_api_rate_limit", { p_key: dailyCodeKey(userId) });
+  if (error) console.error("Returning a university code failed:", error.message);
 }
 
 const escapeHtml = (value: string) =>

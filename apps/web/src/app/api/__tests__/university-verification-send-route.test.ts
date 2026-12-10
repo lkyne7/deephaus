@@ -2,14 +2,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { requireUser, createServiceClient, resolveUniversityEmail, resendSend } = vi.hoisted(() => ({
+const {
+  requireUser,
+  createServiceClient,
+  resolveUniversityEmail,
+  resendSend,
+  captureServerException,
+} = vi.hoisted(() => ({
   requireUser: vi.fn(),
   createServiceClient: vi.fn(),
   resolveUniversityEmail: vi.fn(),
   resendSend: vi.fn(),
+  captureServerException: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ requireUser }));
+vi.mock("@/lib/posthog-server", () => ({ captureServerException }));
 vi.mock("@/lib/supabase/server", () => ({ createServiceClient }));
 vi.mock("resend", () => ({
   Resend: class {
@@ -140,5 +148,60 @@ describe("POST /api/profile/university-email/send", () => {
         html: expect.stringContaining("123456"),
       }),
     );
+  });
+
+  it("keeps a sent code counted and reports nothing", async () => {
+    const rpc = vi.fn(async () => ({ data: true, error: null }));
+    createServiceClient.mockReturnValue({ from: vi.fn(() => chain({ data: null, error: null })), rpc });
+    expect((await POST(request())).status).toBe(200);
+    expect(rpc).toHaveBeenCalledOnce();
+    expect(captureServerException).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed email, takes the blame and gives the code back", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const remove = chain({ data: null, error: null });
+    const from = vi
+      .fn()
+      .mockReturnValueOnce(chain({ data: null, error: null }))
+      .mockReturnValueOnce(chain({ data: null, error: null }))
+      .mockReturnValueOnce(remove);
+    const rpc = vi.fn(async () => ({ data: true, error: null }));
+    createServiceClient.mockReturnValue({ from, rpc });
+    resendSend.mockResolvedValue({
+      data: null,
+      error: { name: "validation_error", statusCode: 401, message: "API key is invalid" },
+    });
+
+    const response = await POST(request());
+    expect(response.status).toBe(502);
+    expect((await response.json()).error).toContain("on our side");
+    expect(remove.delete).toHaveBeenCalledOnce();
+    expect(rpc).toHaveBeenLastCalledWith("refund_api_rate_limit", { p_key: "university-email:user-1" });
+    expect(captureServerException).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "University verification email failed: API key is invalid" }),
+      expect.objectContaining({ email_status: 401 }),
+      "user-1",
+    );
+  });
+
+  it("still answers when the code can't be given back", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const rpc = vi.fn(async (name: string) =>
+      name === "refund_api_rate_limit"
+        ? { data: null, error: { message: "no such function" } }
+        : { data: true, error: null },
+    );
+    createServiceClient.mockReturnValue({ from: vi.fn(() => chain({ data: null, error: null })), rpc });
+    resendSend.mockResolvedValue({ data: null, error: { name: "application_error", message: "Down" } });
+    expect((await POST(request())).status).toBe(502);
+    expect(captureServerException).toHaveBeenCalledOnce();
+  });
+
+  it("reports missing email settings", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    delete process.env.RESEND_API_KEY;
+    expect((await POST(request())).status).toBe(503);
+    expect(captureServerException).toHaveBeenCalledOnce();
   });
 });
