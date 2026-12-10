@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { UNIVERSITY_REQUIRED_MESSAGE } from "@/lib/community/types";
 
 export const VISIBILITIES = ["public", "unlisted", "university", "private"] as const;
 export type Visibility = (typeof VISIBILITIES)[number];
@@ -127,7 +128,7 @@ export async function updateShareSettings(
         .eq("user_id", input.publisherId)
         .maybeSingle();
       if (!profile?.university_email_verified_at || !profile.university_domain) {
-        throw new Error("Verify your university email in Settings to share with your university");
+        throw new Error(UNIVERSITY_REQUIRED_MESSAGE);
       }
       values.university_domain = profile.university_domain;
     }

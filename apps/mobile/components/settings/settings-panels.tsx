@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, StyleSheet, Text, View } from "react-native";
 import type { BillingStatus } from "@deephaus/api-client";
 import { planUsageLabel } from "@deephaus/shared";
 import { LegalLinks } from "@/components/legal-links";
@@ -8,11 +8,14 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/input";
 import { UIText } from "@/components/ui/text";
 import type { SettingsModel } from "@/components/settings/use-settings-model";
+import { useUniversityVerification } from "@/components/settings/use-university-verification";
 import type { BillingPackageOption, BillingPeriod, BillingPlan } from "@/lib/billing";
 import { emphasisFont } from "@/lib/fonts";
 import { cardFontStyle, type CardFont } from "@/lib/study/card-font";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
+
+const SUPPORT_EMAIL = "info@dekki.ai";
 
 export function formatRelative(iso: string): string {
   const diffMs = Date.now() - new Date(iso).getTime();
@@ -59,7 +62,7 @@ export function CardFontSample({ cardFont }: { cardFont: CardFont }) {
 export function ProfilePanel({ model }: { model: SettingsModel }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { fullName, setFullName, username, setUsername, savingProfile } = model;
+  const { fullName, setFullName, username, setUsername, savingProfile, profileError } = model;
   return (
     <>
       <View>
@@ -94,6 +97,11 @@ export function ProfilePanel({ model }: { model: SettingsModel }) {
         loading={savingProfile}
         fullWidth
       />
+      {profileError ? (
+        <Text style={styles.errorText} accessibilityRole="alert">
+          {profileError}
+        </Text>
+      ) : null}
     </>
   );
 }
@@ -101,120 +109,172 @@ export function ProfilePanel({ model }: { model: SettingsModel }) {
 export function UniversityPanel({ model }: { model: SettingsModel }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const {
-    profile,
-    universityQuery,
-    setUniversityQuery,
-    setSelectedUniversityId,
-    universitySearchBusy,
-    universityResults,
-    schoolEmail,
-    setSchoolEmail,
-    pendingUniversity,
-    setPendingUniversity,
-    verifyingUniversity,
-    verificationCode,
-    setVerificationCode,
-    profileError,
-  } = model;
+  const { profile, setProfile } = model;
+  const university = useUniversityVerification({ profile, onProfile: setProfile });
+  const { step, busy, verified, changing, problem, notice, resendIn } = university;
+
+  const confirmRemove = () =>
+    Alert.alert(
+      verified ? "Remove your verification?" : "Remove your university?",
+      verified
+        ? "You won't see university decks you haven't added. You can verify again at any time."
+        : undefined,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Remove", style: "destructive", onPress: () => void university.remove() },
+      ],
+    );
+
+  // Shown right under the field it is about, where the keyboard can't cover it.
+  const problemText = problem ? (
+    <Text style={styles.errorText} accessibilityRole="alert">
+      {problem.text}
+      {problem.askSupport
+        ? ` If it's your university, write to ${SUPPORT_EMAIL} from that address and we'll look into adding it.`
+        : ""}
+    </Text>
+  ) : null;
+
   return (
     <>
-      <View>
-        <Text style={styles.fieldLabel}>University</Text>
-        <Field
-          value={universityQuery}
-          onChangeText={(value) => {
-            setUniversityQuery(value);
-            setSelectedUniversityId(null);
-          }}
-          placeholder="Search by university name or domain"
-          autoCapitalize="words"
-          autoComplete="organization"
-        />
-        {universitySearchBusy ? (
-          <ActivityIndicator color={colors.accent} style={styles.searchSpinner} />
-        ) : null}
-        {universityResults.length > 0 ? (
-          <View style={styles.universityResults}>
-            {universityResults.map((university, index) => (
-              <Pressable
-                key={university.id}
-                accessibilityRole="button"
-                accessibilityLabel={`Select ${university.name}`}
-                style={({ pressed }) => [
-                  styles.universityOption,
-                  index > 0 && styles.rowDivider,
-                  pressed && styles.universityOptionPressed,
-                ]}
-                onPress={() => void model.handleSelectUniversity(university)}
-              >
-                <Text style={styles.universityOptionName}>{university.name}</Text>
-                <Text style={styles.universityOptionMeta}>
-                  {university.country} · {university.domains[0]}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-        <Text style={styles.fieldHint}>
-          Selecting a university does not verify affiliation. Use the email code below.
-        </Text>
-      </View>
+      <UIText variant="muted">
+        Verify your university email to see decks shared only with your university.
+      </UIText>
       {profile?.university_name ? (
-        <Text style={styles.schoolName}>
-          {profile.university_name}
-          {!profile.university_email_verified_at ? (
-            <Text style={styles.unverifiedText}> · Unverified</Text>
-          ) : null}
-        </Text>
+        <View>
+          <Text style={styles.schoolName}>{profile.university_name}</Text>
+          <Text style={styles.fieldHint}>
+            {verified ? `Verified with ${profile.university_email}` : "Not verified yet"}
+          </Text>
+        </View>
       ) : null}
-      <View>
-        <Text style={styles.fieldLabel}>University email</Text>
-        <Field
-          value={schoolEmail}
-          onChangeText={(value) => {
-            setSchoolEmail(value);
-            setPendingUniversity(null);
-          }}
-          placeholder="you@university.edu"
-          autoCapitalize="none"
-          keyboardType="email-address"
-          autoComplete="email"
-        />
-      </View>
-      <Button
-        variant="secondary"
-        size="md"
-        label={verifyingUniversity ? "Sending…" : "Send verification code"}
-        onPress={() => void model.handleSendUniversityCode()}
-        disabled={verifyingUniversity || !schoolEmail.trim()}
-        loading={verifyingUniversity && !pendingUniversity}
-        fullWidth
-      />
-      {pendingUniversity ? (
-        <View style={{ gap: 10 }}>
+
+      {step ? (
+        <>
           <UIText variant="muted">
-            We recognized {pendingUniversity}. Enter the six-digit code sent to your email.
+            Enter the six-digit code we sent to {step.email} to verify you&apos;re at{" "}
+            {step.university}. It can take a few minutes; check junk mail too.
           </UIText>
           <Field
-            value={verificationCode}
-            onChangeText={(value) => setVerificationCode(value.replace(/\D/g, "").slice(0, 6))}
+            value={university.code}
+            onChangeText={university.setCode}
             placeholder="000000"
+            accessibilityLabel="Verification code"
+            autoFocus
             keyboardType="number-pad"
+            textContentType="oneTimeCode"
             autoComplete="one-time-code"
+            error={problem != null}
           />
+          {problemText}
           <Button
             variant="primary"
             size="md"
-            label={verifyingUniversity ? "Verifying…" : "Verify university"}
-            onPress={() => void model.handleVerifyUniversity()}
-            disabled={verifyingUniversity || verificationCode.length !== 6}
-            loading={verifyingUniversity}
+            label={busy === "verify" ? "Verifying…" : "Verify"}
+            onPress={() => void university.verify()}
+            disabled={busy != null || university.code.length !== 6}
+            loading={busy === "verify"}
             fullWidth
           />
-        </View>
+          <Button
+            variant="secondary"
+            size="md"
+            label={
+              busy === "send"
+                ? "Sending…"
+                : resendIn > 0
+                  ? `Send again in ${resendIn}s`
+                  : "Send a new code"
+            }
+            onPress={() => void university.send(step.email)}
+            disabled={busy != null || resendIn > 0}
+            fullWidth
+          />
+          <Button
+            variant="tertiary"
+            size="md"
+            label="Use a different email"
+            onPress={university.changeEmail}
+            disabled={busy != null}
+            fullWidth
+          />
+        </>
+      ) : !verified || changing ? (
+        <>
+          <View>
+            <Text style={styles.fieldLabel}>
+              {verified ? "New university email" : "University email"}
+            </Text>
+            <Field
+              value={university.email}
+              onChangeText={university.setEmail}
+              placeholder="you@university.edu"
+              accessibilityLabel="University email"
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              textContentType="emailAddress"
+              autoComplete="email"
+              returnKeyType="send"
+              onSubmitEditing={() => {
+                if (!busy && university.email.trim()) void university.send(university.email);
+              }}
+              error={problem != null}
+            />
+            {changing ? (
+              <Text style={styles.fieldHint}>
+                You stay verified with your current email until you enter the new code.
+              </Text>
+            ) : null}
+          </View>
+          {problemText}
+          <Button
+            variant="primary"
+            size="md"
+            label={busy === "send" ? "Sending…" : "Send code"}
+            onPress={() => void university.send(university.email)}
+            disabled={busy != null || !university.email.trim()}
+            loading={busy === "send"}
+            fullWidth
+          />
+          {changing ? (
+            <Button
+              variant="tertiary"
+              size="md"
+              label="Cancel"
+              onPress={university.cancelChange}
+              disabled={busy != null}
+              fullWidth
+            />
+          ) : null}
+        </>
       ) : null}
-      {profileError ? <Text style={styles.errorText}>{profileError}</Text> : null}
+
+      {!step && verified && !changing ? problemText : null}
+      {notice ? <UIText variant="muted">{notice}</UIText> : null}
+
+      {profile?.university_name && !step && !changing ? (
+        <>
+          {verified ? (
+            <Button
+              variant="secondary"
+              size="md"
+              label="Change email"
+              onPress={university.changeEmail}
+              disabled={busy != null}
+              fullWidth
+            />
+          ) : null}
+          <Button
+            variant="tertiary"
+            size="md"
+            label={busy === "remove" ? "Removing…" : "Remove"}
+            onPress={confirmRemove}
+            disabled={busy != null}
+            fullWidth
+          />
+        </>
+      ) : null}
     </>
   );
 }
@@ -394,10 +454,6 @@ export function DeleteAccountPanel({
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
-    rowDivider: {
-      borderTopWidth: 1,
-      borderTopColor: colors.line,
-    },
     headerRow: {
       flexDirection: "row",
       alignItems: "center",
@@ -467,42 +523,6 @@ function createStyles(colors: ThemeColors) {
       fontSize: 14,
       lineHeight: 20,
       fontWeight: "500",
-    },
-    unverifiedText: {
-      color: colors.fgTertiary,
-      fontWeight: "400",
-    },
-    searchSpinner: {
-      position: "absolute",
-      right: 14,
-      top: 34,
-    },
-    universityResults: {
-      overflow: "hidden",
-      marginTop: 6,
-      borderWidth: 1,
-      borderColor: colors.line,
-      borderRadius: radius.xl,
-      backgroundColor: colors.bgSurface,
-    },
-    universityOption: {
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      gap: 2,
-    },
-    universityOptionPressed: {
-      backgroundColor: colors.bgHover,
-    },
-    universityOptionName: {
-      color: colors.fgPrimary,
-      fontSize: 14,
-      lineHeight: 20,
-      fontWeight: "500",
-    },
-    universityOptionMeta: {
-      color: colors.fgTertiary,
-      fontSize: 12,
-      lineHeight: 16,
     },
     fontSample: {
       alignItems: "center",

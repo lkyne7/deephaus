@@ -30,12 +30,16 @@ describe("profile validation", () => {
       email: "student@mit.edu",
       universityDomain: "mit.edu",
     });
-    await expect(resolveUniversityEmail("student@gmail.com")).rejects.toThrow(
-      /recognized university registry/,
-    );
+    await expect(resolveUniversityEmail("student@gmail.com")).rejects.toMatchObject({
+      reason: "personal",
+    });
+    await expect(resolveUniversityEmail("someone@example.com")).rejects.toMatchObject({
+      reason: "unknown",
+      message: expect.stringContaining("example.com"),
+    });
   });
 
-  it("uses canonical registry names and reviewed subdomain overrides", async () => {
+  it("uses canonical registry names for subdomains", async () => {
     await expect(resolveUniversityEmail("student@mcmaster.ca")).resolves.toMatchObject({
       universityName: "McMaster University",
       universityDomain: "mcmaster.ca",
@@ -44,6 +48,31 @@ describe("profile validation", () => {
       universityName: "University of Toronto",
       universityDomain: "utoronto.ca",
     });
+  });
+
+  it("accepts registered universities on the SWOT abuse list, but not their alumni mail", async () => {
+    for (const domain of ["utexas.edu", "psu.edu", "connect.hku.hk", "studio.unibo.it", "unb.ca"]) {
+      await expect(resolveUniversityEmail(`student@${domain}`)).resolves.toBeTruthy();
+    }
+    for (const domain of ["forward.utexas.edu", "alumni.utexas.edu"]) {
+      await expect(resolveUniversityEmail(`someone@${domain}`)).rejects.toMatchObject({
+        reason: "alumni",
+      });
+    }
+  });
+
+  it("refuses alumni addresses", async () => {
+    await expect(resolveUniversityEmail("someone@alumni.utoronto.ca")).rejects.toMatchObject({
+      reason: "alumni",
+    });
+  });
+
+  it("stores one domain for a university, whichever the email uses", async () => {
+    const [student, staff] = await Promise.all([
+      resolveUniversityEmail("student@mylaurier.ca"),
+      resolveUniversityEmail("staff@wlu.ca"),
+    ]);
+    expect(student.universityDomain).toBe(staff.universityDomain);
   });
 
   it("generates six-digit codes and user/email-bound hashes", () => {
