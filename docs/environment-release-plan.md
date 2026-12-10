@@ -2924,3 +2924,28 @@ Release source: `de3d21d5` on `main` (#198, on top of the `2a2d7574` release and
 **Not tested:** signed-in pages on production, the desktop app against this release, and the phone changes on a device.
 
 Rollback reference: web `dpl_86MiapqSD8bJxjUXAZeWKjSgka7q` (source `2a2d7574`, #196).
+
+## December 9, 2026 university verification release
+
+Release source: `e543a8f4` on `main` (#197, on top of the `de3d21d5` release). One migration, `20270104120000_canonical_university_domains.sql`. No PowerSync change, no environment change, no worker redeploy. The phone changes ship with the next phone build.
+
+- **School email list loads on Vercel:** the `jbs-swot-email` package was bundled, so it looked for its data at the build machine's path and carried on with an empty list. It is now in `serverExternalPackages`, and verification stops with an error if the list is empty.
+- **Who is accepted:** every university in the bundled registry, including those the list marks as abused, as before this release. Alumni and forwarding addresses are now refused, and schools known only to the list are now accepted.
+- **One domain per university:** students and staff on different email domains of the same university now share its decks. The migration moves existing rows to the same domain.
+- **Clearer steps:** refused addresses say why, and codes are limited to ten per person per day.
+
+**Validation:**
+- GitHub `checks` passed on #197 (`44f10b13`); the merge commit differs from it only in this file.
+- `pnpm test:launch` passed (vitest 704/704); web vitest 1601/1601; web, phone and e2e typechecks.
+- The whole flow, including Remove, ran locally on web and in the iOS simulator with a stand-in mail server, before the final change to which universities are accepted.
+
+**Staging:** `dpl_86aT2jfCaKrKXs7XSeSbBCogQabR` (source `44f10b13`), aliased to `deephaus-staging.vercel.app`. Migration applied.
+- Signed in: personal, alumni and unknown addresses are refused with their reasons; registered universities pass the lookup and stop at "not available", because staging has no email settings. No list loading errors in the logs.
+
+**Production:** `dpl_GFRjUFmPBPX8CsMBtdry11iXBxKY`, aliased to `www.deephaus.ai`. Migration applied straight after the deploy.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/` and `/pricing` 200.
+- Signed out: the verification routes answer 401; `/settings/university` and `/dashboard` redirect.
+
+**Not tested:** sending a real code by email, signed-in verification on production, and the phone changes on a device.
+
+Rollback reference: web `dpl_HMoBQa721S7Br4iridjEwKjvHxxF` (source `de3d21d5`, #198). The migration can stay in place, but the older code stores the old domains again, so run it again after going forward.
