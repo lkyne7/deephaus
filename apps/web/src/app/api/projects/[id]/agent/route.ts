@@ -38,6 +38,7 @@ import { isValidTimeZone } from "@/lib/exams/time";
 import { createServiceClient } from "@/lib/supabase/server";
 import { invalidateUserStudyCaches } from "@/lib/cache/invalidate";
 import { TURN_KEEP_MS, TURN_PING_MS, TurnRecorder } from "@/lib/create-agent/turns";
+import { drawCardStructures, structureStore } from "@/lib/structures/cards";
 import {
   parseRunSettings,
   startAgentGeneration,
@@ -341,8 +342,8 @@ export const POST = withApiTiming(async function POST(
       const writer: AgentWriter = {
         level: body.qualityLevel,
         // Cards written in chat follow the learned style too; it is looked up once, on first use.
-        write: async (input) =>
-          writeCards({
+        write: async (input) => {
+          const written = await writeCards({
             // The deck's chosen card types, unless the agent's request names one.
             cardTypes: settings.cardTypes,
             ...input,
@@ -350,7 +351,11 @@ export const POST = withApiTiming(async function POST(
             keys,
             signal,
             style: await (learnedStyle ??= loadStyle()),
-          }),
+            structures: true,
+          });
+          // Organic chemistry: structure markers become stored pictures before the cards are shown or saved.
+          return { ...written, cards: await drawCardStructures(written.cards, ["front", "back", "cloze_text", "extra"], structureStore(supabase, userId)) };
+        },
         rewrite: (input) => rewriteCards({ ...input, level: body.qualityLevel, keys, signal }),
         audit: (input) => auditCards({ ...input, level: body.qualityLevel, keys, signal }),
         reserve: async (credits, kind) => {

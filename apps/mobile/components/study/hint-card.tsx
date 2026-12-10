@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { FormulaText } from "@/components/formula-text";
 import { Icon } from "@/components/ui/icon";
 import { SkeletonGroup, SkeletonLine } from "@/components/ui/skeleton";
 import { ShimmerText } from "@/components/ui/shimmer-text";
@@ -92,7 +93,7 @@ export function HintCard({
         <Text style={styles.error}>{error}</Text>
       ) : (
         <>
-          <Text style={styles.hint}>{hints[shown - 1]}</Text>
+          <FormulaText style={styles.hint} text={hints[shown - 1] ?? ""} />
           {shown < hints.length ? (
             <Pressable
               style={styles.more}

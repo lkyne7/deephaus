@@ -14,6 +14,32 @@ describe("texToSvg", () => {
     expect(svg!.depth).toBeGreaterThan(0);
   });
 
+  it("draws chemical formulas and equations", () => {
+    for (const formula of ["\\ce{H2SO4}", "\\ce{N2(g) + 3H2(g) <=> 2NH3(g)}", "\\ce{Fe^3+}", "\\pu{92 kJ mol-1}"]) {
+      const svg = texToSvg(formula);
+      expect(svg, formula).not.toBeNull();
+      // An unknown macro is drawn as its own name in red.
+      expect(svg!.xml, formula).not.toContain("red");
+    }
+    // H2O is three glyphs, not the eight of "\ce{H2O}" spelled out.
+    expect(texToSvg("\\ce{H2O}")!.width).toBeLessThan(3);
+  });
+
+  it("draws a blank set inside a chemical equation", () => {
+    // What formulaInClozeMode hands over for a hidden reagent, product or term.
+    for (const formula of [
+      "\\ce{CH3CH2Br ->[\\text{[...]}] CH3CH2CN}",
+      "\\ce{CH3CHO + HCN -> \\text{[...]}}",
+      "\\ce{N2 + 3H2 <=> 2\\text{[product]}}",
+      "\\Delta G = \\Delta H - \\text{[...]}",
+    ]) {
+      const svg = texToSvg(formula);
+      expect(svg, formula).not.toBeNull();
+      expect(svg!.xml, formula).not.toContain("red");
+      expect(svg!.xml, formula).not.toContain("merror");
+    }
+  });
+
   it("caches by formula and display mode", () => {
     expect(texToSvg("x^2")).toBe(texToSvg("x^2"));
     expect(texToSvg("x^2", true)).not.toBe(texToSvg("x^2", false));

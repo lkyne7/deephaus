@@ -126,7 +126,7 @@ const nextConfig: NextConfig = {
     ? { tsconfigPath: "tsconfig.launch.json" }
     : undefined,
   transpilePackages: ["@deephaus/shared", "@deephaus/llm", "@deephaus/rich-text"],
-  serverExternalPackages: ["pdf-parse", "pdfjs-dist", "pngjs", "@napi-rs/canvas", "sql.js", "ankipack", "@open-spaced-repetition/binding", "mammoth", "jszip", "fzstd", "youtube-transcript", "tesseract.js"],
+  serverExternalPackages: ["pdf-parse", "pdfjs-dist", "pngjs", "@napi-rs/canvas", "sql.js", "ankipack", "@open-spaced-repetition/binding", "mammoth", "jszip", "fzstd", "youtube-transcript", "tesseract.js", "openchemlib"],
   // Required so Vercel ships sql.js's wasm + ankipack's runtime templates with
   // the API routes that build .apkg files, plus the FSRS optimizer's wasi
   // bundle for the /api/fsrs/optimize route.

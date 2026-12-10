@@ -55,6 +55,7 @@
     "music-metadata": "^11.14.0",
     "next": "^15.3.3",
     "node-html-parser": "^8.0.4",
+    "openchemlib": "9.26.0",
     "pdf-parse": "^1.1.1",
     "pdfjs-dist": "^6.0.227",
     "pngjs": "^7.0.0",

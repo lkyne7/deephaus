@@ -12,7 +12,7 @@ import {
   type GenerationStyle,
   type TextChunk,
   MAX_CARDS_PER_JOB,
-  DETAIL_LEVEL_CARDS_PER_1K,
+  cardTargetForText,
   MAX_CLOZE_DELETIONS,
 } from "@deephaus/shared";
 import { buildSystemPrompt, buildUserPrompt, buildTopicSystemPrompt, buildTopicUserPrompt } from "./prompts.js";
@@ -134,6 +134,78 @@ export function decodeEntitiesInMath(text: string): string {
   );
 }
 
+/**
+ * TeX commands that start with n, without the n: what is left after `\nu` or
+ * `\neq` has been read as a line break.
+ */
+const N_COMMAND_TAILS =
+  "eq|abla|eg|otin|ot|leq|geq|less|gtr|mid|parallel|sim|cong|subseteq|supseteq|exists|rightarrow|leftarrow|Rightarrow|Leftarrow|earrow|warrow|atural|olimits|onumber|ormalsize|ewline";
+/** The short ones (`\nu`, `\ne`, `\ni`) could also be a variable on a new line of a display formula. */
+const LOST_N_COMMAND = new RegExp(`\\n(?=(?:${N_COMMAND_TAILS})(?![A-Za-z]))`, "g");
+const LOST_N_COMMAND_INLINE = new RegExp(`\\n(?=(?:u|e|i|${N_COMMAND_TAILS})(?![A-Za-z]))`, "g");
+
+/**
+ * `\text`, `\frac`, `\beta`, `\rightleftharpoons` and `\nu` written with one
+ * backslash inside a JSON string are read as a tab, form feed, backspace,
+ * carriage return or line break followed by the rest of the name ("ext{rate}",
+ * "rac{a}{b}", "ightleftharpoons"). Smaller models do this, most of all in
+ * chemistry (`\rightleftharpoons`, `\text{rate}`, `\times 10^{-5}`). Put the
+ * backslash back.
+ *
+ * A form feed or backspace is never meant in card text. A tab or line break
+ * can be (indented code, a new paragraph), so those change only inside a
+ * formula, and a line break only where the letters after it finish a TeX
+ * command. An inline `$…$` formula never holds a real line break; a display
+ * `$$…$$` one can, so there the one-letter endings are left alone.
+ */
+export function repairLatexEscapes(text: string): string {
+  return restoreBareCommands(repairControlCharacters(text));
+}
+
+const FORMULA = /\$\$[\s\S]+?\$\$|\$(?!\$)[^$]+\$/g;
+/** Commands that take braces and are never the product of single letters: "ce{", not "c·e·{". */
+const BARE_COMMAND = /(?<![\\A-Za-z])(ce|pu|text|mathrm|frac|sqrt)\{/g;
+
+/**
+ * The cheapest model also drops the backslash outright, since "\c" and "\p"
+ * are not JSON escapes at all: "$ce{NaBH4}$", "$pi$", "$Delta H$". KaTeX draws
+ * those without complaint, as italic letters. Put the backslash back for the
+ * commands that cannot be anything else.
+ */
+function restoreBareCommands(text: string): string {
+  if (!text.includes("$")) return text;
+  return text.replace(FORMULA, (math) =>
+    math
+      .replace(BARE_COMMAND, "\\$1{")
+      .replace(/^\$pi\$$/, "$\\pi$")
+      .replace(/(?<![\\A-Za-z])Delta(?= ?[A-Z])/g, "\\Delta"),
+  );
+}
+
+function repairControlCharacters(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  if (!/[\t\f\x08\r\n\x00\x1b]/.test(text)) return text;
+  const out = text
+    // The cheapest model sometimes puts a NUL or a terminal colour reset in front
+    // of a command ("$<NUL>\ce{K+}$", "$<ESC>[0m\ce{AgBr}$"); the card is sound without it.
+    // eslint-disable-next-line no-control-regex
+    .replace(/\x00|\x1b\[[0-9;]*m/g, "")
+    // "\fce{Cl-}" is "\ce{Cl-}" with one wrong escape letter; there is no \fce or \fpu.
+    // eslint-disable-next-line no-control-regex
+    .replace(/\f(?=(?:ce|pu)\{)/g, "\\")
+    // eslint-disable-next-line no-control-regex
+    .replace(/\f(?=[A-Za-z])/g, "\\f")
+    // eslint-disable-next-line no-control-regex
+    .replace(/\x08(?=[A-Za-z])/g, "\\b");
+  if (!out.includes("$")) return out;
+  return out.replace(FORMULA, (math) =>
+    math
+      .replace(/\t(?=[A-Za-z])/g, "\\t")
+      .replace(/\r(?=[A-Za-z])/g, "\\r")
+      .replace(math.startsWith("$$") ? LOST_N_COMMAND : LOST_N_COMMAND_INLINE, "\\n"),
+  );
+}
+
 /** Keep evidence quotes verbatim (only trim edges) so they match the source. */
 function sanitizeSourceQuote(raw: string | null | undefined): string | undefined {
   const quote = raw?.trim();
@@ -164,6 +236,13 @@ function sanitizeCard(
 ): GeneratedCard | null {
   if (card.type !== "basic" && card.type !== "cloze") return null;
   if (!requestedTypes.includes(card.type)) return null;
+  card = {
+    ...card,
+    front: card.front && repairLatexEscapes(card.front),
+    back: card.back && repairLatexEscapes(card.back),
+    clozeText: card.clozeText && repairLatexEscapes(card.clozeText),
+    extra: card.extra && repairLatexEscapes(card.extra),
+  };
   // A control character (a model once answered "$\x1b[?]$") means garbled output.
   if ([card.front, card.back, card.clozeText, card.extra].some((field) => field && CONTROL_CHARACTER.test(field))) return null;
 
@@ -207,6 +286,8 @@ export interface GenerateChunkOptions {
   avoid?: string[];
   /** What adaptive generation learned about the learner and the deck. */
   style?: GenerationStyle | null;
+  /** True when the caller draws structure markers into pictures before saving (organic chemistry). */
+  structures?: boolean;
 }
 
 /** Shape every card model must answer with, in strict structured-output form. */
@@ -255,6 +336,8 @@ export function chunkCardPrompt(
       forceType: opts.forceType,
       cardCountScale: opts.cardCountScale,
       style: opts.style,
+      structures: opts.structures,
+      material: chunk.text,
     }),
     user: buildUserPrompt(chunk, { autoTags, avoid: opts.avoid }),
   };
@@ -271,6 +354,8 @@ export function topicCardPrompt(
       forceType: opts.forceType,
       cardCountScale: opts.cardCountScale,
       style: opts.style,
+      structures: opts.structures,
+      material: topic,
     }),
     user: buildTopicUserPrompt(topic, { autoTags, avoid: opts.avoid }),
   };
@@ -288,8 +373,7 @@ export function chunkGenerationPasses(
 ): GenerateChunkOptions[] {
   const requestedTypes = parseGenerationSettings(settings).cardTypes;
   const estimatedCards = chunks.reduce(
-    (total, chunk) => total + chunk.text.split(/\s+/).filter(Boolean).length / 1000
-      * DETAIL_LEVEL_CARDS_PER_1K[settings.detailLevel], 0,
+    (total, chunk) => total + cardTargetForText(chunk.text, settings.detailLevel), 0,
   );
   const budgetScale = Math.min(1, MAX_CARDS_PER_JOB / Math.max(1, estimatedCards));
   return requestedTypes.length > 1
@@ -403,6 +487,8 @@ export interface ChunkRunHooks {
   passes?: GenerateChunkOptions[];
   /** What adaptive generation learned about the learner and the deck. */
   style?: GenerationStyle | null;
+  /** True when the caller draws structure markers into pictures before saving. */
+  structures?: boolean;
 }
 
 export async function generateCardsFromChunk(
@@ -500,6 +586,7 @@ export async function generateCardsFromChunks(
               ...pass,
               avoid: avoidWithEarlierPasses(hooks.avoidByChunk?.get(chunk.index), chunkResults[index]!),
               style: hooks.style,
+              structures: hooks.structures,
             },
             hooks.deadline,
           );
@@ -592,7 +679,7 @@ export async function generateCardsFromTopic(
   topic: string,
   settings: GenerationSettings,
   config: LlmConfig,
-  opts: { style?: GenerationStyle | null } = {},
+  opts: { style?: GenerationStyle | null; structures?: boolean } = {},
 ): Promise<GenerateFromChunksResult> {
   const trimmed = topic.trim();
   if (!trimmed) {
@@ -612,7 +699,7 @@ export async function generateCardsFromTopic(
       trimmed,
       settings,
       config,
-      { ...pass, avoid: avoidWithEarlierPasses(undefined, allCards), style: opts.style },
+      { ...pass, avoid: avoidWithEarlierPasses(undefined, allCards), style: opts.style, structures: opts.structures },
     );
     if (apiError) apiErrors.push(apiError);
     wrongTypeCount += rejected;

@@ -14,7 +14,7 @@ import {
   type CardMediaDisplaySize,
 } from "@deephaus/shared";
 import { ClozeText } from "@/components/cloze-text";
-import { countAskedClozes } from "@/lib/cloze-segments";
+import { countAskedClozes, formulaInClozeMode } from "@/lib/cloze-segments";
 import { BlockMath } from "@/components/math-formula";
 import { splitMathBlocks } from "@/lib/math-svg";
 import { cardFontStyle, useCardFont } from "@/lib/study/card-font";
@@ -106,7 +106,13 @@ export function RichCardContent({
                   return (
                     <BlockMath
                       key={`m-${partIndex}`}
-                      formula={part.formula}
+                      // A deletion inside the formula is a `[...]` until it is answered.
+                      formula={formulaInClozeMode(part.formula, {
+                        mode: clozeMode,
+                        activeClozeOrd,
+                        studyView,
+                        shownStep: stepping ? () => stepOffset++ < (clozeRevealed ?? 0) : undefined,
+                      })}
                       fontSize={textStyle.fontSize}
                       color={textStyle.color}
                     />

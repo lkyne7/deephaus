@@ -5,8 +5,9 @@ import {
   type GenerationKeys,
   type GenerationModel,
 } from "./generation-models.js";
-import { decodeEntitiesInMath } from "./generate.js";
+import { decodeEntitiesInMath, repairLatexEscapes } from "./generate.js";
 import { CARD_QUALITY_RULES, MARKDOWN_LATEX_RULES, styleGuidanceBlock } from "./prompts.js";
+import { structureRules, subjectNotationRules, subjectRules } from "./subject-rules.js";
 
 /**
  * The Create page assistant's card writer. The assistant itself runs on a
@@ -88,6 +89,8 @@ export interface WriteCardsInput extends WriterBase {
   deckTags?: string[];
   /** What adaptive generation learned about the learner and the deck. */
   style?: GenerationStyle | null;
+  /** True when the caller draws structure markers into pictures before saving. */
+  structures?: boolean;
   /**
    * Web pages the facts in the instructions came from. Each card names the
    * one it relies on, so the deck can link back to it.
@@ -242,7 +245,7 @@ ${CARD_FORMAT}
 ${CARD_QUALITY_RULES}`;
 
 function text(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? decodeEntitiesInMath(value.trim()) : null;
+  return typeof value === "string" && value.trim() ? decodeEntitiesInMath(repairLatexEscapes(value).trim()) : null;
 }
 
 /** Whether some cloze number hides two or more items: only then is one by one worth anything. */
@@ -271,8 +274,20 @@ function parseCards(content: string | undefined): unknown[] | null {
  * what the person asked for this time, so it outranks the learned style the
  * same way a run's instructions do.
  */
-export function writeCardsSystem(style?: GenerationStyle | null): string {
-  return `${WRITE_CARDS_SYSTEM}${styleGuidanceBlock(style)}`;
+export function writeCardsSystem(style?: GenerationStyle | null, material?: string, structures = false): string {
+  return `${WRITE_CARDS_SYSTEM}${subjectRules(material)}${structures ? structureRules(material) : ""}${styleGuidanceBlock(style)}`;
+}
+
+/** Everything in a write request that shows what subject the cards are in. */
+function writeMaterial(input: Pick<WriteCardsInput, "deckName" | "instructions" | "source" | "items">): string {
+  return [
+    input.deckName,
+    input.instructions,
+    ...(input.items ?? []).map((item) => `${item.label} ${item.detail ?? ""}`),
+    input.source?.text,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** The deck's style guide, as a block the writer reads before the request. */
@@ -342,7 +357,7 @@ export async function writeCards(input: WriteCardsInput): Promise<CardWriterResu
   const model = resolveGenerationModel(input.level, input.keys, input.env);
   const count = Math.max(1, Math.min(CARD_WRITER_MAX_CARDS, Math.round(input.count)));
   const response = await requestJson(model, input.keys, {
-    system: writeCardsSystem(input.style),
+    system: writeCardsSystem(input.style, writeMaterial(input), input.structures),
     user: buildWriteCardsUser({ ...input, count }),
     schemaName: "flashcards",
     schema: input.webSources?.length
@@ -393,7 +408,8 @@ export async function rewriteCards(input: RewriteCardsInput): Promise<CardWriter
   const given = input.cards.slice(0, CARD_WRITER_MAX_CARDS);
   const refs = new Set(given.map((card) => card.ref));
   const response = await requestJson(model, input.keys, {
-    system: REWRITE_CARDS_SYSTEM,
+    // Rewrites keep each card's facts and shape, so only the notation rules join.
+    system: `${REWRITE_CARDS_SYSTEM}${subjectNotationRules(input.instructions, JSON.stringify(given))}`,
     user: [`Request: ${input.instructions.trim()}`, styleGuideBlock(input.styleGuide), `Cards:\n${JSON.stringify(given, null, 1)}`]
       .filter(Boolean)
       .join("\n\n"),
@@ -591,7 +607,9 @@ export async function auditCards(input: AuditCardsInput): Promise<CardWriterResu
   const given = input.cards.slice(0, CARD_AUDIT_MAX_CARDS);
   const refs = new Set(given.map((card) => card.ref));
   const response = await requestJson(model, input.keys, {
-    system: `${AUDIT_CARDS_SYSTEM}${input.proposeFixes ? `\n\n${AUDIT_FIX_RULES}\n${MARKDOWN_LATEX_RULES}` : ""}\n\n${CARD_QUALITY_RULES}`,
+    system: `${AUDIT_CARDS_SYSTEM}${input.proposeFixes ? `\n\n${AUDIT_FIX_RULES}\n${MARKDOWN_LATEX_RULES}` : ""}\n\n${CARD_QUALITY_RULES}${
+      input.proposeFixes ? subjectNotationRules(JSON.stringify(given)) : ""
+    }`,
     user: [
       input.focus?.trim() ? `Reviewer's focus: ${input.focus.trim()}` : null,
       input.conventions?.trim() ? `Deck conventions:\n${input.conventions.trim()}` : null,

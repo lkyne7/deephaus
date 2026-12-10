@@ -50,15 +50,15 @@ export function chunkText(text: string, sourcePrefix = "Notes"): TextChunk[] {
   };
 
   for (const paragraph of paragraphs) {
-    const candidate = buffer ? `${buffer}${paragraph}` : paragraph;
+    // Paragraphs keep the blank line between them. Joined end to end, a heading
+    // ran into its first sentence and two display formulas into each other
+    // ("…unchanged.### The Haber process$$…$$$$K_c = …$$").
+    const candidate = buffer.trim() ? `${buffer.trimEnd()}\n\n${paragraph}` : paragraph;
     if (candidate.length > CHUNK_TARGET_CHARS && buffer.trim()) {
       flush();
       buffer = paragraph;
     } else {
       buffer = candidate;
-      if (!buffer.includes("\n\n") && buffer.length < CHUNK_TARGET_CHARS) {
-        buffer += "\n\n";
-      }
     }
   }
 
