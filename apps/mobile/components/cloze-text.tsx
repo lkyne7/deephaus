@@ -252,6 +252,8 @@ export function ClozeText({
   };
 
   const mathColor = flatTextStyle.color ?? colors.fgPrimary;
+  /** Every formula drawn, in the text or in an answer: the deepest sets the room below. */
+  const drawnFormulas: string[] = [];
 
   /** A deletion's answer, with the formatting and any formulas written inside it. */
   const answerNodes = (answer: string, outer: InlineMarks, asAnswer: boolean, key: string) => {
@@ -261,10 +263,12 @@ export function ClozeText({
       return parseSegments(answer).map((part, partIndex) => {
         const partKey = `${key}-${partIndex}`;
         if (part.kind === "math") {
+          const formula = replaceFormulaClozes(part.formula, (span) => span.answer);
+          drawnFormulas.push(formula);
           return (
             <InlineMath
               key={partKey}
-              formula={replaceFormulaClozes(part.formula, (span) => span.answer)}
+              formula={formula}
               fontSize={metrics.fontSize}
               color={asAnswer ? colors.accentInk : mathColor}
             />
@@ -298,7 +302,6 @@ export function ClozeText({
       // Each asked deletion in a formula is a step of its own on a one-by-one card.
       shownStep: stepping ? () => step++ < (clozeRevealed ?? 0) : undefined,
     });
-  const drawnFormulas: string[] = [];
 
   const nodes: ReactNode[] = segments.map((segment, index) => {
     if (segment.kind === "text") return runNode(segment.value, segment.marks, `t-${index}`);

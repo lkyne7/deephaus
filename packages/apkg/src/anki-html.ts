@@ -9,10 +9,12 @@
  * Anki fields are HTML, so we down-convert: block tags become newlines, <img>
  * and `[sound:...]` refs are kept as canonical markers (so media can be
  * rewritten to hosted URLs later), remaining tags are stripped, and entities
- * decoded. Video is dropped. Links to web pages and email addresses become
+ * decoded. Superscripts and subscripts stay, since 10<sup>9</sup> is not 109.
+ * Video is dropped. Links to web pages and email addresses become
  * Markdown links (`[text](url)`); any other anchor keeps only its text.
  */
 import { escapeMarkdownLinkText, markdownLinkDestination, safeLinkHref } from "@deephaus/shared";
+import { Lexer } from "marked";
 
 /** Anki media files are often UUIDs (with or without an image extension). */
 const UUID_MEDIA_FILENAME =
@@ -196,6 +198,36 @@ const LINK_MID = "\u000f";
 const LINK_SKIP = "\u0010";
 const LINK_CLOSE = "\u0011";
 
+/** `<sup>`, `</sup>`, `<sub>` and `</sub>`, carried through tag stripping. */
+const SCRIPT_TAGS: Record<string, string> = {
+  "\u0012": "<sup>",
+  "\u0013": "</sup>",
+  "\u0014": "<sub>",
+  "\u0015": "</sub>",
+};
+const SCRIPT_MARKER = /[\u0012-\u0015]/g;
+
+const MARKDOWN_SYNTAX = /[*_`~[]/g;
+/** Media, formula and bullet markers inside a line, which are not its text. */
+const LINE_MARKERS = /(\u0001[^\u0001]*\u0001|\u0006\d+\u0006|\u0007(?:-|\d+\.))/;
+
+/**
+ * Anki text is not Markdown: `__init__`, `2*3*4` and `# of cells` are what the
+ * card says. A line Markdown would read differently has those characters
+ * escaped. A line with a link is left, as its text is escaped with the link.
+ */
+function escapeMarkdownLine(line: string): string {
+  let out = line.replace(/^([ \t]*)(?=#{1,6}[ \t])/, "$1\\");
+  if (out.search(MARKDOWN_SYNTAX) < 0 || /[\u000e\u0010]/.test(out)) return out;
+  const parts = out.split(LINE_MARKERS);
+  const tokens = Lexer.lexInline(parts.map((part, i) => (i % 2 ? "x" : part)).join(""), { gfm: true });
+  const isAddress = (token: { type: string; raw: string }) => token.type === "link" && !token.raw.startsWith("[");
+  if (tokens.some(isAddress)) return out;
+  if (tokens.every((token) => token.type === "text" || token.type === "escape" || token.type === "html")) return out;
+  out = parts.map((part, i) => (i % 2 ? part : part.replace(MARKDOWN_SYNTAX, "\\$&"))).join("");
+  return out;
+}
+
 /**
  * Anchors marked while the tags were stripped, written back as Markdown links.
  * A link with no text, or whose text is only a formula or media, keeps only
@@ -305,10 +337,12 @@ export function ankiFieldToText(html: string | null | undefined): string {
 
   // List items keep their bullet or number.
   const lists: Array<{ ordered: boolean; count: number }> = [];
-  out = out.replace(/<\s*(\/?)(ul|ol|li)\b[^>]*>/gi, (_m, closing: string, name: string) => {
+  out = out.replace(/<\s*(\/?)(ul|ol|li)\b[^>]*>/gi, (raw, closing: string, name: string) => {
     const tag = name.toLowerCase();
     if (tag !== "li") {
-      if (!closing) lists.push({ ordered: tag === "ol", count: 0 });
+      // "1914. War began" is a list that starts at 1914, not at 1.
+      const start = Number(/\sstart\s*=\s*["']?(\d{1,9})\b/i.exec(raw)?.[1] ?? 1);
+      if (!closing) lists.push({ ordered: tag === "ol", count: start - 1 });
       else lists.pop();
       // A blank line ends the list, so the text after it is not read as its last item.
       return closing ? "\n\n" : "\n";
@@ -333,14 +367,23 @@ export function ankiFieldToText(html: string | null | undefined): string {
   });
   out = out.replace(/<\/a\s*>/gi, LINK_CLOSE);
 
+  // A superscript or subscript stays when it is a plain run of text that opens
+  // and closes inside (or outside) any deletion near it.
+  out = out.replace(/<(sup|sub)\b[^>]*>((?:(?!<\/?(?:sup|sub)\b)[^\n])*)<\/\1\s*>/gi, (_m, tag: string, inner: string) => {
+    const whole = (inner.match(/\{\{c\d+::/g) ?? []).length === (inner.match(/\}\}/g) ?? []).length;
+    if (!whole || !inner.replace(/<[a-z/!][^>]*>|&nbsp;/gi, "").trim()) return inner;
+    return tag.toLowerCase() === "sup" ? `\u0012${inner}\u0013` : `\u0014${inner}\u0015`;
+  });
+
   // Strip every remaining tag (styling, spans, tables …).
-  out = out.replace(/<[^>]+>/g, "");
+  out = out.replace(/<[a-z/!][^>]*>/gi, "");
 
   out = decodeEntities(out);
 
   // A formula is LaTeX, not card markup: set it aside from the escaping below.
   const formulas: string[] = [];
-  out = out.replace(MATH_SPAN, (_m, open: string, formula: string) => {
+  out = out.replace(MATH_SPAN, (_m, open: string, marked: string) => {
+    const formula = marked.replace(SCRIPT_MARKER, "");
     const inline = open === INLINE_MATH_OPEN;
     // An inline formula sits on one line.
     const source = inline ? formula.replace(/\s*\n\s*/g, " ").trim() : formula.trim();
@@ -355,6 +398,7 @@ export function ankiFieldToText(html: string | null | undefined): string {
   out = out.replace(/&(?=#?[a-z0-9]+;)/gi, "&amp;").replace(/<(?=[a-z/!?])/gi, "&lt;");
   // Likewise a `>` that opens a line (`&gt;90%`) would read as a quotation.
   out = out.replace(/^([ \t]*)>/gm, "$1&gt;");
+  out = out.split("\n").map(escapeMarkdownLine).join("\n");
 
   // A bullet sits on the line of its text; one with no text is dropped.
   // Items follow one another line by line, however the HTML was laid out.
@@ -363,7 +407,7 @@ export function ankiFieldToText(html: string | null | undefined): string {
 
   out = out.replace(FORMULA_SPAN, (_m, index: string) => formulas[Number(index)] ?? "");
 
-  out = restoreLinks(out);
+  out = restoreLinks(out).replace(SCRIPT_MARKER, (marker) => SCRIPT_TAGS[marker] ?? "");
 
   // Restore media markers as canonical tags.
   out = out.replace(/\u0001IMG:([^\u0001]*)\u0001/g, (_m, src: string) => `<img src="${src}">`);

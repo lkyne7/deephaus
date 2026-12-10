@@ -449,7 +449,8 @@
   }
 }
 
-@media (max-width: 1040px) and (min-width: 901px) {
+/* Also on a phone, where the space kept for a hidden count leaves no room for the name. */
+@media (max-width: 1040px) and (min-width: 901px), (max-width: 560px) {
   .dhk-row__counts .dh-count[data-zero] {
     display: none;
   }

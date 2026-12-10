@@ -91,6 +91,7 @@ const TAG_ALLOWED_ATTRS: Record<string, Set<string>> = {
   ul: new Set(["data-type"]),
   li: new Set(["data-type", "data-checked"]),
   input: new Set(["type", "checked", "disabled"]),
+  ol: new Set(["start"]),
   th: new Set(["colspan", "rowspan", "colwidth"]),
   td: new Set(["colspan", "rowspan", "colwidth"]),
   annotation: new Set(["encoding"]),
@@ -191,6 +192,7 @@ function sanitizeTag(tagName: string, attrs: string, closing: boolean): string {
     // A link may only go to a web page or an email address.
     if (lowerName === "href" && safeLinkHref(value) == null) continue;
     if (lowerName === "src" && isUnsafeUrl(value, false)) continue;
+    if (lowerName === "start" && !/^\d{1,9}$/.test(value)) continue;
     if (tagName === "img" && lowerName === "data-display-width") {
       imageDisplayWidth = clampImageDisplayWidth(value);
       continue;

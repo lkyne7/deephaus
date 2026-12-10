@@ -46,6 +46,8 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
   const [draft, setDraft] = useState("");
   const [file, setFile] = useState<PickedFile | null>(null);
   const [deck, setDeck] = useState<CreateDeck | null>(null);
+  const deckRef = useRef(deck);
+  deckRef.current = deck;
   const [projects, setProjects] = useState<Project[]>([]);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [options, setOptions] = useState<CreateOptions>(DEFAULT_CREATE_OPTIONS);
@@ -66,6 +68,14 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
         .then(([nextProjects, nextStats]) => {
           setProjects(nextProjects);
           setStats(nextStats);
+          // The chosen deck was deleted on its page or another device: nothing
+          // can be added to it. One only missing from the list (made a moment
+          // ago) is found by asking.
+          const chosen = deckRef.current;
+          if (!chosen || nextProjects.some((project) => project.id === chosen.id)) return;
+          return offlineData.findDeck(chosen.id).then((found) => {
+            if (found.state === "gone" && deckRef.current?.id === chosen.id) setDeck(null);
+          });
         })
         .catch(() => undefined),
     [],

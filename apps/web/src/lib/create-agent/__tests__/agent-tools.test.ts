@@ -193,6 +193,12 @@ describe("find and replace", () => {
     expect(replaceInText("ATP and ATPase", { find: "ATP", replace: "X", matchCase: true }).count).toBe(2);
   });
 
+  it("spells out an abbreviation as written", () => {
+    expect(replaceInText("DNA is copied.", { find: "DNA", replace: "deoxyribonucleic acid" }).text).toBe(
+      "deoxyribonucleic acid is copied.",
+    );
+  });
+
   it("copies a capital first letter", () => {
     expect(matchCasing("Heart", "cardiac muscle")).toBe("Cardiac muscle");
     expect(matchCasing("heart", "Cardiac")).toBe("Cardiac");

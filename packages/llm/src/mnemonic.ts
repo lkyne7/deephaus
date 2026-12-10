@@ -205,7 +205,7 @@ function answerItems(card: MnemonicCardInput["card"]): string[] {
     text = card.back ?? card.extra ?? "";
   }
   return text
-    .replace(/<[^>]+>/g, "")
+    .replace(/<[a-z/!][^>]*>/gi, "")
     .replace(/[*_`#>$\\]/g, "")
     .split(/[\n,;/]+|\band\b/)
     .map((w) => w.trim())
@@ -219,7 +219,7 @@ function topicText(card: MnemonicCardInput["card"]): string {
     card.type === "cloze"
       ? (card.cloze_text ?? "").replace(/\{\{c\d+::([^}:]+)(?:::[^}]*)?\}\}/g, "$1")
       : (card.front ?? "");
-  return raw.replace(/<[^>]+>/g, "").replace(/[*_`#>$\\]/g, "").replace(/\s+/g, " ").trim().replace(/[?.!:]+$/, "");
+  return raw.replace(/<[a-z/!][^>]*>/gi, "").replace(/[*_`#>$\\]/g, "").replace(/\s+/g, " ").trim().replace(/[?.!:]+$/, "");
 }
 
 /**

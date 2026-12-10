@@ -89,15 +89,41 @@ function plural(count: number, unit: string): string {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
-/** "in 12 days", "in 5 hours", "in under an hour", "3 days ago". */
-export function examCountdown(examAt: string, now: number = Date.now()): string {
+/** Midnight (as UTC) of a moment's calendar day in a time zone, for counting days between dates. */
+function calendarDay(ms: number, timeZone?: string): number {
+  const read = (zone?: string) => {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      ...(zone ? { timeZone: zone } : {}),
+    }).formatToParts(new Date(ms));
+    const part = (type: string) => Number(parts.find((entry) => entry.type === type)?.value);
+    return Date.UTC(part("year"), part("month") - 1, part("day"));
+  };
+  try {
+    return read(timeZone);
+  } catch {
+    return read();
+  }
+}
+
+/**
+ * "in 12 days", "in 5 hours", "in under an hour", "3 days ago". Days are
+ * calendar days in the exam's own zone, as on the web: an exam on the 20th is
+ * 10 days away all through the 10th.
+ */
+export function examCountdown(examAt: string, now: number = Date.now(), timeZone?: string): string {
   const ms = Date.parse(examAt) - now;
   if (!Number.isFinite(ms)) return "";
   const ahead = Math.abs(ms);
   let span: string;
   if (ahead < HOUR_MS) span = ms > 0 ? "under an hour" : "less than an hour";
   else if (ahead < DAY_MS) span = plural(Math.floor(ahead / HOUR_MS), "hour");
-  else span = plural(Math.floor(ahead / DAY_MS), "day");
+  else {
+    const days = Math.abs(calendarDay(now + ms, timeZone) - calendarDay(now, timeZone)) / DAY_MS;
+    span = plural(Math.max(1, Math.round(days)), "day");
+  }
   return ms > 0 ? `in ${span}` : `${span} ago`;
 }
 

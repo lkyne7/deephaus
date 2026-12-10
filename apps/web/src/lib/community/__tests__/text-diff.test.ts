@@ -8,6 +8,7 @@ describe("plainText", () => {
     );
     expect(plainText('<img src="x.png">Heart')).toBe("[image] Heart");
     expect(plainText(null)).toBe("");
+    expect(plainText("2\\*3 is &#61;&#61; \\[six\\]")).toBe("2*3 is == [six]");
   });
 });
 

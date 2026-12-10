@@ -80,7 +80,7 @@ export function inboxTitle(entry: InboxEntry): string {
     case "mention":
       return `${who(entry)} mentioned you`;
     default:
-      return `${who(entry)} replied`;
+      return entry.data.new_thread ? `${who(entry)} started a discussion` : `${who(entry)} replied`;
   }
 }
 

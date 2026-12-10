@@ -47,6 +47,8 @@ export default function ImportDeckScreen() {
   const [quizletImporting, setQuizletImporting] = useState(false);
   const [quizletResult, setQuizletResult] = useState<QuizletImportResponse | null>(null);
   const [checkingImport, setCheckingImport] = useState(false);
+  /** The file just sent, until it or an option changes: importing it again would make every deck twice. */
+  const [sentUri, setSentUri] = useState<string | null>(null);
 
   const headerInset = useHeaderInset();
   const scrollRef = useRef<ScrollView>(null);
@@ -66,6 +68,11 @@ export default function ImportDeckScreen() {
   const result = mode === "anki" ? importTask?.ankiResult ?? null : quizletResult;
   const importing =
     mode === "anki" ? importTask?.status === "running" || checkingImport : quizletImporting;
+
+  const alreadyImported =
+    mode === "anki"
+      ? file !== null && file.uri === sentUri && importTask?.status === "ready"
+      : quizletResult !== null;
 
   async function pickFile() {
     const picked = await DocumentPicker.getDocumentAsync({
@@ -96,6 +103,7 @@ export default function ImportDeckScreen() {
         Alert.alert("Could not read file", "Try exporting the Quizlet set again.");
       }
     }
+    setSentUri(null);
     setFile({
       uri: asset.uri,
       name: asset.name,
@@ -116,6 +124,7 @@ export default function ImportDeckScreen() {
         const stillGoing = await recheckTask(importTask.id).finally(() => setCheckingImport(false));
         if (stillGoing) return;
       }
+      setSentUri(file.uri);
       startAnkiImport(file.uri, file.name, {
         deckName: combineName.trim() || undefined,
         scheduling: keepScheduling,
@@ -222,7 +231,9 @@ export default function ImportDeckScreen() {
           </Text>
           <Text style={styles.dropzoneSub}>
             {file && file.size != null
-              ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+              ? file.size < 1024 * 1024
+                ? `${Math.max(1, Math.round(file.size / 1024))} KB`
+                : `${(file.size / (1024 * 1024)).toFixed(1)} MB`
               : mode === "anki"
                 ? `Anki / AnkiDroid export · up to ${MAX_GB} GB`
                 : ".txt, .tsv, or .csv · up to 5 MB"}
@@ -240,7 +251,10 @@ export default function ImportDeckScreen() {
               </View>
               <Switch
                 value={keepScheduling}
-                onValueChange={setKeepScheduling}
+                onValueChange={(keep) => {
+                  setKeepScheduling(keep);
+                  if (alreadyImported) setSentUri(null);
+                }}
                 trackColor={{ false: colors.bgActive, true: colors.accent }}
                 thumbColor={colors.white}
               />
@@ -256,7 +270,10 @@ export default function ImportDeckScreen() {
               <Field
                 leadingIcon="folder"
                 value={combineName}
-                onChangeText={setCombineName}
+                onChangeText={(value) => {
+                  setCombineName(value);
+                  if (alreadyImported) setSentUri(null);
+                }}
                 onFocus={() => revealField("combine")}
                 placeholder="Leave blank to keep Anki deck names"
               />
@@ -296,7 +313,10 @@ export default function ImportDeckScreen() {
               <Field
                 leadingIcon="folder"
                 value={quizletName}
-                onChangeText={setQuizletName}
+                onChangeText={(value) => {
+                  setQuizletName(value);
+                  setQuizletResult(null);
+                }}
                 onFocus={() => revealField("name")}
                 placeholder="Quizlet import"
               />
@@ -317,7 +337,7 @@ export default function ImportDeckScreen() {
           leadingIcon="upload"
           loading={importing}
           disabled={
-            importing || (mode === "anki" ? !file : !quizletText.trim())
+            importing || alreadyImported || (mode === "anki" ? !file : !quizletText.trim())
           }
           onPress={() => void runImport()}
           fullWidth
@@ -372,7 +392,7 @@ export default function ImportDeckScreen() {
               )}
               {(result.occlusionShapesSkipped ?? 0) > 0 && (
                 <Text style={styles.stat}>
-                  {result.occlusionShapesSkipped} occlusion masks above group 9 left out
+                  {result.occlusionShapesSkipped} occlusion masks above group 99 left out
                 </Text>
               )}
               {result.fsrsPresetsApplied > 0 && (

@@ -26,6 +26,11 @@ describe("savedBackgroundTasks", () => {
     expect(savedBackgroundTasks([{ ...base, kind: "anki-import" } as BackgroundTask], now)).toEqual([]);
   });
 
+  it("keeps the offer to continue a run that ended short", () => {
+    const [saved] = savedBackgroundTasks([{ ...base, status: "ready", continueJobId: "job-1" }], now);
+    expect(saved?.continueJobId).toBe("job-1");
+  });
+
   it("forgets runs that are long over", () => {
     const old = { ...base, status: "ready" as const, createdAt: now - 7 * 60 * 60 * 1000 };
     expect(savedBackgroundTasks([old], now)).toEqual([]);

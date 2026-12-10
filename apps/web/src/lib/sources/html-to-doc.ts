@@ -80,7 +80,14 @@ function collectBlock(node: ParsedNode, out: JSONContent[]): void {
     }
     case "br":
       return;
-    case "table":
+    case "table": {
+      const caption = node.childNodes.find((child) => isElement(child) && tagName(child) === "caption");
+      const inline = caption ? collectInline(caption, []) : [];
+      if (inline.length) out.push({ type: "paragraph", content: inline });
+      const rows = tableRows(node);
+      if (rows.length) out.push({ type: "table", content: rows });
+      return;
+    }
     case "div":
     case "section":
     case "article": {
@@ -92,6 +99,44 @@ function collectBlock(node: ParsedNode, out: JSONContent[]): void {
       if (inline.length) out.push({ type: "paragraph", content: inline });
     }
   }
+}
+
+/** A table's rows, leaving out those of a table inside one of its cells. */
+function tableRows(node: ParsedElement): JSONContent[] {
+  const rows: JSONContent[] = [];
+  for (const child of node.childNodes) {
+    if (!isElement(child)) continue;
+    const tag = tagName(child);
+    if (tag === "thead" || tag === "tbody" || tag === "tfoot") rows.push(...tableRows(child));
+    if (tag !== "tr") continue;
+    const cells = child.childNodes.flatMap((cell): JSONContent[] => {
+      if (!isElement(cell)) return [];
+      const cellTag = tagName(cell);
+      if (cellTag !== "td" && cellTag !== "th") return [];
+      const attrs = { colspan: cellSpan(cell, "colspan"), rowspan: cellSpan(cell, "rowspan") };
+      return [{ type: cellTag === "th" ? "tableHeader" : "tableCell", attrs, content: cellBlocks(cell) }];
+    });
+    if (cells.length) rows.push({ type: "tableRow", content: cells });
+  }
+  return rows;
+}
+
+function cellSpan(cell: ParsedElement, name: "colspan" | "rowspan"): number {
+  const value = Number(cell.getAttribute(name));
+  return Number.isInteger(value) && value > 1 && value <= 100 ? value : 1;
+}
+
+/** What a cell holds: its own blocks, or its text as one paragraph. */
+function cellBlocks(cell: ParsedElement): JSONContent[] {
+  const blocks: JSONContent[] = [];
+  if (cell.childNodes.some((child) => isElement(child) && BLOCK_TAGS.has(tagName(child)))) {
+    for (const child of cell.childNodes) collectBlock(child, blocks);
+  } else {
+    const inline = collectInline(cell, []);
+    if (inline.length) blocks.push({ type: "paragraph", content: inline });
+    blocks.push(...directImages(cell));
+  }
+  return blocks.length ? blocks : [{ type: "paragraph" }];
 }
 
 function buildList(node: ParsedElement, type: "bulletList" | "orderedList"): JSONContent | null {
@@ -112,6 +157,13 @@ function buildList(node: ParsedElement, type: "bulletList" | "orderedList"): JSO
   }
   return items.length ? { type, content: items } : null;
 }
+
+/** Elements that start a line of their own. */
+const BLOCK_TAGS = new Set(
+  "address article aside blockquote caption center dd details div dl dt figcaption figure footer h1 h2 h3 h4 h5 h6 header li main ol p pre section summary table tbody td tfoot th thead tr ul".split(
+    " ",
+  ),
+);
 
 type InlineOptions = { skipNestedLists?: boolean };
 
@@ -141,8 +193,21 @@ function collectInline(
 
   const nextMarks = withMark(marks, node);
   const out: JSONContent[] = [];
+  let afterBlock = false;
   for (const child of node.childNodes) {
-    out.push(...collectInline(child, nextMarks, options));
+    const block = isElement(child) && BLOCK_TAGS.has(tagName(child));
+    const inner = collectInline(child, nextMarks, options);
+    if (!inner.some((item) => item.type !== "text" || item.text?.trim())) {
+      // The spaces between two blocks are only layout.
+      if (!block && !afterBlock) out.push(...inner);
+      continue;
+    }
+    // Two blocks inside one paragraph ("<li><p>a</p><p>b</p></li>") keep to their own lines.
+    if ((block || afterBlock) && out.length && out[out.length - 1]!.type !== "hardBreak" && inner[0]!.type !== "hardBreak") {
+      out.push({ type: "hardBreak" });
+    }
+    out.push(...inner);
+    afterBlock = block;
   }
   return out;
 }
@@ -150,14 +215,19 @@ function collectInline(
 function withMark(marks: JSONContent["marks"], node: ParsedElement): JSONContent["marks"] {
   const tag = tagName(node);
   const base = marks ? [...marks] : [];
-  if (tag === "strong" || tag === "b") base.push({ type: "bold" });
-  else if (tag === "em" || tag === "i") base.push({ type: "italic" });
-  else if (tag === "u") base.push({ type: "underline" });
-  else if (tag === "s" || tag === "strike" || tag === "del") base.push({ type: "strike" });
-  else if (tag === "code") base.push({ type: "code" });
+  // The editor allows each mark once, and none beside code.
+  if (base.some((mark) => mark.type === "code")) return base;
+  if (tag === "code") return [{ type: "code" }];
+  const add = (mark: (typeof base)[number]) => {
+    if (!base.some((existing) => existing.type === mark.type)) base.push(mark);
+  };
+  if (tag === "strong" || tag === "b") add({ type: "bold" });
+  else if (tag === "em" || tag === "i") add({ type: "italic" });
+  else if (tag === "u") add({ type: "underline" });
+  else if (tag === "s" || tag === "strike" || tag === "del") add({ type: "strike" });
   else if (tag === "a") {
     const href = node.getAttribute("href");
-    if (href) base.push({ type: "link", attrs: { href } });
+    if (href) add({ type: "link", attrs: { href } });
   }
   return base;
 }

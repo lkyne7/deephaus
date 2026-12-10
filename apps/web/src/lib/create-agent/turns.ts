@@ -156,22 +156,25 @@ export async function readTurn(
   turnId: string,
   after: number,
 ): Promise<AgentTurnPoll | null> {
-  const { data: turn } = await db
+  const { data: turn, error: turnError } = await db
     .from("agent_turns")
     .select("id, status, message, created_at, updated_at")
     .eq("id", turnId)
     .eq("project_id", projectId)
     .maybeSingle();
+  // A read that failed is not a turn that's gone: the client tries again.
+  if (turnError) throw new Error(turnError.message);
   if (!turn) return null;
   // The status is read before the events, so a finished turn's last events are always included.
   const status = turnStatus(turn as TurnRow);
-  const { data: rows } = await db
+  const { data: rows, error: rowsError } = await db
     .from("agent_turn_events")
     .select("first_seq, events")
     .eq("turn_id", turnId)
     .gt("last_seq", after)
     .order("first_seq", { ascending: true })
     .limit(TURN_POLL_MAX_ROWS);
+  if (rowsError) throw new Error(rowsError.message);
   const read = eventsAfter(rows ?? [], after);
   return {
     id: turn.id as string,

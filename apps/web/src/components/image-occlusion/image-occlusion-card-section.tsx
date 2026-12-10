@@ -100,13 +100,19 @@ export function ImageOcclusionCardSection({
   const [backExtra, setBackExtra] = useState(() => back ?? "");
   const [expanded, setExpanded] = useState(false);
 
-  const lastEmittedRef = useRef<string | null>(null);
-  const userEditRef = useRef(false);
   const cardIdRef = useRef(cardId);
+  // `onChange` writes to whichever card the panel shows, so an upload or a
+  // detection that ends after this card was closed must not call it.
+  const openRef = useRef(true);
+  useEffect(() => {
+    openRef.current = true;
+    return () => {
+      openRef.current = false;
+    };
+  }, []);
 
   const emit = useCallback(
     (next: ImageOcclusionData, nextHeader = header, nextBack = backExtra) => {
-      lastEmittedRef.current = JSON.stringify(next);
       onChangeRef.current({
         type: "image-occlusion",
         front: buildOcclusionCardFront(next.imageUrl, nextHeader),
@@ -121,7 +127,6 @@ export function ImageOcclusionCardSection({
     const isNewCard = cardIdRef.current !== cardId;
     if (isNewCard) {
       cardIdRef.current = cardId;
-      userEditRef.current = false;
       const nextData = occlusionDataFromProps(occlusionData, imageUrl);
       setData(nextData);
       setHeader(occlusionHeaderFromFront(front));
@@ -129,47 +134,30 @@ export function ImageOcclusionCardSection({
       setDetectError(null);
       setUploadError(null);
       setExpanded(false);
-      lastEmittedRef.current = nextData ? JSON.stringify(nextData) : null;
       return;
     }
-    if (userEditRef.current) return;
 
     const nextData = occlusionDataFromProps(occlusionData, imageUrl);
     setData((prev) => (occlusionDataEqual(prev, nextData) ? prev : nextData));
-    if (nextData) {
-      lastEmittedRef.current = JSON.stringify(nextData);
-    }
     const nextHeader = occlusionHeaderFromFront(front);
     setHeader((prev) => (prev === nextHeader ? prev : nextHeader));
   }, [cardId, occlusionData, imageUrl, front, back]);
 
-  const handleEditorChange = useCallback((next: ImageOcclusionData) => {
-    userEditRef.current = true;
-    setData(next);
-  }, []);
+  // Sent on at once: the card's auto-save already waits, and an edit held back
+  // here was lost when another card was opened straight after it.
+  const handleEditorChange = useCallback(
+    (next: ImageOcclusionData) => {
+      setData(next);
+      emit(next);
+    },
+    [emit],
+  );
 
   const editor = useOcclusionEditor(data, handleEditorChange);
-
-  useEffect(() => {
-    if (!data || !userEditRef.current) return;
-
-    const serialized = JSON.stringify(data);
-    if (serialized === lastEmittedRef.current) {
-      userEditRef.current = false;
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      userEditRef.current = false;
-      emit(data);
-    }, 280);
-    return () => clearTimeout(timer);
-  }, [data, emit]);
 
   const applyUploadedImage = useCallback(
     (url: string) => {
       const next: ImageOcclusionData = { imageUrl: url, rects: [], ...(data?.mode ? { mode: data.mode } : {}) };
-      userEditRef.current = false;
       setData(next);
       setUploadError(null);
       setDetectError(null);
@@ -201,6 +189,7 @@ export function ImageOcclusionCardSection({
           throw new Error(body?.error ?? "Upload failed");
         }
         const body = (await res.json()) as { url: string };
+        if (!openRef.current) return;
         applyUploadedImage(body.url);
       } catch (cause) {
         setUploadError(cause instanceof Error ? cause.message : "Upload failed");
@@ -255,11 +244,9 @@ export function ImageOcclusionCardSection({
         return;
       }
       const body = (await res.json()) as { occlusion_data: ImageOcclusionData; added?: number; engine?: "model" | "ocr" };
-      // The route has already saved the result; record it here without re-saving.
-      userEditRef.current = false;
-      lastEmittedRef.current = JSON.stringify(body.occlusion_data);
+      // The route has already saved the result, so a card closed meanwhile has it.
+      if (!openRef.current) return;
       editor.applyDetection(body.occlusion_data, body.added ?? body.occlusion_data.rects.length, body.engine);
-      emit(body.occlusion_data);
     } catch {
       setDetectError("Detect labels failed. Check your connection and try again.");
     } finally {

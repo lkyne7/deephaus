@@ -15,6 +15,7 @@ import { Newsreader_400Regular_Italic } from "@expo-google-fonts/newsreader/400R
 import { Newsreader_600SemiBold } from "@expo-google-fonts/newsreader/600SemiBold";
 import { Newsreader_600SemiBold_Italic } from "@expo-google-fonts/newsreader/600SemiBold_Italic";
 import { forwardRef, useEffect, useRef, type Ref } from "react";
+import { addKatexFonts } from "@/components/katex-fonts";
 import "katex/dist/katex.min.css";
 import "./rich-field.css";
 import type {
@@ -168,6 +169,7 @@ function applyTheme(theme: RichFieldTheme) {
   root.style.setProperty("--dh-type-line", `${theme.type.lineHeight}px`);
   root.style.setProperty("--dh-type-color", theme.type.color);
   if (theme.type.family === "serif") loadNewsreader();
+  addKatexFonts();
 }
 
 function buildExtensions(placeholder: string, clozeEnabled: boolean): Extensions {
@@ -189,6 +191,11 @@ const RichField = forwardRef<RichFieldHandle, Props>(function RichField(props, r
   propsRef.current = props;
   const emittedRef = useRef<string[]>([]);
   const appliedRef = useRef<string | null>(null);
+  // The text as the editor itself last wrote it. Tiptap also reports an update
+  // when typing is switched on or off, and the editor can spell a card
+  // differently from how it is stored, so comparing with the stored text would
+  // save an edit nobody made.
+  const writtenRef = useRef<string | null>(null);
   const frameRef = useRef<number | null>(null);
 
   function scheduleState() {
@@ -226,8 +233,8 @@ const RichField = forwardRef<RichFieldHandle, Props>(function RichField(props, r
       },
       onUpdate: ({ editor: current }) => {
         const markdown = richTextToMarkdown(current.getJSON());
-        const last = emittedRef.current[emittedRef.current.length - 1] ?? appliedRef.current;
-        if (markdown !== last) {
+        if (markdown !== writtenRef.current) {
+          writtenRef.current = markdown;
           emittedRef.current.push(markdown);
           if (emittedRef.current.length > ECHO_HISTORY) emittedRef.current.shift();
           void propsRef.current.onChange(markdown);
@@ -239,6 +246,7 @@ const RichField = forwardRef<RichFieldHandle, Props>(function RichField(props, r
       onBlur: scheduleState,
     });
     appliedRef.current = propsRef.current.value;
+    writtenRef.current = richTextToMarkdown(editor.getJSON());
     editorRef.current = editor;
 
     // Tapping a formula opens the native prompt; the node itself is not editable.
@@ -285,6 +293,7 @@ const RichField = forwardRef<RichFieldHandle, Props>(function RichField(props, r
     if (value === appliedRef.current || emittedRef.current.includes(value)) return;
     appliedRef.current = value;
     editor.commands.setContent(markdownToRichTextJson(value), false);
+    writtenRef.current = richTextToMarkdown(editor.getJSON());
     scheduleState();
   }, [value]);
 

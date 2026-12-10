@@ -22,7 +22,7 @@ registerHooks({
     }
   },
 });
-const { browseLocalCardTargets } = await import("../dist/queries/browse.js");
+const { browseLocalCards, browseLocalCardTargets } = await import("../dist/queries/browse.js");
 
 function replica() {
   const db = sqliteDb();
@@ -63,6 +63,26 @@ test("select all honours deck, tag, search and state filters", async () => {
   assert.deepEqual((await browseLocalCardTargets(db, { q: "valve" })).ids, ["a3"]);
   assert.deepEqual((await browseLocalCardTargets(db, { state: "suspended" })).ids, ["a2"]);
   assert.deepEqual((await browseLocalCardTargets(db, { state: "active" })).ids, ["a1", "a3", "b1"]);
+});
+
+test("select all and the list keep to one source, run or set of cards", async () => {
+  const db = replica();
+  db.insert("sources", { id: "s-a2", project_id: "deck-a", user_id: "u" });
+  db.insert("generation_jobs", { id: "j-a2", source_id: "s-a2" });
+  db.insert("cards", { id: "a4", job_id: "j-a2", type: "basic", front: "a4", sort_order: 3, tags: "[]" });
+  const both = async (params) => {
+    const { ids } = await browseLocalCardTargets(db, { deck_id: "deck-a", ...params });
+    const page = await browseLocalCards(db, { deck_id: "deck-a", ...params });
+    assert.deepEqual(page.cards.map((card) => card.id), ids);
+    assert.equal(page.total, ids.length);
+    return ids;
+  };
+  assert.deepEqual(await both({ source_id: "s-a2" }), ["a4"]);
+  assert.deepEqual(await both({ job_ids: ["j-a2"] }), ["a4"]);
+  assert.deepEqual(await both({ card_ids: ["a1", "a3"] }), ["a1", "a3"]);
+  // A run and single cards together: either one, still inside the deck.
+  assert.deepEqual(await both({ job_ids: ["j-a2"], card_ids: ["a1", "b1"] }), ["a1", "a4"]);
+  assert.deepEqual(await both({ source_id: "s-a2", card_ids: ["a1", "a4"] }), ["a4"]);
 });
 
 test("select all past the limit says it was cut short", async () => {

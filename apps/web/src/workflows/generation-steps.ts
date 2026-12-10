@@ -1,7 +1,7 @@
 import { getStepMetadata } from "workflow";
 import { claimPendingJob, prepareNextGenerationJob } from "@/lib/jobs/generation-chain";
 import { isJobTerminal } from "@/lib/jobs/limits";
-import { processGenerationJob } from "@/lib/jobs/processor";
+import { closeInterruptedJob, processGenerationJob } from "@/lib/jobs/processor";
 import type { GenerationRunState } from "@/lib/jobs/run-state";
 import type { StepOptions } from "@/lib/jobs/run-steps";
 import { createServiceClient } from "@/lib/supabase/server";
@@ -67,7 +67,7 @@ export async function closeGenerationJob(
   "use step";
   console.warn(`[generation] job ${jobId}: step ${resume?.step ?? 0} failed in every try; closing the run`);
   if (!resume) {
-    await markJobFailed(jobId, "Generation was interrupted before any cards were written. Try again.");
+    await closeInterruptedJob(jobId, createServiceClient());
     return;
   }
   await processGenerationJob(jobId, createServiceClient(), { ...options, resume, finish: true });

@@ -146,12 +146,13 @@ export function replaceFormulaClozes(formula: string, replace: (span: ClozeSpan)
   return out + formula.slice(from);
 }
 
-/** `text` made safe to sit inside a formula's `\text{…}`: the blank's `[...]` or hint. */
+/**
+ * `text` made safe to sit inside a formula's `\text{…}`: the blank's `[...]` or hint.
+ * For MathJax, which unlike the web's KaTeX draws `%`, `_`, `&`, `#`, `^` and `~` there
+ * as they are and would show an escape's backslash (`5\%`).
+ */
 export function texText(text: string): string {
-  return text
-    .replace(/\\/g, "\\textbackslash ")
-    .replace(/[{}_%&#$]/g, (ch) => `\\${ch}`)
-    .replace(/[\^~]/g, (ch) => `\\${ch}{}`);
+  return text.replace(/[\\{}$]/g, (ch) => `\\${ch}`);
 }
 
 export type ClozeMode = "hidden" | "revealed" | "plain" | "list";

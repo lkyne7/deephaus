@@ -453,7 +453,7 @@ export default function CreateExamScreen() {
                         {deckDisplayName(deck.name)}
                       </Text>
                       <Text style={styles.helper}>
-                        {deck.card_count} card{deck.card_count === 1 ? "" : "s"}
+                        {deck.card_count.toLocaleString()} card{deck.card_count === 1 ? "" : "s"}
                       </Text>
                     </View>
                     {active && <Icon name="check" size={20} color={colors.accent} />}

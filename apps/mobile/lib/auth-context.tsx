@@ -72,6 +72,15 @@ function captureFirstSignIn(user: User | null) {
   }
 }
 
+/**
+ * Where signing in leads: setup for a new account, Home for the rest. The
+ * sign-in screen redirects the same way as soon as the session arrives, and
+ * this runs after it, so a plain "/home" here would take setup away again.
+ */
+function openSignedIn(user: User | null | undefined) {
+  router.replace(user ? signedInHref(user) : "/home");
+}
+
 async function handleAuthCallback(
   url: string,
 ): Promise<"login" | "recovery" | null> {
@@ -192,12 +201,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           router.replace("/auth/reset-password");
           return;
         }
-        // A new account sets up first, as the sign-in screen sends it.
         const {
           data: { session: linked },
         } = await supabase.auth.getSession();
         if (!mounted) return;
-        router.replace(linked ? signedInHref(linked.user) : "/home");
+        openSignedIn(linked?.user);
       } catch {
         if (mounted) {
           router.replace("/");
@@ -268,7 +276,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const result = await verifyEmailCode(email, code);
     if ("error" in result) return result.error;
     captureFirstSignIn(result.user);
-    router.replace("/home");
+    openSignedIn(result.user);
     return null;
   }, []);
 
@@ -296,7 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (native.status === "signed-in") {
         captureFirstSignIn(native.user);
         await recordTermsAcceptance(supabase, native.user);
-        router.replace("/home");
+        openSignedIn(native.user);
         return null;
       }
 
@@ -324,7 +332,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const outcome = await handleAuthCallback(result.url);
         if (!outcome) return "Sign in could not be completed.";
-        router.replace("/home");
+        const {
+          data: { session: signedIn },
+        } = await supabase.auth.getSession();
+        openSignedIn(signedIn?.user);
         return null;
       } catch (callbackError) {
         return callbackError instanceof Error

@@ -119,6 +119,19 @@
   border-radius: 9px;
 }
 
+/* On a phone the title and its button share one short line. */
+@media (max-width: 480px) {
+  .dh-bench-head .dh-title {
+    font-size: 28px;
+  }
+  .dh-bench-head .btn {
+    padding: 0 10px;
+  }
+  .dh-bench-head .btn:not([aria-label]) > i {
+    display: none;
+  }
+}
+
 .dh-bench-search {
   margin-bottom: 10px;
 }

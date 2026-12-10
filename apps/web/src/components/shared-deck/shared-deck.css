@@ -181,6 +181,9 @@
   color: var(--fg-quaternary);
 }
 
+/* A long username wraps instead of pushing the label beside it off the edge. */
+.dh-sd-person > .dh-sd-muted { min-width: 0; overflow-wrap: anywhere; }
+
 .dh-sd-person {
   display: flex;
   align-items: center;

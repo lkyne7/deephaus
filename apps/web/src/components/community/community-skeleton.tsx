@@ -3,10 +3,10 @@ import { SkeletonBar } from "@/components/ui/skeleton-bars";
 import "@/components/workbench/workbench.css";
 import "@/components/community/community.css";
 
-/** Page frame for the states shown before the deck list exists. */
+/** Page frame for when there is no deck list (offline, or it failed to load), and so nothing for the panel. */
 export function CommunityFrame({ children }: { children: ReactNode }) {
   return (
-    <div className="dh-bench dh-community">
+    <div className="dh-bench dh-community" data-panel="closed">
       <div className="dh-bench-main">
         <div className="dh-bench-top">
           <div className="dh-bench-head">
@@ -15,7 +15,6 @@ export function CommunityFrame({ children }: { children: ReactNode }) {
         </div>
         <div className="dh-bench-list">{children}</div>
       </div>
-      <aside className="dh-panel dh-panel--float dh-bench-panel" aria-hidden />
     </div>
   );
 }

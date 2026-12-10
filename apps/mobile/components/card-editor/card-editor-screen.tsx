@@ -59,7 +59,7 @@ function toDraft(card: BrowseCardRow): CardEditorDraft {
 /** True when a field holds no text and no media, ignoring empty markup. */
 function isBlankField(value: string): boolean {
   if (/<img|\[sound:|\[image|\[audio/i.test(value)) return false;
-  return value.replace(/<[^>]*>/g, "").replace(/&nbsp;/gi, " ").trim() === "";
+  return value.replace(/<[a-z/!][^>]*>/gi, "").replace(/&nbsp;/gi, " ").trim() === "";
 }
 
 function isBlankDraft(draft: CardEditorDraft): boolean {

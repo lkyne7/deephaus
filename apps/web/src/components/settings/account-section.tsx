@@ -7,10 +7,14 @@ import type { SettingsAccount } from "@/components/settings/settings-context";
 import { SettingsLoadingState, type SettingsProfile } from "@/components/settings/settings-shell";
 import { clearAccountCaches } from "@/lib/auth/sign-out-cleanup";
 import { releaseThisDeviceBeforeSignOut } from "@/lib/notifications/client";
+import { prepareImageForUpload } from "@/lib/sources/prepare-image";
 import {
   teardownPowerSync,
   waitForPowerSyncUploads,
 } from "@/lib/offline/db";
+
+/** The host refuses a request over 4.5 MB before the route sees it, so a larger photo is scaled down first. */
+const AVATAR_UPLOAD_BYTES = 4 * 1024 * 1024;
 
 async function responseError(response: Response): Promise<string> {
   const body = await response.json().catch(() => null);
@@ -68,12 +72,16 @@ export function AccountSection({ account, profile, onProfileUpdated }: Props) {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // Profile arrives async; sync the form once loaded.
+  // Profile arrives async; sync the form once loaded. Keyed on the saved values,
+  // so a new photo doesn't throw away a name that is still being typed.
+  const savedName = profile?.full_name;
+  const savedUsername = profile?.username;
   useEffect(() => {
-    if (!profile) return;
-    setName(profile.full_name);
-    setUsername(profile.username);
-  }, [profile]);
+    if (savedName !== undefined) setName(savedName);
+  }, [savedName]);
+  useEffect(() => {
+    if (savedUsername !== undefined) setUsername(savedUsername);
+  }, [savedUsername]);
 
   if (!profile) {
     return <SettingsLoadingState label="Loading your account…" />;
@@ -111,7 +119,7 @@ export function AccountSection({ account, profile, onProfileUpdated }: Props) {
     setAvatarError(null);
     try {
       const form = new FormData();
-      form.append("file", file);
+      form.append("file", await prepareImageForUpload(file, AVATAR_UPLOAD_BYTES));
       const response = await fetch("/api/profile/avatar", { method: "POST", body: form });
       if (!response.ok) throw new Error(await responseError(response));
       const body = (await response.json()) as { avatar_url: string };
@@ -250,7 +258,7 @@ export function AccountSection({ account, profile, onProfileUpdated }: Props) {
               Remove
             </button>
           ) : null}
-          <span className="dhs-hint">JPEG, PNG, WebP or GIF. Max 5 MB.</span>
+          <span className="dhs-hint">JPEG, PNG, WebP or GIF.</span>
           <input
             ref={fileInputRef}
             type="file"

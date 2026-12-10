@@ -105,7 +105,7 @@ function llmConfig(): LlmConfig {
 function cleanText(value: string | null | undefined, max = 160): string {
   if (!value) return "";
   const text = value
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[a-z/!][^>]*>/gi, " ")
     .replace(/\{\{c\d+::([\s\S]+?)(?:::[\s\S]+?)?\}\}/g, "[$1]")
     .replace(/\s+/g, " ")
     .trim();

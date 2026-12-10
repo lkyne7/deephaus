@@ -58,7 +58,7 @@ export function inboxTitle(entry: InboxEntry): string {
     case "feedback_update":
       return feedbackUpdateTitle(entry.data);
     default:
-      return `${who(entry)} replied`;
+      return entry.data.new_thread ? `${who(entry)} started a discussion` : `${who(entry)} replied`;
   }
 }
 

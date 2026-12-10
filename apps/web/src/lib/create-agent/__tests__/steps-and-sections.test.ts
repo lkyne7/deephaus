@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pastTenseStep, summarizeSteps } from "@/lib/create-agent/steps";
+import { endedMidStep, pastTenseStep, summarizeSteps } from "@/lib/create-agent/steps";
 import { outlineSections } from "@/lib/create-agent/outline";
 import { describeSection, isBlockRef, sectionLabel, sectionSnippet } from "@/lib/sources/section-names";
 
@@ -24,6 +24,19 @@ describe("summarizeSteps", () => {
 
   it("sums cards across writing batches", () => {
     expect(summarizeSteps(["Writing 30 cards", "Writing 1 card from your selection"])).toBe("Wrote 31 cards");
+  });
+
+  it("doesn't claim cards from a reply stopped while writing them", () => {
+    const steps = ["Naming the deck", "Writing 5 cards"];
+    expect(summarizeSteps(steps, { cutShort: true })).toBe("Named the deck, stopped while writing 5 cards");
+    expect(summarizeSteps(["Writing 5 cards"], { cutShort: true })).toBe("Stopped while writing 5 cards");
+
+    const stopped = { stopped: true, status: "done", text: "" };
+    expect(endedMidStep({ ...stopped, changes: { edited: 0, added: 0, deleted: 0 } })).toBe(true);
+    // The cards were saved before Stop, or the reply had moved on to its answer.
+    expect(endedMidStep({ ...stopped, changes: { edited: 0, added: 5, deleted: 0 } })).toBe(false);
+    expect(endedMidStep({ ...stopped, text: "I wrote five" })).toBe(false);
+    expect(endedMidStep({ status: "done", text: "" })).toBe(false);
   });
 });
 

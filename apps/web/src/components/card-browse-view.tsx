@@ -112,17 +112,18 @@ export function CardBrowseView({ initialDecks }: Props) {
   const searchParams = useSearchParams();
   // Defensive: dedupe by id so the deck <option> keys can never collide, even if
   // the source cache ever yields a duplicate row.
-  const [decks] = useState(() => {
+  const decks = useMemo(() => {
     const seen = new Set<string>();
     return initialDecks.filter((d) => {
       if (seen.has(d.id)) return false;
       seen.add(d.id);
       return true;
     });
-  });
+  }, [initialDecks]);
   const [tags, setTags] = useState<string[]>([]);
   const deckFromUrl = searchParams.get("deck") ?? "";
   const qFromUrl = searchParams.get("q") ?? "";
+  const cardFromUrl = searchParams.get("card");
   const [deckId, setDeckId] = useState<string>(() =>
     deckFromUrl && initialDecks.some((d) => d.id === deckFromUrl) ? deckFromUrl : "",
   );
@@ -153,6 +154,7 @@ export function CardBrowseView({ initialDecks }: Props) {
     toggleFocused,
     selectAll: selectAllOnPage,
     clearSelection,
+    focusOnly,
     moveFocus,
   } = useListSelection(cards);
   const [draft, setDraft] = useState<Partial<BrowseCardRow>>({});
@@ -185,6 +187,22 @@ export function CardBrowseView({ initialDecks }: Props) {
   useEffect(() => {
     setSearch(qFromUrl);
   }, [qFromUrl]);
+
+  // The card a link names (a search result) is the one to open. The link also
+  // sets the filters, so this holds until the list they load has arrived; after
+  // that the choice is the reader's.
+  const openedLinkRef = useRef("");
+  const loadedForRef = useRef("");
+  useEffect(() => {
+    if (!cardFromUrl) {
+      openedLinkRef.current = "";
+      return;
+    }
+    const list = JSON.stringify([deckFromUrl, qFromUrl.trim()]);
+    const link = `${cardFromUrl} ${list}`;
+    if (openedLinkRef.current === link) return;
+    if (focusOnly(cardFromUrl) && loadedForRef.current === list) openedLinkRef.current = link;
+  }, [cardFromUrl, deckFromUrl, qFromUrl, focusOnly]);
 
   useEffect(() => {
     listRef.current?.focus();
@@ -255,6 +273,7 @@ export function CardBrowseView({ initialDecks }: Props) {
         });
       } else {
         setCards(uniqueCards);
+        loadedForRef.current = JSON.stringify([params.get("deck_id") ?? "", params.get("q") ?? ""]);
       }
       setTotal(data.total);
     } catch (e) {

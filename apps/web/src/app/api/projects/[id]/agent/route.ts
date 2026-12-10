@@ -156,25 +156,8 @@ export const POST = withApiTiming(async function POST(
     .single();
   if (!deck) return NextResponse.json({ error: "Deck not found" }, { status: 404 });
 
-  let settings: ReturnType<typeof parseGenerationSettings>;
-  let snapshot;
-  try {
-    settings = parseGenerationSettings(deck.settings ?? {});
-    snapshot = await loadDeckSnapshot(
-      supabase,
-      {
-        id: deck.id,
-        name: deck.deck_name || deck.name || "Untitled deck",
-        styleGuide: settings.styleGuide,
-        detailLevel: detailChoice(settings),
-        cardTypes: settings.cardTypes,
-      },
-      body.view.hiddenIds,
-    );
-  } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : "Could not load the deck" }, { status: 500 });
-  }
-
+  // Saved before the deck is read, which takes a while for a large one: a client whose
+  // connection goes meanwhile looks for its turn, and would be told there is none.
   const turnId = body.turnId;
   const service = turnId ? createServiceClient() : null;
   if (turnId && service) {
@@ -203,6 +186,26 @@ export const POST = withApiTiming(async function POST(
   const abandonTurn = async () => {
     if (turnId && service) await service.from("agent_turns").update({ status: "error" }).eq("id", turnId);
   };
+
+  let settings: ReturnType<typeof parseGenerationSettings>;
+  let snapshot;
+  try {
+    settings = parseGenerationSettings(deck.settings ?? {});
+    snapshot = await loadDeckSnapshot(
+      supabase,
+      {
+        id: deck.id,
+        name: deck.deck_name || deck.name || "Untitled deck",
+        styleGuide: settings.styleGuide,
+        detailLevel: detailChoice(settings),
+        cardTypes: settings.cardTypes,
+      },
+      body.view.hiddenIds,
+    );
+  } catch (err) {
+    await abandonTurn();
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Could not load the deck" }, { status: 500 });
+  }
 
   const idempotencyKey = creditIdempotencyKey(userId, "assistant:deck-agent", request.headers.get("idempotency-key"));
   try {

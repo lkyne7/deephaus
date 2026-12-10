@@ -124,3 +124,52 @@ it("shows a one-by-one card's blanks all at once with a comma, before the answer
   press(",");
   expect(revealed.onRevealAll).not.toHaveBeenCalled();
 });
+
+it("lets a button reached with Tab answer Space and Enter, but not one clicked with the mouse", () => {
+  const again = document.createElement("button");
+  document.body.appendChild(again);
+  const shown = render({ revealed: true });
+  const send = (key: string) => {
+    const event = new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true });
+    act(() => {
+      again.dispatchEvent(event);
+    });
+    return event;
+  };
+
+  send("Tab");
+  // Not prevented, so the browser clicks the button; the card isn't graded Good.
+  expect(send("Enter").defaultPrevented).toBe(false);
+  expect(send(" ").defaultPrevented).toBe(false);
+  expect(shown.onGrade).not.toHaveBeenCalled();
+  send("1");
+  expect(shown.onGrade).toHaveBeenCalledWith("again");
+
+  again.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  expect(send(" ").defaultPrevented).toBe(true);
+  expect(shown.onGrade).toHaveBeenLastCalledWith("good");
+  again.remove();
+});
+
+it("leaves the card alone while a dialog is open over it", () => {
+  const dialog = document.createElement("div");
+  dialog.setAttribute("aria-modal", "true");
+  const done = document.createElement("button");
+  dialog.appendChild(done);
+  document.body.appendChild(dialog);
+  const shown = render({ revealed: true });
+  const enter = new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true });
+  act(() => {
+    done.dispatchEvent(enter);
+  });
+  expect(enter.defaultPrevented).toBe(false);
+  // Focus fell back to the page (a click on the dialog's text): still not a grade.
+  press("3");
+  press("@");
+  expect(shown.onGrade).not.toHaveBeenCalled();
+  expect(shown.onSuspend).not.toHaveBeenCalled();
+
+  dialog.remove();
+  press("3");
+  expect(shown.onGrade).toHaveBeenCalledWith("good");
+});

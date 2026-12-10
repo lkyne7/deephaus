@@ -1,5 +1,6 @@
 export * from "./schemas.js";
 export * from "./chunking.js";
+export * from "./card-escapes.js";
 export * from "./card-content.js";
 export * from "./cloze-hint.js";
 export * from "./safe-link.js";

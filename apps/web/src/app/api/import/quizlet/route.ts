@@ -11,6 +11,7 @@ import {
   describeSkippedRows,
   parseQuizletImport,
 } from "@/lib/import/quizlet";
+import { quizletCardText } from "@/lib/import/quizlet-card-text";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { deckNameSchema } from "@/lib/projects/deck-name";
 
@@ -53,16 +54,6 @@ async function readImportBody(request: Request): Promise<unknown> {
     throw error;
   }
   return JSON.parse(json);
-}
-
-function richText(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;")
-    .replace(/\r?\n/g, "<br>");
 }
 
 export const POST = withApiTiming(async function POST(request: Request) {
@@ -158,8 +149,8 @@ export const POST = withApiTiming(async function POST(request: Request) {
       const rows = cards.slice(offset, offset + CARD_INSERT_CHUNK).map((card, index) => ({
         job_id: job.id,
         type: "basic" as const,
-        front: richText(card.term),
-        back: richText(card.definition),
+        front: quizletCardText(card.term),
+        back: quizletCardText(card.definition),
         cloze_text: null,
         extra: null,
         tags: [],

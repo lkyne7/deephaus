@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { processGenerationJob, createServiceClient, start } = vi.hoisted(() => ({
+const { closeInterruptedJob, processGenerationJob, createServiceClient, start } = vi.hoisted(() => ({
+  closeInterruptedJob: vi.fn(),
   processGenerationJob: vi.fn(),
   createServiceClient: vi.fn(),
   start: vi.fn(),
 }));
-vi.mock("@/lib/jobs/processor", () => ({ processGenerationJob }));
+vi.mock("@/lib/jobs/processor", () => ({ closeInterruptedJob, processGenerationJob }));
 vi.mock("@/lib/supabase/server", () => ({ createServiceClient }));
 vi.mock("workflow/api", () => ({ start }));
 vi.mock("next/server", () => ({
@@ -86,11 +87,11 @@ describe("a step of a card run", () => {
     });
   });
 
-  it("marks a job failed when not even its first step finished", async () => {
-    const updates = serviceWith(null);
+  it("closes a job whose first step never finished, usage hold and all", async () => {
+    serviceWith(null);
     await closeGenerationJob("job-1", {}, null);
     expect(processGenerationJob).not.toHaveBeenCalled();
-    expect(updates[0]).toMatchObject({ status: "failed" });
+    expect(closeInterruptedJob).toHaveBeenCalledWith("job-1", expect.anything());
   });
 });
 

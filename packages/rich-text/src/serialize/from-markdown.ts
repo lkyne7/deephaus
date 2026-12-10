@@ -1,4 +1,4 @@
-import { marked } from "marked";
+import { marked, type Token as MarkdownToken } from "marked";
 import type { JSONContent } from "@tiptap/core";
 import type { CardRichTextContent } from "../types.js";
 import { clozeClassName } from "../extensions/cloze-colors.js";
@@ -135,6 +135,18 @@ function tokenizeProtected(
   return { tokens, stripped: stripped + markdown.slice(from) };
 }
 
+/** Every formula a line of card text is read as having, as written, in order. */
+export function formulaSources(markdown: string): string[] {
+  return tokenizeProtected(markdown)
+    .tokens.filter((token) => token.type !== "cloze")
+    .map((token) => token.value);
+}
+
+/** The inline Markdown `text` is read as. */
+export function lexInlineMarkdown(text: string): MarkdownToken[] {
+  return marked.Lexer.lexInline(text, marked.defaults);
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -157,7 +169,7 @@ function escapeAttr(value: string): string {
 function clozeBodyToHtml(body: string): string {
   // `\$5` is a dollar sign (the parser below unescapes it the same way).
   if (!/[*_~<`&[]/.test(body)) return escapeHtml(body.replace(/(?<!\\)((?:\\\\)*)\\\$/g, "$1$"));
-  return (marked.parseInline(body, { async: false }) as string).trim();
+  return marked.parseInline(body, { async: false }) as string;
 }
 
 /** Placeholders in `text` put back as the text they stand for. */
@@ -211,12 +223,40 @@ function restoreTokens(html: string, tokens: Token[]): string {
   });
 }
 
+const IMG_TAG = /(<img\b(?:"[^"]*"|[^">])*>)/i;
+
+/** Every tag opened in `html` is closed in it. */
+function isBalanced(html: string): boolean {
+  const opened = html.match(/<[a-z][^>]*>/gi)?.filter((tag) => !/^<(?:br|img|hr)\b/i.test(tag)).length ?? 0;
+  return opened === (html.match(/<\/[a-z][^>]*>/gi)?.length ?? 0);
+}
+
+/** A paragraph holding pictures, as the pictures and the text around them. */
+function splitAtImages(paragraph: string, inner: string): string {
+  const parts = inner.split(IMG_TAG);
+  // A picture inside a cloze or a link stays where it is.
+  if (parts.length < 3 || !parts.every(isBalanced)) return paragraph;
+  return parts
+    .map((part, index) => {
+      if (index % 2 === 1) return part;
+      const text = part.replace(/^(?:\s|<br\s*\/?>)+|(?:\s|<br\s*\/?>)+$/gi, "");
+      return text ? `<p>${text}</p>` : "";
+    })
+    .join("");
+}
+
 /**
- * marked treats <audio> as inline and wraps a lone tag in a paragraph; the
- * editor's audio node is a block, so unwrap it to avoid an empty paragraph.
+ * marked wraps a lone <audio> tag, a picture, and the placeholder of a lone
+ * `$$…$$` in a paragraph; all are blocks in the editor, so unwrap them to
+ * avoid an empty paragraph.
  */
 function unwrapBlockMedia(html: string): string {
-  return html.replace(/<p>\s*(<audio\b[^>]*>(?:\s*<\/audio>)?)\s*<\/p>/gi, "$1");
+  return html
+    .replace(
+      /<p>\s*(<audio\b[^>]*>(?:\s*<\/audio>)?|<div data-type="latex-block"[^>]*><\/div>)\s*<\/p>/gi,
+      "$1",
+    )
+    .replace(/<p>((?:(?!<\/p>)[\s\S])*?<img\b(?:(?!<\/p>)[\s\S])*)<\/p>/gi, splitAtImages);
 }
 
 export function markdownToRichTextJson(markdown: string): JSONContent {

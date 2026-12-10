@@ -86,7 +86,7 @@ describe("POST /api/import/quizlet", () => {
       expect.objectContaining({
         job_id: "job-1",
         type: "basic",
-        front: "&lt;b&gt;Term&lt;/b&gt;",
+        front: "&lt;b>Term&lt;/b>",
         back: "Line 1",
         sort_order: 0,
       }),
@@ -125,7 +125,7 @@ describe("POST /api/import/quizlet", () => {
     expect(body).toMatchObject({ cardsImported: 3, skippedRows: [] });
     expect(cards.insert).toHaveBeenCalledWith([
       expect.objectContaining({ front: "1", back: "First" }),
-      expect.objectContaining({ front: "2", back: "A 6&quot; ruler" }),
+      expect.objectContaining({ front: "2", back: "A 6\" ruler" }),
       expect.objectContaining({ front: "3", back: "Third" }),
     ]);
   });

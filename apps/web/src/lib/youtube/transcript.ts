@@ -1,4 +1,5 @@
 import { YoutubeTranscript, YoutubeTranscriptError } from "youtube-transcript";
+import { spokenLanguageFetch } from "@/lib/youtube/caption-tracks";
 import { normalizeYouTubeUrl, parseYouTubeVideoId } from "@/lib/youtube/parse";
 
 const MIN_TEXT_CHARS = 50;
@@ -26,7 +27,7 @@ export async function fetchYouTubeTranscript(inputUrl: string): Promise<YouTubeT
 
   let lines: TranscriptLine[];
   try {
-    lines = await YoutubeTranscript.fetchTranscript(url);
+    lines = await YoutubeTranscript.fetchTranscript(url, { fetch: spokenLanguageFetch });
   } catch (error) {
     throw new Error(friendlyYouTubeError(error, videoId));
   }

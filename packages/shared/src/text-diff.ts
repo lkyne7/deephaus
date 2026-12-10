@@ -1,17 +1,17 @@
+import { decodeCardEntities, unescapeCardText } from "./card-escapes.js";
+
 /** Card text as a person reads it: tags gone, entities decoded, spaces collapsed. */
 export function plainText(html: string | null | undefined): string {
   if (!html) return "";
-  return html
-    .replace(/<img[^>]*>/gi, " [image] ")
-    .replace(/<br\s*\/?>/gi, " ")
-    .replace(/<\/(p|div|li|h[1-6])>/gi, " ")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+  return unescapeCardText(
+    decodeCardEntities(
+      html
+        .replace(/<img[^>]*>/gi, " [image] ")
+        .replace(/<br\s*\/?>/gi, " ")
+        .replace(/<\/(p|div|li|h[1-6])>/gi, " ")
+        .replace(/<[a-z/!][^>]*>/gi, ""),
+    ),
+  )
     .replace(/\s+/g, " ")
     .trim();
 }

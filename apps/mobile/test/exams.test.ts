@@ -56,6 +56,15 @@ describe("exam dates", () => {
     expect(examCountdown(at(-3 * DAY - HOUR), now)).toBe("3 days ago");
   });
 
+  it("counts calendar days in the exam's zone, as the web does", () => {
+    const afternoon = Date.parse("2026-12-10T20:00:00Z");
+    const toronto = "America/Toronto";
+    // 9 AM on the 20th and on the 5th.
+    expect(examCountdown("2026-12-20T14:00:00Z", afternoon, toronto)).toBe("in 10 days");
+    expect(examCountdown("2026-12-05T14:00:00Z", Date.parse("2026-12-10T09:14:00Z"), toronto)).toBe("5 days ago");
+    expect(examCountdown("2026-12-20T14:00:00Z", afternoon, "Not/AZone")).toMatch(/^in \d+ days$/);
+  });
+
   it("calls only the last 24 hours a cram", () => {
     expect(isCramWindow(at(23 * HOUR), now)).toBe(true);
     expect(isCramWindow(at(25 * HOUR), now)).toBe(false);

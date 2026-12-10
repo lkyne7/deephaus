@@ -168,7 +168,10 @@ export function QuizletImportPanel({ onBack, backLabel = "Cancel" }: Props) {
           id="quizlet-import-deck-name"
           className="input"
           value={deckName}
-          onChange={(event) => setDeckName(event.target.value)}
+          onChange={(event) => {
+            setDeckName(event.target.value);
+            setResult(null);
+          }}
           placeholder="Quizlet import"
           maxLength={120}
         />
@@ -190,7 +193,8 @@ export function QuizletImportPanel({ onBack, backLabel = "Cancel" }: Props) {
               ? `Import ${cardCount.toLocaleString()} card${cardCount === 1 ? "" : "s"}`
               : "Import"
         }
-        submitDisabled={cardCount === 0 || importing}
+        // Imported already: pressing it again would make a second copy of the deck.
+        submitDisabled={cardCount === 0 || importing || result !== null}
         onSubmit={() => void runImport()}
       />
 

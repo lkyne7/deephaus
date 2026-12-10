@@ -75,9 +75,19 @@ export function OcclusionCanvas({
     return { x: clamp01((clientX - box.left) / box.width), y: clamp01((clientY - box.top) / box.height) };
   }, []);
 
+  /**
+   * Keep an answer still being typed. The press that starts a drag closes the
+   * popover, and a field that is taken away never gets its blur.
+   */
+  function keepTyping() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && isTyping(active) && wrapRef.current?.contains(active)) active.blur();
+  }
+
   function beginDraw(event: React.PointerEvent<HTMLDivElement>) {
     if (disabled || detecting || event.button !== 0) return;
     if (event.target !== event.currentTarget && !(event.target as HTMLElement).dataset.canvasImage) return;
+    keepTyping();
     const start = toNorm(event.clientX, event.clientY);
     event.currentTarget.setPointerCapture(event.pointerId);
     setDrag({ kind: "draw", start, box: { ...start, width: 0, height: 0 } });
@@ -86,6 +96,7 @@ export function OcclusionCanvas({
   function beginMove(event: React.PointerEvent, rect: OcclusionRect) {
     event.stopPropagation();
     if (disabled || detecting || event.button !== 0) return;
+    keepTyping();
     editor.select(rect.id);
     wrapRef.current?.setPointerCapture(event.pointerId);
     setDrag({ kind: "move", id: rect.id, start: toNorm(event.clientX, event.clientY), origin: boxOf(rect), box: boxOf(rect), moved: false });
@@ -94,6 +105,7 @@ export function OcclusionCanvas({
   function beginResize(event: React.PointerEvent, rect: OcclusionRect, handle: Handle) {
     event.stopPropagation();
     if (disabled || event.button !== 0) return;
+    keepTyping();
     wrapRef.current?.setPointerCapture(event.pointerId);
     setDrag({ kind: "resize", id: rect.id, handle, origin: boxOf(rect), box: boxOf(rect) });
   }

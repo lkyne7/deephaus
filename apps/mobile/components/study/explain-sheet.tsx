@@ -15,6 +15,7 @@ import {
 import * as WebBrowser from "expo-web-browser";
 import type { CardExplainState, CardFieldFix } from "@deephaus/api-client";
 import { FormulaText } from "@/components/formula-text";
+import { RichCardContent } from "@/components/rich-card-content";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { NativeSheet } from "@/components/ui/native-sheet";
@@ -42,16 +43,6 @@ const FOLLOW_UPS = [
   { label: "Fix card", message: "Is anything wrong or unclear on this card? If so, suggest a fix." },
   { label: "Add a card", message: "Suggest one new card that would help me remember this." },
 ];
-
-/** Another card's text as one plain line: no tags, Markdown marks or math fences. */
-function plainLine(text: string | null | undefined): string {
-  return (text ?? "")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\$([^$\n]+)\$/g, "$1")
-    .replace(/[*_`#]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
 
 const FIELD_LABELS: Record<keyof CardFieldFix, string> = {
   front: "Front",
@@ -296,17 +287,21 @@ export function ExplainSheet({
                     <Text style={styles.sectionLabel}>Don't confuse with</Text>
                     <View style={styles.boxed}>
                       {state.confusable.type !== "cloze" && state.confusable.front ? (
-                        <Text style={styles.boxedQuestion} numberOfLines={2}>
-                          {plainLine(state.confusable.front)}
-                        </Text>
+                        <RichCardContent
+                          content={state.confusable.front}
+                          imageHeight={56}
+                          numberOfLines={2}
+                          textStyle={styles.boxedQuestion}
+                        />
                       ) : null}
-                      <Text style={styles.boxedTitle}>
-                        {plainLine(
-                          state.confusable.type === "cloze"
-                            ? state.confusable.cloze_text?.replace(/\{\{c\d+::([\s\S]+?)(?:::[\s\S]+?)?\}\}/g, "$1")
-                            : state.confusable.back,
-                        )}
-                      </Text>
+                      <RichCardContent
+                        content={
+                          state.confusable.type === "cloze" ? state.confusable.cloze_text : state.confusable.back
+                        }
+                        clozeMode={state.confusable.type === "cloze" ? "revealed" : "plain"}
+                        imageHeight={56}
+                        textStyle={styles.boxedTitle}
+                      />
                       <FormulaText style={styles.bodySecondary} text={explanation.confusable.note} />
                     </View>
                   </View>

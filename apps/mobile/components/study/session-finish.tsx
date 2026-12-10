@@ -417,7 +417,7 @@ export function SessionFinish({
           setMoreOpen(false);
           leave();
           openSection(
-            "home",
+            "create",
             session.kind === "deck" && session.id
               ? { deck: session.id, deckName: name }
               : { fresh: String(Date.now()) },

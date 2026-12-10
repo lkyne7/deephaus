@@ -1675,6 +1675,24 @@ textarea.input { min-height: 62px; }
   }
 }
 
+/* Beside an open card the pane is too narrow for All/New, search and Study in a
+   row: search folds to its icon, and takes the switch's place while in use. */
+@container dh-create-cards (max-width: 340px) {
+  .dh-create-cards-header .dh-seg button {
+    padding: 0 7px;
+  }
+  .dh-create-cards-header .dh-seg + .dhc-search {
+    min-width: 32px;
+  }
+  .dh-create-cards-header .dh-seg + .dhc-search .dh-kbd {
+    display: none;
+  }
+  .dh-create-cards-header .dh-seg:has(+ .dhc-search:focus-within),
+  .dh-create-cards-header .dh-seg:has(+ .dhc-search input:not(:placeholder-shown)) {
+    display: none;
+  }
+}
+
 .create-topbar-control--danger {
   color: var(--danger);
 }

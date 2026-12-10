@@ -158,6 +158,12 @@ function packagePlan(rcPackage: Package, offeringIdentifier: string): "plus" | "
   return null;
 }
 
+/** Read from the prices on show: US dollars, or Canadian where no US price is set up. */
+export function priceCurrencyNote(choices: ReadonlyArray<Pick<PackageChoice, "rcPackage">>): string | null {
+  const currency = choices[0]?.rcPackage.webBillingProduct.price.currency;
+  return currency ? `Prices are in ${currency}.` : null;
+}
+
 function formatDate(value: string | null, withYear = true): string | null {
   if (!value) return null;
   const date = new Date(value);
@@ -269,6 +275,8 @@ export function BillingSection({ email }: { email: string }) {
     }
     return choices;
   }, [offerings]);
+
+  const currencyNote = priceCurrencyNote(packageChoices);
 
   // One paywall view per mount, only for free users who can see plans.
   const paywallTracked = useRef(false);
@@ -559,7 +567,7 @@ export function BillingSection({ email }: { email: string }) {
             {restoring ? "Refreshing…" : "Restore purchases"}
           </button>
           <span className="dh-spacer" />
-          <span className="dhs-hint">Prices are in CAD.</span>
+          {currencyNote ? <span className="dhs-hint">{currencyNote}</span> : null}
         </div>
       </section>
     </>

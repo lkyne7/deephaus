@@ -7,7 +7,7 @@ import { getPlanCreditAllowance } from "@/lib/billing/plans";
 import { useOptionalAppShellUser } from "@/lib/client-cache/user-context";
 import { PickListCard, QuestionCard, ReviewCard, TaskList } from "@/components/create/agent-cards";
 import type { ReplyRating } from "@/lib/create-agent/feedback";
-import { summarizeSteps } from "@/lib/create-agent/steps";
+import { cutShortStep, endedMidStep, summarizeSteps } from "@/lib/create-agent/steps";
 import { shortTaskError } from "@/lib/background-tasks/task-error";
 import {
   estimateTaskEtaMs,
@@ -201,9 +201,9 @@ export function agentChangesLine(message: Pick<Extract<ThreadMessage, { kind: "a
  * What the assistant did, as one line like Claude: the current step while it
  * works, then a past-tense summary. Click to see every step.
  */
-function AgentSteps({ steps, working }: { steps: string[]; working: boolean }) {
+function AgentSteps({ steps, working, cutShort }: { steps: string[]; working: boolean; cutShort: boolean }) {
   const [open, setOpen] = useState(false);
-  const label = working ? steps[steps.length - 1] : summarizeSteps(steps);
+  const label = working ? steps[steps.length - 1] : summarizeSteps(steps, { cutShort });
   return (
     <div className="dhc-agent__activity" data-open={open || undefined}>
       <button
@@ -219,11 +219,17 @@ function AgentSteps({ steps, working }: { steps: string[]; working: boolean }) {
       {open ? (
         <ol className="dhc-agent__steps" aria-label="Steps">
           {steps.map((step, index) => {
-            const active = working && index === steps.length - 1;
+            const last = index === steps.length - 1;
+            const active = working && last;
+            const cut = cutShort && last;
             return (
               <li key={index} className={active ? "is-active" : undefined}>
-                {active ? <span className="dh-spinner" aria-hidden /> : <i className="ri-check-line" aria-hidden />}
-                <span>{step}</span>
+                {active ? (
+                  <span className="dh-spinner" aria-hidden />
+                ) : (
+                  <i className={cut ? "ri-stop-circle-line" : "ri-check-line"} aria-hidden />
+                )}
+                <span>{cut ? cutShortStep(step) : step}</span>
               </li>
             );
           })}
@@ -283,7 +289,9 @@ function AgentReply({
   const carded = Boolean(message.review || message.picklist || message.question);
   return (
     <div className="dhc-msg dhc-msg--assistant dhc-agent">
-      {message.steps.length > 0 ? <AgentSteps steps={message.steps} working={running && !message.text} /> : null}
+      {message.steps.length > 0 ? (
+        <AgentSteps steps={message.steps} working={running && !message.text} cutShort={endedMidStep(message)} />
+      ) : null}
       {running && !message.text && message.steps.length === 0 ? <ChatThinking /> : null}
       {message.tasks?.length ? <TaskList tasks={message.tasks} /> : null}
       {message.text ? <ChatText text={message.text} /> : null}
@@ -407,7 +415,7 @@ type Props = {
   /** Fronts of the newest cards each running generation has saved, by task id. */
   taskPreviews?: ReadonlyMap<string, string[]>;
   /** Stop one running generation. */
-  onStopTask?: (task: BackgroundTask) => void;
+  onStopTask?: (task: BackgroundTask) => void | Promise<void>;
   /** Carry on a run that ended with sections unwritten. */
   onContinueTask?: (task: BackgroundTask) => void;
   /** Send the items ticked in an agent message's pick list. */
@@ -640,7 +648,7 @@ function TaskRow({
   label?: string;
   topic?: boolean;
   previews?: string[];
-  onStop?: () => void;
+  onStop?: () => void | Promise<void>;
   /** Carry on a run that ended with sections unwritten. */
   onContinue?: () => void;
   onOpenBilling: () => void;

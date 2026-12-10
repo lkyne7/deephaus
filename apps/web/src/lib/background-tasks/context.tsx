@@ -234,6 +234,7 @@ type SavedBackgroundTask = Pick<
   | "error"
   | "createdAt"
   | "extractionJobId"
+  | "continueJobId"
 >;
 
 /**
@@ -269,6 +270,8 @@ export function savedBackgroundTasks(tasks: BackgroundTask[], now = Date.now()):
       error: task.error,
       createdAt: task.createdAt,
       extractionJobId: task.extractionJobId,
+      // Without it, a reload would take back the offer to carry on a run that ended short.
+      continueJobId: task.continueJobId,
     }));
 }
 
@@ -629,6 +632,9 @@ function AccountBackgroundTasks({
   /** Tasks dismissed from the list; a multi-source run stops at its next source. */
   const dismissedRuns = useRef(new Set<string>());
 
+  /** Runs over a topic or a highlighted passage: one piece, so a stopped one leaves nothing to continue. */
+  const onePieceRuns = useRef(new Set<string>());
+
   const stopPolling = useCallback((taskId: string) => {
     const timer = pollTimers.current.get(taskId);
     if (timer) {
@@ -733,6 +739,8 @@ function AccountBackgroundTasks({
               status: "failed",
               cardsAdded: cards,
               error: job.error ?? "Generation failed",
+              // The sections it didn't get to can be continued.
+              continueJobId: job.unfinished_chunks?.length ? job.id : undefined,
             });
             return;
           }
@@ -906,12 +914,15 @@ function AccountBackgroundTasks({
         method: "POST",
         credentials: "include",
       });
-      const { card_count: cardCount = 0 } = await readJson<{ card_count?: number }>(res);
+      const { card_count: cardCount = 0, nothing_left: nothingLeft = false } = await readJson<{
+        card_count?: number;
+        nothing_left?: boolean;
+      }>(res);
       stoppedRuns.current.add(taskId);
       // A multi-source run owns its own ending, including the sources it hasn't reached.
       const finishRun = stopHandlers.current.get(taskId);
       if (finishRun) {
-        finishRun(cardCount, jobId);
+        finishRun(cardCount, nothingLeft ? undefined : jobId);
         return;
       }
       stopPolling(taskId);
@@ -927,7 +938,7 @@ function AccountBackgroundTasks({
                 cardsAdded: (task.runCardsBefore ?? 0) + cardCount,
                 stopped: true,
                 // The sections it had not reached can be written later.
-                continueJobId: jobId,
+                continueJobId: nothingLeft || onePieceRuns.current.has(taskId) ? undefined : jobId,
                 error: null,
               }
             : task,
@@ -964,6 +975,7 @@ function AccountBackgroundTasks({
     (input: StartDeckGenerationInput) => {
       const taskId = createTaskId();
       const shouldGenerate = input.generate !== false;
+      if (input.sourceMode === "topic" || input.scopeText?.trim()) onePieceRuns.current.add(taskId);
       const title =
         input.file?.name ??
         (input.sourceMode === "topic"

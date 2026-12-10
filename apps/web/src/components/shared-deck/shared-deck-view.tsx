@@ -29,6 +29,7 @@ import { deckHref } from "@/lib/decks/deck-link";
 import { shortReviewedDate } from "@/lib/decks/deck-list";
 import { CardChange, cardQuestion } from "./card-change";
 import { ChangesDialog } from "./changes-dialog";
+import { subjectLabel } from "@/lib/community/subjects";
 import { DiscussionsTab } from "./discussions-tab";
 import { FlagsBench } from "./flags-bench";
 import { ShareDialog } from "./share-dialog";
@@ -135,7 +136,7 @@ export function SharedDeckView({ publicationId }: { publicationId: string }) {
             <nav className="dh-sd-meta" aria-label="Breadcrumb">
               <Link href="/community">Community</Link>
               <i className="ri-arrow-right-s-line" aria-hidden />
-              <span>{publication.subject ?? "Shared deck"}</span>
+              <span>{subjectLabel(publication.subject) ?? "Shared deck"}</span>
             </nav>
             <h1>{publication.title}</h1>
             <div className="dh-sd-meta">
@@ -436,11 +437,11 @@ function OverviewTab({ data, onOpenHistory }: { data: SharedOverview; onOpenHist
             <div className="dh-sd-stats">
               <div>
                 <b>{publication.card_count.toLocaleString()}</b>
-                <span>cards</span>
+                <span>{publication.card_count === 1 ? "card" : "cards"}</span>
               </div>
               <div>
                 <b>{publication.subscriber_count.toLocaleString()}</b>
-                <span>learners</span>
+                <span>{publication.subscriber_count === 1 ? "learner" : "learners"}</span>
               </div>
               <div>
                 <b>{publication.rating_count > 0 ? Number(publication.avg_rating).toFixed(1) : "New"}</b>

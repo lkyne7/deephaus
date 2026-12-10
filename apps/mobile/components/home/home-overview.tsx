@@ -100,7 +100,7 @@ export function useHomeStats() {
     loadInFlight.current = true;
     setLoadError(null);
     // Exams only add to the Study button, so they load beside the stats rather
-    // than with them, and a failed fetch is no exams.
+    // than with them. A failed fetch keeps the ones on show, or is no exams.
     const examsAsked = ++examsRequest.current;
     void offlineData
       .listExams()
@@ -108,9 +108,9 @@ export function useHomeStats() {
         void saveScreen(SCREEN_KEYS.exams, result.exams);
         return result.exams;
       })
-      .catch(() => [])
+      .catch(() => null)
       .then((next) => {
-        if (examsAsked === examsRequest.current) setExams(next);
+        if (examsAsked === examsRequest.current) setExams((shown) => next ?? shown ?? []);
       });
     try {
       // Decks only order the study buttons, so a failure there isn't fatal.
@@ -210,6 +210,9 @@ function useFadeUnderBar(shift: SharedValue<number> | undefined) {
   const top = useSharedValue(0);
   const height = useSharedValue(0);
   const style = useAnimatedStyle(() => {
+    // Visible until it has been measured: this first style is what the block
+    // falls back to if its animated one is ever dropped.
+    if (height.value === 0) return { opacity: 1 };
     const y = top.value + (shift?.value ?? 0);
     return { opacity: interpolate(y, [-height.value * 0.6, 8], [0, 1], "clamp") };
   });

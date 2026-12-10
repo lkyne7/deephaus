@@ -8,7 +8,7 @@ import { claimGenerationJob, nextSourceJob, writeGenerationStep } from "@/workfl
  * Start a card run as a workflow (see workflows/generation-run.ts). Resolves
  * once the run is recorded, which takes a moment; the writing happens in
  * calls of its own. Should the workflow service be unreachable, the run is
- * written here after the response instead, as far as one server call allows.
+ * written here instead, as far as one server call allows.
  */
 export async function startGenerationRun(input: GenerationRunInput): Promise<void> {
   try {
@@ -23,12 +23,15 @@ export async function startGenerationRun(input: GenerationRunInput): Promise<voi
       console.error(`[generation] job ${input.jobId}: the workflow didn't start; writing it here instead`, error);
     }
   }
-  const work = () => writeRunHere(input);
+  // Started now rather than handed over as a callback: those wait for the
+  // response to be received, so a page closed or reloaded in that moment left
+  // the run "pending" for good, holding its usage.
+  const work = writeRunHere(input);
   try {
     after(work);
   } catch {
     // Outside a request (a test, a script): there is no response to wait for.
-    await work();
+    await work;
   }
 }
 

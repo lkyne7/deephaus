@@ -342,7 +342,7 @@ export default function ExamsScreen() {
 function ExamRowText({ exam }: { exam: ExamSummaryDto }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const when = `${formatExamDate(exam)} · ${examCountdown(exam.exam_at)}`;
+  const when = `${formatExamDate(exam)} · ${examCountdown(exam.exam_at, Date.now(), exam.timezone)}`;
   const active = exam.status === "active";
   const hasCards = exam.snapshot.total > 0;
 

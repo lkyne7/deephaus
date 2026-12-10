@@ -603,6 +603,17 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
       >
         <SheetBody>
           <PlansPanel model={model} />
+          {/* The form's own copy of these is behind this sheet. */}
+          {billingMessage ? (
+            <UIText style={{ color: colors.accentInk }} accessibilityRole="alert">
+              {billingMessage}
+            </UIText>
+          ) : null}
+          {billingError ? (
+            <UIText style={{ color: colors.fgError }} accessibilityRole="alert">
+              {billingError}
+            </UIText>
+          ) : null}
         </SheetBody>
       </NativeSheet>
       <NativeSheet

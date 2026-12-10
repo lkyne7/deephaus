@@ -291,6 +291,11 @@ function InlineCardEditorInner({
     },
     onUpdate: ({ editor: activeEditor }) => {
       const content = buildCardRichTextContent(activeEditor.getJSON());
+      // Tiptap also reports an update when typing is switched on, so opening a
+      // card came through here. Sending the editor's own spelling of its text
+      // would save an edit nobody made, and in a followed deck that stops the
+      // card taking the deck's updates.
+      if (content.markdown === lastExternalMarkdown.current) return;
       lastExternalMarkdown.current = content.markdown;
 
       // The autosave hook debounces network writes. Hand off edits immediately
@@ -349,10 +354,14 @@ function InlineCardEditorInner({
 
   useEffect(() => {
     if (!editor || editor.isDestroyed || !mountedRef.current) return;
+    // Our own edit handed back as the value. Compared as written: text part of
+    // the way through typing ("a  b", "http://a") can read back as something
+    // else, and replacing the document would lose it and move the caret.
+    if (value === lastExternalMarkdown.current) return;
     if (normalized.markdown === lastExternalMarkdown.current) return;
     lastExternalMarkdown.current = normalized.markdown;
     editor.commands.setContent(normalized.json, false);
-  }, [editor, normalized.json, normalized.markdown]);
+  }, [editor, normalized.json, normalized.markdown, value]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -367,6 +376,8 @@ function InlineCardEditorInner({
       onBlur={() => {
         if (!editor || editor.isDestroyed || !mountedRef.current) return;
         const content = buildCardRichTextContent(editor.getJSON());
+        // Nothing typed since the last hand-off: the card stays as it was written.
+        if (content.markdown === lastExternalMarkdown.current) return;
         lastExternalMarkdown.current = content.markdown;
         onChangeRef.current(content);
       }}

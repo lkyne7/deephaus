@@ -31,7 +31,7 @@ import { api } from "@/lib/api";
 import { cardFontStyle, useCardFont } from "@/lib/study/card-font";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
-import { typedAudioBlob, typedImageUpload } from "@/lib/upload-media";
+import { PICK_IMAGES, typedAudioBlob, typedImageUpload } from "@/lib/upload-media";
 
 type Props = {
   label: string;
@@ -87,7 +87,7 @@ export function CardFieldEditor({
   async function uploadImage() {
     setUploadError(null);
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
+      ...PICK_IMAGES,
       quality: 0.9,
     });
     if (result.canceled || !result.assets[0]) return;

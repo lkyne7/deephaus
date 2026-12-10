@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   estimateTaskEtaMs,
   formatTaskEta,
@@ -32,6 +32,10 @@ function taskHref(task: BackgroundTask) {
   return null;
 }
 
+function isCreateWork(task: BackgroundTask) {
+  return task.kind === "generation" || task.kind === "source";
+}
+
 export function BackgroundTasksBanner() {
   const { tasks, dismissTask, inlineProjectId } = useBackgroundTasks();
   const { openSettings } = useSettings();
@@ -39,12 +43,31 @@ export function BackgroundTasksBanner() {
   const recentsVisible = useSidebarRecentsVisible();
   // The Create page reports its open deck's progress in the conversation, and
   // an open sidebar shows every deck's generation on its Recents row.
-  const shown = tasks.filter((candidate) => {
-      const createWork = candidate.kind === "generation" || candidate.kind === "source";
-      if (!createWork) return true;
-      if (recentsVisible) return false;
-      return !inlineProjectId || candidate.projectId !== inlineProjectId;
-  });
+  const shownElsewhere = useCallback(
+    (candidate: BackgroundTask) =>
+      isCreateWork(candidate) &&
+      (recentsVisible || Boolean(inlineProjectId && candidate.projectId === inlineProjectId)),
+    [inlineProjectId, recentsVisible],
+  );
+
+  // Cards that finished while one of those was open have been announced. The
+  // notice must not turn up later, when a study session folds the sidebar away.
+  const runningIds = useRef(new Set<string>());
+  const [toAnnounce, setToAnnounce] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const finishedHere: string[] = [];
+    for (const candidate of tasks) {
+      if (candidate.status === "running") runningIds.current.add(candidate.id);
+      else if (runningIds.current.delete(candidate.id) && !shownElsewhere(candidate)) finishedHere.push(candidate.id);
+    }
+    if (finishedHere.length) setToAnnounce((prev) => new Set([...prev, ...finishedHere]));
+  }, [shownElsewhere, tasks]);
+
+  const shown = tasks.filter(
+    (candidate) =>
+      !shownElsewhere(candidate) &&
+      (!isCreateWork(candidate) || candidate.status !== "ready" || toAnnounce.has(candidate.id)),
+  );
   const task = pickBannerTask(shown);
   const activeCount = shown.filter((candidate) => candidate.status === "running").length;
   const [, setNowTick] = useState(0);

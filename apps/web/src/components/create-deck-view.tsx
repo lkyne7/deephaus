@@ -37,6 +37,9 @@ import {
   type AgentStartedRun,
   type FollowedTurn,
   type SequencedAgentEvent,
+  decodeCardEntities,
+  stripClozeMarkup,
+  unescapeCardText,
 } from "@deephaus/shared";
 import { AnkiImportOverlay } from "@/components/anki-import-overlay";
 import type { DeckImportMode } from "@/components/deck-import-view";
@@ -82,7 +85,7 @@ import { DeckMenu } from "@/components/create/deck-menu";
 import { StyleGuideDialog } from "@/components/create/style-guide-dialog";
 import { ReplyFeedbackDialog } from "@/components/create/reply-feedback-dialog";
 import type { ReplyRating } from "@/lib/create-agent/feedback";
-import { restoreConversation, serializeConversation } from "@/components/create/thread-storage";
+import { blankReply, restoreConversation, serializeConversation, unshownTurns } from "@/components/create/thread-storage";
 import {
   attachmentIcon,
   attachmentTitle,
@@ -183,6 +186,11 @@ type AgentChangeRecord = {
 };
 /** Settle time before a conversation change is saved. */
 const CONVERSATION_SAVE_DELAY_MS = 800;
+/** A conversation that couldn't be read is tried again after this long, doubling up to the longest wait. */
+const CONVERSATION_RETRY_MS = 2000;
+const CONVERSATION_RETRY_MAX_MS = 30_000;
+/** How often a reply waiting to be picked back up looks whether the current one has ended. */
+const TURN_WAIT_MS = 300;
 /** Generation control changes settle before they're saved to the deck. */
 const CHOICE_SAVE_DELAY_MS = 500;
 /** What a new deck starts with before any choice has been remembered. */
@@ -193,6 +201,8 @@ const HIGHLIGHTS_STORAGE_KEY = "dh-create-show-card-highlights";
 const EDIT_SUGGESTION_COUNT = 3;
 /** Most selected card ids sent with a chat message (the agent route takes 500). */
 const MAX_VIEW_SELECTED_IDS = 500;
+/** How much of the card list's search the assistant is told. */
+const MAX_VIEW_SEARCH_CHARS = 200;
 /** The card list's sort, remembered across decks and visits. */
 const CARD_SORT_STORAGE_KEY = "dh-create-card-sort";
 /** Newest first, so what was just made is at the top of the list. */
@@ -373,9 +383,9 @@ function snapshotOf(card: DraftCard): AssistantSnapshot {
 
 /** Short plain-text preview used in the assistant scope label. */
 function cardScopePreview(card: DraftCard): string {
-  const text = cardPreviewText(card)
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\{\{c\d+::([\s\S]+?)(?:::[\s\S]+?)?\}\}/g, "$1")
+  const text = unescapeCardText(
+    decodeCardEntities(stripClozeMarkup(cardPreviewText(card)).replace(/<[a-z/!][^>]*>/gi, " ")),
+  )
     .replace(/\s+/g, " ")
     .trim();
   return text.length > 48 ? `${text.slice(0, 47)}…` : text;
@@ -558,7 +568,7 @@ export function CreateDeckView({
   const [stopping, setStopping] = useState(false);
   /** Message for the undo toast; the action it controls is in `undoActionRef`. */
   const [undoMessage, setUndoMessage] = useState<string | null>(null);
-  const undoActionRef = useRef<{ undo: () => void; commit: () => void; timer: number } | null>(null);
+  const undoActionRef = useRef<{ undo: () => void; commit: () => void; timer: number; cardIds?: string[] } | null>(null);
   /** Cards removed from view but not yet deleted, so a refresh can't bring them back. */
   const hiddenCardIdsRef = useRef<Set<string>>(new Set());
   /** Deck whose conversation is loaded here and may be saved. */
@@ -866,7 +876,7 @@ export function CreateDeckView({
 
   /** Show the undo toast; a new action makes any earlier one final. */
   const offerUndo = useCallback(
-    (message: string, action: { undo: () => void; commit: () => void }) => {
+    (message: string, action: { undo: () => void; commit: () => void; /** The cards it will delete. */ cardIds?: string[] }) => {
       finishUndoWindow("commit");
       undoActionRef.current = {
         ...action,
@@ -876,6 +886,19 @@ export function CreateDeckView({
     },
     [finishUndoWindow],
   );
+
+  /** Cards the server has deleted itself: an undo window still open for them has nothing left to put back. */
+  const forgetDeletedCards = useCallback((ids: string[]) => {
+    const gone = new Set(ids);
+    const action = undoActionRef.current;
+    if (action?.cardIds?.every((id) => gone.has(id))) {
+      window.clearTimeout(action.timer);
+      undoActionRef.current = null;
+      setUndoMessage(null);
+    }
+    for (const id of ids) hiddenCardIdsRef.current.delete(id);
+    setCards((prev) => (prev.some((card) => gone.has(card.id)) ? prev.filter((card) => !gone.has(card.id)) : prev));
+  }, []);
 
   /** Save a pending conversation change now rather than after the settle delay. */
   const flushConversationSave = useCallback(() => {
@@ -1095,17 +1118,33 @@ export function CreateDeckView({
     if (followTimerRef.current) clearInterval(followTimerRef.current);
   }, []);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadConversation = useCallback(async (deckId: string) => {
+    const open = () => mountedRef.current && projectIdRef.current === deckId;
     let saved: unknown = null;
-    try {
-      const res = await apiFetch(`/api/projects/${deckId}/conversation`, {
-        credentials: "include",
-      });
-      saved = (await readJson<{ conversation: unknown }>(res)).conversation;
-    } catch {
-      // A deck still opens without its history.
+    // A deck still opens and works without its history, but nothing is saved
+    // until that has been read: the save would replace it with what's new.
+    for (let wait = CONVERSATION_RETRY_MS; ; wait = Math.min(wait * 2, CONVERSATION_RETRY_MAX_MS)) {
+      try {
+        const res = await apiFetch(`/api/projects/${deckId}/conversation`, {
+          credentials: "include",
+        });
+        saved = (await readJson<{ conversation: unknown }>(res)).conversation;
+        break;
+      } catch {
+        if (!open()) return;
+        await new Promise((resolve) => window.setTimeout(resolve, wait));
+        if (!open()) return;
+      }
     }
-    if (projectIdRef.current !== deckId) return;
+    if (!open()) return;
     // Runs that kept going after the page was left are still followed by the
     // background tasks: show where they are, not "still running when you left".
     const restored = restoreConversation(saved, new Map(tasksRef.current.map((task) => [task.id, task])));
@@ -1126,20 +1165,17 @@ export function CreateDeckView({
       }
     }
     conversationDeckRef.current = deckId;
+    // Messages sent before anything could be saved are due a save now.
+    if (!restored) setThread((prev) => (prev.length > 0 ? [...prev] : prev));
 
     // Replies still being written when the page was left carry on from their
     // saved turns. So does one from the last few minutes that the saved
     // conversation never recorded: the page closed straight after sending, or
     // it was sent from another device.
     const resume = [...(restored?.resumeTurns ?? [])];
-    const known = new Set(
-      (restored?.messages ?? []).flatMap((message) =>
-        message.role === "assistant" && message.kind === "agent" && message.turnId ? [message.turnId] : [],
-      ),
-    );
     const recent = await recentAgentTurns(deckId).catch(() => []);
-    if (projectIdRef.current !== deckId) return;
-    const missing = recent.filter((turn) => turn.status === "running" && !known.has(turn.id)).reverse();
+    if (!open()) return;
+    const missing = unshownTurns(recent, [...(restored?.messages ?? []), ...threadRef.current]);
     if (missing.length > 0) {
       const added: ThreadMessage[] = [];
       for (const turn of missing) {
@@ -1162,7 +1198,9 @@ export function CreateDeckView({
       setThread((prev) => [...prev, ...added]);
     }
     for (const turn of resume) {
-      if (projectIdRef.current !== deckId) return;
+      // A message sent as this opened is being answered; following another turn would cut it off.
+      while (open() && agentTurnRef.current) await new Promise((resolve) => window.setTimeout(resolve, TURN_WAIT_MS));
+      if (!open()) return;
       await followAgentTurnRef.current({ replyId: turn.messageId, deckId, turnId: turn.turnId });
     }
   }, [followGenerationRun, followLeftTurn]);
@@ -2062,7 +2100,7 @@ export function CreateDeckView({
       if (!text) return;
       setQuotedPassage({
         sourceId: activeSource?.id ?? null,
-        sourceTitle: activeSource?.title ?? null,
+        sourceTitle: activeSource?.title?.slice(0, 300) ?? null,
         text: text.slice(0, 20000),
       });
       // The composer sits under the source too, so the passage attaches in place.
@@ -2123,6 +2161,7 @@ export function CreateDeckView({
       };
 
       offerUndo(options.label ?? (ids.length === 1 ? "Card deleted" : `${ids.length} cards deleted`), {
+        cardIds: ids,
         undo: () => {
           // First, so the cards go back to the places they held before anything replaced them.
           options.onUndo?.();
@@ -2518,8 +2557,14 @@ export function CreateDeckView({
         }, 1200);
       };
 
+      // A replay starts from the reply's first event, whatever was already saved of it.
+      let replaying = resuming;
       const onEvent = (event: SequencedAgentEvent) => {
         if (stale() || stopped()) return;
+        if (replaying) {
+          replaying = false;
+          patchAgentMessage(replyId, blankReply);
+        }
         switch (event.type) {
           case "step":
             patchAgentMessage(replyId, (m) => ({ ...m, steps: [...m.steps, event.label] }));
@@ -2568,7 +2613,9 @@ export function CreateDeckView({
             patchAgentMessage(replyId, (m) => ({ ...m, changes: { ...changes } }));
             break;
           case "deleted_on_server":
-            removeCardsLocally(new Set(event.ids));
+            // Already taken off the list and the counts by their `deleted` event.
+            forgetDeletedCards(event.ids);
+            void loadDeckCards(deckId, { soft: true, preserveLoaded: true });
             break;
           case "refresh":
             // A new study order or picture cards: the list can't be patched in place.
@@ -2686,7 +2733,7 @@ export function CreateDeckView({
         void loadProjectSources(deckId);
       }
     },
-    [applyAgentChange, followStartedRuns, loadDeckCards, loadProjectSources, patchAgentMessage, removeCardsLocally],
+    [applyAgentChange, followStartedRuns, forgetDeletedCards, loadDeckCards, loadProjectSources, patchAgentMessage, removeCardsLocally],
   );
   followAgentTurnRef.current = followAgentTurn;
 
@@ -3738,9 +3785,9 @@ export function CreateDeckView({
   }, [cards, projectId, tasks]);
 
   const stopTask = useCallback(
-    (task: { id: string; jobId?: string }) => {
+    async (task: { id: string; jobId?: string }) => {
       if (!task.jobId) return;
-      void stopGeneration(task.id, task.jobId).catch((err) =>
+      await stopGeneration(task.id, task.jobId).catch((err) =>
         setError(friendlyError(err, "Could not stop generating. Please try again.")),
       );
     },
@@ -3835,7 +3882,8 @@ export function CreateDeckView({
       readingSourceId: leftTab === "source" ? (activeSource?.id ?? null) : null,
       filterSourceId: cardQuery.sourceId,
       showingNew: cardQuery.filter === "new",
-      search: cardQuery.search.trim() || null,
+      // The route refuses a longer one, and with it the message.
+      search: cardQuery.search.trim().slice(0, MAX_VIEW_SEARCH_CHARS) || null,
       hiddenIds: [...hiddenCardIdsRef.current],
     };
   }

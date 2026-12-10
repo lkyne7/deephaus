@@ -141,7 +141,7 @@ export function plainCardText(text: string | null | undefined): string {
       const sep = inner.indexOf("::");
       return sep === -1 ? inner : inner.slice(0, sep);
     })
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[a-z/!][^>]*>/gi, " ")
     .replace(/[*_`#>]/g, " ")
     .replace(/\s+/g, " ")
     .trim();

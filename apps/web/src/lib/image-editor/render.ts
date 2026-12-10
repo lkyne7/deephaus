@@ -24,6 +24,17 @@ function encode(canvas: HTMLCanvasElement, { type, quality }: Encoding): Promise
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }
 
+/** A finished canvas as a file small enough to upload, exact (PNG) when that fits. */
+export async function encodeForUpload(canvas: HTMLCanvasElement, name: string): Promise<File> {
+  for (const encoding of encodingsFor("image/png")) {
+    const blob = await encode(canvas, encoding);
+    if (blob && blob.size <= MAX_UPLOAD_BYTES && EXTENSIONS[blob.type]) {
+      return new File([blob], `${name}.${EXTENSIONS[blob.type]}`, { type: blob.type });
+    }
+  }
+  throw new Error("The picture couldn't be saved.");
+}
+
 /** Draw the edited picture at full resolution and make a file small enough to upload. */
 export async function renderEditedImage(image: HTMLImageElement, edit: ImageEdit, sourceType: string): Promise<File> {
   const natural = { width: image.naturalWidth, height: image.naturalHeight };

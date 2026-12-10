@@ -162,7 +162,7 @@ const SAME_QUESTION_SIMILARITY = 0.8;
 function meaningfulWords(text: string): Set<string> {
   const words = text
     .toLowerCase()
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[a-z/!][^>]*>/gi, " ")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .split(/\s+/)
     .filter((word) => word && !QUESTION_STOPWORDS.has(word))

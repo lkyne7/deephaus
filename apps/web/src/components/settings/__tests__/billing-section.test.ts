@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasPaidSubscription, normalizeBillingStatus } from "@/components/settings/billing-section";
+import { hasPaidSubscription, normalizeBillingStatus, priceCurrencyNote } from "@/components/settings/billing-section";
 import type { BillingStatus } from "@/lib/billing/server";
 
 const status = (fields: Record<string, unknown>) => normalizeBillingStatus(fields as unknown as BillingStatus);
@@ -24,6 +24,16 @@ describe("billing section: is there a subscription to manage?", () => {
   it("has nothing to manage on the free plan or before billing loads", () => {
     expect(hasPaidSubscription(status({ plan: "basic", status: "inactive", isActive: false }))).toBe(false);
     expect(hasPaidSubscription(null)).toBe(false);
+  });
+});
+
+describe("billing section: currency of the prices", () => {
+  it("names the currency of the plans on show", () => {
+    const priced = (currency: string) =>
+      [{ rcPackage: { webBillingProduct: { price: { currency } } } }] as unknown as Parameters<typeof priceCurrencyNote>[0];
+    expect(priceCurrencyNote(priced("USD"))).toBe("Prices are in USD.");
+    expect(priceCurrencyNote(priced("CAD"))).toBe("Prices are in CAD.");
+    expect(priceCurrencyNote([])).toBeNull();
   });
 });
 

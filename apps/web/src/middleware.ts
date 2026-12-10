@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { CONSENT_REGION_COOKIE, countryNeedsConsent } from "@/lib/consent";
+import { REQUEST_PATH_HEADER } from "@/lib/auth-next";
 import { logPerf } from "@/lib/perf/logger";
 import { settingsRedirectFromQuery } from "@/lib/settings/tabs";
 import { updateSession } from "@/lib/supabase/middleware";
@@ -7,6 +8,10 @@ import { updateSession } from "@/lib/supabase/middleware";
 export async function middleware(request: NextRequest) {
   const settingsTarget = settingsRedirectFromQuery(request.nextUrl.searchParams);
   if (settingsTarget) return NextResponse.redirect(new URL(settingsTarget, request.nextUrl));
+
+  // A layout can't see the address it renders for; the signed-in one needs it
+  // to bring a signed-out visitor back after they sign in.
+  request.headers.set(REQUEST_PATH_HEADER, `${request.nextUrl.pathname}${request.nextUrl.search}`);
 
   const start = performance.now();
   const session = await updateSession(request);

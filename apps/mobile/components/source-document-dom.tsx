@@ -4,6 +4,7 @@ import { sourceDocToHtml } from "@deephaus/rich-text";
 import type { JSONContent } from "@tiptap/core";
 import type { DOMProps } from "expo/dom";
 import { useEffect, useMemo, type MouseEvent } from "react";
+import { addKatexFonts } from "@/components/katex-fonts";
 import "katex/dist/katex.min.css";
 import "./source-document.css";
 
@@ -40,6 +41,8 @@ export default function SourceDocumentView({ doc, theme, onOpenLink }: Props) {
       return "<p>This source couldn’t be shown.</p>";
     }
   }, [doc]);
+
+  useEffect(addKatexFonts, []);
 
   useEffect(() => {
     const root = document.documentElement;

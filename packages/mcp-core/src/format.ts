@@ -3,7 +3,8 @@ import type { BrowseCardRow, ReviewCardPayload } from "@deephaus/api-client";
 export function stripHtml(value: string | null | undefined): string {
   if (!value) return "";
   return value
-    .replace(/<[^>]+>/g, " ")
+    // A tag starts with a letter: "p < 0.05 and r > 0.8" is text.
+    .replace(/<\/?[a-z!][^>]*>/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -65,23 +66,45 @@ export function presentBrowseCard(card: BrowseCardRow): Record<string, unknown> 
   };
 }
 
-/**
- * A cloze deletion, as packages/shared/src/cloze-hint.ts reads one: everything
- * up to the closing `}}`, split into answer and hint at the first `::`. An
- * answer may hold a colon or a brace ("2:1", "10:30", LaTeX, inline styles).
- */
-const CLOZE_DELETION = /\{\{c(\d+)::((?:(?!\}\})[\s\S])*?)\}\}/g;
-
 /** Whether the text has at least one `{{cN::answer}}` deletion. */
 export function hasClozeDeletion(clozeText: string): boolean {
   return /\{\{c\d+::[\s\S]+?\}\}/.test(clozeText);
 }
 
+/**
+ * Where the deletion whose answer starts at `from` closes, and where its hint
+ * begins, read as packages/shared/src/cloze-hint.ts does: braces inside the
+ * answer are matched first, so a formula's own `}}` doesn't end it early.
+ */
+function readDeletion(text: string, from: number): { close: number; hint: number } {
+  let depth = 0;
+  let hint = -1;
+  for (let i = from; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "\\") i += 1;
+    else if (ch === "{") depth += 1;
+    else if (ch === "}" && depth > 0) depth -= 1;
+    else if (ch === "}" && text[i + 1] === "}") return { close: i, hint };
+    else if (ch === ":" && text[i + 1] === ":" && depth === 0 && hint < 0 && i > from) hint = i + 2;
+  }
+  // Braces that never balance: end at the first `}}`, as study does.
+  const close = text.indexOf("}}", from);
+  return { close, hint: hint >= 0 && hint <= close ? hint : -1 };
+}
+
 /** Hide every answer; a deletion's hint stays, since it is part of the question. */
 function maskClozeAnswers(clozeText: string | null): string | null {
   if (!clozeText) return clozeText;
-  return clozeText.replace(CLOZE_DELETION, (_match, ord: string, content: string) => {
-    const sep = content.indexOf("::");
-    return sep === -1 ? `{{c${ord}::...}}` : `{{c${ord}::...::${content.slice(sep + 2)}}}`;
-  });
+  const open = /\{\{c(\d+)::/g;
+  let out = "";
+  let from = 0;
+  for (let match = open.exec(clozeText); match; match = open.exec(clozeText)) {
+    const { close, hint } = readDeletion(clozeText, match.index + match[0].length);
+    if (close < 0) break;
+    out += clozeText.slice(from, match.index);
+    out += hint < 0 ? `{{c${match[1]}::...}}` : `{{c${match[1]}::...::${clozeText.slice(hint, close)}}}`;
+    from = close + 2;
+    open.lastIndex = from;
+  }
+  return out + clozeText.slice(from);
 }

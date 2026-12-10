@@ -10,6 +10,7 @@ import {
   Text as SwiftText,
   TextField,
   type TextFieldRef,
+  useNativeState,
   VStack,
 } from "@expo/ui/swift-ui";
 import {
@@ -153,8 +154,11 @@ export const NativeComposer = forwardRef<ComposerHandle, ComposerProps>(function
   const field = useRef<TextFieldRef>(null);
   // The text the field last reported, so changes made by Home (clearing after
   // send, restoring a draft) are pushed in and the user's typing isn't echoed.
-  // Starts empty so a draft that's already set (a retry) is pushed in on mount.
-  const fieldText = useRef("");
+  // A draft that's already set (a retry) is the field's starting text: text
+  // pushed in while the field is still being mounted can be lost.
+  const fieldText = useRef(value);
+  // What the field holds right now, whether or not it has reported it.
+  const fieldState = useNativeState(value);
   const valueRef = useRef(value);
   valueRef.current = value;
   // Send once a spoken prompt's text has reached Home (see the effect below).
@@ -186,8 +190,16 @@ export const NativeComposer = forwardRef<ComposerHandle, ComposerProps>(function
 
   useEffect(() => {
     if (value === fieldText.current) return;
-    fieldText.current = value;
-    void field.current?.setText(value);
+    // Typing fast, a render can still carry the letter before last. Pushing
+    // that into the field would undo the newest one, so look again once React
+    // has caught up.
+    const timer = setTimeout(() => {
+      const latest = valueRef.current;
+      if (latest === fieldText.current) return;
+      fieldText.current = latest;
+      void field.current?.setText(latest);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [value]);
 
   const sendDisabled = !canSend || Boolean(sending);
@@ -199,6 +211,25 @@ export const NativeComposer = forwardRef<ComposerHandle, ComposerProps>(function
     sendWhenReady.current = false;
     if (canSend && !sending) onSend();
   }, [canSend, onSend, sending, value]);
+
+  // The field can drop its report of the last letter typed, so send what is in
+  // it rather than what it last said.
+  function sendTyped() {
+    const typed = fieldState.get();
+    if (
+      typeof typed === "string" &&
+      typed.trim() &&
+      typed !== valueRef.current &&
+      fieldText.current === valueRef.current
+    ) {
+      fieldText.current = typed;
+      sendWhenReady.current = true;
+      onChangeText(typed);
+      return;
+    }
+    onSend();
+  }
+
   // The row's buttons draw their own Claude-style labels on the glass panel.
   const plain = [buttonStyle("plain"), menuIndicator("hidden")];
 
@@ -272,6 +303,7 @@ export const NativeComposer = forwardRef<ComposerHandle, ComposerProps>(function
               >
                 <TextField
                   ref={field}
+                  text={fieldState}
                   axis="vertical"
                   placeholder={placeholder}
                   onTextChange={(text) => {
@@ -410,7 +442,7 @@ export const NativeComposer = forwardRef<ComposerHandle, ComposerProps>(function
                         // Something to send: Claude's solid send circle, muted if
                         // it can't go yet (offline, or this deck is busy).
                         <Button
-                          onPress={onSend}
+                          onPress={sendTyped}
                           modifiers={[
                             ...plain,
                             accessibilityLabel("Make cards"),

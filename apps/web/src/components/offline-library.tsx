@@ -1,4 +1,5 @@
 "use client";
+import { formatBytes } from "@/components/create/composer-sources";
 import { getOfflineUserId } from "@/lib/offline/identity";
 import { analytics } from "@/lib/analytics/client";
 
@@ -231,7 +232,7 @@ export function OfflineLibrarySettings() {
         <div className="dhs-row__main">
           <div className="dhs-row__title">{label}</div>
           <div className="dhs-muted">
-            {state?.downloaded ?? 0}/{state?.total ?? 0} files · {((state?.bytes ?? 0) / 1048576).toFixed(1)} MB on {place}
+            {state?.downloaded ?? 0}/{state?.total ?? 0} files · {formatBytes(state?.bytes ?? 0)} on {place}
           </div>
           <div className="dhs-muted">
             {pending === 0 ? "All changes synced" : `${pending} changes waiting to sync`}

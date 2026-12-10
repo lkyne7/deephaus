@@ -56,6 +56,7 @@ import {
   mergeProjectsClient,
   setProjectPausedClient,
 } from "@/lib/projects/delete-client";
+import { useRefreshForLink } from "@/lib/client-cache/hooks/use-refresh-for-link";
 import "@/components/workbench/workbench.css";
 import "./decks.css";
 import { BenchPanelClose, BenchPanelProvider, BenchResizer, useBenchPanel } from "@/components/workbench/bench-resizer";
@@ -65,15 +66,22 @@ const VIRTUAL_THRESHOLD = 100;
 const ROW_HEIGHT = 65;
 
 export function DecksView() {
-  const { data: stats, error, mutate } = useDashboardStats();
+  const { data: stats, error, isValidating, mutate } = useDashboardStats();
   const searchParams = useSearchParams();
+  const requestedId = searchParams.get("deck");
+  const awaitingRequested = useRefreshForLink(
+    requestedId,
+    stats?.per_deck.map((deck) => deck.deck_id),
+    { isValidating, mutate },
+  );
   const { startAnkiExport } = useBackgroundTasks();
   return (
     <DeckLibrary
       decks={stats?.per_deck}
       failed={Boolean(error)}
       onRetry={() => void mutate()}
-      selectedId={searchParams.get("deck")}
+      selectedId={requestedId}
+      awaitingSelected={awaitingRequested}
       selectedView={parseDeckPaneView(searchParams.get("panel"))}
       syncUrl
       onExport={(rows) => {
@@ -92,6 +100,8 @@ type Props = {
   onRetry?: () => void;
   /** The deck to open the page on (`/decks?deck=`). */
   selectedId?: string | null;
+  /** `selectedId` isn't in `decks` yet and a fresh list is on its way. */
+  awaitingSelected?: boolean;
   /** The view to open that deck's pane on (`&panel=`), such as its study settings. */
   selectedView?: DeckPaneView | null;
   /** Keep `?deck=` and `&panel=` in step with the selected deck and its pane. */
@@ -108,6 +118,7 @@ export function DeckLibrary({
   failed = false,
   onRetry,
   selectedId = null,
+  awaitingSelected = false,
   selectedView = null,
   syncUrl = false,
   live = true,
@@ -204,11 +215,11 @@ export function DeckLibrary({
   // dropped rather than waited for.
   const loaded = decksProp !== undefined;
   useEffect(() => {
-    if (!selectedId || !loaded || appliedSelection.current === selectedId) return;
+    if (!selectedId || !loaded || awaitingSelected || appliedSelection.current === selectedId) return;
     focusOnly(selectedId);
     setPaneView(selectedView ? { deckId: selectedId, view: selectedView } : null);
     appliedSelection.current = selectedId;
-  }, [selectedId, selectedView, loaded, focusOnly]);
+  }, [selectedId, selectedView, loaded, awaitingSelected, focusOnly]);
 
   const openView = paneView && paneView.deckId === focusedId ? paneView.view : null;
   const onViewChange = useCallback(

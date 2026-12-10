@@ -24,6 +24,31 @@ describe("Quizlet export", () => {
     expect(quizletFieldText("1 &lt; 2 and &lt;https://e.com/x&gt;")).toBe("1 < 2 and <https://e.com/x>");
   });
 
+  it("reads escaped characters as text", () => {
+    expect(quizletFieldText("2\\*3\\*4 costs \\$5")).toBe("2*3*4 costs $5");
+    expect(quizletFieldText("\\[a\\](b)")).toBe("[a](b)");
+    expect(quizletFieldText("1914\\. War\n\\# of cells")).toBe("1914. War / # of cells");
+  });
+
+  it("keeps a comparison that only looks like a tag", () => {
+    expect(quizletFieldText("If a&lt;b and c&gt;d then")).toBe("If a<b and c>d then");
+    expect(quizletFieldText("&lt;span style=\"color: red\"&gt;red&lt;/span&gt;")).toBe("red");
+  });
+
+  it("ends an answer at its own braces, not at a formula's", () => {
+    expect(clozeToQuizlet("Slope is {{c1::$\\frac{dy}{dx^{2}}$::ratio}}.", 1)).toEqual({
+      term: "Slope is [ratio].",
+      definition: "$\\frac{dy}{dx^{2}}$",
+    });
+  });
+
+  it("leaves out an image occlusion card that has a heading and notes", () => {
+    const result = buildQuizletExport([
+      { type: "image-occlusion", front: "Heart\n\n![x](https://e.com/p.png)", back: "{}", extra: "Notes" },
+    ]);
+    expect(result).toMatchObject({ rows: 0, skippedImageCards: 1 });
+  });
+
   it("makes one card per cloze number, hiding only that number's blanks", () => {
     const text = "Virchow: {{c1::stasis}}, {{c1::injury::cause}} and {{c2::hypercoagulability}}.";
     expect(clozeToQuizlet(text, 1)).toEqual({
@@ -40,7 +65,7 @@ describe("Quizlet export", () => {
     const result = buildQuizletExport([
       { type: "basic", front: "Q1", back: "A1", extra: "Note" },
       { type: "cloze", cloze_text: "{{c2::B}} then {{c1::A}}", extra: null },
-      { type: "image_occlusion", front: null, back: null },
+      { type: "image-occlusion", front: null, back: null },
       { type: "basic", front: "![pic](https://e.com/p.png)", back: "Only a picture on the front" },
       { type: "basic", front: "Heart ![pic](https://e.com/p.png)", back: "Organ" },
       { type: "cloze", cloze_text: "No blanks here" },

@@ -22,7 +22,7 @@ import { useMediaUri } from "@/lib/media-storage";
 import { cardFontStyle, useCardFont } from "@/lib/study/card-font";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
-import { typedImageUpload } from "@/lib/upload-media";
+import { PICK_IMAGES, typedImageUpload } from "@/lib/upload-media";
 
 type Props = {
   cardId: string;
@@ -125,7 +125,7 @@ export function ImageOcclusionCardSection({ cardId, front, back, occlusionData, 
   async function pickAndUploadImage() {
     if (disabled || uploading) return;
     setUploadError(null);
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.9 });
+    const result = await ImagePicker.launchImageLibraryAsync({ ...PICK_IMAGES, quality: 0.9 });
     if (result.canceled || !result.assets[0]) return;
     setUploading(true);
     try {

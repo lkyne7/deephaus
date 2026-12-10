@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { TERMINAL_JOB_STATUSES } from "@/lib/jobs/limits";
 import { invalidateCachedSourceDocument } from "@/lib/sources/source-document-cache";
 
 const SOURCE_FILE_BUCKET = "pdfs";
@@ -14,10 +15,11 @@ export type DeleteSourceResult = {
  *
  * Cards are tied to the deck through `generation_jobs → sources`. A hard delete
  * would cascade through jobs and wipe cards, so we:
- * 1. Clear per-card provenance (chunk / ref / quote)
- * 2. Reassign jobs to another source in the same project (or a hidden topic carrier)
- * 3. Delete the source row (chunks + extraction jobs cascade)
- * 4. Best-effort remove stored originals / previews
+ * 1. Stop a run still writing cards from it
+ * 2. Clear per-card provenance (chunk / ref / quote)
+ * 3. Reassign jobs to another source in the same project (or a hidden topic carrier)
+ * 4. Delete the source row (chunks + extraction jobs cascade)
+ * 5. Best-effort remove stored originals / previews
  */
 export async function deleteSourcePreservingCards(
   supabase: SupabaseClient,
@@ -39,6 +41,17 @@ export async function deleteSourcePreservingCards(
   const storagePaths = [owned.storage_path, owned.preview_storage_path]
     .filter((path): path is string => Boolean(path) && !/^https?:\/\//i.test(path));
 
+  // A run still going would carry on into the source its job is handed to below.
+  // It keeps the cards it has and is charged for those, as with Stop.
+  if (projectId) {
+    const { error: stopError } = await supabase
+      .from("generation_jobs")
+      .update({ cancel_requested_at: new Date().toISOString() })
+      .eq("source_id", sourceId)
+      .not("status", "in", TERMINAL_JOB_STATUSES);
+    if (stopError) throw new DeleteSourceError(stopError.message, 500);
+  }
+
   const unlinkedCards = await clearCardProvenanceForSource(supabase, sourceId);
 
   // Standalone notes have no generation jobs; deck sources need their jobs
@@ -48,7 +61,8 @@ export async function deleteSourcePreservingCards(
 
     const { error: reassignError } = await supabase
       .from("generation_jobs")
-      .update({ source_id: keepSourceId })
+      // Sections a run left are this source's; in another they would be other text.
+      .update({ source_id: keepSourceId, unfinished_chunks: null })
       .eq("source_id", sourceId);
     if (reassignError) {
       throw new DeleteSourceError(reassignError.message, 500);

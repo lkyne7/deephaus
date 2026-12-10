@@ -348,8 +348,40 @@ function lowerFirst(text: string): string {
   return text ? text.charAt(0).toLowerCase() + text.slice(1) : text;
 }
 
-/** One line for every step taken: "Searched the web 2 times, wrote 4 cards". */
-export function summarizeSteps(steps: readonly string[]): string {
+/**
+ * Whether a reply ended in the middle of its last step (Stop, or an error):
+ * it said nothing afterwards and changed no cards, so "Writing 5 cards" can't
+ * be reported as done.
+ */
+export function endedMidStep(reply: {
+  stopped?: boolean;
+  status: string;
+  text: string;
+  changes?: CreateAgentChanges;
+}): boolean {
+  return (
+    (Boolean(reply.stopped) || reply.status === "error") &&
+    !reply.text.trim() &&
+    !agentChangesText(reply.changes)
+  );
+}
+
+/** The step a reply ended on: "Writing 4 cards" → "Stopped while writing 4 cards". */
+export function cutShortStep(label: string): string {
+  return `Stopped while ${lowerFirst(label)}`;
+}
+
+/**
+ * One line for every step taken: "Searched the web 2 times, wrote 4 cards".
+ * With `cutShort`, the last step never finished: "…, stopped while writing 4 cards".
+ */
+export function summarizeSteps(steps: readonly string[], { cutShort = false } = {}): string {
+  const last = steps[steps.length - 1];
+  if (cutShort && last) {
+    const finished = steps.slice(0, -1);
+    const end = cutShortStep(last);
+    return finished.length > 0 ? `${summarizeSteps(finished)}, ${lowerFirst(end)}` : end;
+  }
   const parts: string[] = [];
   const seen = new Set<string>();
   let searches = 0;

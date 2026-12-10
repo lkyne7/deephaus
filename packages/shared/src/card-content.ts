@@ -1,3 +1,5 @@
+import { decodeCardEntities, holdEscapedChars } from "./card-escapes.js";
+
 export const MIN_IMAGE_DISPLAY_WIDTH = 20;
 export const MAX_IMAGE_DISPLAY_WIDTH = 100;
 export const MIN_IMAGE_ASPECT_RATIO = 0.05;
@@ -281,24 +283,22 @@ export function rewriteCardMediaForAnki(
  */
 export function cardTextForSpeech(text: string | null | undefined): string {
   if (!text) return "";
-  return text
+  const held = holdEscapedChars(text);
+  const plain = held.text
     .replace(/!\[[^\]]*\]\([^)]+\)/g, " ")
     .replace(/<img[^>]*>/gi, " ")
     .replace(AUDIO_TAG_PATTERN, " ")
     .replace(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g, "$1")
     .replace(/<br\s*\/?>|<\/(?:p|div|li|h[1-6]|blockquote|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
+    .replace(/<[a-z/!][^>]*>/gi, "")
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "")
     .replace(/^\s*>\s?/gm, "")
     .replace(/(\*\*|__|~~|`)/g, "")
     .replace(/(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)/g, "")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+  return held
+    .restore(decodeCardEntities(plain))
     .replace(/[ \t]+/g, " ")
     .replace(/\s*\n\s*/g, "\n")
     .replace(/\n{2,}/g, "\n")

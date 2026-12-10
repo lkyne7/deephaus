@@ -52,7 +52,8 @@ export function replaceInText(text: string, options: ReplaceOptions): { text: st
   let count = 0;
   const next = text.replace(pattern, (found) => {
     count++;
-    return options.matchCase ? options.replace : matchCasing(found, options.replace);
+    // Text in the case that was asked for is replaced as asked: DNA → deoxyribonucleic acid, not in capitals.
+    return options.matchCase || found === options.find ? options.replace : matchCasing(found, options.replace);
   });
   return { text: next, count };
 }

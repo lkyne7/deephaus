@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { decodeCardEntities, mapClozes, unescapeCardText } from "@deephaus/shared";
 import type {
   AgentCardText,
   AgentPickItem,
@@ -15,27 +16,17 @@ import type {
 /** What the person decided about a proposal, or that applying it failed. */
 export type AgentProposalState = "accepted" | "skipped" | "failed";
 
-const ENTITIES: Record<string, string> = {
-  "&nbsp;": " ",
-  "&amp;": "&",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&#39;": "'",
-};
-
 /**
  * Card text as one plain line: tags gone, each cloze shown as its answer in
  * square brackets, runs of whitespace collapsed.
  */
 export function plainCardText(text: string | null): string {
   if (!text) return "";
-  return text
+  const untagged = mapClozes(text, ({ answer }) => `[${answer}]`)
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/h[1-6])\b[^>]*>/gi, " ")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(/&(?:nbsp|amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity)
-    .replace(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g, "[$1]")
+    .replace(/<\/?[a-z][^>]*>/gi, "");
+  return unescapeCardText(decodeCardEntities(untagged))
     .replace(/\s+/g, " ")
     .trim();
 }

@@ -27,6 +27,13 @@
 .dh-community-link--strong > i { font-size: 15px; }
 
 /* Preview panel */
+/* Two labels and two worded buttons push the close button out of a narrow panel,
+   so the buttons fold to their icons first. */
+.dh-community-panel__head { container: dh-community-head / inline-size; }
+@container dh-community-head (max-width: 480px) {
+  .dh-community-panel__action--copy,
+  .dh-pill + .dh-pill ~ .btn .dh-community-panel__action { display: none; }
+}
 .dh-community-panel__body { display: flex; flex-direction: column; gap: 18px; padding: 18px 16px; }
 .dh-community-panel__body section { min-width: 0; }
 .dh-community-panel__intro { display: flex; flex-direction: column; gap: 8px; }

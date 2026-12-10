@@ -50,6 +50,8 @@ describe("plainCardText", () => {
     );
     expect(plainCardText("  one\n\n two<br>three ")).toBe("one two three");
     expect(plainCardText("a &lt; b &amp;&amp; c &gt; d")).toBe("a < b && c > d");
+    expect(plainCardText("2\\*3 costs \\$5, {{c1::std:&#58;vector}}")).toBe("2*3 costs $5, [std::vector]");
+    expect(plainCardText("{{c1::$\\frac{dy}{dx^{2}}$::ratio}}")).toBe("[$\\frac{dy}{dx^{2}}$]");
   });
 });
 

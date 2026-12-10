@@ -456,7 +456,9 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
       }),
     /** Stop a generation run; cards it already saved stay. */
     cancelJob: (jobId: string) =>
-      apiRequest<{ ok?: boolean }>(c, `/api/jobs/${jobId}/cancel`, { method: "POST" }),
+      apiRequest<{ card_count?: number; nothing_left?: boolean }>(c, `/api/jobs/${jobId}/cancel`, {
+        method: "POST",
+      }),
     getJob: (jobId: string) =>
       apiRequest<GenerationJob>(c, `/api/jobs/${jobId}`),
     getSourceExtractionJob: (jobId: string) =>

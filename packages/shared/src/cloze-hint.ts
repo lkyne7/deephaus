@@ -31,7 +31,7 @@ function hintSeparatorIndex(inner: string): number {
 }
 
 /** Rewrite each `{{cN::answer::hint}}` deletion in `text`; text outside them is kept. */
-function mapClozes(
+export function mapClozes(
   text: string,
   rewrite: (deletion: { id: string; answer: string; hint: string | null; raw: string }) => string,
 ): string {
