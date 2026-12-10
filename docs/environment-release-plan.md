@@ -3088,3 +3088,26 @@ Release source: `103d1f2a` on `main` (#205, on top of the `74127751` release). T
 **Production:** `dpl_GQFujMnYXLC5iGFEyHrGtWt6hVNC`, aliased to `www.deephaus.ai`. The home page shows the new text; `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/pricing`, `/privacy` and `/download` 200.
 
 Rollback reference: web `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY` (source `74127751`, #203, redeployed on December 10 with a new `RESEND_API_KEY`). Don't roll back to an earlier deployment: those hold an invalid key, so university emails fail.
+
+## December 10, 2026 university email release
+
+Release source: `fe2bd715` on `main` (#204, on top of the `103d1f2a` release). Migration `20270107120000_refund_api_rate_limit` was applied to staging (`20261210070051`) and production (`20261210071258`) before each deploy. No PowerSync change or worker redeploy.
+
+- **Cause:** Resend refused the production `RESEND_API_KEY`, so no university code could be sent. The key was replaced and production redeployed at 06:37 UTC, before this release. A real code then arrived and was accepted.
+- **Reporting:** failed emails and missing email settings now go to PostHog.
+- **Message:** a failed email is described as our problem, not the address.
+- **Daily limit:** a code that never went out is given back.
+- **Staging** has its own `RESEND_API_KEY` and `UNIVERSITY_VERIFICATION_FROM_EMAIL` for the first time.
+
+**Validation:**
+- GitHub `checks` passed on #204 (`fbab4ed9`). The merge adds only the home page text from #205.
+- `pnpm test:launch` (169 node tests, 763 vitest), web vitest 1681/1681, web typecheck.
+- A local server with a refused Resend key showed the new message and reported one error, to a local recorder.
+
+**Staging:** `dpl_HvCS1WrKtPy8MfxaovU6kZqSCyHo` (source `fe2bd715`). Signed in, the verification state loads, and personal and alumni addresses are refused. In the database, a refunded use can be taken again and only the service role can run the function.
+
+**Production:** `dpl_5ujpqxKvEhxgGi4MLgSq39VKzWZa`, aliased to `www.deephaus.ai`. `/`, `/login` and `/sw.js` 200; `/api/health` 200 with both workers ok; the send route answers 401 signed out; no server errors logged.
+
+**Not tested:** a real code from staging, a real code from production since this deploy, and a failed email reaching PostHog or Slack from a hosted site.
+
+Rollback reference: web `dpl_GQFujMnYXLC5iGFEyHrGtWt6hVNC` (source `103d1f2a`, #205). The migration can stay in place. Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold the invalid key.
