@@ -1,5 +1,5 @@
 import { app } from "electron";
-import { PostHog } from "posthog-node";
+import type { PostHog } from "posthog-node";
 import type { DesktopConfig } from "./config";
 
 /**
@@ -12,15 +12,30 @@ const POSTHOG_KEY = "phc_CM2wB2Kbr2gWFvYyKjUNDwtXmBMgckPWrQvKnQ6e5Hcx";
 const POSTHOG_HOST = "https://us.i.posthog.com";
 const REPORT_TIMEOUT_MS = 5_000;
 
-let client: PostHog | null = null;
+let enabled = false;
+let client: Promise<PostHog> | null = null;
 let baseProperties: Record<string, unknown> = {};
 
+/**
+ * The reporting library is loaded for the first report, not at launch: it is
+ * some 80 files read from disk before the window could open, for something
+ * most launches never use.
+ */
+function reportingClient(): Promise<PostHog> {
+  client ??= import("posthog-node").then(
+    ({ PostHog }) => new PostHog(POSTHOG_KEY, { host: POSTHOG_HOST, flushAt: 1, flushInterval: 0 }),
+  );
+  return client;
+}
+
 export async function reportDesktopError(error: unknown, properties: Record<string, unknown> = {}): Promise<void> {
-  if (!client) return;
+  if (!enabled) return;
   let timer: NodeJS.Timeout | undefined;
   try {
     await Promise.race([
-      client.captureExceptionImmediate(error, "desktop-main", { ...baseProperties, ...properties }),
+      reportingClient().then((posthog) =>
+        posthog.captureExceptionImmediate(error, "desktop-main", { ...baseProperties, ...properties }),
+      ),
       new Promise((resolve) => {
         timer = setTimeout(resolve, REPORT_TIMEOUT_MS);
       }),
@@ -42,7 +57,7 @@ const NORMAL_EXITS = new Set(["clean-exit", "killed"]);
  */
 export function installCrashReporting(config: DesktopConfig): void {
   if (config.variant === "development" || !app.isPackaged) return;
-  client = new PostHog(POSTHOG_KEY, { host: POSTHOG_HOST, flushAt: 1, flushInterval: 0 });
+  enabled = true;
   baseProperties = {
     surface: "desktop-main",
     platform: "desktop",
@@ -76,6 +91,6 @@ export function installCrashReporting(config: DesktopConfig): void {
   });
 
   app.on("before-quit", () => {
-    void client?.shutdown(2_000);
+    void client?.then((posthog) => posthog.shutdown(2_000)).catch(() => {});
   });
 }

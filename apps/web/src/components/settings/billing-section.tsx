@@ -3,7 +3,7 @@
 import type { Package } from "@revenuecat/purchases-js";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import posthog from "posthog-js";
+import { analytics } from "@/lib/analytics/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   isRevenueCatCancellation,
@@ -275,7 +275,7 @@ export function BillingSection({ email }: { email: string }) {
   useEffect(() => {
     if (paywallTracked.current || billing?.plan !== "basic" || packageChoices.length === 0) return;
     paywallTracked.current = true;
-    posthog.capture("paywall_viewed", { surface: "settings" });
+    analytics.capture("paywall_viewed", { surface: "settings" });
   }, [billing?.plan, packageChoices.length]);
 
   async function pollForWebhook(expectedPlan?: Plan, expectedProductId?: string) {
@@ -306,10 +306,10 @@ export function BillingSection({ email }: { email: string }) {
       store: "web",
       discount_code: Boolean(discountCode),
     };
-    posthog.capture("checkout_started", checkoutProps);
+    analytics.capture("checkout_started", checkoutProps);
     try {
       await purchasePackage(choice.rcPackage, email, discountCode ?? undefined);
-      posthog.capture("checkout_completed", checkoutProps);
+      analytics.capture("checkout_completed", checkoutProps);
       setNotice("Purchase complete. Syncing your plan…");
       const synced = await pollForWebhook(
         choice.plan,
@@ -324,7 +324,7 @@ export function BillingSection({ email }: { email: string }) {
       if (synced) router.refresh();
     } catch (failure) {
       const cancelled = isRevenueCatCancellation(failure);
-      posthog.capture(cancelled ? "checkout_cancelled" : "checkout_failed", checkoutProps);
+      analytics.capture(cancelled ? "checkout_cancelled" : "checkout_failed", checkoutProps);
       if (!cancelled) setActionError(revenueCatErrorMessage(failure));
     } finally {
       setBusyPackageId(null);

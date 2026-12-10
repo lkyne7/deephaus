@@ -72,8 +72,37 @@ test("exposes the desktop bridge on app pages with a tagged user agent", async (
 });
 
 test(
-  "a window reopened from the Dock loads the app and tags the user agent once",
+  "closing the window on macOS keeps it, and the Dock brings the same page back",
   // Only macOS keeps the app running with no window.
+  { skip: process.platform !== "darwin" },
+  async () => {
+    const { app, page } = await launch();
+    try {
+      await page.waitForSelector("#app");
+      await page.evaluate(() => {
+        window.__kept = true;
+      });
+      const result = await app.evaluate(async ({ app: electronApp, BrowserWindow }) => {
+        const [window] = BrowserWindow.getAllWindows();
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+        window.close();
+        await settle();
+        const hidden = !window.isDestroyed() && !window.isVisible();
+        electronApp.emit("activate");
+        await settle();
+        return { hidden, windows: BrowserWindow.getAllWindows().length, visible: window.isVisible() };
+      });
+      assert.deepEqual(result, { hidden: true, windows: 1, visible: true });
+      // The page was never reloaded.
+      assert.equal(await page.evaluate(() => window.__kept), true);
+    } finally {
+      await app.close();
+    }
+  },
+);
+
+test(
+  "a window opened after the last one is gone loads the app and tags the user agent once",
   { skip: process.platform !== "darwin" },
   async () => {
     const { app, page } = await launch();
@@ -84,7 +113,8 @@ test(
         const [window] = BrowserWindow.getAllWindows();
         await new Promise((resolve) => {
           window.once("closed", resolve);
-          window.close();
+          // Not a close the person asked for: the window is really gone.
+          window.destroy();
         });
         electronApp.emit("activate");
       });
@@ -97,6 +127,20 @@ test(
     }
   },
 );
+
+test("the window opens in the page colour of the theme last used", async () => {
+  const { app, page } = await launch();
+  try {
+    await page.waitForSelector("#app");
+    const colour = await app.evaluate(({ BrowserWindow, nativeTheme }) => ({
+      background: BrowserWindow.getAllWindows()[0].getBackgroundColor().toUpperCase(),
+      dark: nativeTheme.shouldUseDarkColors,
+    }));
+    assert.equal(colour.background, colour.dark ? "#262523" : "#FAF9F5");
+  } finally {
+    await app.close();
+  }
+});
 
 test("menu navigation reaches the page through the bridge", async () => {
   const { app, page } = await launch();

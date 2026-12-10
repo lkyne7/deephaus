@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import posthog from "posthog-js";
+import { analytics } from "@/lib/analytics/client";
 import { fitDeckName } from "@/lib/projects/deck-name";
 import { consumeAutoSend } from "@/lib/create/auto-send";
 import {
@@ -1690,7 +1690,7 @@ export function CreateDeckView({
         body: JSON.stringify({ name, deck_name: name, settings }),
       });
       const project = await readJson<{ id: string }>(res);
-      posthog.capture("deck_created", { deck_id: project.id });
+      analytics.capture("deck_created", { deck_id: project.id });
       projectIdRef.current = project.id;
       conversationDeckRef.current = project.id;
       setProjectId(project.id);
@@ -2372,7 +2372,7 @@ export function CreateDeckView({
       const id = previous?.id ?? crypto.randomUUID();
       const next = previous?.rating === rating ? null : rating;
       patchAgentMessage(messageId, (m) => ({ ...m, feedback: next ? { id, rating: next } : undefined }));
-      posthog.capture("card_agent_feedback", { rating: next ?? "cleared" });
+      analytics.capture("card_agent_feedback", { rating: next ?? "cleared" });
       if (next === "down") setFeedbackFor(messageId);
       void sendReplyFeedback(message, { id, rating: next })
         .then((recorded) => setFeedbackLearningOff(!recorded && next !== null))
@@ -2636,7 +2636,7 @@ export function CreateDeckView({
       if (resuming) return;
       // A single-card scope is one-shot; a selection stays for follow-ups.
       setAssistantCardId(null);
-      posthog.capture("card_agent_message", {
+      analytics.capture("card_agent_message", {
         deck_id: deckId,
         edited: changes.edited,
         added: changes.added,
@@ -3053,7 +3053,7 @@ export function CreateDeckView({
         );
         reloadCardEditors([id]);
         showRegenNotice({ id, action, previous });
-        posthog.capture(action === "mnemonic" ? "card_mnemonic_rewritten" : "card_regenerated", {
+        analytics.capture(action === "mnemonic" ? "card_mnemonic_rewritten" : "card_regenerated", {
           deck_id: projectId,
           card_type: card.type,
           surface: "create-tile",

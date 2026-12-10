@@ -16,6 +16,8 @@ export interface DesktopState {
   /** Last app-relative path the window showed; restored on next launch. */
   lastPath: string;
   bounds?: WindowBounds;
+  /** The theme chosen in the app, so the next window opens in its page colour. */
+  theme?: "light" | "dark" | "system";
 }
 
 const DEFAULTS: DesktopState = { hasLoadedApp: false, lastPath: "/dashboard" };

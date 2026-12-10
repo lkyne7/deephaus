@@ -3,7 +3,7 @@
 import { EMAIL_CODE_MAX_LENGTH, EMAIL_CODE_RESEND_SECONDS, isCompleteEmailCode, normalizeEmailCode } from "@deephaus/shared";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import posthog from "posthog-js";
+import { analytics } from "@/lib/analytics/client";
 import { useEffect, useRef, useState } from "react";
 import { sendEmailCodeAction, signInAction, verifyEmailCodeAction } from "@/lib/auth-actions";
 import { AuthLayout } from "@/components/auth/auth-layout";
@@ -63,7 +63,7 @@ export function AuthForm({ mode, next, linkFailed = false }: { mode: Mode; next?
   }
 
   function finish(method: string) {
-    posthog.capture("user_signed_in", { method });
+    analytics.capture("user_signed_in", { method });
     // The app layout sends accounts that haven't finished onboarding there.
     router.push(next ?? "/dashboard");
     router.refresh();

@@ -40,12 +40,22 @@ function main(): void {
   const state = loadState();
   let appWindow: AppWindow | null = null;
   let queuedLink: string | undefined = findDeepLinkArgument(config, process.argv);
+  // The menu's Check for Updates can be used before the first scheduled check.
+  startUpdater(config);
 
-  registerScheme(config);
+  // On macOS the app outlives its window. Closing it only hides it, so the
+  // Dock icon brings back the same page at once instead of loading the app
+  // again; quitting closes it for real.
+  let quitting = false;
+  app.on("before-quit", () => {
+    quitting = true;
+  });
 
   function openWindow(): AppWindow {
     if (appWindow && !appWindow.window.isDestroyed()) return appWindow;
-    appWindow = createAppWindow(config, state);
+    appWindow = createAppWindow(config, state, {
+      hideOnClose: () => process.platform === "darwin" && !quitting,
+    });
     appWindow.window.on("closed", () => {
       appWindow = null;
     });
@@ -132,6 +142,12 @@ function main(): void {
   });
 
   void app.whenReady().then(async () => {
+    // The window and its first request go first; the menu and the link
+    // scheme registration (a registry write on Windows) don't hold them up.
+    const target = openWindow();
+    const loaded = queuedLink ? handleDeepLink(queuedLink) : target.loadApp();
+    queuedLink = undefined;
+
     installMenu(config, {
       navigate: (appPath) => {
         focusWindow();
@@ -139,16 +155,8 @@ function main(): void {
       },
       checkForUpdates: () => void checkForUpdates(),
     });
-
-    const target = openWindow();
-    if (queuedLink) {
-      const link = queuedLink;
-      queuedLink = undefined;
-      await handleDeepLink(link);
-    } else {
-      await target.loadApp();
-    }
-    void startUpdater(config);
+    registerScheme(config);
+    await loaded;
   });
 
   app.on("activate", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import posthog from "posthog-js";
+import { analytics } from "@/lib/analytics/client";
 import { useDeferredValue, useMemo, useState } from "react";
 import { ImportActions, ImportDropzone, ImportResult } from "@/components/deck-import-parts";
 import type { AnkiImportResult } from "@/lib/background-tasks/api";
@@ -96,7 +96,7 @@ export function QuizletImportPanel({ onBack, backLabel = "Cancel" }: Props) {
               : "Quizlet import failed."),
         );
       }
-      posthog.capture("deck_imported", {
+      analytics.capture("deck_imported", {
         source: "quizlet",
         card_count: body.cardsImported,
       });

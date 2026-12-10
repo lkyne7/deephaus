@@ -37,14 +37,19 @@ export const supabaseAnonKey = readConfigValue(
 );
 
 const OFFLINE_IDENTITY_KEY = `deephaus-offline-owner-${new URL(SUPABASE_URL).hostname}`;
+// The identity last written, so reading the same session again (auth-js does
+// every 30 seconds, and several times as the app opens) is not another
+// keychain write each time.
+let rememberedIdentity: string | null = null;
 async function rememberOfflineIdentity(value: string) {
   try {
     const session = JSON.parse(value) as Session;
-    if (session.user?.id && session.access_token)
-      await SecureStore.setItemAsync(
-        OFFLINE_IDENTITY_KEY,
-        JSON.stringify(session.user),
-      );
+    if (session.user?.id && session.access_token) {
+      const identity = JSON.stringify(session.user);
+      if (identity === rememberedIdentity) return;
+      await SecureStore.setItemAsync(OFFLINE_IDENTITY_KEY, identity);
+      rememberedIdentity = identity;
+    }
   } catch {
     /* Non-session PKCE storage values have no local identity. */
   }
@@ -70,6 +75,7 @@ export async function loadOfflineIdentity(): Promise<Session | null> {
   }
 }
 export async function clearOfflineIdentity(): Promise<void> {
+  rememberedIdentity = null;
   await SecureStore.deleteItemAsync(OFFLINE_IDENTITY_KEY);
 }
 export const authStorage = {

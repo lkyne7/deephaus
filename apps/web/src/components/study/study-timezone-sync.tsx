@@ -44,15 +44,19 @@ export function StudyTimezoneSync() {
           body: JSON.stringify({ timezone, onlyIfUnset: true }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const saved = (await res.json()) as { timezone?: string | null };
+        const saved = (await res.json()) as {
+          timezone?: string | null;
+          timezoneChanged?: boolean;
+        };
         if (!saved.timezone) return;
         try {
           window.localStorage.setItem(storageKey, "1");
         } catch {
           // Asked again on the next load.
         }
-        // Counts loaded a moment ago were for the UTC day.
-        invalidateStudyCaches();
+        // Counts loaded a moment ago were for the UTC day. Nothing to redo when
+        // the account already had a timezone, which is every load in a new browser.
+        if (saved.timezoneChanged) invalidateStudyCaches();
       } catch {
         // Tried again on the next load.
         checkedThisLoad = false;

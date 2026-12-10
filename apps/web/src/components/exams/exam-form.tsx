@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import posthog from "posthog-js";
+import { analytics } from "@/lib/analytics/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   EXAM_DAILY_MINUTES_MAX,
@@ -268,7 +268,7 @@ export function ExamForm({
           study_windows: windows,
           ...selection,
         });
-        posthog.capture("exam_created", { exam_id: detail.exam.id });
+        analytics.capture("exam_created", { exam_id: detail.exam.id });
         // Stays busy until the exam's page takes over.
         router.push(`/exams/${detail.exam.id}`);
         return;

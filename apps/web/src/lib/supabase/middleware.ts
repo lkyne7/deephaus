@@ -10,8 +10,23 @@ function clearSupabaseAuthCookies(request: NextRequest, response: NextResponse) 
   }
 }
 
-export async function updateSession(request: NextRequest) {
+/**
+ * Keeps the sign-in cookies current for a page request, and says whether the
+ * request carries a valid sign-in.
+ *
+ * The token is checked here by its signature, with the project's public key
+ * (fetched once and kept), not by asking the auth server: that was a round
+ * trip on every page, prefetch and in-app navigation, before the page's own
+ * check made a second one. A token that has run out is still renewed here.
+ * This only decides which cookies to keep; the signed-in layout and every API
+ * route still confirm the session with the auth server before showing or
+ * changing anything.
+ */
+export async function updateSession(
+  request: NextRequest,
+): Promise<{ response: NextResponse; signedIn: boolean }> {
   let supabaseResponse = NextResponse.next({ request });
+  let signedIn = false;
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -35,7 +50,8 @@ export async function updateSession(request: NextRequest) {
   );
 
   try {
-    const { error } = await supabase.auth.getUser();
+    const { data, error } = await supabase.auth.getClaims();
+    signedIn = !error && typeof data?.claims?.sub === "string";
 
     // Stale or revoked refresh tokens leave orphan auth cookies that spam errors
     // locally. Only clear cookies when auth explicitly rejected the session —
@@ -54,5 +70,5 @@ export async function updateSession(request: NextRequest) {
     }
   }
 
-  return supabaseResponse;
+  return { response: supabaseResponse, signedIn };
 }

@@ -34,7 +34,9 @@ import { formatDeckName } from "@/lib/deck-name";
 import { reviewedLabel } from "@/lib/deck-rows";
 import { useBackgroundTasks, taskPhaseLabel } from "@/lib/background-tasks-context";
 import { haptics } from "@/lib/haptics";
+import { useAuth } from "@/lib/auth-context";
 import { offlineData, type DeckLookup } from "@/lib/offline-data";
+import { peekScreen, SCREEN_KEYS } from "@/lib/screen-cache";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 import { openDeckCards, openSection } from "@/lib/sections";
@@ -89,6 +91,7 @@ export default function DeckScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const { deckId: id, tab: tabParam } = useLocalSearchParams<{ deckId: string; tab?: string }>();
+  const userId = useAuth().session?.user?.id;
   const { tasks, dismissTask, getTaskForProject, recentRuns, markRunSeen, dismissRunNotice } =
     useBackgroundTasks();
   const task = id ? getTaskForProject(id) : undefined;
@@ -188,17 +191,24 @@ export default function DeckScreen() {
     loadedOnceRef.current = false;
     setCards([]);
     setCardTotal(0);
-    setStat(undefined);
-    setPaused(false);
+    // The numbers Home or Decks showed for this deck a moment ago stand in
+    // until its own load answers, so the header is not held back for it.
+    const known = peekScreen<DashboardStats>(userId, SCREEN_KEYS.dashboardStats)?.per_deck.find(
+      (item) => item.deck_id === id,
+    );
+    setStat(known);
+    setPaused(known?.paused ?? false);
     setSummary(null);
     setForecast(undefined);
     setDeckName(null);
     setPublished(false);
-    setCommunityStat(false);
+    setCommunityStat(known?.is_community ?? false);
     setCardsLoading(true);
     setPresence("unknown");
     aheadRef.current = false;
     leftRef.current = false;
+    // Only when the deck changes: a sign-in change is not a new deck.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   const loadStats = useCallback(() => {

@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import posthog from "posthog-js";
 import { useEffect, useState } from "react";
+import { analytics } from "@/lib/analytics/client";
 import { analyticsContext } from "@/lib/analytics/platform";
 import {
   consentDecision,
@@ -26,16 +26,17 @@ export function consentChoiceAvailable(): boolean {
 
 function applyDecision(decision: ConsentDecision) {
   saveConsentDecision(decision);
-  if (!posthog.__loaded) return;
+  // If PostHog hasn't loaded yet it starts from the saved decision, and these
+  // run once it has.
   if (decision === "granted") {
-    posthog.set_config({ persistence: "localStorage+cookie", disable_session_recording: false });
-    posthog.startSessionRecording();
+    analytics.setConfig({ persistence: "localStorage+cookie", disable_session_recording: false });
+    analytics.startSessionRecording();
   } else {
-    posthog.stopSessionRecording();
-    posthog.set_config({ persistence: "memory", disable_session_recording: true });
+    analytics.stopSessionRecording();
+    analytics.setConfig({ persistence: "memory", disable_session_recording: true });
     // Drops any identifiers already stored on this device.
-    posthog.reset();
-    posthog.register(analyticsContext());
+    analytics.reset();
+    analytics.register(analyticsContext());
   }
 }
 

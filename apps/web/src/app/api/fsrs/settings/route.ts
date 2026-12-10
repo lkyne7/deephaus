@@ -100,7 +100,11 @@ export const PATCH = withApiTiming(async function PATCH(request: Request) {
     body.easyDays === undefined &&
     body.reviewOrder === undefined;
   if (timezoneOnly && (keepTimezone || body.timezone === current.timezone)) {
-    return NextResponse.json({ ...current, defaults: DEFAULT_GLOBAL_STUDY_SETTINGS });
+    return NextResponse.json({
+      ...current,
+      defaults: DEFAULT_GLOBAL_STUDY_SETTINGS,
+      timezoneChanged: false,
+    });
   }
   const next = {
     easyDays: body.easyDays ?? current.easyDays,
@@ -118,5 +122,7 @@ export const PATCH = withApiTiming(async function PATCH(request: Request) {
   return NextResponse.json({
     ...next,
     defaults: DEFAULT_GLOBAL_STUDY_SETTINGS,
+    // Lets the app refetch today's counts only when the study day really moved.
+    timezoneChanged: next.timezone !== current.timezone,
   });
 }, "PATCH /api/fsrs/settings");

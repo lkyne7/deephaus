@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Inter, Newsreader } from "next/font/google";
 import { ConsentBanner } from "@/components/consent-banner";
 import { DevServiceWorkerCleanup } from "@/components/dev-service-worker-cleanup";
 import { MotionProvider } from "@/components/motion/motion-provider";
@@ -10,6 +11,19 @@ import { themeInitScript } from "@/lib/ui/theme-init";
 import { SITE_URL } from "@/lib/site/url";
 import "./globals.css";
 import "@/components/ui/overlays.css";
+
+// Both typefaces are downloaded when the app is built and served from this
+// site with the page, preloaded. They used to come from Google's servers
+// through a stylesheet the first paint had to wait for: two more servers to
+// look up and connect to on every cold visit. globals.css reads the variables.
+const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
+const newsreader = Newsreader({
+  subsets: ["latin"],
+  style: ["normal", "italic"],
+  axes: ["opsz"],
+  display: "swap",
+  variable: "--font-newsreader",
+});
 
 export const metadata: Metadata = {
   // Resolves relative OG image and canonical URLs to absolute ones, which
@@ -48,18 +62,17 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${newsreader.variable}`} suppressHydrationWarning>
       <head>
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        {/* Linked here because Turbopack drops the remote @import in globals.css. */}
+        {/* The icon font, from this site (copied there by next.config.ts). */}
         <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap"
-          rel="stylesheet"
+          rel="preload"
+          href={`${process.env.NEXT_PUBLIC_REMIXICON_ASSETS}/remixicon.woff2`}
+          as="font"
+          type="font/woff2"
+          crossOrigin=""
         />
-        <link
-          href="https://cdn.jsdelivr.net/npm/remixicon@4.5.0/fonts/remixicon.css"
-          rel="stylesheet"
-        />
+        <link href={`${process.env.NEXT_PUBLIC_REMIXICON_ASSETS}/remixicon.css`} rel="stylesheet" />
         {/*
           Nothing in <head> may wait on a client chunk. These scripts once came
           from "use client" modules (so the layout got client references, not
