@@ -26,6 +26,7 @@ vi.mock("@/lib/user/profile", async () => {
   };
 });
 
+import { UniversityEmailError } from "@/lib/user/profile";
 import { POST } from "@/app/api/profile/university-email/send/route";
 
 function request(email = "student@mit.edu", universityId?: string) {
@@ -60,12 +61,54 @@ describe("POST /api/profile/university-email/send", () => {
     resendSend.mockResolvedValue({ data: { id: "email-1" }, error: null });
   });
 
-  it("rate-limits repeated code requests", async () => {
-    const lookup = chain({ data: { sent_at: new Date().toISOString() }, error: null });
-    createServiceClient.mockReturnValue({ from: vi.fn(() => lookup) });
+  const sentJustNow = (email: string) => ({
+    data: {
+      email,
+      university_name: "Massachusetts Institute of Technology",
+      sent_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+    },
+    error: null,
+  });
+
+  it("returns the code step when a code was just sent to the same address", async () => {
+    const lookup = chain(sentJustNow("student@mit.edu"));
+    const rpc = vi.fn();
+    createServiceClient.mockReturnValue({ from: vi.fn(() => lookup), rpc });
     const response = await POST(request());
     expect(response.status).toBe(429);
+    const body = await response.json();
+    expect(body).toMatchObject({ reason: "cooldown", pending: { email: "student@mit.edu" } });
+    expect(body.pending.resend_in_seconds).toBeGreaterThan(0);
+    expect(rpc).not.toHaveBeenCalled();
     expect(resendSend).not.toHaveBeenCalled();
+  });
+
+  it("lets someone correct a mistyped address at once", async () => {
+    const from = vi
+      .fn()
+      .mockReturnValueOnce(chain(sentJustNow("studnet@mit.edu")))
+      .mockReturnValueOnce(chain({ data: null, error: null }));
+    createServiceClient.mockReturnValue({ from, rpc: vi.fn(async () => ({ data: true, error: null })) });
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(resendSend).toHaveBeenCalledOnce();
+  });
+
+  it("stops after the daily limit", async () => {
+    const rpc = vi.fn(async () => ({ data: false, error: null }));
+    createServiceClient.mockReturnValue({ from: vi.fn(() => chain({ data: null, error: null })), rpc });
+    const response = await POST(request());
+    expect(response.status).toBe(429);
+    expect((await response.json()).reason).toBe("limit");
+    expect(resendSend).not.toHaveBeenCalled();
+  });
+
+  it("says why an address can't be used", async () => {
+    resolveUniversityEmail.mockRejectedValue(new UniversityEmailError("review", "Not yet"));
+    const response = await POST(request());
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Not yet", reason: "review" });
   });
 
   it("stores a hashed challenge and sends the code", async () => {
@@ -75,7 +118,7 @@ describe("POST /api/profile/university-email/send", () => {
       .fn()
       .mockReturnValueOnce(lookup)
       .mockReturnValueOnce(save);
-    createServiceClient.mockReturnValue({ from });
+    createServiceClient.mockReturnValue({ from, rpc: vi.fn(async () => ({ data: true, error: null })) });
 
     const universityId = "US:Massachusetts Institute of Technology:mit.edu";
     const response = await POST(request("student@mit.edu", universityId));
@@ -92,7 +135,9 @@ describe("POST /api/profile/university-email/send", () => {
     expect(resendSend).toHaveBeenCalledWith(
       expect.objectContaining({
         to: "student@mit.edu",
+        subject: expect.stringContaining("123456"),
         text: expect.stringContaining("123456"),
+        html: expect.stringContaining("123456"),
       }),
     );
   });

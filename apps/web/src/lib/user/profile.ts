@@ -5,9 +5,9 @@ import { school_name_primary, verify } from "jbs-swot-email";
 import { z } from "zod";
 import { createServiceClient } from "@/lib/supabase/server";
 import {
+  canonicalUniversityDomain,
   findUniversityByEmailDomain,
   getUniversityById,
-  matchedUniversityDomain,
   universityMatchesDomain,
 } from "@/lib/user/universities";
 
@@ -30,9 +30,62 @@ const RESERVED_USERNAMES = new Set([
   "system",
 ]);
 
-const APPROVED_ABUSED_DOMAIN_OVERRIDES = new Map([
-  ["mail.utoronto.ca", "utoronto.ca"],
+/**
+ * Email domains SWOT lists as abused (it guards JetBrains' free licences) that
+ * were reviewed as the university's own student or staff mail. Exact domains
+ * only, so an alumni or forwarding subdomain is never let in by its parent.
+ */
+const APPROVED_ABUSED_DOMAINS = new Set([
+  "mail.utoronto.ca",
+  "utexas.edu",
+  "my.utexas.edu",
+  "tamu.edu",
+  "psu.edu",
+  "hku.hk",
+  "connect.hku.hk",
+  "snu.ac.kr",
+  "studio.unibo.it",
+  "uniroma1.it",
+  "studenti.uniroma1.it",
+  "etu.sorbonne-universite.fr",
 ]);
+
+const PERSONAL_EMAIL_DOMAINS = new Set([
+  "gmail.com",
+  "googlemail.com",
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "msn.com",
+  "yahoo.com",
+  "icloud.com",
+  "me.com",
+  "aol.com",
+  "proton.me",
+  "protonmail.com",
+  "qq.com",
+  "163.com",
+  "naver.com",
+]);
+
+/** Why an address can't be used, so a client can offer the right next step. */
+export type UniversityEmailProblem =
+  | "invalid"
+  | "mismatch"
+  | "personal"
+  | "alumni"
+  | "review"
+  | "unknown";
+
+export class UniversityEmailError extends Error {
+  constructor(
+    readonly reason: UniversityEmailProblem,
+    message: string,
+  ) {
+    super(message);
+    this.name = "UniversityEmailError";
+  }
+}
 
 const universityIdSchema = z.string().trim().min(1).max(240);
 
@@ -98,6 +151,21 @@ export async function loadUserProfile(userId: string): Promise<UserProfile | nul
   return data as UserProfile | null;
 }
 
+/**
+ * The broadest parent of a SWOT-only domain that names the same school, so
+ * `students.school.edu` and `school.edu` count as one university.
+ */
+async function broadestSchoolDomain(emailDomain: string, schoolName: string): Promise<string> {
+  const labels = emailDomain.split(".");
+  let broadest = emailDomain;
+  for (let start = 1; start <= labels.length - 2; start += 1) {
+    const parent = labels.slice(start).join(".");
+    if ((await school_name_primary(`student@${parent}`)) !== schoolName) break;
+    broadest = parent;
+  }
+  return broadest;
+}
+
 export async function resolveUniversityEmail(
   email: string,
   selectedUniversityId?: string,
@@ -109,59 +177,67 @@ export async function resolveUniversityEmail(
 }> {
   const normalized = email.trim().toLowerCase();
   const emailDomain = normalized.split("@")[1];
-  if (!emailDomain) throw new Error("Enter a valid university email");
+  if (!emailDomain) throw new UniversityEmailError("invalid", "Enter a valid university email");
+  if (PERSONAL_EMAIL_DOMAINS.has(emailDomain)) {
+    throw new UniversityEmailError(
+      "personal",
+      "That's a personal email. Use the address your university gave you.",
+    );
+  }
 
   const selectedUniversity = selectedUniversityId
     ? getUniversityById(selectedUniversityId)
     : null;
   if (selectedUniversityId && !selectedUniversity) {
-    throw new Error("Select a university from the registry");
+    throw new UniversityEmailError("mismatch", "Select a university from the registry");
   }
   if (selectedUniversity && !universityMatchesDomain(selectedUniversity, emailDomain)) {
-    throw new Error("This email domain does not match the selected university");
+    throw new UniversityEmailError(
+      "mismatch",
+      "This email domain does not match the selected university",
+    );
   }
 
-  const registryUniversity =
-    selectedUniversity ?? findUniversityByEmailDomain(emailDomain);
-  const overrideDomain = APPROVED_ABUSED_DOMAIN_OVERRIDES.get(emailDomain);
-  const overrideUniversity = overrideDomain
-    ? findUniversityByEmailDomain(overrideDomain)
-    : null;
+  const university = selectedUniversity ?? findUniversityByEmailDomain(emailDomain);
   const result = await verify(normalized);
 
   if (result.status === "stoplist") {
-    throw new Error("Alumni and forwarding addresses cannot verify a current affiliation");
-  }
-  if (result.status === "abused" && !overrideUniversity) {
-    throw new Error(
-      registryUniversity
-        ? "This university email domain requires manual review"
-        : "This email domain is not in the recognized university registry",
+    throw new UniversityEmailError(
+      "alumni",
+      "Alumni and forwarding addresses can't be used. Use your current student or staff email.",
     );
   }
-  if (!result.valid && result.status !== "abused" && !registryUniversity) {
-    throw new Error("This email domain is not in the recognized university registry");
+  if (result.status === "abused" && !APPROVED_ABUSED_DOMAINS.has(emailDomain) && university) {
+    throw new UniversityEmailError(
+      "review",
+      `We can't verify ${university.name} addresses automatically yet.`,
+    );
+  }
+  if (!result.valid && !university) {
+    throw new UniversityEmailError(
+      "unknown",
+      `We don't recognize ${emailDomain} as a university.`,
+    );
   }
 
-  const university = selectedUniversity ?? overrideUniversity ?? registryUniversity;
   if (university) {
-    const universityDomain = matchedUniversityDomain(university, emailDomain);
-    if (!universityDomain) throw new Error("This email domain does not match the university");
     return {
       email: normalized,
       universityId: university.id,
       universityName: university.name,
-      universityDomain,
+      universityDomain: canonicalUniversityDomain(university),
     };
   }
 
   const universityName = await school_name_primary(normalized);
-  if (!universityName) throw new Error("We could not identify this university");
+  if (!universityName) {
+    throw new UniversityEmailError("unknown", `We don't recognize ${emailDomain} as a university.`);
+  }
   return {
     email: normalized,
     universityId: null,
     universityName,
-    universityDomain: emailDomain,
+    universityDomain: await broadestSchoolDomain(emailDomain, universityName),
   };
 }
 

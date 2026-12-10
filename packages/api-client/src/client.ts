@@ -73,9 +73,9 @@ import type {
   SubscribeDeckResponse,
   UpdateDeckBody,
   UpdateProfileBody,
-  UniversitySearchResponse,
   UniversityVerificationResponse,
   UniversityVerificationSendResponse,
+  UniversityVerificationState,
   UserProfile,
   BrowseCardRow,
 } from "./types.js";
@@ -761,22 +761,13 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
         method: "PATCH",
         body: JSON.stringify(body),
       }),
-    searchUniversities: (query: string, limit = 12) =>
-      apiRequest<UniversitySearchResponse>(
-        c,
-        `/api/profile/universities?q=${encodeURIComponent(query)}&limit=${limit}`,
-      ),
-    sendUniversityVerification: (email: string, universityId?: string | null) =>
+    getUniversityVerification: () =>
+      apiRequest<UniversityVerificationState>(c, "/api/profile/university-email"),
+    sendUniversityVerification: (email: string) =>
       apiRequest<UniversityVerificationSendResponse>(
         c,
         "/api/profile/university-email/send",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            email,
-            university_id: universityId || undefined,
-          }),
-        },
+        { method: "POST", body: JSON.stringify({ email }) },
       ),
     verifyUniversityEmail: (email: string, code: string) =>
       apiRequest<UniversityVerificationResponse>(

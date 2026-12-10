@@ -30,9 +30,13 @@ describe("profile validation", () => {
       email: "student@mit.edu",
       universityDomain: "mit.edu",
     });
-    await expect(resolveUniversityEmail("student@gmail.com")).rejects.toThrow(
-      /recognized university registry/,
-    );
+    await expect(resolveUniversityEmail("student@gmail.com")).rejects.toMatchObject({
+      reason: "personal",
+    });
+    await expect(resolveUniversityEmail("someone@example.com")).rejects.toMatchObject({
+      reason: "unknown",
+      message: expect.stringContaining("example.com"),
+    });
   });
 
   it("uses canonical registry names and reviewed subdomain overrides", async () => {
@@ -44,6 +48,34 @@ describe("profile validation", () => {
       universityName: "University of Toronto",
       universityDomain: "utoronto.ca",
     });
+  });
+
+  it("accepts reviewed domains exactly, and sends the rest of the abuse list to review", async () => {
+    for (const domain of ["utexas.edu", "psu.edu", "connect.hku.hk", "studio.unibo.it"]) {
+      await expect(resolveUniversityEmail(`student@${domain}`)).resolves.toBeTruthy();
+    }
+    // A subdomain of a reviewed domain is not reviewed itself.
+    await expect(resolveUniversityEmail("someone@forward.utexas.edu")).rejects.toMatchObject({
+      reason: "review",
+    });
+    await expect(resolveUniversityEmail("student@unb.ca")).rejects.toMatchObject({
+      reason: "review",
+      message: expect.stringContaining("University of New Brunswick"),
+    });
+  });
+
+  it("refuses alumni addresses", async () => {
+    await expect(resolveUniversityEmail("someone@alumni.utoronto.ca")).rejects.toMatchObject({
+      reason: "alumni",
+    });
+  });
+
+  it("stores one domain for a university, whichever the email uses", async () => {
+    const [student, staff] = await Promise.all([
+      resolveUniversityEmail("student@mylaurier.ca"),
+      resolveUniversityEmail("staff@wlu.ca"),
+    ]);
+    expect(student.universityDomain).toBe(staff.universityDomain);
   });
 
   it("generates six-digit codes and user/email-bound hashes", () => {

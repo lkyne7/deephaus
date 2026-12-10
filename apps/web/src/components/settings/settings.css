@@ -19,6 +19,7 @@
 .dhs-help { margin: 6px 0 0; font: 400 12.5px/18px var(--font-sans); color: var(--fg-quaternary); }
 .dhs-help code { font: 500 12px/18px var(--font-mono); color: var(--fg-tertiary); }
 .dhs-error { margin: 8px 0 0; font: 400 13px/18px var(--font-sans); color: var(--danger); }
+.dhs-error a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .dhs-tnum { font-variant-numeric: tabular-nums lining-nums; }
 .dhs-loading { display: flex; flex-direction: column; gap: 10px; padding: 8px 0; }
 
@@ -157,4 +158,6 @@
   .dhs-grid2, .dhs-plans { grid-template-columns: minmax(0, 1fr); }
   .dhs-thumbs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dhs-row { flex-wrap: wrap; }
+  .dhs-field-action { flex-wrap: wrap; }
+  .dhs-field-action .field { flex-basis: 100%; }
 }

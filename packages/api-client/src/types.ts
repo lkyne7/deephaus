@@ -270,24 +270,27 @@ export type UpdateProfileBody = Partial<{
   university_id: string | null;
 }>;
 
-export type UniversityOption = {
-  id: string;
-  name: string;
-  country: string;
-  country_code: string;
-  domains: string[];
-};
-
-export type UniversitySearchResponse = {
-  universities: UniversityOption[];
-};
-
 export type UniversityVerificationSendResponse = {
   ok: true;
   university_id: string | null;
   university_name: string;
   email: string;
   expires_in_seconds: number;
+  resend_in_seconds: number;
+};
+
+/** A code that was sent and can still be entered. */
+export type PendingUniversityVerification = {
+  email: string;
+  university_name: string;
+  expires_in_seconds: number;
+  resend_in_seconds: number;
+};
+
+export type UniversityVerificationState = {
+  pending: PendingUniversityVerification | null;
+  /** The sign-in email, when it is already a university one. */
+  suggested_email: string | null;
 };
 
 export type UniversityVerificationResponse = {

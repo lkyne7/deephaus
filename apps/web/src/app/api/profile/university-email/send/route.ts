@@ -6,11 +6,15 @@ import {
   createUniversityVerificationCode,
   hashUniversityVerificationCode,
   resolveUniversityEmail,
+  UniversityEmailError,
   universityVerificationSendSchema,
 } from "@/lib/user/profile";
-
-const CODE_TTL_MINUTES = 15;
-const RESEND_COOLDOWN_MS = 60_000;
+import {
+  CODE_TTL_MINUTES,
+  loadPendingVerification,
+  takeDailyCode,
+  universityCodeEmail,
+} from "@/lib/user/university-verification";
 
 export async function POST(request: Request) {
   const { user, response } = await requireUser();
@@ -21,7 +25,7 @@ export async function POST(request: Request) {
   );
   if (!parsed.success) {
     return NextResponse.json(
-      { error: parsed.error.issues[0]?.message ?? "Invalid email" },
+      { error: parsed.error.issues[0]?.message ?? "Invalid email", reason: "invalid" },
       { status: 400 },
     );
   }
@@ -33,39 +37,46 @@ export async function POST(request: Request) {
       parsed.data.university_id,
     );
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unrecognized university email" },
-      { status: 400 },
-    );
+    if (error instanceof UniversityEmailError) {
+      return NextResponse.json({ error: error.message, reason: error.reason }, { status: 400 });
+    }
+    console.error("University lookup failed:", error);
+    return NextResponse.json({ error: "Failed to send verification code" }, { status: 500 });
   }
 
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.UNIVERSITY_VERIFICATION_FROM_EMAIL;
   if (!apiKey || !from) {
+    console.error("University verification email is not configured");
     return NextResponse.json(
-      { error: "University email verification is not configured" },
+      { error: "University verification isn't available right now. Try again later." },
       { status: 503 },
     );
   }
 
   const service = createServiceClient();
-  const { data: existing, error: existingError } = await service
-    .from("university_email_verifications")
-    .select("sent_at")
-    .eq("user_id", user!.id)
-    .maybeSingle();
-  if (existingError) {
-    console.error("Verification lookup failed:", existingError.message);
+  try {
+    // Only the same address waits: someone who mistyped can correct it at once.
+    const pending = await loadPendingVerification(service, user!.id);
+    if (pending?.email === university.email && pending.resend_in_seconds > 0) {
+      return NextResponse.json(
+        {
+          error: "We just sent a code to this address. Wait a minute before asking for another.",
+          reason: "cooldown",
+          pending,
+        },
+        { status: 429, headers: { "Retry-After": String(pending.resend_in_seconds) } },
+      );
+    }
+    if (!(await takeDailyCode(service, user!.id))) {
+      return NextResponse.json(
+        { error: "You've asked for too many codes today. Try again tomorrow.", reason: "limit" },
+        { status: 429 },
+      );
+    }
+  } catch (error) {
+    console.error("Verification lookup failed:", error);
     return NextResponse.json({ error: "Failed to send verification code" }, { status: 500 });
-  }
-  if (
-    existing?.sent_at &&
-    Date.now() - new Date(existing.sent_at as string).getTime() < RESEND_COOLDOWN_MS
-  ) {
-    return NextResponse.json(
-      { error: "Please wait a minute before requesting another code" },
-      { status: 429 },
-    );
   }
 
   const code = createUniversityVerificationCode();
@@ -90,13 +101,15 @@ export async function POST(request: Request) {
   const { error: sendError } = await resend.emails.send({
     from,
     to: university.email,
-    subject: "Verify your university email for Dekki",
-    text: `Your Dekki verification code is ${code}. It expires in ${CODE_TTL_MINUTES} minutes. If you did not request this, you can ignore this email.`,
+    ...universityCodeEmail(code, university.universityName),
   });
   if (sendError) {
     await service.from("university_email_verifications").delete().eq("user_id", user!.id);
     console.error("University verification email failed:", sendError.message);
-    return NextResponse.json({ error: "Failed to send verification email" }, { status: 502 });
+    return NextResponse.json(
+      { error: "We couldn't send the email. Check the address and try again." },
+      { status: 502 },
+    );
   }
 
   return NextResponse.json({
@@ -105,5 +118,6 @@ export async function POST(request: Request) {
     university_name: university.universityName,
     email: university.email,
     expires_in_seconds: CODE_TTL_MINUTES * 60,
+    resend_in_seconds: 60,
   });
 }

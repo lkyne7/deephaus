@@ -182,6 +182,7 @@ const nextConfig: NextConfig = {
     "/api/sources/[id]/document": pdfRuntimeFiles,
     "/api/cards/[id]/source": pdfRuntimeFiles,
     "/api/profile/universities": universityRegistryFiles,
+    "/api/profile/university-email": universityRegistryFiles,
     "/api/profile/university-email/send": universityRegistryFiles,
   },
   // PowerSync web SDK (wa-sqlite) ships WASM that webpack must treat as async

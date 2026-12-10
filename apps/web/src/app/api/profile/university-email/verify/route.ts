@@ -8,11 +8,11 @@ import {
 } from "@/lib/user/profile";
 
 const STATUS_ERRORS: Record<string, { error: string; status: number }> = {
-  missing: { error: "Request a new verification code", status: 404 },
+  missing: { error: "This code no longer works. Send a new one.", status: 404 },
   email_mismatch: { error: "This code was sent to a different email", status: 400 },
-  expired: { error: "This code has expired. Request a new one", status: 410 },
-  locked: { error: "Too many incorrect attempts. Request a new code", status: 429 },
-  invalid: { error: "Incorrect verification code", status: 400 },
+  expired: { error: "This code has expired. Send a new one.", status: 410 },
+  locked: { error: "Too many incorrect tries. Send a new code.", status: 429 },
+  invalid: { error: "That code isn't right. Use the one in the newest email from Dekki.", status: 400 },
 };
 
 export async function POST(request: Request) {
@@ -48,7 +48,10 @@ export async function POST(request: Request) {
       error: "Failed to verify university email",
       status: 400,
     };
-    return NextResponse.json({ error: detail.error }, { status: detail.status });
+    return NextResponse.json(
+      { error: detail.error, reason: String(result) },
+      { status: detail.status },
+    );
   }
 
   const profile = await loadUserProfile(user!.id);
