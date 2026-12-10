@@ -4,9 +4,11 @@ import { z } from "zod";
 import {
   cardMixSchema,
   detailLevelSchema,
+  cardRegionSchema,
   focusPresetSchema,
   MAX_STYLE_GUIDE_CHARS,
   qualityLevelSchema,
+  targetExamSchema,
 } from "@deephaus/shared";
 import { requireAuth, requireUser } from "@/lib/auth";
 import { invalidateUserStudyCaches } from "@/lib/cache/invalidate";
@@ -49,8 +51,12 @@ const patchSchema = z.object({
       cardTypes: z.array(cardMixSchema).min(1).optional(),
       autoImageOcclusion: z.boolean().optional(),
       detailLevel: detailLevelSchema.optional(),
+      extraDetail: z.boolean().optional(),
       qualityLevel: qualityLevelSchema.optional(),
       focusPreset: focusPresetSchema.optional(),
+      // null clears the exam or region.
+      targetExam: targetExamSchema.nullable().optional(),
+      region: cardRegionSchema.nullable().optional(),
       clozeHints: z.boolean().optional(),
       clozeOneByOne: z.boolean().optional(),
       autoTags: z.boolean().optional(),

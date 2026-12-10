@@ -1,7 +1,8 @@
 import {
-  DETAIL_LEVEL_CARDS_PER_1K,
-  cardDensityScale,
+  factRowScale,
   TOPIC_DETAIL_LEVEL_CARD_COUNT,
+  cardsPer1kWords,
+  detailChoice,
   detailLevelInstructions,
   parseGenerationSettings,
   hasGenerationStyle,
@@ -179,7 +180,7 @@ export interface BuildSystemPromptOptions {
   structures?: boolean;
 }
 
-/** From this density scale up, the prompt says why the count is higher than usual. */
+/** From this many times the usual rate, for rows of facts, the prompt says why the count is high. */
 const DENSE_NOTE_FROM = 1.5;
 
 export function buildSystemPrompt(
@@ -187,16 +188,15 @@ export function buildSystemPrompt(
   opts: BuildSystemPromptOptions = {},
 ): string {
   const normalized = parseGenerationSettings(settings);
-  const { detailLevel } = normalized;
+  const detail = detailChoice(normalized);
   const cardTypes = opts.forceType ? [opts.forceType] : normalized.cardTypes;
   // Rows of facts (lists, tables, reaction sheets) get more cards than their word count alone would.
-  const densityScale = cardDensityScale(opts.material);
   const cardsPer1k = Math.max(
     1,
-    Math.round(DETAIL_LEVEL_CARDS_PER_1K[detailLevel] * densityScale * (opts.cardCountScale ?? 1)),
+    Math.round(cardsPer1kWords(opts.material, detail) * (opts.cardCountScale ?? 1)),
   );
   const denseNote =
-    densityScale >= DENSE_NOTE_FROM
+    factRowScale(opts.material) >= DENSE_NOTE_FROM
       ? " That is more than a text of this length usually gets, because this material is dense (lists, tables, one-line facts). Keep to the number all the same: choose the facts most worth knowing from across the whole text, and do not write a card for every line."
       : "";
 
@@ -233,7 +233,7 @@ Rules:
 - ${mixInstructions}
 - ${fieldRules}
 - Target roughly ${cardsPer1k} cards per 1000 words of source text.${denseNote}
-- ${detailLevelInstructions(detailLevel)}
+- ${detailLevelInstructions(detail)}
 - ${focus}
 ${deckStyleGuideRule(normalized.styleGuide)}${learnerInstructionRule(normalized.customInstructions)}${clozeRules ? `${clozeRules}\n` : ""}- For EVERY card, set sourceQuote to a short excerpt (one sentence, max ~40 words) copied VERBATIM from the study material that the card is based on. Copy the characters exactly as they appear — do not paraphrase, fix hyphenation/line-break artifacts, or normalize punctuation — so the quote can be located in the source text.
 ${MARKDOWN_LATEX_RULES}
@@ -244,7 +244,7 @@ ${MARKDOWN_LATEX_RULES}
 - Skip copyright notices, publisher boilerplate, tables of contents, bibliographic references, and index entries. These are navigation or publication metadata, not study facts. If the material contains only these, return an empty cards array. Keep substantive definitions, explanations, worked examples, and glossary entries.
 - Return valid JSON matching the schema exactly.
 
-${CARD_QUALITY_RULES}${subjectRules(opts.material)}${opts.structures ? structureRules(opts.material) : ""}${styleGuidanceBlock(opts.style, { cardTypes })}`;
+${CARD_QUALITY_RULES}${subjectRules(opts.material, normalized.qualityLevel, normalized)}${opts.structures ? structureRules(opts.material) : ""}${styleGuidanceBlock(opts.style, { cardTypes })}`;
 }
 
 /** Questions the deck (or an earlier pass of this run) already asks, so the model skips them. */
@@ -286,7 +286,7 @@ export function buildCardMixInstruction(cardMix: CardMix): string {
 }
 
 export function buildDetailLevelInstruction(settings: GenerationSettings): string {
-  return detailLevelInstructions(parseGenerationSettings(settings).detailLevel);
+  return detailLevelInstructions(detailChoice(parseGenerationSettings(settings)));
 }
 
 function topicMixInstructions(
@@ -322,11 +322,11 @@ export function buildTopicSystemPrompt(
   opts: BuildSystemPromptOptions = {},
 ): string {
   const normalized = parseGenerationSettings(settings);
-  const { detailLevel } = normalized;
+  const detail = detailChoice(normalized);
   const cardTypes = opts.forceType ? [opts.forceType] : normalized.cardTypes;
   const targetCards = Math.max(
     1,
-    Math.round(TOPIC_DETAIL_LEVEL_CARD_COUNT[detailLevel] * (opts.cardCountScale ?? 1)),
+    Math.round(TOPIC_DETAIL_LEVEL_CARD_COUNT[detail] * (opts.cardCountScale ?? 1)),
   );
   const wantsCloze = cardTypes.includes("cloze");
   const { mixInstructions, fieldRules } = topicMixInstructions(
@@ -348,7 +348,7 @@ Rules:
 - ${mixInstructions}
 - ${fieldRules}
 - Generate exactly ${targetCards} cards (or as close as possible without sacrificing quality).
-- ${detailLevelInstructions(detailLevel)}
+- ${detailLevelInstructions(detail)}
 - ${focus}
 ${deckStyleGuideRule(normalized.styleGuide)}${learnerInstructionRule(normalized.customInstructions)}${clozeRules ? `${clozeRules}\n` : ""}- Set sourceQuote to null on every card (topic decks have no source document).
 ${MARKDOWN_LATEX_RULES}
@@ -358,7 +358,7 @@ ${MARKDOWN_LATEX_RULES}
 - Stick to established facts; if something is disputed, prefer the consensus view or note uncertainty in extra.
 - Return valid JSON matching the schema exactly.
 
-${CARD_QUALITY_RULES}${subjectRules(opts.material)}${opts.structures ? structureRules(opts.material) : ""}${styleGuidanceBlock(opts.style, { cardTypes })}`;
+${CARD_QUALITY_RULES}${subjectRules(opts.material, normalized.qualityLevel, normalized)}${opts.structures ? structureRules(opts.material) : ""}${styleGuidanceBlock(opts.style, { cardTypes })}`;
 }
 
 export function buildTopicUserPrompt(

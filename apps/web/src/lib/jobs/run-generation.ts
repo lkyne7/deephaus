@@ -5,7 +5,9 @@ import {
   creditsForCards,
   formatTopicSourceText,
   isTopicSource,
+  detailChoice,
   parseGenerationSettings,
+  withOwnDetail,
   type GenerationSettings,
   type SourceType,
 } from "@deephaus/shared";
@@ -113,7 +115,7 @@ export type GenerationChain = {
   settings?: Partial<GenerationSettings>;
 };
 
-const TOPIC_CREDITS = { low: 8, medium: 15, high: 25 } as const;
+const TOPIC_CREDITS = { low: 8, medium: 15, high: 25, extra: 40 } as const;
 /**
  * The most cards a source run is charged for, as a multiple of the prompt's
  * target (cardTargetForText, which is higher for dense material): models write
@@ -139,12 +141,12 @@ function estimateGenerationCards(input: {
   chunkIndices?: number[];
 }): number {
   if (isTopicSource(input.source)) {
-    return TOPIC_CREDITS[input.settings.detailLevel];
+    return TOPIC_CREDITS[detailChoice(input.settings)];
   }
 
   // Section by section, as the run reads it: a dense section gets more cards than its length alone would.
   const target = sectionTexts(input).reduce(
-    (total, text) => total + cardTargetForText(text, input.settings.detailLevel),
+    (total, text) => total + cardTargetForText(text, detailChoice(input.settings)),
     0,
   );
   return Math.min(MAX_CARDS_PER_JOB, Math.max(1, Math.ceil(target * SOURCE_CARDS_OVER_TARGET)));
@@ -206,7 +208,7 @@ export async function insertGenerationJob(
   } = settings ?? {};
   const resolvedSettings = parseGenerationSettings({
     ...storedSettings,
-    ...runSettings,
+    ...withOwnDetail(runSettings),
     // Typed instructions belong to one run: never inherit a previous run's.
     // A continued run is the same run, so it keeps the ones it began with.
     customInstructions: options?.continued
@@ -268,7 +270,7 @@ export async function insertGenerationJob(
         allowPartial: canStopAtLimit,
         metadata: {
           source_id: sourceId,
-          detail_level: resolvedSettings.detailLevel,
+          detail_level: detailChoice(resolvedSettings),
           quality_level: resolvedSettings.qualityLevel,
           requested_credits: reservedCredits,
         },

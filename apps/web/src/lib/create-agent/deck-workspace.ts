@@ -21,7 +21,7 @@ import {
   MAX_STYLE_GUIDE_CHARS,
   qualityLevelLabel,
   type CardMix,
-  type DetailLevel,
+  type DetailChoice,
   type QualityLevel,
   type SourceType,
   type WebSource,
@@ -91,7 +91,7 @@ export type DeckSnapshot = {
   /** The deck's lasting card-writing instructions ("" when it has none). */
   styleGuide: string;
   /** How densely generation covers a source, for outline estimates. */
-  detailLevel: DetailLevel;
+  detailLevel: DetailChoice;
   /** The card types chosen in the deck's settings (the writer follows them too). */
   cardTypes?: CardMix[];
 };
@@ -522,7 +522,7 @@ function sourceTitle(row: { title: string | null; type: string }): string {
  */
 export async function loadDeckSnapshot(
   supabase: SupabaseClient,
-  deck: { id: string; name: string; styleGuide?: string | null; detailLevel?: DetailLevel; cardTypes?: CardMix[] },
+  deck: { id: string; name: string; styleGuide?: string | null; detailLevel?: DetailChoice; cardTypes?: CardMix[] },
   hiddenIds: readonly string[] = [],
 ): Promise<DeckSnapshot> {
   const rows: CardRow[] = [];

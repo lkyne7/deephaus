@@ -3,24 +3,30 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   CARD_MODEL_NAME,
+  CARD_REGION_OPTIONS,
   DETAIL_LEVEL_OPTIONS,
   FOCUS_PRESET_OPTIONS,
   GENERATION_CARD_TYPE_OPTIONS,
   IMAGE_OCCLUSION_GENERATION_OPTION,
   QUALITY_LEVEL_OPTIONS,
+  TARGET_EXAM_OPTIONS,
+  cardRegionOption,
   detailLevelLabel,
   focusPresetOption,
-  type DetailLevel,
+  targetExamOption,
+  type CardRegion,
+  type DetailChoice,
   type FocusPreset,
   type GenerationCardType,
   type QualityLevel,
+  type TargetExam,
 } from "@deephaus/shared";
 import "@/components/create/create-chat.css";
 
 /** Generation settings edited from a composer's settings pill. */
 export type GenerationControls = {
-  detailLevel: DetailLevel;
-  onDetailLevelChange: (level: DetailLevel) => void;
+  detailLevel: DetailChoice;
+  onDetailLevelChange: (level: DetailChoice) => void;
   qualityLevel: QualityLevel;
   onQualityLevelChange: (level: QualityLevel) => void;
   selectedTypes: Set<GenerationCardType>;
@@ -30,6 +36,12 @@ export type GenerationControls = {
   onImageOcclusionChange: (next: boolean) => void;
   focusPreset: FocusPreset;
   onFocusPresetChange: (preset: FocusPreset) => void;
+  /** The exam the deck is for; null for none. */
+  targetExam: TargetExam | null;
+  onTargetExamChange: (exam: TargetExam | null) => void;
+  /** Units, drug names and spelling; null follows the source. */
+  region: CardRegion | null;
+  onRegionChange: (region: CardRegion | null) => void;
   clozeHints: boolean;
   onClozeHintsChange: (next: boolean) => void;
   clozeOneByOne: boolean;
@@ -40,13 +52,14 @@ export type GenerationControls = {
   styleGuide?: { set: boolean; onEdit: () => void } | null;
 };
 
-const DETAIL_DESCRIPTIONS: Record<DetailLevel, string> = {
+const DETAIL_DESCRIPTIONS: Record<DetailChoice, string> = {
   low: "Only the essentials, fewer cards.",
   medium: "Balanced coverage of the material.",
-  high: "Comprehensive, covers nearly everything.",
+  high: "Thorough, covers most key points.",
+  extra: "Nearly every point, in many more cards. Best for a chapter.",
 };
 
-type SubmenuView = "quality" | "detail" | "focus" | "types";
+type SubmenuView = "quality" | "detail" | "focus" | "types" | "exam" | "region";
 type SettingsView = "root" | SubmenuView;
 
 const SUBMENU_TITLES: Record<SubmenuView, string> = {
@@ -54,6 +67,8 @@ const SUBMENU_TITLES: Record<SubmenuView, string> = {
   detail: "Detail",
   focus: "Focus",
   types: "Card types",
+  exam: "Exam",
+  region: "Region",
 };
 
 /** A setting's choices opened beside the menu, positioned inside the menu root. */
@@ -243,6 +258,62 @@ export function CardSettingsMenu({
         />
       ));
     }
+    if (view === "exam") {
+      return [
+        <OptionItem
+          key="none"
+          role="menuitemradio"
+          label="None"
+          description="No exam in mind"
+          checked={!controls.targetExam}
+          onClick={() => {
+            controls.onTargetExamChange(null);
+            done();
+          }}
+        />,
+        ...TARGET_EXAM_OPTIONS.map((option) => (
+          <OptionItem
+            key={option.value}
+            role="menuitemradio"
+            label={option.label}
+            description={option.description}
+            checked={controls.targetExam === option.value}
+            onClick={() => {
+              controls.onTargetExamChange(option.value);
+              done();
+            }}
+          />
+        )),
+      ];
+    }
+    if (view === "region") {
+      return [
+        <OptionItem
+          key="source"
+          role="menuitemradio"
+          label="Same as source"
+          description="Units, drug names and spelling as the source has them"
+          checked={!controls.region}
+          onClick={() => {
+            controls.onRegionChange(null);
+            done();
+          }}
+        />,
+        ...CARD_REGION_OPTIONS.map((option) => (
+          <OptionItem
+            key={option.value}
+            role="menuitemradio"
+            label={option.label}
+            description={option.description}
+            checked={controls.region === option.value}
+            onClick={() => {
+              controls.onRegionChange(option.value);
+              done();
+            }}
+          />
+        )),
+      ];
+    }
     return [
       ...GENERATION_CARD_TYPE_OPTIONS.map((option) => {
         const selected = controls.selectedTypes.has(option.value);
@@ -284,6 +355,9 @@ export function CardSettingsMenu({
     { view: "detail", icon: "ri-stack-line", value: detailLevelLabel(controls.detailLevel) },
     { view: "focus", icon: "ri-focus-3-line", value: focusPresetOption(controls.focusPreset).label },
     { view: "types", icon: "ri-layout-grid-line", value: typeSummary },
+    // For medical and health-sciences decks; other subjects ignore them.
+    { view: "exam", icon: "ri-graduation-cap-line", value: targetExamOption(controls.targetExam)?.label ?? "None" },
+    { view: "region", icon: "ri-earth-line", value: cardRegionOption(controls.region)?.label ?? "Same as source" },
   ];
 
   return (

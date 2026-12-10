@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { AgentApplyResponse, AgentEvent } from "@deephaus/shared";
-import { parseGenerationSettings } from "@deephaus/shared";
+import { detailChoice, parseGenerationSettings } from "@deephaus/shared";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
@@ -45,7 +45,7 @@ export const POST = withApiTiming(async function POST(
     const settings = parseGenerationSettings(deck.settings ?? {});
     snapshot = await loadDeckSnapshot(
       supabase,
-      { id: deck.id, name: deck.deck_name || deck.name || "Untitled deck", styleGuide: settings.styleGuide, detailLevel: settings.detailLevel },
+      { id: deck.id, name: deck.deck_name || deck.name || "Untitled deck", styleGuide: settings.styleGuide, detailLevel: detailChoice(settings) },
       parsed.data.hiddenIds,
     );
   } catch (err) {

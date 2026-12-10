@@ -7,6 +7,7 @@ import {
 } from "./generation-models.js";
 import { decodeEntitiesInMath, repairLatexEscapes } from "./generate.js";
 import { CARD_QUALITY_RULES, MARKDOWN_LATEX_RULES, styleGuidanceBlock } from "./prompts.js";
+import type { MedicalLearner } from "./medical-rules.js";
 import { structureRules, subjectNotationRules, subjectRules } from "./subject-rules.js";
 
 /**
@@ -77,6 +78,8 @@ interface WriterBase {
 }
 
 export interface WriteCardsInput extends WriterBase {
+  /** The deck's exam and region, for medical material. */
+  learner?: MedicalLearner;
   deckName: string;
   /** What to write, in the assistant's words (carrying the person's request). */
   instructions: string;
@@ -274,8 +277,14 @@ function parseCards(content: string | undefined): unknown[] | null {
  * what the person asked for this time, so it outranks the learned style the
  * same way a run's instructions do.
  */
-export function writeCardsSystem(style?: GenerationStyle | null, material?: string, structures = false): string {
-  return `${WRITE_CARDS_SYSTEM}${subjectRules(material)}${structures ? structureRules(material) : ""}${styleGuidanceBlock(style)}`;
+export function writeCardsSystem(
+  style?: GenerationStyle | null,
+  material?: string,
+  structures = false,
+  level?: QualityLevel,
+  learner?: MedicalLearner,
+): string {
+  return `${WRITE_CARDS_SYSTEM}${subjectRules(material, level, learner)}${structures ? structureRules(material) : ""}${styleGuidanceBlock(style)}`;
 }
 
 /** Everything in a write request that shows what subject the cards are in. */
@@ -357,7 +366,7 @@ export async function writeCards(input: WriteCardsInput): Promise<CardWriterResu
   const model = resolveGenerationModel(input.level, input.keys, input.env);
   const count = Math.max(1, Math.min(CARD_WRITER_MAX_CARDS, Math.round(input.count)));
   const response = await requestJson(model, input.keys, {
-    system: writeCardsSystem(input.style, writeMaterial(input), input.structures),
+    system: writeCardsSystem(input.style, writeMaterial(input), input.structures, input.level, input.learner),
     user: buildWriteCardsUser({ ...input, count }),
     schemaName: "flashcards",
     schema: input.webSources?.length

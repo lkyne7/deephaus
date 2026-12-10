@@ -30,6 +30,15 @@ describe("parseCreateOptions", () => {
   });
 });
 
+describe("Extra high detail", () => {
+  it("is remembered on the phone and sent as High with the extra flag", () => {
+    const options = parseCreateOptions(JSON.stringify({ detailLevel: "extra" }));
+    expect(options.detailLevel).toBe("extra");
+    expect(generationSettings(options)).toMatchObject({ detailLevel: "high", extraDetail: true });
+    expect(generationSettings({ ...options, detailLevel: "high" })).toMatchObject({ detailLevel: "high", extraDetail: false });
+  });
+});
+
 describe("generationSettings", () => {
   it("sends the quality level with every run", () => {
     expect(generationSettings({ ...DEFAULT_CREATE_OPTIONS, qualityLevel: "low" })).toMatchObject({

@@ -7,6 +7,7 @@ import {
   cardsForCredits,
   creditsForCards,
   isTopicSource,
+  detailChoice,
   parseGenerationSettings,
   qualityLevelSchema,
   topicQueryFromSource,
@@ -783,7 +784,12 @@ export async function processGenerationJob(
 
           // One server call cannot write a whole book: after a while the step takes
           // no new sections, and whatever is left goes to the next step.
-          const clock = stepClock({ stepStarted, writeStarted: Date.now(), workMs: stepWorkMs() });
+          const clock = stepClock({
+            stepStarted,
+            writeStarted: Date.now(),
+            workMs: stepWorkMs(),
+            longSections: detailChoice(settings) === "extra",
+          });
           const doneBefore = runChunks.length - chunks.length;
           const closing = Boolean(options?.finish && resume);
           // Real counts for the apps' time-left estimate.

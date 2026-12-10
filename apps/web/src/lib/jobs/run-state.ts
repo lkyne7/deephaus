@@ -41,6 +41,13 @@ const DEFAULT_STEP_WORK_MS = 150_000;
 /** Requests still under way this long after a step stopped starting sections are ended; their sections move to the next step. */
 export const STEP_GRACE_MS = 75_000;
 
+/**
+ * At Extra high a full section in one card type takes up to about 80 s (2026-12-10),
+ * past the grace. Such a step stops starting sections this much earlier and gives
+ * the open ones this much longer, so it ends when any other step would.
+ */
+const LONG_SECTION_SHIFT_MS = 40_000;
+
 export function stepWorkMs(env: Record<string, string | undefined> = process.env): number {
   const seconds = Number(env.GENERATION_STEP_SECONDS);
   return Number.isFinite(seconds) && seconds >= 5 && seconds <= 600 ? seconds * 1000 : DEFAULT_STEP_WORK_MS;
@@ -55,7 +62,13 @@ const MIN_STEP_WRITE_MS = 30_000;
  * 300 s limit counts from; a step that was slow to get ready (reading a whole
  * book into sections) still gets time to write, so no step ends empty-handed.
  */
-export function stepClock(input: { stepStarted: number; writeStarted: number; workMs: number }): {
+export function stepClock(input: {
+  stepStarted: number;
+  writeStarted: number;
+  workMs: number;
+  /** The run's sections take long to write (Extra high detail). */
+  longSections?: boolean;
+}): {
   pauseAt: number;
   deadlineAt: number;
 } {
@@ -63,7 +76,11 @@ export function stepClock(input: { stepStarted: number; writeStarted: number; wo
     input.stepStarted + input.workMs,
     input.writeStarted + Math.min(input.workMs, MIN_STEP_WRITE_MS),
   );
-  return { pauseAt, deadlineAt: pauseAt + STEP_GRACE_MS };
+  const deadlineAt = pauseAt + STEP_GRACE_MS;
+  if (!input.longSections) return { pauseAt, deadlineAt };
+  // Never so early that a step starts nothing.
+  const earliest = input.writeStarted + Math.min(input.workMs, MIN_STEP_WRITE_MS) / 2;
+  return { pauseAt: Math.max(earliest, pauseAt - LONG_SECTION_SHIFT_MS), deadlineAt };
 }
 
 export type StepOutcome =

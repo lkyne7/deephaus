@@ -2,9 +2,10 @@ import { useMemo } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import {
   CARD_MODEL_NAME,
+  DETAIL_LEVEL_OPTIONS,
   FOCUS_PRESET_OPTIONS,
   QUALITY_LEVEL_OPTIONS,
-  type DetailLevel,
+  type DetailChoice,
   type QualityLevel,
 } from "@deephaus/shared";
 import { Icon } from "@/components/ui/icon";
@@ -13,12 +14,6 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { CardTypeChoice, CreateOptions } from "@/lib/create-options";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
-
-const DETAIL_OPTIONS: { value: DetailLevel; label: string }[] = [
-  { value: "low", label: "Low" },
-  { value: "medium", label: "Medium" },
-  { value: "high", label: "High" },
-];
 
 const CARD_TYPE_OPTIONS: { value: CardTypeChoice; label: string }[] = [
   { value: "basic", label: "Front/Back" },
@@ -64,8 +59,8 @@ export function CardOptionsSheet({ visible, onClose, options, onChange }: Props)
 
         <View style={styles.section}>
           <Text style={styles.label}>Detail</Text>
-          <SegmentedControl<DetailLevel>
-            options={DETAIL_OPTIONS}
+          <SegmentedControl<DetailChoice>
+            options={DETAIL_LEVEL_OPTIONS}
             value={options.detailLevel}
             onChange={(detailLevel) => onChange({ ...options, detailLevel })}
             accessibilityLabel="Detail"

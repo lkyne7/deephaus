@@ -1,10 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   DEFAULT_FOCUS_PRESET,
+  DETAIL_LEVEL_OPTIONS,
   FOCUS_PRESET_OPTIONS,
+  detailFields,
   qualityLevelSchema,
   type CardMix,
-  type DetailLevel,
+  type DetailChoice,
   type FocusPreset,
   type GenerationSettings,
   type QualityLevel,
@@ -16,7 +18,7 @@ export type CardTypeChoice = CardMix | "both";
 
 /** The card options the Create composer remembers between sources. */
 export type CreateOptions = {
-  detailLevel: DetailLevel;
+  detailLevel: DetailChoice;
   /** Model strength; higher levels use more of the usage limit per card. */
   qualityLevel: QualityLevel;
   cardType: CardTypeChoice;
@@ -45,8 +47,8 @@ export function parseCreateOptions(raw: string | null): CreateOptions {
     const value = JSON.parse(raw ?? "{}") as Partial<CreateOptions>;
     const fallback = DEFAULT_CREATE_OPTIONS;
     return {
-      detailLevel: ["low", "medium", "high"].includes(value.detailLevel ?? "")
-        ? (value.detailLevel as DetailLevel)
+      detailLevel: DETAIL_LEVEL_OPTIONS.some((option) => option.value === value.detailLevel)
+        ? (value.detailLevel as DetailChoice)
         : fallback.detailLevel,
       qualityLevel: qualityLevelSchema.safeParse(value.qualityLevel).data ?? fallback.qualityLevel,
       cardType: ["basic", "cloze", "both"].includes(value.cardType ?? "")
@@ -81,7 +83,7 @@ export function generationSettings(
   const both = options.cardType === "both";
   const instructions = customInstructions?.trim();
   return {
-    detailLevel: options.detailLevel,
+    ...detailFields(options.detailLevel),
     qualityLevel: options.qualityLevel,
     cardMix: both ? "basic" : (options.cardType as CardMix),
     cardTypes: both ? ["basic", "cloze"] : [options.cardType as CardMix],
