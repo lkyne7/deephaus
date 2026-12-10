@@ -3051,3 +3051,28 @@ Release source: `d4a27537` on `main` (#202, on top of the `0928d1c2` release). M
 **Not tested:** sending a report on production, the admin screens behind a real authenticator code, a Slack post, and the phone screens on a device.
 
 Rollback reference: web `dpl_EM3PeEdn136v7VvcmT74B2eAgW1y` (source `0928d1c2`, #201). The migration can stay in place.
+
+## December 10, 2026 feedback email release
+
+Release source: `74127751` on `main` (#203, on top of the `d4a27537` release). No migration, no PowerSync change, no environment change, no worker redeploy. The phone form's note ships with the next phone build.
+
+- **Admin:** "Email them" on each report opens a draft to the sender with their message quoted, and a note appears for Apple private relay addresses.
+- **Slack alerts** include the sender's account email. They are still off until `FEEDBACK_SLACK_WEBHOOK_URL` is set.
+- **Feedback form** says we receive the account email and may email about the report.
+- **Privacy policy**, effective December 10, 2026: covers feedback, screenshots, votes, emails and Slack, and no longer describes own-plan generation in the desktop app.
+
+**Validation:**
+- GitHub `checks` passed on #203 (`7f75209c`, the same tree as the merge commit).
+- `pnpm test:launch` 763/763, web vitest 1677/1677, phone vitest, web and phone typechecks.
+- The admin panel in a local browser, with stand-in reports.
+
+**Staging:** `dpl_5Q7jkitRZXZxHYxJ88JKPYVAAgUi` (source `7f75209c`), aliased to `deephaus-staging.vercel.app`. A throwaway account, since deleted, saw the new note and sent a report with a screenshot. `/privacy` shows the new text. `/api/health` 503 because the staging workers are off; the database is ok.
+
+**Production:** `dpl_2ZjtySMqjy5H8MGZ2iZ4x3AdGCL8`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/`, `/pricing` and `/support` 200; `/privacy` shows the new text.
+- Signed out: `/feedback` and `/admin` redirect, and the feedback routes answer 401.
+- No server errors in the 95 requests sampled.
+
+**Not tested:** the button behind a real authenticator code or in a real mail app, a Slack post, and the phone form's note on a device.
+
+Rollback reference: web `dpl_7RJwLJshYykBAToH6kxHHxNT1iUE` (source `d4a27537`, #202). It brings back the earlier privacy policy.
