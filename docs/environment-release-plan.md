@@ -3131,3 +3131,28 @@ Release source: `4e19ace5` on `main` (#206, on top of the `fe2bd715` release). N
 **Not tested:** a signed-in card run on production, and the phone's Detail menu on a device. The phone part needs a new build; the phone has no Exam or Region settings yet.
 
 Rollback reference: web `dpl_5ujpqxKvEhxgGi4MLgSq39VKzWZa` (source `fe2bd715`, #204). After a rollback, decks saved at Extra high are read as High. Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
+
+## December 10, 2026 web, desktop and phone bug fix release
+
+Release source: `e594547e` on `main` (#207, on top of the `4e19ace5` release). No migration or PowerSync change. The Render Anki worker was redeployed; the extraction worker uses none of the changed packages.
+
+- **Cards and text:** opening a card no longer rewrites it, text between `<` and `>` is kept, and Anki imports keep superscripts and a numbered list's starting number.
+- **Making cards:** deleting a source stops a run still writing from it, runs no longer stay pending with usage on hold, and chat history is not overwritten when it fails to load.
+- **Study and offline:** keys no longer grade the card behind a dialog, and "Select all" on one source while offline no longer selects the whole deck.
+- **Sign-in:** signing in returns to the page that was asked for.
+
+**Validation:**
+- GitHub `checks` passed on #207 (`73150b9f`), which already had `4e19ace5` merged in. The merge adds only the #206 release record.
+- Locally on the same commit: type checks, web lint, `pnpm test:launch` (813 vitest, plus the node tests), web vitest 1775/1775, phone 437/437 and the local database tests. The desktop and extraction worker tests ran on `eb2ac304`, before #206 was merged in.
+
+**Staging:** `dpl_CaSeTizjgrRC5TBbcxzqMzZsi2k2` (source `73150b9f`, same code). Signed in with the test account: a card with `<` and `>` saved exactly, a review was accepted, a card run finished with 6 cards in 19 seconds, deleting a source mid-run stopped that run, and the Create assistant wrote the two cards it was asked for. Thirteen pages loaded with no server errors, and Home opened offline. The test decks were deleted.
+
+**Production:** `dpl_9vS3C5bJG2sa5vpdDHZ1oNXi1zr4`, aliased to `www.deephaus.ai`. The public pages and `/sw.js` 200; the release id is served; a signed-out `/cards` link goes to sign-in and keeps its address; no server errors in the first requests.
+
+**Anki worker:** `dep-dcddgb9ksfps73a7rsr0` (source `e594547e`, was `cfd5349a`). No import or export was running. Live after 1m 52s, and `/api/health` is 200 with both workers ok.
+
+**Not tested:** signed-in use of production, and an Anki import through the redeployed worker.
+
+**Still to release:** the desktop shell fixes need a new desktop release, and the phone fixes need a new native build (one is a native Reanimated setting).
+
+Rollback reference: web `dpl_Dtm9PCyfkxQMSWDm7p4vkvNX1Epq` (source `4e19ace5`, #206); Anki worker `cfd5349a`. Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
