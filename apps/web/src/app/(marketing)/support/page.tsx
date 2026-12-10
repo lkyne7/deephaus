@@ -7,6 +7,7 @@ export default function SupportPage() {
     <PublicInfoPage title="How can we help?">
       <section>
         <p>Dekki is operated by Dekki Inc. For account, billing, privacy, or integration help, email <a href="mailto:info@dekki.ai">info@dekki.ai</a>.</p>
+        <p>If you can sign in, choose Send feedback in the account menu to report a bug or request a feature, and follow our reply in your inbox. In the phone app, it’s in Settings → Feedback.</p>
         <p>Include the feature or assistant you are using, what happened, and when it happened. Never send passwords, access tokens, or sensitive study content.</p>
       </section>
       <section>

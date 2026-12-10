@@ -1,8 +1,13 @@
-/* Admin page: users, Community decks and the admin log. The list, panel and
+/* Admin page: users, Community decks, feedback, ideas and the admin log. The list, panel and
    filters are the shared workbench; row text, panel sections and the foot are
    Community's; the charts are Insights'. Only what those lack is here. */
 
+/* The title keeps its width, so in a narrow window the sections move to a second line. */
 .dh-admin .dh-bench-head { flex-wrap: wrap; }
+.dh-admin .dh-bench-head .dh-title { flex: 1 0 auto; }
+.dh-admin .dh-bench-head .dh-seg { max-width: 100%; overflow-x: auto; }
+.dh-admin .dh-bench-head .dh-seg button { flex: none; }
+.dh-admin .dh-bench-top[data-head="open"] .dh-bench-head { max-height: 100px; }
 .dh-admin-pill--danger { background: var(--danger-soft); color: var(--danger); }
 .dh-admin-error { margin: 0; font: 400 13px/19px var(--font-sans); color: var(--danger); }
 
@@ -94,3 +99,10 @@
   font: 400 13px/19px var(--font-sans);
   color: var(--fg-tertiary);
 }
+
+/* Feedback and ideas */
+.dh-admin-message { color: var(--fg-primary); }
+.dh-admin-fields { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.dh-admin-fields > .input, .dh-admin-fields > .textarea { width: 100%; box-sizing: border-box; }
+.dh-admin-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dh-admin-form { display: flex; flex: 1; flex-direction: column; min-height: 0; }

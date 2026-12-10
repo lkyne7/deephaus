@@ -1,4 +1,11 @@
 /** Admin page data, as the /api/admin routes return it. */
+import type {
+  FeatureIdea,
+  FeedbackContext,
+  FeedbackKind,
+  FeedbackStatus,
+  FeedbackSurface,
+} from "@deephaus/shared";
 
 export type AdminUser = {
   id: string;
@@ -82,11 +89,44 @@ export type AdminDeck = {
   open_reports: number;
 };
 
+export type AdminFeedbackRow = {
+  id: string;
+  user_id: string;
+  username: string | null;
+  kind: FeedbackKind;
+  message: string;
+  status: FeedbackStatus;
+  replied_at: string | null;
+  idea_id: string | null;
+  surface: FeedbackSurface;
+  created_at: string;
+};
+
+export type AdminFeedbackDetail = AdminFeedbackRow & {
+  email: string | null;
+  reply: string | null;
+  context: FeedbackContext;
+  /** Short-lived links. */
+  screenshots: string[];
+  idea: { id: string; title: string } | null;
+};
+
+/** A public idea, with how many requests are part of it. */
+export type AdminIdea = FeatureIdea & { requests: number };
+
 export type AdminActionRow = {
   id: string;
   admin_id: string | null;
-  action: "delete_user" | "verify_deck" | "unverify_deck" | "remove_deck";
-  target_type: "user" | "deck";
+  action:
+    | "delete_user"
+    | "verify_deck"
+    | "unverify_deck"
+    | "remove_deck"
+    | "update_feedback"
+    | "publish_idea"
+    | "update_idea"
+    | "delete_idea";
+  target_type: "user" | "deck" | "feedback" | "idea";
   target_id: string;
   details: Record<string, unknown>;
   created_at: string;
@@ -119,9 +159,13 @@ const ACTION_LABELS: Record<AdminActionRow["action"], string> = {
   verify_deck: "Verified a deck",
   unverify_deck: "Removed a deck's verification",
   remove_deck: "Removed a deck from Community",
+  update_feedback: "Updated someone's feedback",
+  publish_idea: "Published the idea",
+  update_idea: "Updated the idea",
+  delete_idea: "Deleted the idea",
 };
 
 export function actionLabel(action: AdminActionRow): string {
   const title = typeof action.details.title === "string" ? ` “${action.details.title}”` : "";
-  return `${ACTION_LABELS[action.action] ?? action.action}${action.target_type === "deck" ? title : ""}`;
+  return `${ACTION_LABELS[action.action] ?? action.action}${action.target_type === "deck" || action.target_type === "idea" ? title : ""}`;
 }

@@ -48,7 +48,7 @@ describe("durable deletion worker", () => {
       processed: true,
       complete: true,
     });
-    expect(mocks.list).toHaveBeenCalledTimes(5);
+    expect(mocks.list).toHaveBeenCalledTimes(6);
     expect(mocks.deleteUser).toHaveBeenCalledWith("owner");
     expect(mocks.update).toHaveBeenCalledWith(
       expect.objectContaining({ status: "complete" }),

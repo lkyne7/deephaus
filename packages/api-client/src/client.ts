@@ -1,4 +1,13 @@
-import { studyNow, studyQueueQuery, type ImageOcclusionData } from "@deephaus/shared";
+import {
+  studyNow,
+  studyQueueQuery,
+  type FeatureIdea,
+  type FeedbackContext,
+  type FeedbackItem,
+  type FeedbackKind,
+  type FeedbackSurface,
+  type ImageOcclusionData,
+} from "@deephaus/shared";
 import type {
   AdvancedStats,
   AgentReplyFeedbackBody,
@@ -682,6 +691,30 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
           method: "DELETE",
         },
       ),
+    /** What the user has sent the team, with its replies. */
+    listFeedback: () => apiRequest<{ items: FeedbackItem[] }>(c, "/api/feedback"),
+    /** `id` is made by the app and kept across retries, so a report is never filed twice. */
+    sendFeedback: (report: {
+      id: string;
+      kind: FeedbackKind;
+      message: string;
+      surface: FeedbackSurface;
+      context: FeedbackContext;
+      screenshots: Array<{ blob: Blob; filename: string }>;
+    }) => {
+      const form = new FormData();
+      form.append("id", report.id);
+      form.append("kind", report.kind);
+      form.append("message", report.message);
+      form.append("surface", report.surface);
+      form.append("context", JSON.stringify(report.context));
+      for (const shot of report.screenshots) form.append("screenshots", shot.blob, shot.filename);
+      return apiRequest<{ id: string }>(c, "/api/feedback", { method: "POST", body: form });
+    },
+    /** Feature requests the team made public. */
+    listIdeas: () => apiRequest<{ ideas: FeatureIdea[] }>(c, "/api/feedback/ideas"),
+    setIdeaVote: (ideaId: string, voted: boolean) =>
+      apiRequest<{ voted: boolean }>(c, `/api/feedback/ideas/${ideaId}/vote`, { method: voted ? "PUT" : "DELETE" }),
     /** Unread inbox items, for the bell. */
     getUnreadCount: () => apiRequest<{ unread: number }>(c, "/api/notifications?count=1"),
     listInbox: () => apiRequest<{ unread: number; items: InboxEntry[] }>(c, "/api/notifications"),

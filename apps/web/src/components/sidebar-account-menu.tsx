@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -21,6 +22,12 @@ const THEME_OPTIONS: Array<{ id: Theme; label: string; icon: string }> = [
 ];
 
 const PLAN_LABELS: Record<string, string> = { basic: "Basic plan", plus: "Plus plan", pro: "Pro plan" };
+
+// Loaded when it's first opened, not with every page.
+const SendFeedbackDialog = dynamic(
+  () => import("@/components/feedback/send-feedback-dialog").then((module) => module.SendFeedbackDialog),
+  { ssr: false },
+);
 
 type Flyout = "shortcuts" | "help" | null;
 
@@ -58,6 +65,8 @@ export function SidebarAccountMenu({ user, collapsed, searchShortcut, sidebarSho
   const [open, setOpen] = useState(false);
   const [flyout, setFlyout] = useState<Flyout>(null);
   const [signingOut, setSigningOut] = useState(false);
+  // Null until it's first opened; then it stays mounted, so a draft is kept.
+  const [feedbackOpen, setFeedbackOpen] = useState<boolean | null>(null);
   const { theme, setTheme } = useTheme();
   const { openSettings } = useSettings();
   const { plan } = useAppShellUser();
@@ -187,6 +196,18 @@ export function SidebarAccountMenu({ user, collapsed, searchShortcut, sidebarSho
             <i className="ri-route-line" aria-hidden />
             Take the tour
           </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="dh-menu-row"
+            onClick={() => {
+              close();
+              setFeedbackOpen(true);
+            }}
+          >
+            <i className="ri-feedback-line" aria-hidden />
+            Send feedback
+          </button>
           <div className="dh-menu-sep" />
           <button
             type="button"
@@ -245,6 +266,9 @@ export function SidebarAccountMenu({ user, collapsed, searchShortcut, sidebarSho
         </span>
         <i className="ri-expand-up-down-line" aria-hidden />
       </button>
+      {feedbackOpen !== null ? (
+        <SendFeedbackDialog open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+      ) : null}
     </div>
   );
 }

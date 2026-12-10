@@ -45,11 +45,11 @@ function createSurface(): Surface | null {
  * takes about 4 MB and the model reads nothing past 2,048 pixels. So a JPEG
  * is redrawn upright, and anything too heavy is scaled down and saved as
  * JPEG. A small PNG, WebP or GIF goes up untouched, which keeps a screenshot
- * exact.
+ * exact. `maxBytes` is the most the result may weigh.
  */
-export async function prepareImageForUpload(file: File): Promise<File> {
+export async function prepareImageForUpload(file: File, maxBytes = SOURCE_IMAGE_MODEL_BYTES): Promise<File> {
   const mediaType = sourceImageMediaType(file.name, file.type);
-  const fits = file.size <= SOURCE_IMAGE_MODEL_BYTES;
+  const fits = file.size <= maxBytes;
   if (fits && mediaType !== "image/jpeg") return file;
 
   const cannotOpen = () => {
@@ -73,7 +73,7 @@ export async function prepareImageForUpload(file: File): Promise<File> {
       surface.draw(bitmap, size.width, size.height);
       for (const quality of [0.9, 0.8]) {
         const blob = await surface.encode(quality);
-        if (blob && blob.size <= SOURCE_IMAGE_MODEL_BYTES) {
+        if (blob && blob.size <= maxBytes) {
           const name = `${file.name.replace(/\.[a-z0-9]+$/i, "") || "image"}.jpg`;
           return new File([blob], name, { type: "image/jpeg" });
         }
