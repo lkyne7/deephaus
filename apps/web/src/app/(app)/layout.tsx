@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 import { AppShellLoader } from "@/components/app-shell-loader";
 import { PowerSyncProvider } from "@/components/powersync-provider";
 import { PageHeaderProvider } from "@/components/page-header-context";
@@ -10,7 +11,9 @@ import { AppShellUserProvider } from "@/lib/client-cache/user-context";
 import { loadBillingStatus } from "@/lib/billing/server";
 import { isStaffAdmin } from "@/lib/admin/access";
 import { getAuthUser } from "@/lib/data/server-auth";
-import { isOnboardingCompleted } from "@/lib/onboarding/metadata";
+import { currentSetupAnswers, isOnboardingCompleted } from "@/lib/onboarding/metadata";
+import { shouldOfferProductTour } from "@/lib/onboarding/product-tour";
+import { ProductTour } from "@/components/onboarding/product-tour";
 import { getDisplayNameFromUser, makeInitials } from "@/lib/user/display-name";
 import { loadUserProfile } from "@/lib/user/profile";
 import { SettingsProvider } from "@/components/settings/settings-context";
@@ -59,7 +62,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <PowerSyncProvider>
-      <AppShellUserProvider value={{ id:user.id, displayName: name, plan: billing?.plan ?? "basic" }}>
+      <AppShellUserProvider
+        value={{ id: user.id, displayName: name, plan: billing?.plan ?? "basic", setup: currentSetupAnswers(user) }}
+      >
         <AppDataProvider>
         <PageHeaderProvider>
           <CardSearchProvider>
@@ -69,6 +74,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 <DesktopIntegration />
                 <ReminderDeviceSync />
                 <StudyTimezoneSync />
+                <Suspense fallback={null}>
+                  <ProductTour autoStart={shouldOfferProductTour(user)} userId={user.id} />
+                </Suspense>
                 <AppShellLoader sidebarUser={sidebarUser}>{children}</AppShellLoader>
               </BackgroundTasksShell>
             </SettingsProvider>

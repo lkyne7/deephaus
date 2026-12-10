@@ -117,6 +117,44 @@ export function attachmentFromFile(
   };
 }
 
+/** Several files at once: the ones that can be used, and why the first other one can't. */
+export function attachmentsFromFiles(files: File[]): { attachments: ComposerAttachment[]; error: string | null } {
+  const attachments: ComposerAttachment[] = [];
+  let error: string | null = null;
+  for (const file of files) {
+    const result = attachmentFromFile(file);
+    if ("attachment" in result) attachments.push(result.attachment);
+    else error ??= result.error;
+  }
+  return { attachments, error };
+}
+
+/**
+ * What a paste into a composer adds as sources: files, a lone link, or text
+ * long enough to be study material. Null for text that belongs in the message.
+ */
+export function attachmentsFromPaste(
+  data: Pick<DataTransfer, "files" | "types" | "getData">,
+): { attachments: ComposerAttachment[]; error: string | null } | null {
+  const files = Array.from(data.files ?? []);
+  const pasted = data.getData("text/plain");
+  // Word and Excel put a picture of the copied text on the clipboard beside
+  // the text itself, as rich text. The text is what was meant. A screenshot
+  // comes alone, and a file copied from a folder brings only its plain name.
+  const types = Array.from(data.types ?? []);
+  const pictureOfText =
+    pasted.trim().length > 0 &&
+    (types.includes("text/html") || types.includes("text/rtf")) &&
+    files.every((file) => file.type.startsWith("image/"));
+  if (files.length > 0 && !pictureOfText) return attachmentsFromFiles(files);
+  const link = attachmentFromUrl(pasted);
+  if (link) return { attachments: [link], error: null };
+  if (pasted.trim().length >= PASTE_AS_SOURCE_MIN_CHARS) {
+    return { attachments: [{ id: newAttachmentId(), kind: "text", text: pasted.trim() }], error: null };
+  }
+  return null;
+}
+
 /** A pasted or typed http(s) link → YouTube or website attachment. */
 export function attachmentFromUrl(raw: string): ComposerAttachment | null {
   const value = raw.trim();

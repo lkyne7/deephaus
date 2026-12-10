@@ -165,17 +165,20 @@ function SidebarNavLink({
   href,
   label,
   active,
+  tourId,
   children,
 }: {
   collapsed: boolean;
   href: string;
   label: string;
   active?: boolean;
+  tourId?: string;
   children: ReactNode;
 }) {
   return (
     <Link
       href={href}
+      data-tour={tourId}
       prefetch
       onMouseEnter={() => prefetchRouteData(href)}
       onFocus={() => prefetchRouteData(href)}
@@ -486,6 +489,7 @@ export function Sidebar({ user }: { user: SidebarUser }) {
                 href={item.href}
                 label={item.label}
                 active={active}
+                tourId={`nav-${item.id}`}
               >
                 <i className={active ? item.iconActive : item.icon} aria-hidden />
                 <span className="notion-sidebar-item-label">{item.label}</span>

@@ -92,6 +92,8 @@ function RootLayoutContent() {
           }}
         >
           <Stack.Screen name="index" />
+          {/* A new account's setup, once, before Home; a swipe must not skip it. */}
+          <Stack.Screen name="onboarding" options={{ gestureEnabled: false, animation: "fade" }} />
           <Stack.Screen name="(app)" />
           {/* Sessions sit above the sidebar, so closing one returns to wherever it started. */}
           <Stack.Screen

@@ -485,37 +485,10 @@ button.exam-cal__day {
   gap: 16px;
 }
 
-.exam-date {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.exam-date > i {
-  color: var(--fg-quaternary);
-  font-size: 16px;
-}
-
-.exam-date:focus-within {
-  border-color: var(--fg-quaternary);
-}
-
-/* The native control stays on top so it keeps its picker and keyboard input. */
-.exam-date > input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.exam-date > input::-webkit-calendar-picker-indicator {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  cursor: pointer;
+/* The same size as the form's other fields. */
+.exam-form-layout .dh-date__trigger {
+  height: 40px;
+  border-radius: 10px;
 }
 
 .exam-time-row {

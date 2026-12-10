@@ -30,7 +30,8 @@ import {
 
 import Link from "next/link";
 import { analytics } from "@/lib/analytics/client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { FIRST_SESSION_CARDS, ONBOARDING_EVENTS } from "@deephaus/shared";
 import { apiFetch } from "@/lib/api/fetch";
 import { getPowerSync, offlineEnabled } from "@/lib/offline/db";
 import { DeckSubscriptionSync } from "@/components/deck-subscription-sync";
@@ -54,6 +55,8 @@ import {
   useStudyShortcuts,
 } from "@/components/study/use-study-session-controls";
 import { StudyFinish, type FinishExamInfo } from "@/components/study/study-finish";
+import { FirstSessionCoach, FirstSessionFinish } from "@/components/study/first-session";
+import { useFirstSession } from "@/lib/onboarding/first-session";
 import { useStudyControllerBridge } from "@/lib/study/controller";
 import { discussHref, FlagCardDialog, useDeckShared } from "@/components/shared-deck/study-share";
 import { timeLeftLabel } from "@/components/exams/exam-helpers";
@@ -441,6 +444,10 @@ export function StudyMode({
   const [dayTimeZone, setDayTimeZone] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [stats, setStats] = useState<SessionStats>(EMPTY_STATS);
+  /** The account's first session coaches grading, then stops after a few cards to show the plan. */
+  const [firstSession, markPlanSeen] = useFirstSession(!examId && !options.ahead && !options.learning);
+  const [keptGoing, setKeptGoing] = useState(false);
+  const [coachDone, setCoachDone] = useState(false);
   /** When the first review of the current run happened, for session duration. */
   const sessionStartedAt = useRef<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1202,13 +1209,28 @@ export function StudyMode({
   }, [queue.length, loading]);
 
   const reviewedThisSession = stats.again + stats.hard + stats.good + stats.easy;
+  const stoppedAtGoal = Boolean(firstSession) && !keptGoing && reviewedThisSession >= FIRST_SESSION_CARDS && !done;
+  const showPlan = Boolean(firstSession) && (done || stoppedAtGoal) && reviewedThisSession > 0;
+  useEffect(() => {
+    if (showPlan) markPlanSeen();
+  }, [showPlan, markPlanSeen]);
+  // The grading tip is shown once: after the first grade it has done its job.
+  useEffect(() => {
+    if (reviewedThisSession > 0) setCoachDone(true);
+  }, [reviewedThisSession]);
+  const firstReviewCaptured = useRef(false);
+  useEffect(() => {
+    if (!firstSession?.neverGraded || reviewedThisSession === 0 || firstReviewCaptured.current) return;
+    firstReviewCaptured.current = true;
+    analytics.capture(ONBOARDING_EVENTS.firstReviewSaved, { deck_id: deckId ?? null, platform: "web" });
+  }, [firstSession, reviewedThisSession, deckId]);
   // One event per finished run of cards: the activation and retention metrics
   // (first session, weekly active reviewers) count sessions, not single cards.
   // Continuing a run counts only its new reviews; "Study more" starts from zero.
   const sessionCapturedCount = useRef(0);
   useEffect(() => {
     if (reviewedThisSession === 0) sessionCapturedCount.current = 0;
-    if (!done || reviewedThisSession <= sessionCapturedCount.current) return;
+    if (!(done || stoppedAtGoal) || reviewedThisSession <= sessionCapturedCount.current) return;
     const cards = reviewedThisSession - sessionCapturedCount.current;
     sessionCapturedCount.current = reviewedThisSession;
     const startedAt = sessionStartedAt.current;
@@ -1219,8 +1241,9 @@ export function StudyMode({
       scope: examId ? "exam" : deckId ? "deck" : pickedKey ? "picked_decks" : "all",
       deck_id: deckId ?? null,
       exam_id: examId ?? null,
+      first_session: Boolean(firstSession),
     });
-  }, [done, reviewedThisSession, examId, deckId, pickedKey]);
+  }, [done, stoppedAtGoal, reviewedThisSession, examId, deckId, pickedKey, firstSession]);
 
   if (loading || refilling) return <StudySkeleton panelOpen={studyPanel[0] != null} />;
 
@@ -1250,6 +1273,21 @@ export function StudyMode({
         : "Back to home";
   const sessionCompleted = stats.again + stats.hard + stats.good + stats.easy;
 
+
+  if (showPlan) {
+    return (
+      <>
+        <StudyError message={error} />
+        <FirstSessionFinish
+          deckId={deckId ?? null}
+          studiedDeckId={deckId ?? queue[0]?.deck_id ?? null}
+          reviewed={reviewedThisSession}
+          canKeepGoing={!done}
+          onKeepGoing={() => setKeptGoing(true)}
+        />
+      </>
+    );
+  }
 
   if (done) {
     return (
@@ -1323,6 +1361,11 @@ export function StudyMode({
           );
         }}
         onSuspendCard={() => void suspendCurrentCard()}
+        coach={
+          firstSession?.neverGraded && !coachDone && revealed ? (
+            <FirstSessionCoach onDismiss={() => setCoachDone(true)} />
+          ) : null
+        }
       />
     </>
   );
@@ -1354,6 +1397,7 @@ function StudyCardView({
   onAudioAutoplayChange,
   onCardUpdated,
   onSuspendCard,
+  coach,
 }: {
   card: SessionCard;
   /** The open panel, kept by the session (useStudyPanel) so it outlives this view. */
@@ -1385,6 +1429,8 @@ function StudyCardView({
   onAudioAutoplayChange: (enabled: boolean) => void;
   onCardUpdated: (updated: StudyCardData) => void;
   onSuspendCard: () => void;
+  /** A one-time tip shown above the grades. */
+  coach?: ReactNode;
 }) {
   // The panel stays open from card to card until the student closes it.
   const [panelMode, setPanelMode, panelOpenedHere] = studyPanel;
@@ -1515,18 +1561,21 @@ function StudyCardView({
         />
       }
       dock={
-        <StudyDock
-          revealed={revealed}
-          onReveal={oneByOne.revealNext}
-          onGrade={grade}
-          intervals={card.intervals}
-          disabled={submitting}
-          steps={
-            oneByOne.stepping
-              ? { shown: oneByOne.shown, total: oneByOne.total, onRevealAll: oneByOne.revealAll }
-              : undefined
-          }
-        />
+        <>
+          {coach}
+          <StudyDock
+            revealed={revealed}
+            onReveal={oneByOne.revealNext}
+            onGrade={grade}
+            intervals={card.intervals}
+            disabled={submitting}
+            steps={
+              oneByOne.stepping
+                ? { shown: oneByOne.shown, total: oneByOne.total, onRevealAll: oneByOne.revealAll }
+                : undefined
+            }
+          />
+        </>
       }
       meta={
         <StudyMeta
