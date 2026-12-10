@@ -62,6 +62,7 @@ import type { CardReviewRow, FsrsGrade } from "@deephaus/scheduling";
 import { api } from "./api";
 import { loadStoredSession } from "./auth-session";
 import { getCachedNetworkState } from "./network-state";
+import { sharedRead } from "./shared-read";
 import {
   ensurePowerSyncAccountReady,
   getPowerSync,
@@ -452,12 +453,14 @@ export const offlineData = {
   },
 
   async getDashboardStats(): Promise<DashboardStats> {
-    return readWithOfflineFallback(
-      () => api.getDashboardStats(),
-      async () =>
-        (await getLocalDashboardStats(
-          getPowerSync(),
-        )) as unknown as DashboardStats,
+    return sharedRead("dashboard-stats", () =>
+      readWithOfflineFallback(
+        () => api.getDashboardStats(),
+        async () =>
+          (await getLocalDashboardStats(
+            getPowerSync(),
+          )) as unknown as DashboardStats,
+      ),
     );
   },
 
@@ -470,9 +473,11 @@ export const offlineData = {
 
   /** Every exam with where it stands. Read-only offline. */
   async listExams(): Promise<ExamListResponse> {
-    return readWithOfflineFallback(
-      () => api.listExams(),
-      () => getLocalExamList(getPowerSync()),
+    return sharedRead("exams", () =>
+      readWithOfflineFallback(
+        () => api.listExams(),
+        () => getLocalExamList(getPowerSync()),
+      ),
     );
   },
 
@@ -574,10 +579,12 @@ export const offlineData = {
   },
 
   async listProjects(): Promise<Project[]> {
-    return readWithOfflineFallback(
-      () => api.listProjects(),
-      async () =>
-        (await listLocalProjects(getPowerSync())) as unknown as Project[],
+    return sharedRead("projects", () =>
+      readWithOfflineFallback(
+        () => api.listProjects(),
+        async () =>
+          (await listLocalProjects(getPowerSync())) as unknown as Project[],
+      ),
     );
   },
 
