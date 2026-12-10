@@ -58,6 +58,36 @@ function latexAt(markdown: string, at: number): { type: "latexBlock" | "latexInl
   return clozeSyntaxIsClosed(raw) ? { type, raw } : null;
 }
 
+export type FormulaSegment = { type: "text" | "inline" | "block"; value: string };
+
+/**
+ * Plain text split at its `$…$` and `$$…$$` formulas, read the way card text
+ * is (prices stay text, `\$` is a dollar sign). For text that is prose with
+ * the odd formula in it and no other markup, such as the tutor's answers.
+ */
+export function splitFormulas(text: string): FormulaSegment[] {
+  const segments: FormulaSegment[] = [];
+  let from = 0;
+  const pushText = (to: number) => {
+    if (to > from) segments.push({ type: "text", value: text.slice(from, to).replace(/\\\$/g, "$") });
+  };
+  for (let at = text.indexOf("$"); at >= 0; at = text.indexOf("$", at)) {
+    const latex = latexAt(text, at);
+    if (!latex) {
+      at += 1;
+      continue;
+    }
+    pushText(at);
+    const block = latex.type === "latexBlock";
+    const value = block ? latex.raw.slice(2, -2).trim() : latex.raw.slice(1, -1);
+    if (value) segments.push({ type: block ? "block" : "inline", value });
+    at += latex.raw.length;
+    from = at;
+  }
+  pushText(text.length);
+  return segments;
+}
+
 /**
  * Swap deletions and formulas for placeholders so Markdown leaves them alone.
  * Whichever opens first wins and keeps the other whole inside it: a deletion

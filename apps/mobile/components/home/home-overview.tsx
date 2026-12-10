@@ -90,8 +90,10 @@ export function useHomeStats() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const loadInFlight = useRef(false);
 
+  // Keyed on the account, not the session object: a renewed token is a new
+  // object for the same person and is no reason to load everything again.
   const load = useCallback(async () => {
-    if (!session) return;
+    if (!userId) return;
     // Mount and the initial navigation focus event both trigger a load;
     // collapse overlapping requests into one.
     if (loadInFlight.current) return;
@@ -129,7 +131,7 @@ export function useHomeStats() {
       setRefreshing(false);
       loadInFlight.current = false;
     }
-  }, [session]);
+  }, [userId]);
 
   // After a restart the saved copy is on disk, a few milliseconds away;
   // anything fresher that has already arrived wins.
@@ -153,7 +155,7 @@ export function useHomeStats() {
   }, [userId]);
 
   useEffect(() => {
-    if (!session) {
+    if (!userId) {
       setLoading(false);
       return;
     }
@@ -161,10 +163,10 @@ export function useHomeStats() {
     return navigation.addListener("focus", () => {
       void load();
     });
-  }, [navigation, load, session]);
+  }, [navigation, load, userId]);
 
   // "Done for today" must not survive the night, nor a count the web cleared.
-  useRefreshOnResume(load, { enabled: Boolean(session) });
+  useRefreshOnResume(load, { enabled: Boolean(userId) });
 
   return {
     stats,

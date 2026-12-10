@@ -1,5 +1,5 @@
 import { useQuery } from "@powersync/react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/components/ui/icon";
 import { useSyncHealth } from "@/hooks/use-sync-health";
@@ -8,6 +8,9 @@ import { syncPill } from "@/lib/sync-status";
 import { radius } from "@/lib/theme";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
+
+/** How long the sync stream may take to connect before the pill says Offline. */
+const CONNECT_GRACE_MS = 4_000;
 
 /**
  * Connectivity + pending-uploads indicator for offline-first mode. Hidden when
@@ -33,9 +36,25 @@ function SyncStatusPillInner() {
     }
   }, [status.uploadError]);
 
+  // The sync stream takes a moment to connect when the app opens or the
+  // network comes back. With a network, that moment is not "Offline".
+  const connecting = online && !connected;
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    setWaited(false);
+    if (!connecting) return;
+    const timer = setTimeout(() => setWaited(true), CONNECT_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [connecting]);
+
   // Offline comes before any upload error: a write made with no connection
   // has not failed, it is waiting.
-  const pill = syncPill({ online, connected, uploadFailed, pending });
+  const pill = syncPill({
+    online,
+    connected: connected || (connecting && !waited),
+    uploadFailed,
+    pending,
+  });
   if (!pill) return null;
 
   return (

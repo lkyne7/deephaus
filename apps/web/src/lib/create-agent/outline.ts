@@ -1,4 +1,4 @@
-import { DETAIL_LEVEL_CARDS_PER_1K, type DetailLevel, type TextChunk } from "@deephaus/shared";
+import { cardTargetForText, type DetailLevel, type TextChunk } from "@deephaus/shared";
 import { formatSegmentLabel, parseSegmentPageRange } from "@/lib/sources/chunks";
 import type { AgentOutlineSection } from "@/lib/create-agent/events";
 import { chunkHeading, openingWords, sectionSnippet } from "@/lib/sources/section-names";
@@ -71,7 +71,6 @@ export function outlineSections(chunks: TextChunk[], detailLevel: DetailLevel): 
     }
     merge(best);
   }
-  const rate = DETAIL_LEVEL_CARDS_PER_1K[detailLevel];
   return drafts.map((draft, index) => {
     const first = draft.chunks[0]!;
     const where = chunkSpan(first, draft.chunks[draft.chunks.length - 1]!);
@@ -84,7 +83,8 @@ export function outlineSections(chunks: TextChunk[], detailLevel: DetailLevel): 
       where: title === where ? null : where,
       snippet: sectionSnippet(first.text) || undefined,
       words: draft.words,
-      cards: Math.max(1, Math.round((draft.words / 1000) * rate)),
+      // Chunk by chunk, as a run counts them: dense chunks get more cards than their length alone would.
+      cards: Math.max(1, Math.round(draft.chunks.reduce((sum, chunk) => sum + cardTargetForText(chunk.text, detailLevel), 0))),
     };
   });
 }

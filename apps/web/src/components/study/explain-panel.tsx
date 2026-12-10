@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { CardExplainKind, CardExplainState, CardFieldFix, ExplainThreadMessage } from "@deephaus/shared";
 import { usageLimitReachedMessage } from "@deephaus/shared";
 import { CardContentRenderer } from "@/components/rich-text/card-content-renderer";
+import { FormulaText } from "@/components/rich-text/formula-text";
 import { StudyPopMenu } from "@/components/study/study-chrome";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
 import { apiFetch } from "@/lib/api/fetch";
@@ -310,7 +311,9 @@ export function ExplainPanel({
         {!busy && hints.length > 0 ? (
           <>
             <div className="dh-study__intro" aria-live="polite">
-              <h2 className="dh-study__panel-title">{hints[hintsShown - 1]}</h2>
+              <h2 className="dh-study__panel-title">
+                <FormulaText text={hints[hintsShown - 1]} />
+              </h2>
               <p className="dh-study__panel-meta">
                 Hint {hintsShown} of {hints.length}
               </p>
@@ -341,7 +344,9 @@ export function ExplainPanel({
                     .slice(0, hintsShown - 1)
                     .reverse()
                     .map((hint) => (
-                      <li key={hint}>{hint}</li>
+                      <li key={hint}>
+                        <FormulaText text={hint} />
+                      </li>
                     ))}
                 </ul>
               </PanelSection>
@@ -352,7 +357,9 @@ export function ExplainPanel({
         {!busy && explanation ? (
           <>
             <div className="dh-study__intro" data-stale={state?.stale ? "" : undefined}>
-              <h2 className="dh-study__panel-title">{explanation.gist}</h2>
+              <h2 className="dh-study__panel-title">
+                <FormulaText text={explanation.gist} />
+              </h2>
               {state?.source?.quote ? (
                 <p className="dh-study__panel-meta">From {state.source.title || "your source"}</p>
               ) : null}
@@ -370,7 +377,9 @@ export function ExplainPanel({
               <PanelSection label="Why it’s true">
                 <ul className="dh-study__rows">
                   {explanation.why.map((line, i) => (
-                    <li key={i}>{line}</li>
+                    <li key={i}>
+                      <FormulaText text={line} />
+                    </li>
                   ))}
                 </ul>
               </PanelSection>
@@ -400,13 +409,17 @@ export function ExplainPanel({
                       </div>
                     </>
                   )}
-                  <p className="dh-study__a">{explanation.confusable.note}</p>
+                  <p className="dh-study__a">
+                    <FormulaText text={explanation.confusable.note} />
+                  </p>
                 </div>
               </PanelSection>
             ) : null}
             {explanation.hook ? (
               <PanelSection label="Memory hook">
-                <p className="dh-study__text">{explanation.hook}</p>
+                <p className="dh-study__text">
+                  <FormulaText text={explanation.hook} />
+                </p>
               </PanelSection>
             ) : null}
 
@@ -699,7 +712,11 @@ function SuggestedFix({
           </>
         ) : null}
       </div>
-      {problem ? <p className="dh-study__text">{problem}</p> : null}
+      {problem ? (
+        <p className="dh-study__text">
+          <FormulaText text={problem} />
+        </p>
+      ) : null}
       {fields.map((key) => (
         <Field key={key} label={FIELD_LABELS[key]}>
           {/* Once applied, only the fix is known: the text it replaced isn't stored, and the card now reads as the fix (or as a later one). */}

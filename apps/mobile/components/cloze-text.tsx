@@ -13,12 +13,21 @@ import {
   parseInlineMarkup,
   type InlineMarks,
 } from "@/lib/inline-markup";
-import { hasMarks, mergeMarks, parseSegments } from "@/lib/cloze-segments";
+import {
+  clozeLook,
+  clozeSpans,
+  formulaInClozeMode,
+  hasMarks,
+  mergeMarks,
+  parseSegments,
+  replaceFormulaClozes,
+  type ClozeMode,
+} from "@/lib/cloze-segments";
 import { openCardLink } from "@/lib/open-card-link";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 
-type Mode = "hidden" | "revealed" | "plain" | "list";
+type Mode = ClozeMode;
 
 type Props = {
   text: string;
@@ -67,22 +76,6 @@ function marksStyle(
     ...(marks.color ? { color: marks.color } : null),
     ...(marks.sup || marks.sub ? { fontSize: Math.round(metrics.fontSize * 0.72) } : null),
   };
-}
-
-type ClozeLook = "blank" | "answer" | "text";
-
-/** How one deletion draws: an empty blank, the answer in the cloze tint, or plain text. */
-function clozeLook(
-  ord: number,
-  mode: Mode,
-  activeClozeOrd: number | null | undefined,
-  studyView: boolean,
-): ClozeLook {
-  if (mode === "list") return "blank";
-  const asking = activeClozeOrd != null && activeClozeOrd > 0;
-  // While one blank is asked, its siblings read as ordinary words.
-  if (asking && ord !== activeClozeOrd && (studyView || mode === "hidden")) return "text";
-  return mode === "hidden" ? "blank" : "answer";
 }
 
 /**
@@ -158,11 +151,17 @@ function ClozeBlank({
 /** Distinct deletions in the order they first appear, for a list's answer column. */
 export function clozeAnswers(text: string | null | undefined): { ord: number; answer: string }[] {
   const seen = new Map<number, string[]>();
+  const add = (ord: number, answer: string) => {
+    const answers = seen.get(ord) ?? [];
+    answers.push(answer);
+    seen.set(ord, answers);
+  };
   for (const segment of parseSegments(text ?? "")) {
-    if (segment.kind !== "cloze") continue;
-    const answers = seen.get(segment.ord) ?? [];
-    answers.push(segment.answer);
-    seen.set(segment.ord, answers);
+    if (segment.kind === "cloze") add(segment.ord, segment.answer);
+    // A deletion inside a formula is a piece of that formula: `2{{c1::NH3}}` answers `$NH3$`.
+    else if (segment.kind === "math") {
+      for (const span of clozeSpans(segment.formula)) add(span.ord, `$${span.answer}$`);
+    }
   }
   return [...seen].map(([ord, answers]) => ({ ord, answer: answers.join(" … ") }));
 }
@@ -252,8 +251,30 @@ export function ClozeText({
     );
   };
 
-  /** A deletion's answer, with the formatting written inside it. */
+  const mathColor = flatTextStyle.color ?? colors.fgPrimary;
+
+  /** A deletion's answer, with the formatting and any formulas written inside it. */
   const answerNodes = (answer: string, outer: InlineMarks, asAnswer: boolean, key: string) => {
+    // `{{c1::$\ce{NH3}$}}` hides a formula: draw it, don't spell out its source.
+    if (answer.includes("$")) {
+      const base = asAnswer ? { bold: true, underline: true } : {};
+      return parseSegments(answer).map((part, partIndex) => {
+        const partKey = `${key}-${partIndex}`;
+        if (part.kind === "math") {
+          return (
+            <InlineMath
+              key={partKey}
+              formula={replaceFormulaClozes(part.formula, (span) => span.answer)}
+              fontSize={metrics.fontSize}
+              color={asAnswer ? colors.accentInk : mathColor}
+            />
+          );
+        }
+        // A deletion nested in an answer reads as its own answer.
+        const value = part.kind === "cloze" ? part.answer : part.value;
+        return runNode(value, mergeMarks(outer, part.marks), partKey, base);
+      });
+    }
     const runs = parseInlineMarkup(answer);
     // A short answer stays on one line; a long one may wrap.
     const keepTogether = asAnswer && runs.reduce((length, run) => length + run.text.length, 0) <= 24;
@@ -268,18 +289,24 @@ export function ClozeText({
   const stepping = mode === "hidden" && clozeRevealed != null && activeClozeOrd != null;
   let step = clozeStepOffset;
 
+  /** A formula with its own deletions blanked or answered, as the web draws it. */
+  const formulaInMode = (formula: string) =>
+    formulaInClozeMode(formula, {
+      mode,
+      activeClozeOrd,
+      studyView,
+      // Each asked deletion in a formula is a step of its own on a one-by-one card.
+      shownStep: stepping ? () => step++ < (clozeRevealed ?? 0) : undefined,
+    });
+  const drawnFormulas: string[] = [];
+
   const nodes: ReactNode[] = segments.map((segment, index) => {
     if (segment.kind === "text") return runNode(segment.value, segment.marks, `t-${index}`);
 
     if (segment.kind === "math") {
-      return (
-        <InlineMath
-          key={`m-${index}`}
-          formula={segment.formula}
-          fontSize={metrics.fontSize}
-          color={flatTextStyle.color ?? colors.fgPrimary}
-        />
-      );
+      const formula = formulaInMode(segment.formula);
+      drawnFormulas.push(formula);
+      return <InlineMath key={`m-${index}`} formula={formula} fontSize={metrics.fontSize} color={mathColor} />;
     }
 
     let look = clozeLook(segment.ord, mode, activeClozeOrd, studyView);
@@ -314,11 +341,8 @@ export function ClozeText({
     );
   });
 
-  const mathDepth = segments.reduce(
-    (deepest, segment) =>
-      segment.kind === "math"
-        ? Math.max(deepest, inlineMathDepth(segment.formula, metrics.fontSize))
-        : deepest,
+  const mathDepth = drawnFormulas.reduce(
+    (deepest, formula) => Math.max(deepest, inlineMathDepth(formula, metrics.fontSize)),
     0,
   );
 

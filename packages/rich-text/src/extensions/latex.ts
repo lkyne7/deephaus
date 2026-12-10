@@ -1,6 +1,9 @@
 import { InputRule, Node, mergeAttributes } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import katex from "katex";
+// Chemistry: \ce{H2SO4}, \ce{N2 + 3H2 <=> 2NH3} and \pu{kJ mol-1}, the same
+// notation Anki's MathJax draws. The import registers the macros on katex.
+import "katex/contrib/mhchem";
 import { unwrapClozeSyntax } from "../serialize/cloze-syntax.js";
 
 declare module "@tiptap/core" {

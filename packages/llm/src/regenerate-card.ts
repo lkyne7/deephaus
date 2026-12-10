@@ -3,6 +3,7 @@ import { MAX_CLOZE_DELETIONS } from "@deephaus/shared";
 import { requestHelperJson } from "./helper-model.js";
 import { normalizeClozeText, type LlmConfig } from "./generate.js";
 import { MARKDOWN_LATEX_RULES } from "./prompts.js";
+import { subjectNotationRules } from "./subject-rules.js";
 
 /**
  * One-click "regenerate this card".
@@ -132,7 +133,13 @@ export async function regenerateCard(
   config: LlmConfig,
 ): Promise<RegenerateCardResult> {
   const { content, tokenUsage } = await requestHelperJson(config, {
-    system: systemPrompt(input.card.type, input.clozeHints ?? false),
+    system: `${systemPrompt(input.card.type, input.clozeHints ?? false)}${subjectNotationRules(
+      input.card.front,
+      input.card.back,
+      input.card.cloze_text,
+      input.card.extra,
+      input.sourceQuote,
+    )}`,
     user: buildUserPrompt(input),
     schemaName: "regenerated_flashcard",
     schema: CARD_FIELDS_SCHEMA,

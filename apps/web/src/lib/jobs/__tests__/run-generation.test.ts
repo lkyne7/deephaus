@@ -116,6 +116,17 @@ describe("generation credit accounting", () => {
     ).toBe(15);
   });
 
+  it("holds more for dense notes, section by section, up to three times the usual", () => {
+    const settings = parseGenerationSettings({ detailLevel: "medium" });
+    const prose = Array(1000).fill("word").join(" ");
+    const rows = Array(111).fill("- The reagent for this step is sodium borohydride").join("\n");
+    // 999 words of bullets: 15 cards aimed for instead of 5, and twice that held.
+    expect(estimateGenerationCredits({ source: { type: "text", raw_text: rows }, settings })).toBe(30);
+    expect(estimateGenerationCredits({ source: { type: "text", raw_text: prose }, settings })).toBe(10);
+    // A selection is one piece of text.
+    expect(estimateGenerationCredits({ source: { type: "text", raw_text: prose }, settings, scopeText: rows })).toBe(30);
+  });
+
   it("scales reservations by quality level", () => {
     const source = { type: "text", raw_text: Array(1500).fill("word").join(" ") };
     const estimate = (qualityLevel: "low" | "medium" | "high") =>

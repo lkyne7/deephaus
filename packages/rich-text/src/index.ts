@@ -53,7 +53,11 @@ export {
 
 export { richTextToMarkdown } from "./serialize/markdown.js";
 
+export { renderKatex } from "./extensions/latex.js";
+
 export {
+  splitFormulas,
+  type FormulaSegment,
   markdownToRichText,
   markdownToRichTextJson,
   buildCardRichTextContent,
