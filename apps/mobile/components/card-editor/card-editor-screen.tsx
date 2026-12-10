@@ -310,7 +310,6 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
       const next = await offlineData.createCard({
         project_id: card.deck_id,
         type: cardType,
-        append: false,
       });
       haptics.light();
       router.replace(`${pathname.replace(/[^/]+$/, next.id)}?blank=1` as Href);

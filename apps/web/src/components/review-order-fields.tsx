@@ -3,10 +3,13 @@
 import { useEffect, useState } from "react";
 import {
   MAX_REVIEWS_PER_DAY_LIMIT,
+  NEW_CARD_PLACEMENTS,
+  NEW_CARD_PLACEMENT_LABELS,
   NEW_CARD_POSITIONS,
   NEW_CARD_POSITION_LABELS,
   REVIEW_SORT_ORDERS,
   REVIEW_SORT_ORDER_LABELS,
+  type NewCardPlacement,
   type NewCardPosition,
   type ReviewOrderSettings,
   type ReviewSortOrder,
@@ -25,6 +28,7 @@ const HELP = {
   siblings:
     "After you study one gap of a cloze or image card, its other gaps wait until tomorrow, so one can't give away another.",
   position: "Cards you're still learning always come first.",
+  placement: "Where cards you make from now on go in the deck. Cards already there keep their place.",
   order: "Most likely forgotten first helps most after a break, when there's a backlog.",
   cap: "Cards you're learning don't count. Reviews over the limit wait for another day. Leave empty for no limit.",
 };
@@ -67,6 +71,21 @@ export function ReviewOrderFields({ value, onChange, disabled = false, idPrefix,
       {NEW_CARD_POSITIONS.map((position) => (
         <option key={position} value={position}>
           {NEW_CARD_POSITION_LABELS[position]}
+        </option>
+      ))}
+    </select>
+  );
+  const placementSelect = (
+    <select
+      id={`${idPrefix}-new-placement`}
+      className={variant === "settings" ? "input dhs-select dhs-select--order" : "input"}
+      value={value.newCardPlacement}
+      disabled={disabled}
+      onChange={(e) => set({ newCardPlacement: e.target.value as NewCardPlacement })}
+    >
+      {NEW_CARD_PLACEMENTS.map((placement) => (
+        <option key={placement} value={placement}>
+          {NEW_CARD_PLACEMENT_LABELS[placement]}
         </option>
       ))}
     </select>
@@ -122,6 +141,11 @@ export function ReviewOrderFields({ value, onChange, disabled = false, idPrefix,
           {positionSelect}
           <span className="dhd-help">{HELP.position}</span>
         </label>
+        <label className="dhd-field" htmlFor={`${idPrefix}-new-placement`}>
+          <span className="dhd-field__label">Add new cards</span>
+          {placementSelect}
+          <span className="dhd-help">{HELP.placement}</span>
+        </label>
         <label className="dhd-field" htmlFor={`${idPrefix}-review-order`}>
           <span className="dhd-field__label">Review order</span>
           {orderSelect}
@@ -152,6 +176,15 @@ export function ReviewOrderFields({ value, onChange, disabled = false, idPrefix,
           <p className="dhs-muted">{HELP.position}</p>
         </div>
         {positionSelect}
+      </div>
+      <div className="dhs-row">
+        <div className="dhs-row__main">
+          <label className="dhs-row__title" htmlFor={`${idPrefix}-new-placement`}>
+            Add new cards
+          </label>
+          <p className="dhs-muted">{HELP.placement}</p>
+        </div>
+        {placementSelect}
       </div>
       <div className="dhs-row">
         <div className="dhs-row__main">

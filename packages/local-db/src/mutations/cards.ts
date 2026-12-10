@@ -1,6 +1,7 @@
 import { occlusionOrdinals, parseImageOcclusionData } from "@deephaus/shared";
 import type { AbstractPowerSyncDatabase } from "@powersync/common";
-import { suspendLocalCard } from "../queries/session";
+import { getLocalStudySettings } from "../queries/dashboard";
+import { getLocalDeckSettings, suspendLocalCard } from "../queries/session";
 import { generateUuid } from "../uuid";
 
 export interface LocalCardUpdateFields {
@@ -192,7 +193,7 @@ export interface CreateLocalCardInput {
   source_chunk_id?: string | null;
   source_ref?: string | null;
   source_quote?: string | null;
-  /** When true (default), append after existing cards; else insert at top. */
+  /** True puts the card at the end of the deck; otherwise the "Add new cards" setting decides. */
   append?: boolean;
   /** Owner of any manual source created for a deck without generation jobs. */
   userId: string;
@@ -254,7 +255,10 @@ export async function createLocalCard(
         [input.projectId],
       );
 
-  const insertAtTop = input.append === false;
+  const insertAtTop =
+    input.append !== true &&
+    (await getLocalDeckSettings(db, input.projectId, await getLocalStudySettings(db))).reviewOrder
+      .newCardPlacement === "start";
   const edgeRow = await db.getOptional<{ sort_order: number }>(
     `SELECT c.sort_order FROM cards c
      JOIN generation_jobs gj ON gj.id = c.job_id

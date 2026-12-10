@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Switch, Text, View } from "react-native";
 import {
   MAX_REVIEWS_PER_DAY_LIMIT,
+  type NewCardPlacement,
   type NewCardPosition,
   type ReviewOrderSettings,
   type ReviewSortOrder,
@@ -17,6 +18,11 @@ const POSITION_OPTIONS: readonly { value: NewCardPosition; label: string }[] = [
   { value: "after", label: "After" },
   { value: "mixed", label: "Mixed" },
   { value: "before", label: "Before" },
+];
+
+const PLACEMENT_OPTIONS: readonly { value: NewCardPlacement; label: string }[] = [
+  { value: "end", label: "After" },
+  { value: "start", label: "Before" },
 ];
 
 const ORDER_OPTIONS: readonly { value: ReviewSortOrder; label: string }[] = [
@@ -68,6 +74,15 @@ export function ReviewOrderControls({
           value={value.newCardPosition}
           onChange={(newCardPosition) => set({ newCardPosition })}
           accessibilityLabel="New cards, relative to reviews"
+        />
+      </View>
+      <View style={[styles.stack, styles.rowLine]}>
+        <Text style={styles.rowTitle}>Add new cards, relative to unstudied ones</Text>
+        <SegmentedControl
+          options={PLACEMENT_OPTIONS}
+          value={value.newCardPlacement}
+          onChange={(newCardPlacement) => set({ newCardPlacement })}
+          accessibilityLabel="Add new cards, relative to unstudied ones"
         />
       </View>
       <View style={[styles.stack, styles.rowLine]}>

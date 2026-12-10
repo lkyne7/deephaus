@@ -22,6 +22,8 @@ import type {
   QuizletExportResponse,
   BillingStatus,
   BrowseBatchRequest,
+  NewCardMoveRequest,
+  RestoreCardOrderRequest,
   BrowseBatchResponse,
   BrowseCardsResponse,
   CardUpdateBody,
@@ -92,6 +94,7 @@ import type {
   DraftCard,
   GenerationJob,
   GenerationSettings,
+  NewCardMoveResult,
   Project,
   Source,
   StudyFinishResponse,
@@ -602,6 +605,16 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
     },
     browseBatch: (body: BrowseBatchRequest) =>
       apiRequest<BrowseBatchResponse>(c, "/api/browse/batch", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    moveNewCards: (body: NewCardMoveRequest) =>
+      apiRequest<NewCardMoveResult>(c, "/api/browse/batch", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    restoreCardOrder: (body: RestoreCardOrderRequest) =>
+      apiRequest<{ restored: number }>(c, "/api/browse/batch", {
         method: "POST",
         body: JSON.stringify(body),
       }),

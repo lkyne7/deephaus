@@ -112,4 +112,58 @@ describe("POST /api/browse/batch", () => {
     expect(res.status).toBe(404);
     expect(tables.cards).toHaveLength(2);
   });
+
+  describe("study first and last", () => {
+    const deckId = "deck";
+    /** The fake tables plus the database functions the move and today's counts use. */
+    function withFunctions(move: Record<string, unknown>) {
+      const { tables } = seed(0);
+      Object.assign(tables.projects[0]!, { name: "Biology", deck_name: null, settings: { newCardsPerDay: 10 } });
+      tables.user_study_settings = [];
+      const rpc = vi.fn(async (name: string) => ({
+        data:
+          name === "move_new_cards"
+            ? move
+            : name === "restore_card_positions"
+              ? 2
+              : [{ project_id: deckId, card_count: 20, due_count: 0, new_card_count: 15, new_studied_today: 4 }],
+        error: null,
+      }));
+      createClient.mockResolvedValue({ ...fakeSupabase(tables), rpc });
+      return rpc;
+    }
+
+    it("moves a whole selection in one request and says what today has room for", async () => {
+      const ids = Array.from({ length: 800 }, () => randomUUID());
+      const previous = [{ id: ids[0], sort_order: 7 }];
+      const rpc = withFunctions({
+        moved: 12, suspended: 0, studied: 788, previous, decks: [{ id: deckId, cards: 12, gaps: 15 }],
+      });
+
+      const res = await post({ action: "study_first", card_ids: ids });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        moved: 12,
+        suspended: 0,
+        studied: 788,
+        previous,
+        today: { deck_id: deckId, title: "Biology", new_today: 4, new_limit: 10, needed: 12 },
+      });
+      expect(rpc).toHaveBeenCalledWith("move_new_cards", { p_user_id: "me", p_card_ids: ids, p_first: true });
+    });
+
+    it("answers 404 when none of the cards are the caller's", async () => {
+      withFunctions({ moved: 0, suspended: 0, studied: 0, previous: [], decks: [] });
+      expect((await post({ action: "study_last", card_ids: [randomUUID()] })).status).toBe(404);
+    });
+
+    it("puts cards back, and refuses a position that isn't a whole number", async () => {
+      const rpc = withFunctions({});
+      const positions = [{ id: randomUUID(), sort_order: -3 }, { id: randomUUID(), sort_order: 4 }];
+      expect(await (await post({ action: "restore_order", positions })).json()).toEqual({ restored: 2 });
+      expect(rpc).toHaveBeenCalledWith("restore_card_positions", { p_user_id: "me", p_positions: positions });
+      expect((await post({ action: "restore_order", positions: [{ id: randomUUID(), sort_order: 1.5 }] })).status).toBe(400);
+    });
+  });
 });

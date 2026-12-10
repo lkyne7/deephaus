@@ -162,3 +162,37 @@ describe("importing an Anki package", () => {
     expect(tables.card_reviews!.map((row) => row.cloze_ord).sort((a, b) => Number(a) - Number(b))).toEqual([1, 10]);
   });
 });
+
+describe("new card order", () => {
+  it("keeps Anki's positions rather than the order the cards were made in", async () => {
+    const built = await buildApkg({
+      deckName: "Order",
+      cards: draftCardsToGenerated(
+        ["A", "B", "C", "D", "E"].map((front) => ({
+          type: "basic" as const, front, back: "x", cloze_text: null, extra: null, tags: [],
+        })),
+      ),
+    });
+    const zip = await JSZip.loadAsync(built.bytes);
+    const SQL = await getSql();
+    const db = new SQL.Database(await zip.file("collection.anki2")!.async("uint8array"));
+    try {
+      const set = (front: string, sql: string) =>
+        db.run(`update cards set ${sql} where nid in (select id from notes where sfld = ? or flds like ?)`, [front, `${front}${FIELD_SEPARATOR}%`]);
+      set("A", "type = 0, queue = 0, due = 30");
+      // Same position: the one made first leads.
+      set("B", "type = 0, queue = 0, due = 10");
+      set("C", "type = 0, queue = 0, due = 10");
+      // Studied cards: one with the position newer versions keep, and one without, which stays put.
+      set("D", `type = 2, queue = 2, due = 900, ivl = 5, reps = 3, data = '{"pos":20}'`);
+      set("E", "type = 2, queue = 2, due = 901, ivl = 5, reps = 3, data = ''");
+      zip.file("collection.anki2", db.export());
+    } finally {
+      db.close();
+    }
+    const parsed = await parseApkg(await zip.generateAsync({ type: "uint8array" }));
+    const cards = parsed.decks.flatMap((deck) => deck.cards);
+    expect(cards.map((card) => card.front)).toEqual(["B", "C", "D", "A", "E"]);
+    expect(cards.map((card) => card.sortOrder)).toEqual([0, 1, 2, 3, 4]);
+  });
+});

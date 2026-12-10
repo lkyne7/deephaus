@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { NEW_CARD_MOVE_LABELS, type NewCardMove } from "@deephaus/shared";
+import { NEW_CARD_MOVE_ICONS } from "@/components/browse/bulk-card-menus";
 import { REWRITE_COPY, type RewriteAction } from "@/components/card-editor/card-rewrite";
 import "@/components/workbench/workbench.css";
 
@@ -13,11 +15,13 @@ type Props = {
   };
   /** Opens the card in Create, for edits beyond this panel (its source, the agent). */
   onOpenInCreate?: () => void;
+  /** Put the card first or last among its deck's new cards. */
+  onMoveInLine?: (move: NewCardMove) => void;
   onDelete?: () => void;
 };
 
-/** The card editor's ··· menu: Open in Create, the one-click rewrites and Delete. */
-export function CardPanelMenu({ disabled, rewrite, onOpenInCreate, onDelete }: Props) {
+/** The card editor's ··· menu: Open in Create, the one-click rewrites, Study first and last, and Delete. */
+export function CardPanelMenu({ disabled, rewrite, onOpenInCreate, onMoveInLine, onDelete }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
 
@@ -40,7 +44,7 @@ export function CardPanelMenu({ disabled, rewrite, onOpenInCreate, onDelete }: P
     };
   }, [open]);
 
-  if (!rewrite && !onOpenInCreate && !onDelete) return null;
+  if (!rewrite && !onOpenInCreate && !onMoveInLine && !onDelete) return null;
   const busy = rewrite?.rewriting ?? null;
 
   return (
@@ -93,7 +97,24 @@ export function CardPanelMenu({ disabled, rewrite, onOpenInCreate, onDelete }: P
                 </button>
               ))
             : null}
-          {(rewrite || onOpenInCreate) && onDelete ? <div className="dh-menu-sep" role="separator" /> : null}
+          {onMoveInLine
+            ? (["study_first", "study_last"] as const).map((move) => (
+                <button
+                  key={move}
+                  type="button"
+                  role="menuitem"
+                  className="dh-menu-row"
+                  onClick={() => {
+                    setOpen(false);
+                    onMoveInLine(move);
+                  }}
+                >
+                  <i className={NEW_CARD_MOVE_ICONS[move]} aria-hidden />
+                  {NEW_CARD_MOVE_LABELS[move]}
+                </button>
+              ))
+            : null}
+          {(rewrite || onOpenInCreate || onMoveInLine) && onDelete ? <div className="dh-menu-sep" role="separator" /> : null}
           {onDelete ? (
             <button
               type="button"

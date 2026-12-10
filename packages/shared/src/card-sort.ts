@@ -14,7 +14,7 @@ export type CardSortOption = {
 };
 
 export const CARD_SORT_OPTIONS: CardSortOption[] = [
-  { value: "deck", label: "Deck order", description: "Each deck in the order its cards were made" },
+  { value: "deck", label: "Deck order", description: "Each deck in the order new cards come up" },
   { value: "newest", label: "Newest first", description: "Most recently added" },
   { value: "oldest", label: "Oldest first", description: "First added" },
   { value: "alpha", label: "A–Z", description: "By question" },

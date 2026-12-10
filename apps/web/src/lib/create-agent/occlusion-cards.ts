@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { assignOcclusionOrdinals, type ImageOcclusionData } from "@deephaus/shared";
 import { getEffectivePlan, planIncludes } from "@/lib/billing/access";
 import { findOrCreateDeckJob } from "@/lib/cards/deck-job";
+import { firstNewPosition, newCardPlace } from "@/lib/cards/new-card-place";
 import { isAiCreditsExhaustedError } from "@/lib/credits/service";
 import { detectOcclusionForUser } from "@/lib/occlusion/detect-for-user";
 import { getSourceFigures, ownedImageDownloadUrl, scanSourceFigures } from "@/lib/occlusion/figure-finder";
@@ -95,14 +96,7 @@ export async function makeOcclusionCards(
 
   const job = await findOrCreateDeckJob(supabase, deckId, sourceId, { handWritten: true });
   if ("error" in job) return { created: 0, found: figures.figures.length, message: "Couldn't save the picture cards." };
-  const { data: edgeRow } = await supabase
-    .from("cards")
-    .select("sort_order, generation_jobs!inner(sources!inner(project_id))")
-    .eq("generation_jobs.sources.project_id", deckId)
-    .order("sort_order", { ascending: true })
-    .limit(1)
-    .maybeSingle();
-  const top = (edgeRow as { sort_order?: number } | null)?.sort_order ?? 0;
+  const first = firstNewPosition(await newCardPlace(supabase, deckId, userId), cards.length);
   const { data, error } = await supabase.from("cards").insert(
     cards.map((card, index) => ({
       job_id: job.jobId,
@@ -113,7 +107,7 @@ export async function makeOcclusionCards(
       extra: null,
       occlusion_data: card.occlusion_data,
       tags: [],
-      sort_order: top - cards.length + index,
+      sort_order: first + index,
       // Made by the model, so later edits teach adaptive generation like any generated card.
       user_edited: false,
     })),

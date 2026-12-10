@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { NewCardPlace } from "@/lib/cards/new-card-place";
 
 /**
  * A long run is written in steps: one server call may only work for a few
@@ -11,8 +12,13 @@ export const generationRunStateSchema = z.object({
   step: z.number().int().min(1).max(1000),
   /** Chunk indices still to write. */
   pending: z.array(z.number().int().min(0)).min(1).max(50_000),
-  /** The deck's lowest sort position when the run began, so every step's cards line up. */
+  /**
+   * The deck's lowest sort position when the run began, for a run whose cards go
+   * before the deck's own, so every step's cards line up.
+   */
   existingMin: z.number().nullable(),
+  /** The same for a run whose cards go after them: the deck's highest position. */
+  existingMax: z.number().nullable().optional(),
   tokenUsage: z.number().min(0),
   /** Sections the model failed on so far. */
   failedChunks: z.number().int().min(0),
@@ -27,6 +33,19 @@ export const generationRunStateSchema = z.object({
 });
 
 export type GenerationRunState = z.infer<typeof generationRunStateSchema>;
+
+/** Where a run's cards go, as its state carries it from step to step. */
+export function placeRunState(place: NewCardPlace): Pick<GenerationRunState, "existingMin" | "existingMax"> {
+  return place.placement === "end"
+    ? { existingMin: null, existingMax: place.edge }
+    : { existingMin: place.edge };
+}
+
+export function runStatePlace(state: Pick<GenerationRunState, "existingMin" | "existingMax">): NewCardPlace {
+  return state.existingMax != null
+    ? { placement: "end", edge: state.existingMax }
+    : { placement: "start", edge: state.existingMin };
+}
 
 /** The usage a run holds for its picture cards, apart from the hold for its text cards. */
 export const occlusionCreditKey = (jobId: string) => `generation-occlusion:${jobId}`;

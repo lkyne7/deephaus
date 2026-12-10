@@ -121,7 +121,7 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
         deckId = project.id;
         setDeck({ id: project.id, title: name });
       }
-      const card = await offlineData.createCard({ project_id: deckId, type: "basic", append: false });
+      const card = await offlineData.createCard({ project_id: deckId, type: "basic" });
       router.push(`${base}/card/${card.id}?blank=1` as Href);
     } catch (error) {
       Alert.alert("Could not create card", friendlyError(error));

@@ -3234,16 +3234,14 @@ export function CreateDeckView({
               cloze_text: "",
               extra: "",
               tags: [] as string[],
-              append: false,
             }
           : type === "image-occlusion"
-            ? { type, front: "", back: "", tags: [] as string[], append: false }
+            ? { type, front: "", back: "", tags: [] as string[] }
             : {
                 type: "basic" as const,
                 front: "",
                 back: "",
                 tags: [] as string[],
-                append: false,
               };
       await createCardFrom(pid, payload);
     } catch (err) {

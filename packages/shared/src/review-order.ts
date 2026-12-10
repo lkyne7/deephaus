@@ -6,6 +6,12 @@
 /** Where new cards go relative to reviews. Cards being learned always come first. */
 export type NewCardPosition = "after" | "mixed" | "before";
 
+/**
+ * Where cards made later join a deck's line of unstudied cards: at the end, so
+ * the ones already waiting come up first, or at the start, ahead of them.
+ */
+export type NewCardPlacement = "end" | "start";
+
 /** Which due reviews come first. */
 export type ReviewSortOrder = "due" | "retrievability" | "random";
 
@@ -17,6 +23,7 @@ export interface ReviewOrderSettings {
    */
   spaceOutSiblings: boolean;
   newCardPosition: NewCardPosition;
+  newCardPlacement: NewCardPlacement;
   reviewSortOrder: ReviewSortOrder;
   /**
    * Most review cards a deck shows in a study day; null for no limit. Cards
@@ -26,12 +33,14 @@ export interface ReviewOrderSettings {
 }
 
 export const NEW_CARD_POSITIONS: readonly NewCardPosition[] = ["after", "mixed", "before"];
+export const NEW_CARD_PLACEMENTS: readonly NewCardPlacement[] = ["end", "start"];
 export const REVIEW_SORT_ORDERS: readonly ReviewSortOrder[] = ["due", "retrievability", "random"];
 export const MAX_REVIEWS_PER_DAY_LIMIT = 9999;
 
 export const DEFAULT_REVIEW_ORDER: ReviewOrderSettings = {
   spaceOutSiblings: true,
   newCardPosition: "after",
+  newCardPlacement: "end",
   reviewSortOrder: "due",
   maxReviewsPerDay: null,
 };
@@ -40,6 +49,11 @@ export const NEW_CARD_POSITION_LABELS: Record<NewCardPosition, string> = {
   after: "After reviews",
   mixed: "Mixed with reviews",
   before: "Before reviews",
+};
+
+export const NEW_CARD_PLACEMENT_LABELS: Record<NewCardPlacement, string> = {
+  end: "After unstudied cards",
+  start: "Before unstudied cards",
 };
 
 export const REVIEW_SORT_ORDER_LABELS: Record<ReviewSortOrder, string> = {
@@ -59,6 +73,12 @@ function asBoolean(value: unknown): boolean | undefined {
 function asPosition(value: unknown): NewCardPosition | undefined {
   return NEW_CARD_POSITIONS.includes(value as NewCardPosition)
     ? (value as NewCardPosition)
+    : undefined;
+}
+
+function asPlacement(value: unknown): NewCardPlacement | undefined {
+  return NEW_CARD_PLACEMENTS.includes(value as NewCardPlacement)
+    ? (value as NewCardPlacement)
     : undefined;
 }
 
@@ -86,6 +106,8 @@ export function parsePartialReviewOrder(raw: unknown): Partial<ReviewOrderSettin
   if (space !== undefined) out.spaceOutSiblings = space;
   const position = asPosition(record.newCardPosition);
   if (position) out.newCardPosition = position;
+  const placement = asPlacement(record.newCardPlacement);
+  if (placement) out.newCardPlacement = placement;
   const sort = asSortOrder(record.reviewSortOrder);
   if (sort) out.reviewSortOrder = sort;
   const cap = parseMaxReviewsPerDay(record.maxReviewsPerDay);
@@ -97,6 +119,7 @@ export function parsePartialReviewOrder(raw: unknown): Partial<ReviewOrderSettin
 export function reviewOrderFromRow(row: {
   space_out_siblings?: unknown;
   new_card_position?: unknown;
+  new_card_placement?: unknown;
   review_sort_order?: unknown;
   max_reviews_per_day?: unknown;
 } | null | undefined): ReviewOrderSettings {
@@ -104,6 +127,7 @@ export function reviewOrderFromRow(row: {
   return {
     spaceOutSiblings: asBoolean(row.space_out_siblings) ?? DEFAULT_REVIEW_ORDER.spaceOutSiblings,
     newCardPosition: asPosition(row.new_card_position) ?? DEFAULT_REVIEW_ORDER.newCardPosition,
+    newCardPlacement: asPlacement(row.new_card_placement) ?? DEFAULT_REVIEW_ORDER.newCardPlacement,
     reviewSortOrder: asSortOrder(row.review_sort_order) ?? DEFAULT_REVIEW_ORDER.reviewSortOrder,
     maxReviewsPerDay: parseMaxReviewsPerDay(row.max_reviews_per_day) ?? null,
   };
@@ -113,6 +137,7 @@ export function reviewOrderToRow(settings: ReviewOrderSettings) {
   return {
     space_out_siblings: settings.spaceOutSiblings,
     new_card_position: settings.newCardPosition,
+    new_card_placement: settings.newCardPlacement,
     review_sort_order: settings.reviewSortOrder,
     max_reviews_per_day: settings.maxReviewsPerDay,
   };

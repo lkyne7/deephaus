@@ -329,7 +329,7 @@ export async function getLocalStudySettings(
 ): Promise<LocalStudySettings> {
   const row = await db.getOptional<Record<string, unknown>>(
     `SELECT desired_retention, new_cards_per_day, day_start_hour, timezone, easy_days,
-       space_out_siblings, new_card_position, review_sort_order, max_reviews_per_day
+       space_out_siblings, new_card_position, new_card_placement, review_sort_order, max_reviews_per_day
      FROM user_study_settings LIMIT 1`,
   );
   if (!row) return DEFAULT_SETTINGS;

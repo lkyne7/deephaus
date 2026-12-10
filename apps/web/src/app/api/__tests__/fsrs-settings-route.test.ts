@@ -35,6 +35,7 @@ const saved = (timezone: string | null) => ({
   reviewOrder: {
     spaceOutSiblings: true,
     newCardPosition: "after",
+    newCardPlacement: "end",
     reviewSortOrder: "due",
     maxReviewsPerDay: null,
   },
@@ -92,6 +93,19 @@ describe("PATCH /api/fsrs/settings", () => {
       newCardsPerDay: 30,
       timezone: "Europe/Paris",
     });
+  });
+
+  it("saves where new cards are added and leaves the rest of the review order", async () => {
+    loadGlobalStudySettings.mockResolvedValue(saved(null));
+
+    const res = await patch({ reviewOrder: { newCardPlacement: "start" } });
+
+    expect(res.status).toBe(200);
+    expect(saveGlobalStudySettings).toHaveBeenCalledWith({}, "user-1", {
+      ...saved(null),
+      reviewOrder: { ...saved(null).reviewOrder, newCardPlacement: "start" },
+    });
+    expect((await patch({ reviewOrder: { newCardPlacement: "middle" } })).status).toBe(400);
   });
 
   it("rejects a body with nothing to change", async () => {

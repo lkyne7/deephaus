@@ -30,6 +30,7 @@ import { auditCredits, rewriteCredits, writeCredits } from "@/lib/create-agent/c
 import { extraStepLabel, runExtraTool, type AgentAnalyst } from "@/lib/create-agent/workspace-tools";
 import { auditProposals } from "@/lib/create-agent/proposals";
 import { findOrCreateDeckJob } from "@/lib/cards/deck-job";
+import { firstNewPosition, newCardPlace } from "@/lib/cards/new-card-place";
 import { outlineSections } from "@/lib/create-agent/outline";
 import { buildGenerationChunks, buildSourceChunks, WEB_SOURCE_REF_PREFIX } from "@/lib/sources/chunks";
 import { deckNameSchema } from "@/lib/projects/deck-name";
@@ -1171,15 +1172,11 @@ export class DeckWorkspace {
     options: { aiWritten?: boolean } = {},
   ): Promise<WorkspaceCard[] | { error: string }> {
 
-    // Lower sort_order shows first; the new cards go on top, in the order given.
-    const { data: edgeRow } = await this.supabase
-      .from("cards")
-      .select("sort_order, generation_jobs!inner(sources!inner(project_id))")
-      .eq("generation_jobs.sources.project_id", this.deck.deckId)
-      .order("sort_order", { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    const top = (edgeRow as { sort_order?: number } | null)?.sort_order ?? 0;
+    // Where the deck adds new cards, in the order given.
+    const first = firstNewPosition(
+      await newCardPlace(this.supabase, this.deck.deckId, this.userId),
+      valid.length,
+    );
 
     const jobs = new Map<string, string>();
     const rows = [];
@@ -1206,7 +1203,7 @@ export class DeckWorkspace {
         source_ref: card.source_ref ?? null,
         source_quote: card.source_quote ?? null,
         ...(card.source_chunk_id ? { source_chunk_id: card.source_chunk_id } : {}),
-        sort_order: top - valid.length + index,
+        sort_order: first + index,
         // Cards the writer model wrote start untouched, like a generation run's,
         // so what the person later changes or removes teaches adaptive generation.
         user_edited: !options.aiWritten,

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireAuth } from "@/lib/auth";
 import { findOrCreateDeckJob } from "@/lib/cards/deck-job";
+import { firstNewPosition, newCardPlace } from "@/lib/cards/new-card-place";
 
 const createCardSchema = z.object({
   project_id: z.string().uuid(),
@@ -19,7 +20,7 @@ const createCardSchema = z.object({
   occlusion_data: z.unknown().optional(),
   /** Cloze cards only: reveal the asked blanks one at a time in study. */
   one_by_one: z.boolean().optional(),
-  /** When true, append after existing cards; otherwise inserts at the top. */
+  /** True puts the card at the end of the deck; otherwise the "Add new cards" setting decides. */
   append: z.boolean().optional(),
 });
 
@@ -71,19 +72,15 @@ export const POST = withApiTiming(async function POST(request: Request) {
   if ("error" in job) return NextResponse.json({ error: job.error }, { status: 500 });
   const jobId = job.jobId;
 
-  // Lower sort_order appears first in the Create/browse stack. Append after
-  // the current max; insert at the top by taking the current min minus one.
-  const insertAtTop = body.append === false;
-  const { data: edgeRow } = await supabase
-    .from("cards")
-    .select("sort_order, generation_jobs!inner(sources!inner(project_id))")
-    .eq("generation_jobs.sources.project_id", body.project_id)
-    .order("sort_order", { ascending: insertAtTop })
-    .limit(1)
-    .maybeSingle();
-  const edgeOrder = (edgeRow as { sort_order?: number } | null)?.sort_order;
-  const sortOrder =
-    edgeOrder == null ? 0 : insertAtTop ? edgeOrder - 1 : edgeOrder + 1;
+  // Apps from before the "Add new cards" setting send `append: false` with every
+  // card; the setting decides for them too.
+  const place = await newCardPlace(
+    supabase,
+    body.project_id,
+    user!.id,
+    body.append === true ? "end" : undefined,
+  );
+  const sortOrder = firstNewPosition(place, 1);
 
   const { data: card, error } = await supabase
     .from("cards")

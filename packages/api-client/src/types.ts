@@ -1,4 +1,4 @@
-import type { AiUsageStatus, EasyDays, ReviewContext, ReviewOrderSettings, ReviewSurface } from "@deephaus/shared";
+import type { AiUsageStatus, CardPosition, EasyDays, NewCardMove, ReviewContext, ReviewOrderSettings, ReviewSurface } from "@deephaus/shared";
 import type {
   DraftCard,
   GenerationJob,
@@ -146,6 +146,10 @@ export type BrowseBatchRequest =
   | { action: "move"; card_ids: string[]; deck_id: string }
   /** Add one tag to the cards, or take it off them. */
   | { action: "tag" | "untag"; card_ids: string[]; tag: string };
+
+/** POST /api/browse/batch: put unstudied cards first or last in their decks, or undo that. */
+export type NewCardMoveRequest = { action: NewCardMove; card_ids: string[] };
+export type RestoreCardOrderRequest = { action: "restore_order"; positions: CardPosition[] };
 
 export type BrowseBatchResponse = {
   /** Cards the action changed. */
