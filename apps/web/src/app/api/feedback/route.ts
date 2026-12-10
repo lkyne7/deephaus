@@ -109,6 +109,6 @@ export const POST = withApiTiming(async function POST(request: Request) {
   }
 
   const origin = new URL(request.url).origin;
-  after(() => alertSlack({ ...submission, screenshots: paths.length }, origin));
+  after(() => alertSlack({ ...submission, screenshots: paths.length, email: user!.email ?? null }, origin));
   return NextResponse.json({ id: submission.id }, { status: 201 });
 }, "POST /api/feedback");

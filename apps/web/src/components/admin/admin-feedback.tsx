@@ -33,6 +33,7 @@ import { useListSelection } from "@/components/workbench/use-list-selection";
 import { useSettled } from "@/components/workbench/use-settled";
 import { adminFetch, type AdminFeedbackDetail, type AdminFeedbackRow, type AdminIdea } from "@/lib/admin/client";
 import { countLabel } from "@/lib/community/labels";
+import { feedbackMailto, isAppleRelay } from "@/lib/feedback/email";
 
 type StatusFilter = "active" | "done" | "closed" | "all";
 
@@ -301,9 +302,22 @@ function FeedbackDetail({ item, onSaved }: { item: AdminFeedbackDetail; onSaved:
             aria-label="Reply"
             disabled={busy}
           />
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !changed}>
-            {!item.reply ? "Send reply" : reply.trim() ? "Update reply" : "Remove reply"}
-          </button>
+          <div className="dh-admin-buttons">
+            <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !changed}>
+              {!item.reply ? "Send reply" : reply.trim() ? "Update reply" : "Remove reply"}
+            </button>
+            {item.email ? (
+              <a
+                className="btn btn-secondary btn-sm"
+                href={feedbackMailto(item.email, item, fullDate(item.created_at))}
+              >
+                Email them
+              </a>
+            ) : null}
+          </div>
+          {item.email && isAppleRelay(item.email) ? (
+            <p className="dh-fb-hint">Apple hides this person&apos;s address, so an email may not arrive. Reply here instead.</p>
+          ) : null}
         </form>
       </PanelSection>
 

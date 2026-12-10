@@ -243,7 +243,10 @@ export function SendFeedbackDialog({ open, onClose, initialKind = "bug" }: Props
           </p>
         ) : null}
         <div className="dh-fb-actions">
-          <p className="dh-fb-hint">We also receive the page you&apos;re on, your app version and your browser.</p>
+          <p className="dh-fb-hint">
+            We also receive your account email, the page you&apos;re on, your app version and your browser. We may
+            email you about this.
+          </p>
           <button type="submit" className="btn btn-primary" disabled={sending || preparing || !message.trim()}>
             {sending ? "Sending…" : "Send"}
           </button>

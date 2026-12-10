@@ -105,7 +105,7 @@ beforeEach(() => {
   allowed = true;
   const client = service();
   createServiceClient.mockReturnValue(client);
-  requireUser.mockResolvedValue({ user: { id: USER }, response: null });
+  requireUser.mockResolvedValue({ user: { id: USER, email: "sender@example.test" }, response: null });
   requireAdmin.mockResolvedValue({ user: { id: ADMIN }, service: client, response: null });
   recordAdminAction.mockResolvedValue(true);
 });
@@ -133,7 +133,7 @@ describe("sending feedback", () => {
     ]);
     await settle();
     expect(alertSlack).toHaveBeenCalledWith(
-      expect.objectContaining({ id: REPORT, screenshots: 1 }),
+      expect.objectContaining({ id: REPORT, screenshots: 1, email: "sender@example.test" }),
       "https://app.example",
     );
   });
