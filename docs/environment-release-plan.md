@@ -2997,3 +2997,30 @@ Release source: `672b66a9` on `main` (#200, on top of the `2452b8d1` release). P
 **Not tested:** the fixes on a real iPhone, and the sync label with the network off.
 
 Rollback reference: web `dpl_9tuq5bYgF1i16bfKSSNsPpNAJhfL` (source `2452b8d1`, #199).
+
+## December 9, 2026 onboarding release
+
+Release source: `0928d1c2` on `main` (#201, on top of the `672b66a9` release). No migration, no PowerSync change, no environment change, no worker redeploy. The phone's new setup screens ship with the next phone build.
+
+- **Shorter setup:** new accounts answer two questions (what they are studying for, with an exam date, and minutes a day) and go straight to Home.
+- **Home takes what Create takes:** a typed topic, pasted notes, links and files.
+- **Product tour:** shown once on the first visit to Home; replay it from the account menu.
+- **First session:** a new account's first 5 reviews come with grading help, then a plan for the coming days, with the exam date carried into the exam form and an offer of a daily reminder.
+
+**Validation:**
+- GitHub `checks` passed on #201 (`c1a22975`, the same tree as the merge commit).
+- `pnpm test:launch` passed (vitest 759/759); web and phone typechecks.
+
+**Staging:** `dpl_DGZjhxbiELadPJ52aJvokRuwe8XF` (source `c1a22975`), aliased to `deephaus-staging.vercel.app`. Two new accounts, since deleted:
+- Setup, tour, "Make 8 cards on the Krebs cycle" typed on Home, 8 cards, 5 saved reviews, the plan and the prefilled exam form.
+- "photosynthesis" on its own gave 15 cards; Keep going carried on with the deck.
+- A one-page PDF added on Home gave 8 cards, with the extraction worker run locally with `--hosted` because the staging workers are off.
+
+**Production:** `dpl_EM3PeEdn136v7VvcmT74B2eAgW1y`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/` and `/pricing` 200.
+- Signed out: `/dashboard` and `/onboarding` redirect and `/api/decks` answers 401.
+- Signed in with an existing account: no tour, and a topic typed on Home gave the 5 cards asked for.
+
+**Not tested:** setup with a new account on production, turning on the daily reminder from the plan, and the phone screens on a device.
+
+Rollback reference: web `dpl_DqxuYToW5HR3N1jHAXqaZR8iV54G` (source `672b66a9`, #200).
