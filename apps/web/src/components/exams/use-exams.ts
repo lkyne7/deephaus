@@ -14,6 +14,7 @@ import type {
 } from "@deephaus/shared";
 import { apiFetch } from "@/lib/api/fetch";
 import { cacheKeys, examDetailKey } from "@/lib/client-cache/keys";
+import { useSWRWithLastAnswer } from "@/lib/client-cache/last-answer";
 import { invalidateStudyCaches } from "@/lib/client-cache/prefetch";
 import { getErrorMessage } from "./exam-helpers";
 
@@ -21,7 +22,7 @@ import { getErrorMessage } from "./exam-helpers";
 const FRESH = { dedupingInterval: 2_000 } as const;
 
 export function useExamList() {
-  return useSWR<ExamListResponse>(cacheKeys.exams, FRESH);
+  return useSWRWithLastAnswer<ExamListResponse>(cacheKeys.exams, { config: FRESH });
 }
 
 export function useExamDetail(examId: string) {

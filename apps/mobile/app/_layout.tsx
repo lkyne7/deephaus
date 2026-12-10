@@ -147,10 +147,9 @@ export default function RootLayout() {
     void loadAppFonts().finally(() => setFontsSettled(true));
   }, []);
 
-  // Bounded by the timeout in loadAppFonts; a failed load falls back to the
-  // system serif rather than holding the app here.
-  if (!fontsSettled) return null;
-
+  // Only the screens wait for the fonts (bounded by the timeout in
+  // loadAppFonts; a failed load falls back to the system serif). The saved
+  // sign-in and the local database start reading at once, beside them.
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
@@ -160,7 +159,7 @@ export default function RootLayout() {
             <PowerSyncProvider>
               <OfflineLibraryProvider>
                 <BackgroundTasksProvider>
-                  <RootLayoutContent />
+                  {fontsSettled ? <RootLayoutContent /> : null}
                 </BackgroundTasksProvider>
               </OfflineLibraryProvider>
             </PowerSyncProvider>

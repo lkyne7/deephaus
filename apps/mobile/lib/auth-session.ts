@@ -59,17 +59,41 @@ function isFresh(session: Session): boolean {
   return session.expires_at * 1000 - Date.now() > EXPIRY_MARGIN_MS;
 }
 
+const SESSION_STORAGE_KEY = `sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token`;
+
+/** The sign-in as it was last saved on this device, whatever its token's age. */
+async function readSavedSession(): Promise<Session | null> {
+  const raw = await authStorage.getItem(SESSION_STORAGE_KEY);
+  if (!raw) return null;
+  const stored = JSON.parse(raw) as Session;
+  return stored.user?.id ? stored : null;
+}
+
+/**
+ * Who is signed in on this device, read from the device alone. Opening the
+ * app uses this to show its screens at once: `loadStoredSession` renews a
+ * token that is about to run out first, over the network, and until that
+ * answered the app showed nothing. Only for deciding what to show. Its token
+ * may have run out, so a request takes its token from `loadStoredSession`.
+ */
+export async function peekStoredSession(): Promise<Session | null> {
+  if (explicitSignOut) return null;
+  if (cachedSession) return cachedSession;
+  try {
+    const stored = await readSavedSession();
+    return explicitSignOut ? null : stored;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchStoredSession(): Promise<Session | null> {
   const network = await getCachedNetworkState();
   if (network.isConnected === false || network.isInternetReachable === false) {
     // Local identity unlocks this account's replica; it is never server authorization.
     if (cachedSession) return cachedSession;
-    const key = `sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token`;
-    const raw = await authStorage.getItem(key);
-    if (raw) {
-      const stored = JSON.parse(raw) as Session;
-      if (stored.user?.id) return stored;
-    }
+    const stored = await readSavedSession();
+    if (stored) return stored;
     return explicitSignOut ? null : loadOfflineIdentity();
   }
   try {

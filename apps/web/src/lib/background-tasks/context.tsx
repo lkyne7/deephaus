@@ -16,7 +16,7 @@ import {
 } from "@deephaus/shared";
 
 import type { EtaModel, EtaReading, EtaTrack, GenerationJob, GenerationSettings } from "@deephaus/shared";
-import posthog from "posthog-js";
+import { analytics } from "@/lib/analytics/client";
 import {
   createContext,
   useCallback,
@@ -588,7 +588,7 @@ function AccountBackgroundTasks({
   );
   const updateTask = useCallback(
     (taskId: string, change: Partial<BackgroundTask> | ((task: BackgroundTask) => Partial<BackgroundTask>)) => {
-      if (typeof change !== "function" && change.status === "failed") posthog.capture("background_job_failed");
+      if (typeof change !== "function" && change.status === "failed") analytics.capture("background_job_failed");
       if (!active.current) return;
       setTasks((prev) =>
         prev.map((task) =>
@@ -649,7 +649,7 @@ function AccountBackgroundTasks({
         });
         return;
       }
-      posthog.capture("deck_cards_generated", { card_count: cardsAdded });
+      analytics.capture("deck_cards_generated", { card_count: cardsAdded });
       updateTask(taskId, {
         status: "ready",
         phase: "generating",
@@ -1658,7 +1658,7 @@ function AccountBackgroundTasks({
           gone.ok();
           if (job.status === "ready") {
             stopPolling(taskId);
-            posthog.capture("deck_imported", {
+            analytics.capture("deck_imported", {
               source: "anki",
               card_count: job.result?.cardsImported,
             });
@@ -1837,7 +1837,7 @@ function AccountBackgroundTasks({
               body: form,
             });
             const imported = await readJson<AnkiImportResult>(res);
-            posthog.capture("deck_imported", {
+            analytics.capture("deck_imported", {
               source: "anki",
               card_count: imported.cardsImported,
             });
@@ -1903,7 +1903,7 @@ function AccountBackgroundTasks({
                 });
                 if (slim) {
                   upload = slim.file;
-                  posthog.capture("anki_import_slim_upload", {
+                  analytics.capture("anki_import_slim_upload", {
                     original_mb: Math.round(slim.stats.originalBytes / 1e6),
                     slim_mb: Math.round(slim.stats.slimBytes / 1e6),
                     media_entries: slim.stats.mediaEntries,

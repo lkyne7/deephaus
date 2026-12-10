@@ -52,3 +52,59 @@ describe("apiFetch offline routing", () => {
     expect(markPowerSyncServerWrite).toHaveBeenCalledOnce();
   });
 });
+
+describe("apiFetch online reads", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getSession.mockResolvedValue({ data: { session: null } });
+    vi.stubGlobal("navigator", { onLine: true });
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    vi.unstubAllGlobals();
+  });
+
+  it("asks the server without waiting for the local database to open", async () => {
+    let finishLocalCheck: (value: null) => void = () => {};
+    tryLocalApi.mockReturnValueOnce(new Promise((resolve) => (finishLocalCheck = resolve)));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ source: "server" }), { status: 200 }));
+    global.fetch = fetchMock;
+
+    const pending = apiFetch("/api/stats/dashboard");
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    // The local check is still running; the request is already on its way.
+    finishLocalCheck(null);
+
+    expect(await (await pending).json()).toEqual({ source: "server" });
+  });
+
+  it("uses the local answer when changes made here haven't uploaded yet", async () => {
+    const local = new Response(JSON.stringify({ source: "local" }), { status: 200 });
+    tryLocalApi.mockResolvedValueOnce(local);
+    global.fetch = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+
+    expect(await apiFetch("/api/stats/dashboard")).toBe(local);
+  });
+
+  it("still answers from the server when the local check itself fails", async () => {
+    tryLocalApi.mockRejectedValueOnce(new Error("database is locked"));
+    global.fetch = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ source: "server" }), { status: 200 }));
+
+    expect(await (await apiFetch("/api/stats/dashboard")).json()).toEqual({ source: "server" });
+  });
+
+  it("keeps writes on the old path: local first, then the server", async () => {
+    tryLocalApi.mockResolvedValue(null);
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    global.fetch = fetchMock;
+
+    await apiFetch("/api/cards/card-1", { method: "PUT" });
+
+    expect(tryLocalApi).toHaveBeenCalledBefore(fetchMock);
+  });
+});

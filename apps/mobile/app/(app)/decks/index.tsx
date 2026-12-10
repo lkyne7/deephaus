@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   FlatList,
   Platform,
@@ -38,6 +38,8 @@ import {
 } from "@/lib/deck-rows";
 import { haptics } from "@/lib/haptics";
 import { offlineData } from "@/lib/offline-data";
+import { useAuth } from "@/lib/auth-context";
+import { peekScreen, readScreen, saveScreen, SCREEN_KEYS } from "@/lib/screen-cache";
 import { openDeck, openSection } from "@/lib/sections";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
@@ -58,9 +60,17 @@ const SORTS: Array<{ value: DeckSort; label: string }> = [
 export default function StudyHubScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const [decks, setDecks] = useState<StudyDeckOption[]>([]);
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [loading, setLoading] = useState(true);
+  const userId = useAuth().session?.user?.id;
+  // Both start from what the list showed last, so it opens filled in.
+  const [decks, setDecks] = useState<StudyDeckOption[]>(
+    () => peekScreen<StudyDeckOption[]>(userId, SCREEN_KEYS.studyDecks) ?? [],
+  );
+  const [stats, setStats] = useState<DashboardStats | null>(
+    () => peekScreen<DashboardStats>(userId, SCREEN_KEYS.dashboardStats) ?? null,
+  );
+  const [loading, setLoading] = useState(
+    () => peekScreen(userId, SCREEN_KEYS.studyDecks) === undefined,
+  );
   const [loadFailed, setLoadFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
@@ -74,8 +84,10 @@ export default function StudyHubScreen() {
         offlineData.getDashboardStats().catch(() => null),
       ]);
       setDecks((current) => keepDeckFlags(current, items));
+      void saveScreen(SCREEN_KEYS.studyDecks, items);
       // Keep the last numbers if this refresh could not get them.
       setStats((current) => nextStats ?? current);
+      if (nextStats) void saveScreen(SCREEN_KEYS.dashboardStats, nextStats);
       setLoadFailed(false);
     } catch {
       // Keep any decks already shown; with none, say it failed rather than
@@ -86,6 +98,23 @@ export default function StudyHubScreen() {
       setRefreshing(false);
     }
   }, []);
+
+  // After a restart the saved list is on disk; a fresh one that got here first wins.
+  useEffect(() => {
+    if (!userId) return;
+    let current = true;
+    void readScreen<StudyDeckOption[]>(SCREEN_KEYS.studyDecks).then((saved) => {
+      if (!current || !saved) return;
+      setDecks((shown) => (shown.length > 0 ? shown : saved));
+      setLoading(false);
+    });
+    void readScreen<DashboardStats>(SCREEN_KEYS.dashboardStats).then((saved) => {
+      if (current && saved) setStats((shown) => shown ?? saved);
+    });
+    return () => {
+      current = false;
+    };
+  }, [userId]);
 
   // Refetch on focus so counts are fresh after a session and a first load that
   // raced the initial sync doesn't leave the list empty.

@@ -1,8 +1,8 @@
 "use client";
 
-import useSWR from "swr";
 import { cacheKeys } from "@/lib/client-cache/keys";
+import { useSWRWithLastAnswer } from "@/lib/client-cache/last-answer";
 
 export function useDeckList() {
-  return useSWR<{ decks: Array<{ id: string; name: string }> }>(cacheKeys.deckList);
+  return useSWRWithLastAnswer<{ decks: Array<{ id: string; name: string }> }>(cacheKeys.deckList);
 }

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect } from "react";
-import posthog from "posthog-js";
+import { analytics } from "@/lib/analytics/client";
 export default function ErrorScreen({
   error,
   reset,
@@ -9,7 +9,7 @@ export default function ErrorScreen({
   reset: () => void;
 }) {
   useEffect(() => {
-    posthog.captureException(error, {
+    analytics.captureException(error, {
       release: process.env.NEXT_PUBLIC_RELEASE_ID ?? "development",
       surface: "screen",
     });
