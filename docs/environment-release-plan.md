@@ -3024,3 +3024,30 @@ Release source: `0928d1c2` on `main` (#201, on top of the `672b66a9` release). N
 **Not tested:** setup with a new account on production, turning on the daily reminder from the plan, and the phone screens on a device.
 
 Rollback reference: web `dpl_DqxuYToW5HR3N1jHAXqaZR8iV54G` (source `672b66a9`, #200).
+
+## December 10, 2026 feedback release
+
+Release source: `d4a27537` on `main` (#202, on top of the `0928d1c2` release). Migration `20270106120000_feedback` was applied to staging, then to production before the deploy. No PowerSync change, no environment change, no worker redeploy. The phone's Feedback screens ship with the next phone build.
+
+- **Feedback:** people report bugs, request features and share feedback with up to 3 screenshots, and follow the status and replies. What they send is private to them and the team.
+- **Ideas:** requests an admin has published, which everyone can vote on.
+- **Admin:** Feedback and Ideas in `/admin`; every action is in the admin log.
+- **Slack alerts are off** until `FEEDBACK_SLACK_WEBHOOK_URL` is set on the project.
+
+**Validation:**
+- GitHub `checks` passed on #202 (`5c7f9962`, the same tree as the merge commit).
+- `pnpm test:launch`, web vitest 1673/1673, phone vitest 426/426, web and phone typechecks.
+
+**Staging:** `dpl_TkFmAR6vHkD4WPSA7Nscpkcs2N1q` (source `5c7f9962`), aliased to `deephaus-staging.vercel.app`. Throwaway accounts, since deleted:
+- Sending with screenshots, a repeated send, a file that isn't a picture, voting, replies, publishing, the inbox, and account deletion removing reports and screenshots. The admin routes ran in-process against the staging database.
+- In a browser: a report with a screenshot, sent and opened again.
+
+**Production:** `dpl_7RJwLJshYykBAToH6kxHHxNT1iUE`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/`, `/pricing` and `/support` 200.
+- Signed out: `/feedback` and `/admin` redirect, and the feedback routes answer 401.
+- Signed in: the Feedback page and both of its lists load, and the admin route asks for an authenticator code.
+- No server errors in the 100 requests sampled.
+
+**Not tested:** sending a report on production, the admin screens behind a real authenticator code, a Slack post, and the phone screens on a device.
+
+Rollback reference: web `dpl_EM3PeEdn136v7VvcmT74B2eAgW1y` (source `0928d1c2`, #201). The migration can stay in place.
