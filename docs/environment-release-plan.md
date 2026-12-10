@@ -3076,3 +3076,15 @@ Release source: `74127751` on `main` (#203, on top of the `d4a27537` release). N
 **Not tested:** the button behind a real authenticator code or in a real mail app, a Slack post, and the phone form's note on a device.
 
 Rollback reference: web `dpl_7RJwLJshYykBAToH6kxHHxNT1iUE` (source `d4a27537`, #202). It brings back the earlier privacy policy.
+
+## December 10, 2026 home page desktop card release
+
+Release source: `103d1f2a` on `main` (#205, on top of the `74127751` release). Text only: the home page's desktop card no longer says you can generate cards with your own Claude or ChatGPT plan, which was removed on December 7. No migration, environment change or worker redeploy.
+
+**Validation:** GitHub `checks` passed on #205 (`b8fd1750`, the same tree as the merge commit); `pnpm test:launch` 763/763; web typecheck.
+
+**Staging:** `dpl_BfAcyoyjkauQ9mZpEFmSRK8eACwW` (source `b8fd1750`). The home page shows the new text; `/login` 200.
+
+**Production:** `dpl_GQFujMnYXLC5iGFEyHrGtWt6hVNC`, aliased to `www.deephaus.ai`. The home page shows the new text; `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/pricing`, `/privacy` and `/download` 200.
+
+Rollback reference: web `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY` (source `74127751`, #203, redeployed on December 10 with a new `RESEND_API_KEY`). Don't roll back to an earlier deployment: those hold an invalid key, so university emails fail.
