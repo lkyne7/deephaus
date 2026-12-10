@@ -193,6 +193,12 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
         c,
         `/api/cards?job_id=${encodeURIComponent(jobId)}`,
       ),
+    /** Just the ids of a run's cards: a whole book's run is thousands of them. */
+    listCardIds: (jobId: string) =>
+      apiRequest<Array<{ id: string }>>(
+        c,
+        `/api/cards?job_id=${encodeURIComponent(jobId)}&fields=id`,
+      ),
     createCard: (body: CreateCardBody) =>
       apiRequest<DraftCard>(c, "/api/cards", {
         method: "POST",
@@ -429,6 +435,15 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
           settings,
           ...(options.chunkIndices?.length ? { chunk_indices: options.chunkIndices } : {}),
         }),
+      }),
+    /**
+     * Carry on a run that ended with sections unwritten (stopped, at the usage
+     * limit, cut off), over just those sections.
+     */
+    continueGeneration: (jobId: string) =>
+      apiRequest<StartGenerationResponse>(c, "/api/generate", {
+        method: "POST",
+        body: JSON.stringify({ continue_job_id: jobId }),
       }),
     /** Stop a generation run; cards it already saved stay. */
     cancelJob: (jobId: string) =>

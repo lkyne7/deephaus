@@ -25,6 +25,8 @@ export type GenerationRunInput = {
   jobId: string;
   chunkIndices?: number[];
   scopeText?: string;
+  /** The run carries on an earlier one over the sections it left. */
+  continued?: boolean;
   /** Where an earlier server call left the job, for a run handed over mid-way. */
   resume?: GenerationRunState | null;
   /** The job is still waiting and has to be taken first, so it is never written twice. */
@@ -35,7 +37,11 @@ export async function generationRunWorkflow(input: GenerationRunInput): Promise<
   "use workflow";
 
   let jobId: string | null = input.jobId;
-  let options: StepOptions = { chunkIndices: input.chunkIndices, scopeText: input.scopeText };
+  let options: StepOptions = {
+    chunkIndices: input.chunkIndices,
+    scopeText: input.scopeText,
+    continued: input.continued,
+  };
   let state: GenerationRunState | null = input.resume ?? null;
   let claim = input.claim ?? false;
 

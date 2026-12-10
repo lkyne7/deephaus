@@ -115,6 +115,12 @@ type ReserveAiCreditsInput = {
   resourceType?: string;
   resourceId?: string;
   metadata?: Record<string, unknown>;
+  /**
+   * Hold whatever is left of the limit when less than `reservedCredits` is,
+   * instead of refusing. The work must then stop once it has used the hold
+   * (a long card run does). Still refused when nothing is left.
+   */
+  allowPartial?: boolean;
 };
 
 type ReconcileAiCreditsInput = {
@@ -150,9 +156,12 @@ function assertMatchingReservation(
   transaction: AiCreditTransaction,
   input: ReserveAiCreditsInput,
 ) {
+  const reservedMatches = input.allowPartial
+    ? transaction.reserved_credits >= 1 && transaction.reserved_credits <= input.reservedCredits
+    : transaction.reserved_credits === input.reservedCredits;
   if (
     transaction.action !== input.action ||
-    transaction.reserved_credits !== input.reservedCredits ||
+    !reservedMatches ||
     transaction.resource_type !== (input.resourceType ?? null) ||
     transaction.resource_id !== (input.resourceId ?? null)
   ) {
@@ -184,6 +193,24 @@ export async function reserveAiCredits(
     return existing;
   }
 
+  try {
+    return await insertReservation(client, input, input.reservedCredits);
+  } catch (error) {
+    // Less than the whole hold is left: take what is, as Claude finishes the
+    // work it can and stops at the limit. The refused insert wrote nothing,
+    // so the same key is free for the smaller hold.
+    if (!input.allowPartial || !isAiCreditsExhaustedError(error)) throw error;
+    const remaining = error.allowance - error.consumed;
+    if (remaining < 1 || remaining >= input.reservedCredits) throw error;
+    return insertReservation(client, input, remaining);
+  }
+}
+
+async function insertReservation(
+  client: SupabaseClient,
+  input: ReserveAiCreditsInput,
+  reservedCredits: number,
+): Promise<AiCreditTransaction> {
   const { data, error } = await client
     .from("ai_credit_transactions")
     .insert({
@@ -191,7 +218,7 @@ export async function reserveAiCredits(
       idempotency_key: input.idempotencyKey,
       action: input.action,
       status: "reserved",
-      reserved_credits: input.reservedCredits,
+      reserved_credits: reservedCredits,
       charged_credits: 0,
       resource_type: input.resourceType ?? null,
       resource_id: input.resourceId ?? null,

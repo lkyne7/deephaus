@@ -91,6 +91,12 @@ export function creditsForCards(cards: number, level: QualityLevel): number {
   return Math.ceil(cards * QUALITY_LEVEL_CREDITS_PER_CARD[level]);
 }
 
+/** The most cards `credits` whole credits pay for at a quality level. */
+export function cardsForCredits(credits: number, level: QualityLevel): number {
+  if (credits <= 0) return 0;
+  return Math.floor(credits / QUALITY_LEVEL_CREDITS_PER_CARD[level]);
+}
+
 export function qualityLevelLabel(level: QualityLevel): string {
   return QUALITY_LEVEL_OPTIONS.find((o) => o.value === level)?.label ?? level;
 }

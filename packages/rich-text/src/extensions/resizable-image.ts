@@ -83,22 +83,31 @@ function applyNodeViewSize(
   else frame.dataset.aspectRatio = String(aspectRatio);
 }
 
+// Colours come from the app's tokens, so dark mode follows; the fallbacks are
+// for a host page without them.
+const ACCENT = "var(--accent, #2c7a7b)";
+const SURFACE = "var(--bg-surface, #ffffff)";
+const LINE = "var(--border-secondary, #e7e3d8)";
+const TEXT = "var(--fg-primary, #1f1e1b)";
+const FONT = "var(--font-sans, system-ui, sans-serif)";
+
 function styleHandle(handle: HTMLButtonElement, side: "left" | "right"): void {
   handle.type = "button";
   handle.tabIndex = -1;
   handle.dataset.resizeHandle = side;
   handle.setAttribute("aria-label", `Resize image from ${side}`);
+  handle.title = "Drag to resize. Double-click the picture for full width.";
   Object.assign(handle.style, {
     position: "absolute",
     top: "50%",
     [side]: "-6px",
-    width: "12px",
+    boxSizing: "border-box",
+    width: "10px",
     height: "32px",
     padding: "0",
-    border: "2px solid white",
-    borderRadius: "6px",
-    background: "#2563eb",
-    boxShadow: "0 1px 4px rgba(0, 0, 0, 0.3)",
+    border: `1.5px solid ${ACCENT}`,
+    borderRadius: "999px",
+    background: SURFACE,
     cursor: "ew-resize",
     transform: "translateY(-50%)",
     touchAction: "none",
@@ -107,11 +116,21 @@ function styleHandle(handle: HTMLButtonElement, side: "left" | "right"): void {
   });
 }
 
-function createActionButton(
-  action: ResizableImageAction,
-  label: string,
-  iconClass: string,
-): HTMLButtonElement {
+const ACTIONS: Record<ResizableImageAction, { label: string; text?: string; icon: string }> = {
+  occlusion: { label: "Make image occlusion cards", text: "Image occlusion", icon: "ri-image-edit-line" },
+  crop: { label: "Crop, turn or flip this image", text: "Edit", icon: "ri-crop-line" },
+  download: { label: "Download image", icon: "ri-download-line" },
+};
+
+/** Below this width (px) the menu on a picture shows icons only. */
+const COMPACT_MENU_WIDTH = 270;
+/** Below this width the labelled-diagram badge makes way for the menu, which has the same action. */
+const BADGE_AND_MENU_WIDTH = 470;
+
+/** A button in the menu on a selected picture, like the source viewer's selection menu. */
+function createActionButton(action: ResizableImageAction): HTMLButtonElement {
+  const { label, text, icon: iconClass } = ACTIONS[action];
+  const brand = action === "occlusion";
   const button = document.createElement("button");
   button.type = "button";
   button.dataset.imageAction = action;
@@ -122,33 +141,59 @@ function createActionButton(
     alignItems: "center",
     justifyContent: "center",
     gap: "6px",
-    height: "32px",
-    minWidth: "32px",
-    padding: action === "occlusion" ? "0 10px" : "0 8px",
+    height: "28px",
+    minWidth: "28px",
+    padding: text ? "0 9px" : "0",
     border: "0",
-    borderRadius: "7px",
+    borderRadius: "8px",
     background: "transparent",
-    color: "#344054",
-    font: "600 12px/1 system-ui, sans-serif",
+    color: brand ? "var(--brand-700, #1f6768)" : TEXT,
+    font: `${brand ? 500 : 400} 13px/20px ${FONT}`,
     cursor: "pointer",
     whiteSpace: "nowrap",
   });
   const icon = document.createElement("i");
   icon.className = iconClass;
   icon.setAttribute("aria-hidden", "true");
+  icon.style.fontSize = "15px";
+  if (!brand) icon.style.color = "var(--fg-tertiary, currentColor)";
   button.append(icon);
-  if (action === "occlusion") {
-    const text = document.createElement("span");
-    text.textContent = "Create image occlusion";
-    button.append(text);
+  if (text) {
+    const span = document.createElement("span");
+    span.textContent = text;
+    button.append(span);
   }
+  const hover = brand ? "var(--brand-25, #eef6f4)" : "var(--hover, #f3f1ea)";
   button.addEventListener("mouseenter", () => {
-    button.style.background = "#f2f4f7";
+    button.style.background = hover;
   });
   button.addEventListener("mouseleave", () => {
     button.style.background = "transparent";
   });
   return button;
+}
+
+/** The picture's width while it is being resized. */
+function createSizeLabel(): HTMLSpanElement {
+  const label = document.createElement("span");
+  label.dataset.imageSize = "";
+  label.setAttribute("aria-hidden", "true");
+  Object.assign(label.style, {
+    position: "absolute",
+    bottom: "8px",
+    left: "50%",
+    display: "none",
+    padding: "4px 10px",
+    borderRadius: "999px",
+    background: TEXT,
+    color: SURFACE,
+    font: `400 12.5px/18px ${FONT}`,
+    fontVariantNumeric: "tabular-nums",
+    transform: "translateX(-50%)",
+    pointerEvents: "none",
+    zIndex: "3",
+  });
+  return label;
 }
 
 function badgeFrom(decorations: readonly { spec?: Record<string, unknown> }[] | undefined): FigureBadge | null {
@@ -178,7 +223,7 @@ function createFigureBadge(): HTMLButtonElement {
     background: "var(--bg-surface, #ffffff)",
     boxShadow: "var(--shadow-sm, 0 1px 3px rgba(16, 24, 40, 0.12))",
     color: "var(--fg-primary, #1f1e1b)",
-    font: "500 12px/1 system-ui, sans-serif",
+    font: `500 12px/1 ${FONT}`,
     cursor: "pointer",
     whiteSpace: "nowrap",
     zIndex: "2",
@@ -253,41 +298,13 @@ function createResizableImageNodeView({
     alignItems: "center",
     gap: "2px",
     padding: "4px",
-    border: "1px solid #e4e7ec",
-    borderRadius: "9px",
-    background: "rgba(255, 255, 255, 0.96)",
-    boxShadow: "0 3px 12px rgba(16, 24, 40, 0.18)",
+    border: `1px solid ${LINE}`,
+    borderRadius: "12px",
+    background: SURFACE,
+    boxShadow: "var(--shadow-lg, 0 6px 16px rgba(46, 40, 28, 0.14))",
     lineHeight: "1",
     zIndex: "3",
   });
-  for (const action of actions) {
-    const config = {
-      occlusion: ["Create image occlusion", "ri-image-edit-line"],
-      crop: ["Crop image", "ri-crop-line"],
-      download: ["Download image", "ri-download-line"],
-    } as const;
-    const [label, icon] = config[action];
-    const button = createActionButton(action, label, icon);
-    button.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-    });
-    button.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      dom.dispatchEvent(
-        new CustomEvent("deephaus:image-action", {
-          bubbles: true,
-          detail: {
-            action,
-            src: String(node.attrs.src ?? ""),
-            pos: getPos(),
-          },
-        }),
-      );
-    });
-    toolbar.append(button);
-  }
   const dispatchAction = (action: ResizableImageAction) =>
     dom.dispatchEvent(
       new CustomEvent("deephaus:image-action", {
@@ -295,6 +312,20 @@ function createResizableImageNodeView({
         detail: { action, src: String(node.attrs.src ?? ""), pos: getPos() },
       }),
     );
+  for (const action of actions) {
+    const button = createActionButton(action);
+    button.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dispatchAction(action);
+    });
+    toolbar.append(button);
+  }
+  let badge = badgeFrom(initialDecorations);
   // Badges only where the editor can make occlusion cards.
   const figureBadge = actions.includes("occlusion") ? createFigureBadge() : null;
   if (figureBadge) {
@@ -307,18 +338,33 @@ function createResizableImageNodeView({
       event.stopPropagation();
       dispatchAction("occlusion");
     });
-    updateFigureBadge(figureBadge, badgeFrom(initialDecorations));
   }
-  frame.append(image, leftHandle, rightHandle, toolbar, ...(figureBadge ? [figureBadge] : []));
+  const sizeLabel = createSizeLabel();
+  frame.append(image, leftHandle, rightHandle, toolbar, sizeLabel, ...(figureBadge ? [figureBadge] : []));
   dom.append(frame);
+
+  const fitToolbar = (width: number) => {
+    const compact = width > 0 && width < COMPACT_MENU_WIDTH;
+    for (const text of Array.from(toolbar.querySelectorAll("span"))) {
+      text.style.display = compact ? "none" : "";
+      text.parentElement!.style.padding = compact ? "0" : "0 9px";
+    }
+  };
 
   const updateSelectionUi = () => {
     const showHandles = selected && editor.isEditable;
     leftHandle.style.display = showHandles ? "block" : "none";
     rightHandle.style.display = showHandles ? "block" : "none";
-    toolbar.style.display = showHandles && actions.length > 0 ? "inline-flex" : "none";
-    frame.style.outline = showHandles ? "2px solid #2563eb" : "";
-    frame.style.outlineOffset = showHandles ? "2px" : "";
+    const showMenu = showHandles && actions.length > 0;
+    // A long document clips each block to its own box (content-visibility),
+    // which would cut off the outline and half of each handle.
+    dom.style.setProperty("content-visibility", showHandles ? "visible" : "");
+    toolbar.style.display = showMenu ? "inline-flex" : "none";
+    image.style.outline = showHandles ? `2px solid ${ACCENT}` : "";
+    image.style.outlineOffset = showHandles ? "2px" : "";
+    const width = showMenu ? frame.getBoundingClientRect().width : 0;
+    if (showMenu) fitToolbar(width);
+    if (figureBadge) updateFigureBadge(figureBadge, width > 0 && width < BADGE_AND_MENU_WIDTH ? null : badge);
   };
 
   const updateAttributes = (attributes: Record<string, unknown>) => {
@@ -367,9 +413,12 @@ function createResizableImageNodeView({
           ? { aspectRatio: intrinsicRatio }
           : {}),
       });
+      sizeLabel.textContent = `${Math.round(displayWidth)}% width`;
+      sizeLabel.style.display = "block";
     };
 
     const finish = () => {
+      sizeLabel.style.display = "none";
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
@@ -388,15 +437,21 @@ function createResizableImageNodeView({
 
   updateImageElement(image, node);
   applyNodeViewSize(frame, image, node);
+  updateSelectionUi();
 
   return {
     dom,
     selectNode() {
       selected = true;
       updateSelectionUi();
+      // A card field is locked while a picture uploads, and the new picture is
+      // selected meanwhile. Unlocking sends an update, not a new selection.
+      editor.off("update", updateSelectionUi);
+      editor.on("update", updateSelectionUi);
     },
     deselectNode() {
       selected = false;
+      editor.off("update", updateSelectionUi);
       updateSelectionUi();
     },
     update(updatedNode, decorations) {
@@ -404,8 +459,8 @@ function createResizableImageNodeView({
       node = updatedNode;
       updateImageElement(image, node);
       applyNodeViewSize(frame, image, node);
+      badge = badgeFrom(decorations);
       updateSelectionUi();
-      if (figureBadge) updateFigureBadge(figureBadge, badgeFrom(decorations));
       return true;
     },
     stopEvent(event) {
@@ -421,6 +476,7 @@ function createResizableImageNodeView({
       return true;
     },
     destroy() {
+      editor.off("update", updateSelectionUi);
       removeDragListeners?.();
       image.removeEventListener("dblclick", resetSize);
     },
