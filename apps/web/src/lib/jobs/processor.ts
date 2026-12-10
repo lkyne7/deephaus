@@ -36,12 +36,16 @@ import {
   ensureSourceChunks,
   type PersistedChunk,
 } from "@/lib/sources/source-chunks";
+import { drawCardStructures, structureStore } from "@/lib/structures/cards";
 import { createServiceClient } from "@/lib/supabase/server";
 import { loadGenerationStyle } from "@/lib/generation-style/service";
 import type { SourceOcclusionRun } from "@/lib/jobs/source-occlusion";
 import { stepClock, stepOutcome, stepWorkMs, type GenerationRunState } from "@/lib/jobs/run-state";
 
 const USE_MOCK_LLM = process.env.DEEPHAUS_USE_MOCK_LLM === "true";
+
+/** The text fields of a card row that can hold a structure marker. */
+const STRUCTURE_FIELDS = ["front", "back", "cloze_text", "extra"] as const;
 
 /** Keys for card generation; the run's quality level picks the model. */
 function generationConfig() {
@@ -244,7 +248,12 @@ const FOREIGN_KEY_VIOLATION = "23503";
  * existing and the insert fails on the foreign key. The cards are still good,
  * so they go in once more without the chunk link, keeping their quote and ref.
  */
-export async function insertCardRows(supabase: SupabaseClient, rows: CardRow[]) {
+/**
+ * Saves generated cards. With the deck owner's id, structure markers the
+ * writer left in the text (organic chemistry) are drawn and stored first.
+ */
+export async function insertCardRows(supabase: SupabaseClient, rows: CardRow[], ownerId?: string) {
+  if (ownerId) rows = await drawCardStructures(rows, STRUCTURE_FIELDS, structureStore(supabase, ownerId));
   const columns = "id, type, front, cloze_text";
   let { data, error } = await supabase.from("cards").insert(rows).select(columns);
   if (error?.code === FOREIGN_KEY_VIOLATION && rows.some((row) => row.source_chunk_id)) {
@@ -635,7 +644,7 @@ export async function processGenerationJob(
           const sourceRef = `Topic::${text.slice(0, 40)}`;
           cards = settings.cardTypes.flatMap((type) => createMockCards(sourceRef, type));
         } else {
-          const result = await generateCardsFromTopic(text, settings, generationConfig(), { style });
+          const result = await generateCardsFromTopic(text, settings, generationConfig(), { style, structures: true });
           cards = result.cards;
           tokenUsage = result.tokenUsage;
           generationDetail = result.detail;
@@ -674,7 +683,7 @@ export async function processGenerationJob(
               const progress = GENERATION_WRITING_START + Math.round((completed / total) * textProgressSpan);
               void updateJob("generating", { progress, sections_done: completed >= total ? 1 : 0 });
             },
-            { style },
+            { style, structures: true },
           );
           cards = result.cards;
           tokenUsage = result.tokenUsage;
@@ -794,6 +803,7 @@ export async function processGenerationJob(
             {
               avoidByChunk,
               style,
+              structures: true,
               // At the usage limit the run takes no new sections, as a stop does.
               shouldStop: async () => reachedCardLimit() || (await isStopRequested()),
               shouldPause: () => Date.now() > clock.pauseAt,
@@ -819,7 +829,7 @@ export async function processGenerationJob(
                   )
                   .filter((row): row is CardRow => row !== null);
                 if (rows.length === 0) return;
-                for (const row of await insertCardRows(supabase, rows)) {
+                for (const row of await insertCardRows(supabase, rows, project.user_id as string)) {
                   savedCards.push({ id: row.id, key: cardQuestionKey(row) });
                 }
               },
@@ -915,7 +925,7 @@ export async function processGenerationJob(
       );
     }
 
-    if (rowsToInsert.length > 0) await insertCardRows(supabase, rowsToInsert);
+    if (rowsToInsert.length > 0) await insertCardRows(supabase, rowsToInsert, project.user_id as string);
 
     if (hasCreditReservation && creditOwnerId && creditIdempotencyKey) {
       try {

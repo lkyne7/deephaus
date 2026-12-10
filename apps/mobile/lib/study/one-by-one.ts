@@ -1,6 +1,6 @@
 import { parseCardContent } from "@deephaus/shared";
 import { useCallback, useMemo, useState } from "react";
-import { countAskedClozes } from "@/lib/cloze-segments";
+import { countAskedClozes, countFormulaClozes } from "@/lib/cloze-segments";
 import { splitMathBlocks } from "@/lib/math-svg";
 
 /**
@@ -13,7 +13,7 @@ export function clozeStepCount(content: string | null | undefined, ord: number |
   for (const segment of parseCardContent(content)) {
     if (segment.type !== "text" || !segment.value) continue;
     for (const part of splitMathBlocks(segment.value)) {
-      if (part.type === "text") steps += countAskedClozes(part.value, ord);
+      steps += part.type === "text" ? countAskedClozes(part.value, ord) : countFormulaClozes(part.formula, ord);
     }
   }
   return steps;

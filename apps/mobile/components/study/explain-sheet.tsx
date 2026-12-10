@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import type { CardExplainState, CardFieldFix } from "@deephaus/api-client";
+import { FormulaText } from "@/components/formula-text";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { NativeSheet } from "@/components/ui/native-sheet";
@@ -261,11 +262,11 @@ export function ExplainSheet({
 
             {!busy && explanation ? (
               <>
-                <Text style={styles.gist}>{explanation.gist}</Text>
+                <FormulaText style={styles.gist} text={explanation.gist} />
                 {explanation.why.map((line, i) => (
                   <View key={i} style={styles.bulletRow}>
                     <Text style={styles.bullet}>•</Text>
-                    <Text style={styles.bodyText}>{line}</Text>
+                    <FormulaText style={styles.bodyText} text={line} />
                   </View>
                 ))}
 
@@ -306,7 +307,7 @@ export function ExplainSheet({
                             : state.confusable.back,
                         )}
                       </Text>
-                      <Text style={styles.bodySecondary}>{explanation.confusable.note}</Text>
+                      <FormulaText style={styles.bodySecondary} text={explanation.confusable.note} />
                     </View>
                   </View>
                 ) : null}
@@ -314,7 +315,7 @@ export function ExplainSheet({
                 {explanation.hook ? (
                   <View style={styles.section}>
                     <Text style={styles.sectionLabel}>Memory hook</Text>
-                    <Text style={styles.bodyText}>{explanation.hook}</Text>
+                    <FormulaText style={styles.bodyText} text={explanation.hook} />
                   </View>
                 ) : null}
 
@@ -457,9 +458,7 @@ function ReplyText({ styles, text }: { styles: ReturnType<typeof createStyles>; 
   return (
     <View style={styles.replyText}>
       {paragraphs.map((paragraph, i) => (
-        <Text key={i} style={styles.bodyText} selectable>
-          {paragraph.trim()}
-        </Text>
+        <FormulaText key={i} style={styles.bodyText} text={paragraph.trim()} selectable />
       ))}
     </View>
   );
@@ -661,7 +660,7 @@ function FixSuggestion({
   return (
     <View style={styles.suggestion}>
       <Text style={styles.suggestionTitle}>Suggested fix to this card</Text>
-      {problem ? <Text style={styles.bodySecondary}>{problem}</Text> : null}
+      {problem ? <FormulaText style={styles.bodySecondary} text={problem} /> : null}
       {fields.map((key) => (
         <View key={key} style={styles.diff}>
           <Text style={styles.diffLabel}>{FIELD_LABELS[key]}</Text>

@@ -58,6 +58,11 @@ const ALLOWED_TAGS = new Set([
   "mtr",
   "mtd",
   "annotation",
+  // What KaTeX draws instead of setting in type: reaction and vector arrows,
+  // square-root signs, braces, wide hats, strike-through lines.
+  "svg",
+  "path",
+  "line",
 ]);
 
 const GLOBAL_ALLOWED_ATTRS = new Set(["class", "aria-hidden"]);
@@ -89,7 +94,14 @@ const TAG_ALLOWED_ATTRS: Record<string, Set<string>> = {
   th: new Set(["colspan", "rowspan", "colwidth"]),
   td: new Set(["colspan", "rowspan", "colwidth"]),
   annotation: new Set(["encoding"]),
+  // Geometry only: no href, no handlers, and no way to bring in other content.
+  svg: new Set(["xmlns", "width", "height", "viewbox", "preserveaspectratio", "style"]),
+  path: new Set(["d"]),
+  line: new Set(["x1", "y1", "x2", "y2", "stroke-width"]),
 };
+
+/** Drawing elements KaTeX writes self-closed; written back with an end tag. */
+const SVG_SHAPES = new Set(["path", "line"]);
 
 const TAG_START = /<\/?([a-zA-Z0-9:-]+)/g;
 
@@ -162,7 +174,8 @@ function sanitizeImageStyle(style: string): string | null {
 function sanitizeTag(tagName: string, attrs: string, closing: boolean): string {
   if (!ALLOWED_TAGS.has(tagName)) return "";
 
-  if (closing) return `</${tagName}>`;
+  // A shape is closed where it opens, so nothing can be nested inside one.
+  if (closing) return SVG_SHAPES.has(tagName) ? "" : `</${tagName}>`;
 
   const allowedAttrs: string[] = [];
   let imageDisplayWidth: number | null = null;
@@ -218,9 +231,10 @@ function sanitizeTag(tagName: string, attrs: string, closing: boolean): string {
     allowedAttrs.push('target="_blank"', 'rel="noopener noreferrer"');
   }
 
+  const end = SVG_SHAPES.has(tagName) ? `></${tagName}>` : ">";
   return allowedAttrs.length > 0
-    ? `<${tagName} ${allowedAttrs.join(" ")}>`
-    : `<${tagName}>`;
+    ? `<${tagName} ${allowedAttrs.join(" ")}${end}`
+    : `<${tagName}${end}`;
 }
 
 /**

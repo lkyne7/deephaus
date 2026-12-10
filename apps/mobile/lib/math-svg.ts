@@ -4,6 +4,8 @@
  * lazily: most screens never show a formula and the TeX parser is large.
  */
 
+import { clozeSpans } from "./cloze-segments";
+
 export type MathSvg = {
   /** SVG markup; glyphs use `currentColor`. */
   xml: string;
@@ -36,13 +38,15 @@ function getConverter(): Converter {
   require("mathjax-full/js/input/tex/boldsymbol/BoldsymbolConfiguration.js");
   require("mathjax-full/js/input/tex/color/ColorConfiguration.js");
   require("mathjax-full/js/input/tex/cancel/CancelConfiguration.js");
+  // Chemistry: \ce{…} and \pu{…}, as KaTeX's mhchem draws them on web and Anki's MathJax in exports.
+  require("mathjax-full/js/input/tex/mhchem/MhchemConfiguration.js");
   /* eslint-enable @typescript-eslint/no-require-imports */
 
   const adaptor = liteAdaptor();
   RegisterHTMLHandler(adaptor);
   const document = mathjax.document("", {
     InputJax: new TeX({
-      packages: ["base", "ams", "newcommand", "noundefined", "boldsymbol", "color", "cancel"],
+      packages: ["base", "ams", "newcommand", "noundefined", "boldsymbol", "color", "cancel", "mhchem"],
     }),
     // Inline paths: react-native-svg does not need <defs>/<use> indirection.
     OutputJax: new SVG({ fontCache: "none" }),
@@ -101,8 +105,11 @@ export type MathBlockSegment = { type: "text"; value: string } | { type: "math";
 export function splitMathBlocks(text: string): MathBlockSegment[] {
   const segments: MathBlockSegment[] = [];
   let lastIndex = 0;
+  // `{{c1::$$E = mc^2$$}}` hides a display formula: it stays with its deletion.
+  const deletions = text.includes("{{c") ? clozeSpans(text) : [];
   for (const match of text.matchAll(BLOCK_MATH)) {
     const index = match.index ?? 0;
+    if (deletions.some((span) => index > span.start && index < span.end)) continue;
     if (index > lastIndex) segments.push({ type: "text", value: text.slice(lastIndex, index) });
     const formula = (match[1] ?? "").trim();
     if (formula) segments.push({ type: "math", formula });

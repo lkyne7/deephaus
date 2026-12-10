@@ -102,6 +102,35 @@ describe("sanitizeCardHtml", () => {
     }
   });
 
+  it("keeps the strokes a formula is drawn with, and nothing else an SVG can carry", () => {
+    const arrow =
+      `<span class="hide-tail" style="height:0.522em;min-width:1.469em;">` +
+      `<svg xmlns="http://www.w3.org/2000/svg" width='400em' height='0.522em' viewBox='0 0 400000 522' preserveAspectRatio='xMaxYMin slice'>` +
+      `<path d='M0 241v40h399891c-47.3 35.3-84 78-110 128z'/></svg></span>`;
+    const out = sanitizeCardHtml(arrow);
+    expect(out).toContain('<svg xmlns="http://www.w3.org/2000/svg" width="400em" height="0.522em" viewBox="0 0 400000 522"');
+    expect(out).toContain('<path d="M0 241v40h399891c-47.3 35.3-84 78-110 128z"></path></svg>');
+    expect(sanitizeCardHtml(`<svg width='100%' height='100%'><line x1='0' y1='0' x2='100%' y2='100%' stroke-width='0.046em'/></svg>`)).toBe(
+      `<svg width="100%" height="100%"><line x1="0" y1="0" x2="100%" y2="100%" stroke-width="0.046em"></line></svg>`,
+    );
+
+    for (const html of [
+      `<svg onload=alert(1)><path d="M0 0" onclick="alert(1)"/></svg>`,
+      `<svg><script>alert(1)</script></svg>`,
+      `<svg><foreignObject><iframe src="javascript:alert(1)"></iframe></foreignObject></svg>`,
+      `<svg><use href="data:image/svg+xml,<svg onload=alert(1)>"/></svg>`,
+      `<svg><a xlink:href="javascript:alert(1)"><path d="M0 0"/></a></svg>`,
+      `<svg><animate attributeName="href" values="javascript:alert(1)"/><set onbegin="alert(1)"/></svg>`,
+      `<svg><style><img src=x onerror=alert(1)></style></svg>`,
+      `<svg><path d="M0 0"><img src=x onerror=alert(1)></path></svg>`,
+      `<svg><![CDATA[<img src=x onerror=alert(1)>]]></svg>`,
+    ]) {
+      const safe = sanitizeCardHtml(html);
+      expectInert(safe);
+      expect(safe).not.toMatch(/onload|onclick|onerror|onbegin|javascript:|<script|<foreignObject|<use|<animate|<set|<style|<iframe|xlink/i);
+    }
+  });
+
   it("drops a script address however it is disguised, and keeps ordinary ones", () => {
     const scripts = [
       "javascript:alert(1)",

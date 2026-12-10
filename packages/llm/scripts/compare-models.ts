@@ -8,7 +8,7 @@
  *   pnpm --filter @deephaus/llm compare-models -- <book.pdf|notes.txt|notes.md>
  *     [--pages 20-80] [--chunks 8] [--types basic,cloze] [--detail medium]
  *     [--models gpt-5.4-mini,claude-haiku-5-5@low] [--blind] [--label name] [--density-scale 2]
- *     [--env-file ../../apps/web/.env.local] [--out ../../test-results/...]
+ *     [--no-subject-rules] [--structures] [--env-file ../../apps/web/.env.local] [--out ../../test-results/...]
  *
  * A model spec is `<model id>[@<reasoning effort>]`. Ids starting with
  * `claude-` go to Anthropic, everything else to OpenAI. Keys come from
@@ -37,6 +37,7 @@ import {
   parseChunkCards,
   type GenerateChunkOptions,
 } from "../src/generate.js";
+import { subjectRules } from "../src/subject-rules.js";
 import {
   REPO_ROOT,
   addUsage,
@@ -67,6 +68,11 @@ const DEFAULT_MODELS = [
 
 const CONCURRENCY_PER_MODEL = 4;
 
+/** `--structures`: let the writer ask for drawn structures, as the app does (the markers stay in the output as text). */
+let withStructures = false;
+/** `--no-subject-rules`: leave the subject rules (chemistry's, say) out, to measure what they change. */
+let withoutSubjectRules = false;
+
 const MIN_CHUNK_CHARS = 1500;
 
 interface ChunkResult {
@@ -96,9 +102,9 @@ async function runModel(
     const result = results[index]!;
     for (const pass of passes) {
       // Same pass chaining as generateCardsFromChunks in production.
-      const prompt = chunkCardPrompt(chunk, settings, { ...pass, avoid: avoidWithEarlierPasses(undefined, result.cards) });
+      const prompt = chunkCardPrompt(chunk, settings, { ...pass, avoid: avoidWithEarlierPasses(undefined, result.cards), structures: withStructures });
       const call = await callJson(clients, spec, {
-        system: prompt.system,
+        system: withoutSubjectRules ? prompt.system.replace(subjectRules(chunk.text), "") : prompt.system,
         user: prompt.user,
         schemaName: "flashcards",
         schema: GENERATED_CARDS_JSON_SCHEMA,
@@ -378,6 +384,8 @@ async function main() {
       out: { type: "string" },
       label: { type: "string", default: "production" },
       "density-scale": { type: "string", default: "1" },
+      "no-subject-rules": { type: "boolean", default: false },
+      structures: { type: "boolean", default: false },
     },
   });
   if (files.length === 0) {
@@ -389,6 +397,8 @@ async function main() {
   const specs = (values.models?.split(",") ?? DEFAULT_MODELS).map((id) => parseModelSpec(id.trim())).filter((s) => s.model);
   const clients = createClients(specs);
 
+  withoutSubjectRules = values["no-subject-rules"]!;
+  withStructures = values.structures!;
   const variant = values.label!;
   const densityScale = Number(values["density-scale"]);
   if (!(densityScale > 0)) throw new Error("--density-scale must be a positive number.");

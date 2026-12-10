@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   MAX_CARDS_PER_JOB,
+  cardTargetForText,
   creditsForCards,
   formatTopicSourceText,
   isTopicSource,
@@ -114,12 +115,12 @@ export type GenerationChain = {
 
 const TOPIC_CREDITS = { low: 8, medium: 15, high: 25 } as const;
 /**
- * The most cards a source run is charged for, per 1,000 words, by detail
- * level. Twice the prompt's target (DETAIL_LEVEL_CARDS_PER_1K): models write
+ * The most cards a source run is charged for, as a multiple of the prompt's
+ * target (cardTargetForText, which is higher for dense material): models write
  * close to double it, and a run is charged for the cards it wrote, so this
  * only stops a runaway run.
  */
-const SOURCE_CREDITS_PER_1K_WORDS = { low: 4, medium: 10, high: 20 } as const;
+const SOURCE_CARDS_OVER_TARGET = 2;
 
 /** Credits to hold for a run: its expected card count at its quality level's rate. */
 export function estimateGenerationCredits(input: {
@@ -141,28 +142,29 @@ function estimateGenerationCards(input: {
     return TOPIC_CREDITS[input.settings.detailLevel];
   }
 
-  const text = input.scopeText?.trim() || sectionsText(input.source, input.chunkIndices);
-  const words = text ? text.split(/\s+/).length : 0;
-  const estimated = Math.max(
-    1,
-    Math.ceil(
-      (words / 1000) * SOURCE_CREDITS_PER_1K_WORDS[input.settings.detailLevel],
-    ),
+  // Section by section, as the run reads it: a dense section gets more cards than its length alone would.
+  const target = sectionTexts(input).reduce(
+    (total, text) => total + cardTargetForText(text, input.settings.detailLevel),
+    0,
   );
-  return Math.min(MAX_CARDS_PER_JOB, estimated);
+  return Math.min(MAX_CARDS_PER_JOB, Math.max(1, Math.ceil(target * SOURCE_CARDS_OVER_TARGET)));
 }
 
-/** The text a run over some of a source's sections reads; the whole source without a selection. */
-function sectionsText(
-  source: { type: string; raw_text?: string | null },
-  chunkIndices: number[] | undefined,
-): string {
-  const whole = source.raw_text?.trim() || "";
-  if (!whole || !chunkIndices?.length) return whole;
+/** The texts a run writes cards from: the selection, or the source's sections (all, or the ones chosen). */
+function sectionTexts(input: {
+  source: { type: string; raw_text?: string | null };
+  scopeText?: string;
+  chunkIndices?: number[];
+}): string[] {
+  const scope = input.scopeText?.trim();
+  if (scope) return [scope];
+  const whole = input.source.raw_text?.trim() || "";
+  if (!whole) return [];
+  const chunks = buildGenerationChunks(input.source.type as SourceType, whole);
   // Throws for a selection that matches no section, as the run itself would.
-  return filterChunksByIndices(buildGenerationChunks(source.type as SourceType, whole), chunkIndices)
-    .map((chunk) => chunk.text)
-    .join(" ");
+  return (input.chunkIndices?.length ? filterChunksByIndices(chunks, input.chunkIndices) : chunks).map(
+    (chunk) => chunk.text,
+  );
 }
 
 function firstRelated<T>(value: T | T[] | null | undefined): T | null {

@@ -1,5 +1,6 @@
 import {
   DETAIL_LEVEL_CARDS_PER_1K,
+  cardDensityScale,
   TOPIC_DETAIL_LEVEL_CARD_COUNT,
   detailLevelInstructions,
   parseGenerationSettings,
@@ -11,6 +12,7 @@ import {
   type StyleExample,
   type TextChunk,
 } from "@deephaus/shared";
+import { structureRules, subjectRules } from "./subject-rules.js";
 
 const FLAT_TAG_RULES =
   "- Add one or more flat tags per card that describe the subject matter or topic the card is about (e.g. Cardiology, Biology, Algebra, Photosynthesis, French Revolution). Prefer broad, reusable subject/topic labels over hyper-specific ones. Never use :: or hierarchical/subtag notation. Never use page numbers, slide numbers, figure or section references, file names, timestamps, or any other source/location metadata as tags — tags must describe what the card is about, not where it came from.";
@@ -36,6 +38,7 @@ export const CARD_QUALITY_RULES = `Card quality rules (these override any confli
 
 export const MARKDOWN_LATEX_RULES = `- Card text supports lightweight Markdown (bold **text**, italic *text*, inline code, lists) and LaTeX math.
 - Use $...$ for inline math and $$...$$ for display/block math (KaTeX). Prefer LaTeX for equations, formulas, chemical notation, and symbols instead of Unicode approximations.
+- Your answer is JSON, so write every LaTeX backslash twice inside its strings ("$\\\\frac{1}{2}$", "$\\\\Delta H$", "$\\\\text{rate}$"). A single backslash turns the command into a control character and the formula is lost.
 - Do not wrap whole cards in HTML. Prefer Markdown/LaTeX over raw HTML except for literal <br> line breaks when needed.`;
 
 /**
@@ -167,7 +170,17 @@ export interface BuildSystemPromptOptions {
   cardCountScale?: number;
   /** What adaptive generation learned about the learner and the deck. */
   style?: GenerationStyle | null;
+  /**
+   * The text the cards are written from (the source chunk, or the topic). It
+   * decides which subject's rules, such as chemistry's, join the prompt.
+   */
+  material?: string;
+  /** True when the cards go through the structure drawer, so the writer may ask for drawn structures. */
+  structures?: boolean;
 }
+
+/** From this density scale up, the prompt says why the count is higher than usual. */
+const DENSE_NOTE_FROM = 1.5;
 
 export function buildSystemPrompt(
   settings: GenerationSettings,
@@ -176,10 +189,16 @@ export function buildSystemPrompt(
   const normalized = parseGenerationSettings(settings);
   const { detailLevel } = normalized;
   const cardTypes = opts.forceType ? [opts.forceType] : normalized.cardTypes;
+  // Rows of facts (lists, tables, reaction sheets) get more cards than their word count alone would.
+  const densityScale = cardDensityScale(opts.material);
   const cardsPer1k = Math.max(
     1,
-    Math.round(DETAIL_LEVEL_CARDS_PER_1K[detailLevel] * (opts.cardCountScale ?? 1)),
+    Math.round(DETAIL_LEVEL_CARDS_PER_1K[detailLevel] * densityScale * (opts.cardCountScale ?? 1)),
   );
+  const denseNote =
+    densityScale >= DENSE_NOTE_FROM
+      ? " That is more than a text of this length usually gets, because this material is dense (lists, tables, one-line facts). Keep to the number all the same: choose the facts most worth knowing from across the whole text, and do not write a card for every line."
+      : "";
 
   const wantsBasic = cardTypes.includes("basic");
   const wantsCloze = cardTypes.includes("cloze");
@@ -213,7 +232,7 @@ ${clozeSyntax}`
 Rules:
 - ${mixInstructions}
 - ${fieldRules}
-- Target roughly ${cardsPer1k} cards per 1000 words of source text.
+- Target roughly ${cardsPer1k} cards per 1000 words of source text.${denseNote}
 - ${detailLevelInstructions(detailLevel)}
 - ${focus}
 ${deckStyleGuideRule(normalized.styleGuide)}${learnerInstructionRule(normalized.customInstructions)}${clozeRules ? `${clozeRules}\n` : ""}- For EVERY card, set sourceQuote to a short excerpt (one sentence, max ~40 words) copied VERBATIM from the study material that the card is based on. Copy the characters exactly as they appear — do not paraphrase, fix hyphenation/line-break artifacts, or normalize punctuation — so the quote can be located in the source text.
@@ -225,7 +244,7 @@ ${MARKDOWN_LATEX_RULES}
 - Skip copyright notices, publisher boilerplate, tables of contents, bibliographic references, and index entries. These are navigation or publication metadata, not study facts. If the material contains only these, return an empty cards array. Keep substantive definitions, explanations, worked examples, and glossary entries.
 - Return valid JSON matching the schema exactly.
 
-${CARD_QUALITY_RULES}${styleGuidanceBlock(opts.style, { cardTypes })}`;
+${CARD_QUALITY_RULES}${subjectRules(opts.material)}${opts.structures ? structureRules(opts.material) : ""}${styleGuidanceBlock(opts.style, { cardTypes })}`;
 }
 
 /** Questions the deck (or an earlier pass of this run) already asks, so the model skips them. */
@@ -339,7 +358,7 @@ ${MARKDOWN_LATEX_RULES}
 - Stick to established facts; if something is disputed, prefer the consensus view or note uncertainty in extra.
 - Return valid JSON matching the schema exactly.
 
-${CARD_QUALITY_RULES}${styleGuidanceBlock(opts.style, { cardTypes })}`;
+${CARD_QUALITY_RULES}${subjectRules(opts.material)}${opts.structures ? structureRules(opts.material) : ""}${styleGuidanceBlock(opts.style, { cardTypes })}`;
 }
 
 export function buildTopicUserPrompt(
