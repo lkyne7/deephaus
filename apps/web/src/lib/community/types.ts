@@ -1,3 +1,7 @@
+/** Sharing with a university needs a verified one; the Share dialog links to Settings on it. */
+export const UNIVERSITY_REQUIRED_MESSAGE =
+  "Verify your university email to share with your university.";
+
 export type SyncMode = "follow" | "fork";
 
 export type PublicationCard = {

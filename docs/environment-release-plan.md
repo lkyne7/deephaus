@@ -2891,3 +2891,36 @@ Release source: `d4f69116` on `main` (#195). Migration `20270105120000_account_d
 **Not tested:** deleting an account on production.
 
 Rollback: reapply both functions from `20260722045511_billing_credit_followup_hardening.sql`.
+
+## Web release — December 9, 2026: faster loading on web, desktop and phone
+
+Release source: `de3d21d5` on `main` (#198, on top of the `2a2d7574` release and the #195 database release). No migration, no PowerSync change, no environment change, no worker redeploy. The desktop changes ship with the next desktop version and the phone changes with the next phone build.
+
+- **Less code per page:** the card editor and maths renderer no longer load on pages that show no cards. Shared JavaScript 191 → 107 kB; Home 683 → 315 kB; Decks, Cards and Study about 160 kB smaller each; sign-in 299 → 183 kB.
+- **Analytics after the page:** PostHog loads once the page has finished loading. Events captured before then keep their original time. A visitor who leaves before it loads is not counted.
+- **Last answers:** Home, Decks, Create recents, Exams and the heatmap show the account's last answer from the browser straight away, then fresh data. Kept per account and cleared on sign-out.
+- **Fewer waits:** online reads ask the server and the local database together; middleware verifies the session token locally; signed-in visitors go from `/` to Home in one redirect; Study asks for the first deck's cards while the exam list loads.
+- **Fonts and icons** are served from the site itself rather than Google Fonts and jsDelivr.
+- **Desktop:** the window shows at once, update checks and crash reporting start after launch, and closing the window on macOS hides it.
+- **Phone:** opens on the saved sign-in without waiting for the token to renew; Home, Decks and Exams open on their last data.
+
+**Validation:**
+- GitHub `checks` passed on #198 (`05083199`).
+- `pnpm test:launch` passed (vitest 704/704); web vitest 1585/1585; phone 398/398; desktop 10/10; rich-text 120/120; `pnpm typecheck`; e2e typecheck; eslint 0 errors.
+- Local production build in a browser, with a placeholder analytics key and analytics calls answered locally: page view and identity sent about 50 ms after load.
+
+**Staging:** `dpl_GE8UemqTZND1Wkuxb9gGwkq72LQ5`, aliased to `deephaus-staging.vercel.app`.
+- `/login` serves the release id.
+- Signed in: `/` → `/dashboard` in one redirect; Inter, Newsreader and the icon font load from the site and no other host is contacted; last answers are written and Home shows content 350 ms into a reload, before its data request answers; Decks, Exams, Cards, Insights, Create, Community and Study render with no page errors and no 5xx; Home opens offline.
+- Signed out: `/dashboard` → `/login`; landing and sign-in pages render.
+- Staging has no analytics key, so analytics start-up was not exercised there.
+
+**Production:** `dpl_HMoBQa721S7Br4iridjEwKjvHxxF`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200; icon font and service worker 200.
+- Signed out: `/`, `/login` and `/pricing` render with the site's own fonts; `/dashboard` → `/login`; `/api/decks` 401.
+- Analytics start after load and send the page view (calls answered in the test browser, so nothing was added to the project).
+- The first 100 requests all answered 200.
+
+**Not tested:** signed-in pages on production, the desktop app against this release, and the phone changes on a device.
+
+Rollback reference: web `dpl_86MiapqSD8bJxjUXAZeWKjSgka7q` (source `2a2d7574`, #196).

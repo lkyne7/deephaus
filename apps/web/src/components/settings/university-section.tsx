@@ -1,12 +1,77 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { SettingsLoadingState, type SettingsProfile } from "@/components/settings/settings-shell";
 
-async function responseError(response: Response): Promise<string> {
+const SUPPORT_EMAIL = "info@dekki.ai";
+const CODE_LENGTH = 6;
+
+type Pending = {
+  email: string;
+  university_name: string;
+  resend_in_seconds: number;
+};
+
+/** The code step: who it went to, and when another may be sent. */
+type CodeStep = { email: string; university: string; resendAt: number };
+
+type Problem = { text: string; reason: string | null };
+
+class RequestProblem extends Error {
+  constructor(
+    message: string,
+    readonly reason: string | null,
+    readonly pending: Pending | null,
+  ) {
+    super(message);
+  }
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    credentials: "include",
+    ...init,
+    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
+  }).catch(() => {
+    throw new RequestProblem("You seem to be offline. Check your connection and try again.", null, null);
+  });
   const body = await response.json().catch(() => null);
-  return body?.error ?? "Something went wrong";
+  if (!response.ok) {
+    throw new RequestProblem(
+      body?.error ?? "Something went wrong. Try again.",
+      body?.reason ?? null,
+      body?.pending ?? null,
+    );
+  }
+  return body as T;
+}
+
+const toCodeStep = (pending: Pending): CodeStep => ({
+  email: pending.email,
+  university: pending.university_name,
+  resendAt: Date.now() + pending.resend_in_seconds * 1000,
+});
+
+const toProblem = (error: unknown): Problem =>
+  error instanceof RequestProblem
+    ? { text: error.message, reason: error.reason }
+    : { text: "Something went wrong. Try again.", reason: null };
+
+/** Seconds until `at`, counting down; 0 once it has passed. */
+function useSecondsUntil(at: number | null): number {
+  const [now, setNow] = useState(() => Date.now());
+  const left = at == null ? 0 : Math.max(0, Math.ceil((at - now) / 1000));
+  useEffect(() => {
+    if (at == null) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+      if (Date.now() >= at) window.clearInterval(timer);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [at]);
+  return left;
 }
 
 type Props = {
@@ -17,107 +82,151 @@ type Props = {
 export function UniversitySection({ profile, onProfileUpdated }: Props) {
   const router = useRouter();
 
-  const [schoolEmail, setSchoolEmail] = useState("");
-  const [pendingUniversity, setPendingUniversity] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
+  const [step, setStep] = useState<CodeStep | null>(null);
   const [code, setCode] = useState("");
-  const [verificationBusy, setVerificationBusy] = useState(false);
-  const [verificationError, setVerificationError] = useState<string | null>(null);
-  const [removeBusy, setRemoveBusy] = useState(false);
+  /** A verified person asked to verify a different address. */
+  const [changing, setChanging] = useState(false);
+  const [busy, setBusy] = useState<"send" | "verify" | "remove" | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const emailTouched = useRef(false);
+  const resendIn = useSecondsUntil(step?.resendAt ?? null);
 
+  const userId = profile?.user_id ?? null;
   const universityName = profile?.university_name ?? null;
   const verified = Boolean(profile?.university_email_verified_at);
 
-  // Seed inputs once the profile loads.
+  // Pick up a code sent before a reload or on another device, and offer the
+  // sign-in email when it is already a university one. Best effort.
   useEffect(() => {
-    if (!profile) return;
-    setSchoolEmail(profile.university_email ?? "");
-  }, [profile]);
+    if (!userId) return;
+    let active = true;
+    requestJson<{ pending: Pending | null; suggested_email: string | null }>(
+      "/api/profile/university-email",
+    )
+      .then((state) => {
+        if (!active || emailTouched.current) return;
+        if (state.pending) {
+          setStep(toCodeStep(state.pending));
+          setEmail(state.pending.email);
+        } else if (state.suggested_email) {
+          setEmail(state.suggested_email);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [userId]);
+
+  const sendCode = useCallback(
+    async (address: string) => {
+      emailTouched.current = true;
+      setBusy("send");
+      setProblem(null);
+      setNotice(null);
+      try {
+        const sent = await requestJson<Pending>("/api/profile/university-email/send", {
+          method: "POST",
+          body: JSON.stringify({ email: address }),
+        });
+        setNotice(step?.email === sent.email ? "New code sent. Earlier codes no longer work." : null);
+        setStep(toCodeStep(sent));
+        setCode("");
+      } catch (error) {
+        // A code is already on its way to this address: go and enter it.
+        if (error instanceof RequestProblem && error.pending) {
+          setStep(toCodeStep(error.pending));
+          setNotice("We already sent a code to this address. Enter it here.");
+        } else {
+          setProblem(toProblem(error));
+        }
+      } finally {
+        setBusy(null);
+      }
+    },
+    [step?.email],
+  );
 
   if (!profile) {
     return <SettingsLoadingState label="Loading university details…" />;
   }
 
-  async function sendCode() {
-    setVerificationBusy(true);
-    setVerificationError(null);
-    setCode("");
+  async function verifyCode(value: string) {
+    if (!step || busy || value.length !== CODE_LENGTH) return;
+    setBusy("verify");
+    setProblem(null);
+    setNotice(null);
     try {
-      const response = await fetch("/api/profile/university-email/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: schoolEmail }),
-      });
-      if (!response.ok) throw new Error(await responseError(response));
-      const body = await response.json();
-      setPendingUniversity(body.university_name);
-    } catch (sendError) {
-      setVerificationError(
-        sendError instanceof Error ? sendError.message : "Failed to send verification code",
+      const body = await requestJson<{ profile: SettingsProfile }>(
+        "/api/profile/university-email/verify",
+        { method: "POST", body: JSON.stringify({ email: step.email, code: value }) },
       );
-    } finally {
-      setVerificationBusy(false);
-    }
-  }
-
-  async function verifyCode() {
-    setVerificationBusy(true);
-    setVerificationError(null);
-    try {
-      const response = await fetch("/api/profile/university-email/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: schoolEmail, code }),
-      });
-      if (!response.ok) throw new Error(await responseError(response));
-      onProfileUpdated({
-        ...profile!,
-        university_name: pendingUniversity ?? profile!.university_name,
-        university_email: schoolEmail.trim().toLowerCase(),
-        university_email_verified_at: new Date().toISOString(),
-      });
-      setPendingUniversity(null);
+      onProfileUpdated({ ...profile!, ...body.profile });
+      setStep(null);
+      setChanging(false);
+      setEmail("");
       setCode("");
-      router.refresh();
-    } catch (verifyError) {
-      setVerificationError(
-        verifyError instanceof Error ? verifyError.message : "Failed to verify email",
+      setNotice(
+        "You're verified. University decks from your classmates now show in Community, and you can share your own decks with your university.",
       );
+      router.refresh();
+    } catch (error) {
+      setProblem(toProblem(error));
+      setCode("");
     } finally {
-      setVerificationBusy(false);
+      setBusy(null);
     }
   }
 
   async function removeUniversity() {
     const confirmed = window.confirm(
       verified
-        ? "Remove your university verification? You can re-verify at any time with your university email."
-        : "Remove your university affiliation?",
+        ? "Remove your university verification? You won't see university decks you haven't added. You can verify again at any time."
+        : "Remove your university?",
     );
     if (!confirmed) return;
 
-    setRemoveBusy(true);
-    setVerificationError(null);
+    setBusy("remove");
+    setProblem(null);
+    setNotice(null);
     try {
-      const response = await fetch("/api/profile", {
+      const updated = await requestJson<SettingsProfile>("/api/profile", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ university_id: null }),
       });
-      if (!response.ok) throw new Error(await responseError(response));
-      const updated = (await response.json()) as SettingsProfile;
       onProfileUpdated({ ...profile!, ...updated });
-      setSchoolEmail("");
-      setPendingUniversity(null);
-      setCode("");
+      setChanging(false);
       router.refresh();
-    } catch (removeError) {
-      setVerificationError(
-        removeError instanceof Error ? removeError.message : "Failed to remove university",
-      );
+    } catch (error) {
+      setProblem(toProblem(error));
     } finally {
-      setRemoveBusy(false);
+      setBusy(null);
     }
   }
+
+  function submitEmail(event: FormEvent) {
+    event.preventDefault();
+    if (!busy && email.trim()) void sendCode(email.trim());
+  }
+
+  function submitCode(event: FormEvent) {
+    event.preventDefault();
+    void verifyCode(code);
+  }
+
+  function leaveCodeStep() {
+    emailTouched.current = true;
+    setStep(null);
+    setCode("");
+    setProblem(null);
+    setNotice(null);
+    if (verified) setChanging(true);
+  }
+
+  const showEmailForm = !step && (!verified || changing);
+  const askSupport = problem?.reason === "unknown";
 
   return (
     <section className="dhs-sec">
@@ -131,84 +240,158 @@ export function UniversitySection({ profile, onProfileUpdated }: Props) {
         ) : null}
       </div>
       <p className="dhs-lede">
-        Confirm your affiliation with an email from a recognized institution. Verified status
-        appears next to your username.
+        Verify your university email to see decks shared only with your university, and to share your
+        own that way.
       </p>
 
       {universityName ? (
         <div className="dhs-row">
           <div className="dhs-row__main">
             <div className="dhs-row__title">{universityName}</div>
-            {!verified ? <div className="dhs-muted">Unverified</div> : null}
+            <div className="dhs-muted">{verified ? profile.university_email : "Not verified yet"}</div>
           </div>
+          {verified && !changing && !step ? (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setChanging(true);
+                setNotice(null);
+              }}
+              disabled={busy != null}
+            >
+              Change
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={() => void removeUniversity()}
-            disabled={removeBusy}
+            disabled={busy != null}
           >
-            {removeBusy ? "Removing…" : verified ? "Remove verification" : "Remove"}
+            {busy === "remove" ? "Removing…" : "Remove"}
           </button>
         </div>
       ) : null}
 
-      <div className="dhs-field-action">
-        <div className="field">
-          <label className="field-label" htmlFor="settings-university-email">
-            University email
-          </label>
-          <input
-            id="settings-university-email"
-            type="email"
-            className="input"
-            value={schoolEmail}
-            onChange={(e) => {
-              setSchoolEmail(e.target.value);
-              setPendingUniversity(null);
-            }}
-            placeholder="you@university.edu"
-            autoComplete="email"
-          />
-        </div>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          disabled={verificationBusy || !schoolEmail.trim()}
-          onClick={() => void sendCode()}
-        >
-          {verificationBusy ? "Sending…" : verified ? "Verify another" : "Send code"}
-        </button>
-      </div>
+      {showEmailForm ? (
+        <form onSubmit={submitEmail} noValidate>
+          <div className="dhs-field-action">
+            <div className="field">
+              <label className="field-label" htmlFor="settings-university-email">
+                {verified ? "New university email" : "University email"}
+              </label>
+              <input
+                id="settings-university-email"
+                type="email"
+                className="input"
+                value={email}
+                onChange={(e) => {
+                  emailTouched.current = true;
+                  setEmail(e.target.value);
+                  setProblem(null);
+                }}
+                placeholder="you@university.edu"
+                autoComplete="email"
+                autoCapitalize="none"
+                spellCheck={false}
+                autoFocus={changing}
+                aria-invalid={problem ? true : undefined}
+                aria-describedby={problem ? "settings-university-problem" : undefined}
+              />
+            </div>
+            <button type="submit" className="btn btn-primary" disabled={busy != null || !email.trim()}>
+              {busy === "send" ? "Sending…" : "Send code"}
+            </button>
+            {changing ? (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy != null}
+                onClick={() => {
+                  setChanging(false);
+                  setEmail("");
+                  setProblem(null);
+                }}
+              >
+                Cancel
+              </button>
+            ) : null}
+          </div>
+          {changing ? (
+            <p className="dhs-muted" style={{ marginTop: 8 }}>
+              You stay verified with your current email until you enter the new code.
+            </p>
+          ) : null}
+        </form>
+      ) : null}
 
-      {pendingUniversity ? (
-        <div className="dhs-confirm">
+      {step ? (
+        <form className="dhs-confirm" onSubmit={submitCode}>
           <p>
-            We recognized <strong>{pendingUniversity}</strong>. Enter the six-digit code sent to{" "}
-            <strong>{schoolEmail.trim().toLowerCase()}</strong>.
+            Enter the six-digit code we sent to <strong>{step.email}</strong> to verify you&apos;re at{" "}
+            <strong>{step.university}</strong>. It can take a few minutes; check junk mail too.
           </p>
           <div className="dhs-inline">
             <input
               className="input dhs-code-input"
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              onChange={(e) => {
+                const next = e.target.value.replace(/\D/g, "").slice(0, CODE_LENGTH);
+                setCode(next);
+                if (next.length === CODE_LENGTH && next !== code) void verifyCode(next);
+              }}
               inputMode="numeric"
               autoComplete="one-time-code"
-              aria-label="University verification code"
+              aria-label="Verification code"
+              aria-invalid={problem ? true : undefined}
+              aria-describedby={problem ? "settings-university-problem" : undefined}
               placeholder="000000"
-              maxLength={6}
+              readOnly={busy === "verify"}
+              autoFocus
             />
             <button
-              type="button"
+              type="submit"
               className="btn btn-primary btn-sm"
-              disabled={verificationBusy || code.length !== 6}
-              onClick={() => void verifyCode()}
+              disabled={busy != null || code.length !== CODE_LENGTH}
             >
-              {verificationBusy ? "Verifying…" : "Verify university"}
+              {busy === "verify" ? "Verifying…" : "Verify"}
             </button>
           </div>
-        </div>
+          <div className="dhs-inline" style={{ marginTop: 10 }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={busy != null || resendIn > 0}
+              onClick={() => void sendCode(step.email)}
+            >
+              {busy === "send" ? "Sending…" : resendIn > 0 ? `Send again in ${resendIn}s` : "Send a new code"}
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy != null} onClick={leaveCodeStep}>
+              Use a different email
+            </button>
+          </div>
+        </form>
       ) : null}
-      {verificationError ? <p className="dhs-error">{verificationError}</p> : null}
+
+      {problem ? (
+        <p className="dhs-error" id="settings-university-problem" role="alert">
+          {problem.text}
+          {askSupport ? (
+            <>
+              {" "}
+              If it&apos;s your university, write to{" "}
+              <a href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("Add my university")}`}>
+                {SUPPORT_EMAIL}
+              </a>{" "}
+              from that address and we&apos;ll look into adding it.
+            </>
+          ) : null}
+        </p>
+      ) : null}
+      <p className="dhs-muted" role="status" style={notice ? { marginTop: 10 } : undefined}>
+        {notice}
+      </p>
     </section>
   );
 }

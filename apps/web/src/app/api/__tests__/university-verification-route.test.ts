@@ -60,6 +60,7 @@ describe("POST /api/profile/university-email/verify", () => {
     rpc.mockResolvedValue({ data: status, error: null });
     const response = await POST(request({ email: "student@mit.edu", code: "123456" }));
     expect(response.status).toBe(expected);
+    expect(await response.json()).toMatchObject({ reason: status });
   });
 
   it("rejects malformed codes before querying", async () => {

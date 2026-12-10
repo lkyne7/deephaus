@@ -27,9 +27,36 @@ const normalizeText = (value: string) =>
 const normalizeDomain = (value: string) =>
   value.trim().toLowerCase().replace(/^@/, "").replace(/\.$/, "");
 
-const universities: UniversityOption[] = (registryData as RegistryUniversity[])
+/** Schools and domains the registry is missing, or lists apart from their university. */
+const REGISTRY_ADDITIONS: RegistryUniversity[] = [
+  { name: "Université Paris Cité", country: "France", alpha_two_code: "FR", domains: ["u-paris.fr"] },
+  {
+    name: "Rosalind Franklin University of Medicine and Science",
+    country: "United States",
+    alpha_two_code: "US",
+    domains: ["rosalindfranklin.edu"],
+  },
+  { name: "Universitat de Barcelona", country: "Spain", alpha_two_code: "ES", domains: ["ub.edu"] },
+];
+const EXTRA_DOMAINS: Record<string, string[]> = {
+  "jhu.edu": ["jhmi.edu"],
+  "kuleuven.be": ["student.kuleuven.be"],
+  "ub.edu": ["alumnes.ub.edu"],
+};
+const extraDomains = new Set(Object.values(EXTRA_DOMAINS).flat());
+
+const universities: UniversityOption[] = [
+  // An entry that only holds a domain merged into its university is dropped.
+  ...(registryData as RegistryUniversity[]).filter(
+    (entry) => !entry.domains.every((domain) => extraDomains.has(normalizeDomain(domain))),
+  ),
+  ...REGISTRY_ADDITIONS,
+]
   .map((entry) => {
-    const domains = [...new Set(entry.domains.map(normalizeDomain).filter(Boolean))];
+    const listed = entry.domains.map(normalizeDomain).filter(Boolean);
+    const domains = [
+      ...new Set([...listed, ...listed.flatMap((domain) => EXTRA_DOMAINS[domain] ?? [])]),
+    ];
     return {
       id: `${entry.alpha_two_code}:${entry.name}:${domains[0] ?? ""}`,
       name: entry.name.trim(),
@@ -59,16 +86,13 @@ export function universityMatchesDomain(
   );
 }
 
-export function matchedUniversityDomain(
-  university: UniversityOption,
-  emailDomain: string,
-): string | null {
-  const normalized = normalizeDomain(emailDomain);
-  return (
-    university.domains
-      .filter((domain) => normalized === domain || normalized.endsWith(`.${domain}`))
-      .sort((a, b) => b.length - a.length)[0] ?? null
-  );
+/**
+ * The one domain that stands for a university, whichever of its domains an
+ * email uses. University decks compare this, so `wlu.ca` and `mylaurier.ca`
+ * must give the same answer.
+ */
+export function canonicalUniversityDomain(university: UniversityOption): string {
+  return university.domains[0]!;
 }
 
 export function findUniversityByEmailDomain(emailDomain: string): UniversityOption | null {

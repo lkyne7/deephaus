@@ -499,6 +499,12 @@
   color: var(--danger);
 }
 
+.dh-sd-error a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* Thread-style notes from reviewers. */
 .dh-sd-note {
   display: flex;

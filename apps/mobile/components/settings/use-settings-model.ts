@@ -40,7 +40,6 @@ import type {
   BillingStatus,
   DashboardStats,
   FsrsSettingsResponse,
-  UniversityOption,
   UserProfile,
 } from "@deephaus/api-client";
 
@@ -76,15 +75,7 @@ export function useSettingsModel() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [fullName, setFullName] = useState("");
   const [username, setUsername] = useState("");
-  const [schoolEmail, setSchoolEmail] = useState("");
-  const [universityQuery, setUniversityQuery] = useState("");
-  const [selectedUniversityId, setSelectedUniversityId] = useState<string | null>(null);
-  const [universityResults, setUniversityResults] = useState<UniversityOption[]>([]);
-  const [universitySearchBusy, setUniversitySearchBusy] = useState(false);
-  const [verificationCode, setVerificationCode] = useState("");
-  const [pendingUniversity, setPendingUniversity] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
-  const [verifyingUniversity, setVerifyingUniversity] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [retentionPct, setRetentionPct] = useState(90);
   const [newCardsPerDay, setNewCardsPerDay] = useState(10);
@@ -169,8 +160,6 @@ export function useSettingsModel() {
       setProfile(nextProfile);
       setFullName(nextProfile.full_name);
       setUsername(nextProfile.username);
-      setSchoolEmail(nextProfile.university_email ?? "");
-      setUniversityQuery(nextProfile.university_name ?? "");
     } else {
       setProfile(null);
     }
@@ -232,33 +221,6 @@ export function useSettingsModel() {
     wasOnline.current = online;
     if (cameOnline && !fsrsLoaded.current) void load();
   }, [online, load]);
-
-  useEffect(() => {
-    const query = universityQuery.trim();
-    if (query.length < 2 || query === profile?.university_name) {
-      setUniversityResults([]);
-      setUniversitySearchBusy(false);
-      return;
-    }
-
-    let active = true;
-    const timer = setTimeout(async () => {
-      setUniversitySearchBusy(true);
-      try {
-        const result = await api.searchUniversities(query, 6);
-        if (active) setUniversityResults(result.universities);
-      } catch {
-        if (active) setUniversityResults([]);
-      } finally {
-        if (active) setUniversitySearchBusy(false);
-      }
-    }, 250);
-
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [profile?.university_name, universityQuery]);
 
   // Until the saved defaults load there is nothing to compare an edit with,
   // so no Save button could appear: the fields stay locked instead.
@@ -343,71 +305,6 @@ export function useSettingsModel() {
       setSavingProfile(false);
     }
   }, [fullName, username]);
-
-  const handleSendUniversityCode = useCallback(async () => {
-    setVerifyingUniversity(true);
-    setProfileError(null);
-    try {
-      const result = await api.sendUniversityVerification(
-        schoolEmail.trim(),
-        selectedUniversityId,
-      );
-      setPendingUniversity(result.university_name);
-      setSelectedUniversityId(result.university_id);
-      setUniversityQuery(result.university_name);
-      setProfile((current) =>
-        current
-          ? {
-              ...current,
-              university_name: result.university_name,
-              university_email_verified_at: null,
-            }
-          : current,
-      );
-      setVerificationCode("");
-    } catch (e) {
-      setProfileError(extractOptimizeError(e));
-    } finally {
-      setVerifyingUniversity(false);
-    }
-  }, [schoolEmail, selectedUniversityId]);
-
-  const handleVerifyUniversity = useCallback(async () => {
-    setVerifyingUniversity(true);
-    setProfileError(null);
-    try {
-      const result = await api.verifyUniversityEmail(
-        schoolEmail.trim(),
-        verificationCode,
-      );
-      setProfile(result.profile);
-      setUniversityQuery(result.profile.university_name ?? "");
-      setPendingUniversity(null);
-      setVerificationCode("");
-    } catch (e) {
-      setProfileError(extractOptimizeError(e));
-    } finally {
-      setVerifyingUniversity(false);
-    }
-  }, [schoolEmail, verificationCode]);
-
-  const handleSelectUniversity = useCallback(async (university: UniversityOption) => {
-    setUniversitySearchBusy(true);
-    setProfileError(null);
-    try {
-      const updated = await api.updateProfile({ university_id: university.id });
-      setProfile(updated);
-      setUniversityQuery(updated.university_name ?? university.name);
-      setSelectedUniversityId(university.id);
-      setUniversityResults([]);
-      setSchoolEmail("");
-      setPendingUniversity(null);
-    } catch (e) {
-      setProfileError(extractOptimizeError(e));
-    } finally {
-      setUniversitySearchBusy(false);
-    }
-  }, []);
 
   const handlePurchase = useCallback(
     async (plan: BillingPlan, period: BillingPeriod) => {
@@ -497,24 +394,8 @@ export function useSettingsModel() {
     setFullName,
     username,
     setUsername,
-    schoolEmail,
-    setSchoolEmail,
-    universityQuery,
-    setUniversityQuery,
-    selectedUniversityId,
-    setSelectedUniversityId,
-    universityResults,
-    setUniversityResults,
-    universitySearchBusy,
-    setUniversitySearchBusy,
-    verificationCode,
-    setVerificationCode,
-    pendingUniversity,
-    setPendingUniversity,
     savingProfile,
     setSavingProfile,
-    verifyingUniversity,
-    setVerifyingUniversity,
     profileError,
     setProfileError,
     retentionPct,
@@ -579,9 +460,6 @@ export function useSettingsModel() {
     handleDeleteAccount,
     handleOptimize,
     handleSaveProfile,
-    handleSendUniversityCode,
-    handleVerifyUniversity,
-    handleSelectUniversity,
     handlePurchase,
     handleRestoreBilling,
     handleManageBilling,

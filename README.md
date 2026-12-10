@@ -80,11 +80,12 @@ domain in Resend, then configure these server-only variables:
 
 ```bash
 RESEND_API_KEY=re_...
-UNIVERSITY_VERIFICATION_FROM_EMAIL=DeepHaus <verify@your-domain.com>
+UNIVERSITY_VERIFICATION_FROM_EMAIL=Dekki <verify@your-domain.com>
 ```
 
-Recognized institutions come from the bundled JetBrains `swot` domain registry.
-Alumni, abused, and unknown domains are rejected.
+Recognized institutions come from the bundled university registry and the
+JetBrains `swot` domain list. Personal, alumni, and unknown domains are rejected. See
+`apps/web/src/lib/user/data/README.md` for how to add a university or a domain.
 
 ### 4. Google Drive imports (optional)
 

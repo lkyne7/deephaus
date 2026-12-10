@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
 import { AnimatedModal } from "@/components/motion/animated-modal";
@@ -15,6 +16,8 @@ import {
   type ShareSettings,
   type Visibility,
 } from "@/lib/community/shared-client";
+import { UNIVERSITY_REQUIRED_MESSAGE } from "@/lib/community/types";
+import { settingsPath } from "@/lib/settings/tabs";
 import "./shared-deck.css";
 
 const ACCESS: Array<{ value: Visibility; label: string; hint: string }> = [
@@ -225,6 +228,12 @@ export function ShareDialog({
         {message ? (
           <p className={message.error ? "dh-sd-error" : "dh-sd-muted"} role={message.error ? "alert" : "status"}>
             {message.text}
+            {message.text === UNIVERSITY_REQUIRED_MESSAGE ? (
+              <>
+                {" "}
+                <Link href={settingsPath("university")}>Verify now</Link>
+              </>
+            ) : null}
           </p>
         ) : null}
       </div>
