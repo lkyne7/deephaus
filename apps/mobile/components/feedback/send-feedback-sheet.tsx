@@ -164,7 +164,9 @@ export function SendFeedbackSheet({
           disabled={sending || adding || !message.trim()}
           onPress={() => void submit()}
         />
-        <Text style={styles.note}>We also receive your app version and device model.</Text>
+        <Text style={styles.note}>
+          We also receive your account email, app version and device model. We may email you about this.
+        </Text>
       </ScrollView>
     </NativeSheet>
   );

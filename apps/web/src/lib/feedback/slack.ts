@@ -18,17 +18,20 @@ type Alert = {
   surface: FeedbackSurface;
   context: FeedbackContext;
   screenshots: number;
+  /** The sender's account email, so the team can write to them. */
+  email: string | null;
 };
 
 /**
  * The Slack message for one report. What the person wrote goes in plain-text
- * blocks, so it can't mention the channel or hide a link. Who sent it stays in
+ * blocks, so it can't mention the channel or hide a link. Screenshots stay in
  * the admin page.
  */
 export function slackMessage(alert: Alert, origin: string) {
   const title = `${ICONS[alert.kind]} New ${feedbackKindLabel(alert.kind).toLowerCase()}`;
   const text = alert.message.length > 1500 ? `${alert.message.slice(0, 1500)}…` : alert.message;
   const details = [
+    alert.email,
     SURFACES[alert.surface],
     alert.context.page,
     alert.screenshots ? `${alert.screenshots} screenshot${alert.screenshots === 1 ? "" : "s"}` : null,
