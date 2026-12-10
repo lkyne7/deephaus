@@ -30,6 +30,7 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { usageLimitReachedMessage, usageResetLabel, weekendWarriorDays } from "@deephaus/shared";
+import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useMemo, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
@@ -526,6 +527,17 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
           </Section>
 
           <OfflineSection row={row} muted={muted} value={value} footnote={footnote} />
+
+          <Section
+            modifiers={row}
+            footer={
+              <Text modifiers={footnote}>
+                Report a bug, request a feature, or vote on what we build next.
+              </Text>
+            }
+          >
+            {navRow("Feedback", undefined, () => router.push("/feedback"))}
+          </Section>
 
           <Section
             modifiers={row}

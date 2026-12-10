@@ -1,0 +1,88 @@
+/* Date field and calendar. The calendar matches the day-by-day plan on an exam's page. */
+
+.dh-date { position: relative; min-width: 0; }
+
+.dh-date__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 38px;
+  padding: 0 14px 0 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-xl);
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font: 400 14px/20px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
+}
+.dh-date__trigger > i { color: var(--fg-quaternary); font-size: 16px; }
+.dh-date__trigger.is-empty { color: var(--fg-placeholder); }
+.dh-date__trigger:hover:not(:disabled),
+.dh-date__trigger.is-open { border-color: var(--fg-quaternary); }
+.dh-date__trigger:focus-visible { box-shadow: var(--focus-ring); }
+.dh-date__trigger:disabled { opacity: 0.5; cursor: default; }
+
+.dh-date__popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  box-sizing: border-box;
+  width: 276px;
+  max-width: calc(100vw - 40px);
+  padding: 12px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+}
+.dh-date__popover.is-start { right: auto; left: 0; }
+.dh-date__popover.is-above { top: auto; bottom: calc(100% + 6px); }
+
+.dh-date__head { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
+.dh-date__month { flex: 1; padding-left: 8px; color: var(--fg-primary); font: 500 13.5px/20px var(--font-sans); text-align: left; }
+
+.dh-date__nav {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-size: 16px;
+  cursor: pointer;
+}
+.dh-date__nav:hover:not(:disabled) { background: var(--hover); color: var(--fg-primary); }
+.dh-date__nav:focus-visible { box-shadow: var(--focus-ring); }
+.dh-date__nav:disabled { opacity: 0.35; cursor: default; }
+
+/* Always six weeks tall, so the arrows stay put from month to month. */
+.dh-date__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: 24px repeat(6, 34px); gap: 2px; }
+.dh-date__dow { display: grid; height: 24px; place-items: center; color: var(--fg-quaternary); font: 400 11px/1 var(--font-sans); }
+
+.dh-date__day {
+  display: grid;
+  height: 34px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-primary);
+  font: 400 13px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.dh-date__day:hover:not(:disabled) { background: var(--hover); }
+.dh-date__day:disabled { color: var(--fg-disabled); cursor: default; }
+.dh-date__day.is-today { box-shadow: inset 0 0 0 1.5px var(--border-primary); }
+.dh-date__day[aria-pressed="true"],
+.dh-date__day[aria-pressed="true"]:hover { background: var(--action-primary-bg); color: var(--action-primary-fg); font-weight: 600; }
+.dh-date__day:focus-visible { box-shadow: var(--focus-ring); }

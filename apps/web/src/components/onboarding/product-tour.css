@@ -1,0 +1,125 @@
+/* The guided tour of the app after setup: a dimmed page with one element lit and a step box beside it. */
+
+.dh-tour {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+}
+
+.dh-tour-blocker {
+  position: absolute;
+  inset: 0;
+}
+
+/* Centred steps have no spotlight to cast the shade, so the blocker does. */
+.dh-tour-blocker--dim {
+  background: rgba(12, 12, 14, 0.5);
+  animation: dhTourFade var(--motion-slow) var(--motion-ease-out);
+}
+
+.dh-tour-spotlight {
+  position: absolute;
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 2px var(--accent, #c96442),
+    0 0 0 9999px rgba(12, 12, 14, 0.5);
+  pointer-events: none;
+  transition:
+    top var(--motion-slow) var(--motion-ease-out),
+    left var(--motion-slow) var(--motion-ease-out),
+    width var(--motion-slow) var(--motion-ease-out),
+    height var(--motion-slow) var(--motion-ease-out);
+}
+
+.dh-tour-popover {
+  position: absolute;
+  width: min(320px, calc(100vw - 24px));
+  padding: 16px 16px 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.18));
+  transition:
+    top var(--motion-slow) var(--motion-ease-out),
+    left var(--motion-slow) var(--motion-ease-out);
+}
+
+.dh-tour-popover--center {
+  width: min(380px, calc(100vw - 24px));
+  padding: 22px 22px 14px;
+}
+
+.dh-tour-popover__content {
+  animation: dhTourFade var(--motion-slow) var(--motion-ease-out);
+}
+
+.dh-tour-popover__count {
+  margin-bottom: 4px;
+  color: var(--fg-quaternary);
+  font: 500 11.5px/16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-tour-popover__title {
+  margin: 0 0 6px;
+  color: var(--fg-primary);
+  font: 600 15px/21px var(--font-sans);
+}
+
+.dh-tour-popover--center .dh-tour-popover__title {
+  font: 500 22px/28px var(--font-serif, var(--font-sans));
+}
+
+.dh-tour-popover__body {
+  margin: 0;
+  color: var(--fg-secondary);
+  font: 400 13.5px/20px var(--font-sans);
+}
+
+.dh-tour-popover__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.dh-tour-popover__spacer {
+  flex: 1;
+}
+
+.dh-tour-popover__skip {
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--fg-tertiary);
+  font: 400 13px/18px var(--font-sans);
+  cursor: pointer;
+}
+
+.dh-tour-popover__skip:hover {
+  color: var(--fg-primary);
+}
+
+.dh-tour-popover__skip:focus-visible {
+  border-radius: 4px;
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@keyframes dhTourFade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dh-tour-spotlight,
+  .dh-tour-popover {
+    transition: none;
+  }
+
+  .dh-tour-blocker--dim,
+  .dh-tour-popover__content {
+    animation: none;
+  }
+}

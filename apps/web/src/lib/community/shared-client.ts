@@ -131,7 +131,8 @@ export type InboxEntry = {
     | "member_invited"
     | "member_joined"
     | "mention"
-    | "discussion_reply";
+    | "discussion_reply"
+    | "feedback_update";
   publication_id: string | null;
   suggestion_id: string | null;
   change_id: string | null;

@@ -20,8 +20,10 @@ import {
   tagMatchesFilter,
   type TagTreeNode,
 } from "@deephaus/shared";
+import { DatePicker } from "@/components/ui/date-picker";
 import { UntitledSearchInput } from "@/components/ui/untitled-controls";
 import { CardPickerSkeleton } from "@/components/ui/skeleton-patterns";
+import { addDays, localDateKey } from "@/lib/calendar-month";
 import { ExamCurve } from "./exam-curve";
 import {
   browserTimeZone,
@@ -88,24 +90,8 @@ function selectionOf(exam: ExamSummaryDto | undefined, deckId?: string): Selecte
   };
 }
 
-/** Local calendar date as YYYY-MM-DD (the UTC date can already be tomorrow in the evening). */
-function localDateString(date: Date): string {
-  return [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, "0"),
-    String(date.getDate()).padStart(2, "0"),
-  ].join("-");
-}
-
 function inAWeek(): string {
-  const date = new Date();
-  date.setDate(date.getDate() + 7);
-  return localDateString(date);
-}
-
-function pickedDate(value: string): Date | null {
-  const [year, month, day] = value.split("-").map(Number);
-  return year && month && day ? new Date(year, month - 1, day) : null;
+  return addDays(localDateKey(new Date()), 7);
 }
 
 function sameMembers(a: readonly string[], b: readonly string[]): boolean {
@@ -124,11 +110,14 @@ export function ExamForm({
   exam,
   onDone,
   deckId,
+  date,
 }: {
   exam?: ExamSummaryDto;
   onDone?: () => void;
   /** For a new exam: a deck to start with, from "Add an exam" on that deck. */
   deckId?: string;
+  /** For a new exam: the date to start with (YYYY-MM-DD), in place of a week from now. */
+  date?: string;
 }) {
   const router = useRouter();
   const editing = Boolean(exam);
@@ -163,7 +152,7 @@ export function ExamForm({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Until the student touches a field it follows the exam (or the default).
-  const [defaultDate] = useState(inAWeek);
+  const [defaultDate] = useState(() => date ?? inAWeek());
   const dateValue = examDate ?? initial?.date ?? defaultDate;
   const timeValue = examTime ?? (exam?.has_time ? initial?.time : null) ?? "09:00";
   const whenChanged =
@@ -294,11 +283,6 @@ export function ExamForm({
     }
   }
 
-  const dateLabel = pickedDate(dateValue)?.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
   const customWindows = windows.filter(
     (minutes) => !STUDY_WINDOW_PRESETS.some((preset) => preset.minutes === minutes),
   );
@@ -348,18 +332,14 @@ export function ExamForm({
           <h2>When is it?</h2>
           <div className="exam-grid2">
             <div className="field">
-              <label className="field-label" htmlFor="exam-date">Date</label>
-              <div className="input exam-date">
-                <i className="ri-calendar-line" aria-hidden />
-                <span>{dateLabel ?? "Pick a date"}</span>
-                <input
-                  id="exam-date"
-                  type="date"
-                  min={localDateString(new Date())}
-                  value={dateValue}
-                  onChange={(event) => setExamDate(event.target.value)}
-                />
-              </div>
+              <span className="field-label">Date</span>
+              <DatePicker
+                aria-label="Exam date"
+                align="start"
+                min={localDateKey(new Date())}
+                value={dateValue || null}
+                onChange={setExamDate}
+              />
             </div>
             <div className="field">
               <span className="field-label">Time (optional)</span>

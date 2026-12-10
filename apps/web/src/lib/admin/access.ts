@@ -7,7 +7,15 @@ import { createClient, createServiceClient, getRequestBearerToken } from "@/lib/
 
 type Service = ReturnType<typeof createServiceClient>;
 
-export type AdminAction = "delete_user" | "verify_deck" | "unverify_deck" | "remove_deck";
+export type AdminAction =
+  | "delete_user"
+  | "verify_deck"
+  | "unverify_deck"
+  | "remove_deck"
+  | "update_feedback"
+  | "publish_idea"
+  | "update_idea"
+  | "delete_idea";
 
 /** Whether this account holds the admin role. Read with the service role; nothing is cached. */
 export async function isStaffAdmin(userId: string, service: Service = createServiceClient()): Promise<boolean> {
@@ -73,7 +81,7 @@ export async function recordAdminAction(
   service: Service,
   adminId: string,
   action: AdminAction,
-  target: { type: "user" | "deck"; id: string },
+  target: { type: "user" | "deck" | "feedback" | "idea"; id: string },
   details: Record<string, unknown> = {},
 ): Promise<boolean> {
   const { error } = await service.from("admin_actions").insert({

@@ -22,7 +22,8 @@ export default function ErrorScreen({
         again.
       </p>
       <button onClick={reset}>Try again</button>{" "}
-      <a href="/dashboard">Go to dashboard</a>
+      <a href="/dashboard">Go to dashboard</a>{" "}
+      <a href="/feedback?new=bug">Report this</a>
     </main>
   );
 }

@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/input";
 import { Icon } from "@/components/ui/icon";
 import { useAuth } from "@/lib/auth-context";
+import { signedInHref } from "@/lib/onboarding";
 import { posthog } from "@/lib/posthog";
 import { serifFont } from "@/lib/fonts";
 import type { ThemeColors } from "@/lib/theme";
@@ -41,7 +42,8 @@ export default function AuthGate() {
   if (recovering) return <Redirect href="/auth/reset-password" />;
 
   if (!loading && session) {
-    return <Redirect href="/home" />;
+    // A new account sets up first, once; everyone else goes straight to Home.
+    return <Redirect href={signedInHref(session.user)} />;
   }
 
   // Still reading the saved session (it can wait on the network to renew an

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { feedbackUpdateTitle } from "@deephaus/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { vapidConfig } from "@/lib/notifications/config";
 import { loadDevices } from "@/lib/notifications/prefs";
@@ -15,7 +16,17 @@ const PUSHED: ReadonlySet<NotificationKind> = new Set([
   "changes_requested",
   "member_invited",
   "mention",
+  "feedback_update",
 ]);
+
+/** Everyone who voted for a finished idea hears about it in the inbox only; the people who asked are pushed. */
+function isPushed(row: NewNotification): boolean {
+  return PUSHED.has(row.kind) && (row.kind !== "feedback_update" || !!row.data?.feedback_id);
+}
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value ? value.slice(0, 180) : null;
+}
 
 function message(row: NewNotification, deck: string, actor: string | null): { title: string; body: string } {
   const who = actor ? `@${actor}` : "Someone";
@@ -30,6 +41,11 @@ function message(row: NewNotification, deck: string, actor: string | null): { ti
       return { title: "Changes asked on your suggestion", body: `${who} asked for a change before accepting it in ${deck}.` };
     case "member_invited":
       return { title: `You're invited to ${deck}`, body: `${who} invited you. Accept or decline in your inbox.` };
+    case "feedback_update":
+      return {
+        title: feedbackUpdateTitle(row.data ?? {}),
+        body: text(row.data?.note) ?? text(row.data?.excerpt) ?? "Open your inbox to see it.",
+      };
     default:
       return {
         title: `${who} mentioned you`,
@@ -44,7 +60,7 @@ function message(row: NewNotification, deck: string, actor: string | null): { ti
  * the item whatever happens here. The phone app registers no push token yet.
  */
 export async function pushInboxItems(service: SupabaseClient, rows: NewNotification[]): Promise<void> {
-  const wanted = rows.filter((row) => PUSHED.has(row.kind));
+  const wanted = rows.filter(isPushed);
   if (wanted.length === 0) return;
   const vapid = vapidConfig();
 
@@ -68,8 +84,8 @@ export async function pushInboxItems(service: SupabaseClient, rows: NewNotificat
         const devices = (await loadDevices(service, row.user_id)).filter((device) => device.enabled);
         if (devices.length === 0) return;
         const deck = (row.publication_id && titles.get(row.publication_id)) || "a shared deck";
-        const text = message(row, deck, row.actor_id ? (names.get(row.actor_id) ?? null) : null);
-        const payload = { id: `inbox-${row.kind}-${row.suggestion_id ?? row.publication_id ?? ""}`, ...text, path: "/inbox" };
+        const words = message(row, deck, row.actor_id ? (names.get(row.actor_id) ?? null) : null);
+        const payload = { id: `inbox-${row.kind}-${row.suggestion_id ?? row.publication_id ?? row.data?.feedback_id ?? ""}`, ...words, path: "/inbox" };
         await Promise.all(devices.map((device) => deliverReminder(device, payload, vapid)));
       } catch (error) {
         console.warn("[community] could not push an inbox item", error instanceof Error ? error.message : error);

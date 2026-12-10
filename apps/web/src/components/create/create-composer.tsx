@@ -29,13 +29,12 @@ import {
 import {
   DOCUMENT_SIZE_HINT,
   IMAGE_SIZE_HINT,
-  PASTE_AS_SOURCE_MIN_CHARS,
   VIDEO_SIZE_HINT,
   attachmentDetail,
-  attachmentFromFile,
-  attachmentFromUrl,
   attachmentIcon,
   attachmentTitle,
+  attachmentsFromFiles,
+  attachmentsFromPaste,
   newAttachmentId,
   type ComposerAttachment,
 } from "@/components/create/composer-sources";
@@ -223,15 +222,9 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
 
   const addFiles = useCallback(
     (files: File[]) => {
-      const accepted: ComposerAttachment[] = [];
-      let firstError: string | null = null;
-      for (const file of files) {
-        const result = attachmentFromFile(file);
-        if ("attachment" in result) accepted.push(result.attachment);
-        else firstError ??= result.error;
-      }
-      setError(firstError);
-      addAttachments(accepted);
+      const result = attachmentsFromFiles(files);
+      setError(result.error);
+      addAttachments(result.attachments);
     },
     [addAttachments],
   );
@@ -286,33 +279,11 @@ export const CreateComposer = forwardRef<CreateComposerHandle, Props>(function C
   }
 
   function handlePaste(e: ReactClipboardEvent<HTMLTextAreaElement>) {
-    const files = Array.from(e.clipboardData.files ?? []);
-    const pasted = e.clipboardData.getData("text/plain");
-    // Word and Excel put a picture of the copied text on the clipboard beside
-    // the text itself, as rich text. The text is what was meant. A screenshot
-    // comes alone, and a file copied from a folder brings only its plain name.
-    const types = Array.from(e.clipboardData.types ?? []);
-    const pictureOfText =
-      pasted.trim().length > 0 &&
-      (types.includes("text/html") || types.includes("text/rtf")) &&
-      files.every((file) => file.type.startsWith("image/"));
-    if (files.length > 0 && !pictureOfText) {
-      e.preventDefault();
-      addFiles(files);
-      return;
-    }
-    const link = attachmentFromUrl(pasted);
-    if (link) {
-      e.preventDefault();
-      setError(null);
-      addAttachments([link]);
-      return;
-    }
-    if (pasted.trim().length >= PASTE_AS_SOURCE_MIN_CHARS) {
-      e.preventDefault();
-      setError(null);
-      addAttachments([{ id: newAttachmentId(), kind: "text", text: pasted.trim() }]);
-    }
+    const pasted = attachmentsFromPaste(e.clipboardData);
+    if (!pasted) return;
+    e.preventDefault();
+    setError(pasted.error);
+    addAttachments(pasted.attachments);
   }
 
   function handleKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>) {

@@ -2,28 +2,73 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+} from "react";
 import { CardSettingsMenu, cardSettingsSummary } from "@/components/create/card-settings-menu";
+import { ComposerSourceDialog, type ComposerSourceDialogMode } from "@/components/create/composer-source-dialog";
+import {
+  attachmentDetail,
+  attachmentIcon,
+  attachmentTitle,
+  attachmentsFromFiles,
+  attachmentsFromPaste,
+  type ComposerAttachment,
+} from "@/components/create/composer-sources";
 import { markAutoSend } from "@/lib/create/auto-send";
+import { handOffToCreate, type CreateHandoff } from "@/lib/create/handoff";
 import { useGenerationChoice } from "@/lib/create/use-generation-choice";
 import { useOnline } from "@/lib/offline/use-online";
+import { DOCUMENT_ACCEPT, IMAGE_ACCEPT, MEDIA_ACCEPT } from "@/lib/sources/file-types";
 import { appendTranscript, useVoicePrompt } from "@/lib/voice/use-voice-prompt";
 import { VoicePromptButton } from "@/components/voice-prompt-button";
 
-/** Kept under the URL size the server accepts, once encoded. */
+/** Longer messages are handed over in memory: a URL this size may be refused, once encoded. */
 const MAX_PROMPT_URL_LENGTH = 6000;
 
+const FILE_ACCEPT = `${DOCUMENT_ACCEPT},${IMAGE_ACCEPT},${MEDIA_ACCEPT}`;
+
+const LINKED_SOURCES: Array<{ mode: ComposerSourceDialogMode; icon: string; label: string }> = [
+  { mode: "website", icon: "ri-global-line", label: "Website link" },
+  { mode: "youtube", icon: "ri-youtube-line", label: "YouTube link" },
+  { mode: "notion", icon: "ri-notion-line", label: "Notion page" },
+  { mode: "drive", icon: "ri-drive-line", label: "Google Drive file" },
+];
+
 type Menu = "add" | "settings" | "deck" | null;
+
+export type HomeComposerHandle = {
+  /** Opens the file picker. */
+  pickFiles: () => void;
+  /** Opens the dialog for a source that isn't a file. */
+  addSource: (mode: ComposerSourceDialogMode) => void;
+  /** Sends something ready-made, as if it had been typed here. */
+  send: (message: CreateHandoff) => void;
+};
 
 type Props = {
   placeholder: string;
   /** `start` is the larger first-run composer. */
   variant?: "flat" | "start";
   decks?: Array<{ id: string; name: string }>;
+  /** Called as a typed message or its sources leave for Create. */
+  onSend?: (message: { text: string; attachments: ComposerAttachment[] }) => void;
 };
 
-/** Sends the typed text to Create, which takes the conversation from there. */
-export function HomeComposer({ placeholder, variant = "flat", decks = [] }: Props) {
+/**
+ * Takes what Create's composer takes (a message, files, links, long notes)
+ * and sends it to Create, which takes the conversation from there.
+ */
+export const HomeComposer = forwardRef<HomeComposerHandle, Props>(function HomeComposer(
+  { placeholder, variant = "flat", decks = [], onSend },
+  ref,
+) {
   const router = useRouter();
   const online = useOnline();
   const [text, setText] = useState("");
@@ -31,6 +76,11 @@ export function HomeComposer({ placeholder, variant = "flat", decks = [] }: Prop
   const [deckId, setDeckId] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<ComposerSourceDialogMode | null>(null);
+  const [dragging, setDragging] = useState(false);
   const { controls, flush } = useGenerationChoice(deckId);
   const settingsSummary = cardSettingsSummary(controls);
   const voice = useVoicePrompt((transcript) => {
@@ -39,19 +89,60 @@ export function HomeComposer({ placeholder, variant = "flat", decks = [] }: Prop
   });
 
   const prompt = text.trim();
-  const params = new URLSearchParams();
-  if (deckId) params.set("deck", deckId);
-  params.set("prompt", prompt);
-  const tooLong = params.toString().length > MAX_PROMPT_URL_LENGTH;
-  const canSend = prompt.length > 0 && online && !tooLong;
+  const canSend = (prompt.length > 0 || attachments.length > 0) && online;
 
-  async function send() {
-    if (!canSend) return;
+  async function open(message: CreateHandoff) {
     // Create reads the deck's settings when it opens, so let a pending save land first.
     await flush();
-    markAutoSend(prompt);
-    router.push(`/create?${params}`);
+    const params = new URLSearchParams();
+    if (deckId) params.set("deck", deckId);
+    params.set("prompt", message.text);
+    if (message.attachments.length === 0 && params.toString().length <= MAX_PROMPT_URL_LENGTH) {
+      markAutoSend(message.text);
+      router.push(`/create?${params}`);
+      return;
+    }
+    handOffToCreate(message);
+    router.push(deckId ? `/create?deck=${deckId}` : "/create?new=1");
   }
+
+  function send() {
+    if (!canSend) return;
+    onSend?.({ text: prompt, attachments });
+    void open({ text: prompt, attachments });
+  }
+
+  function attach(result: { attachments: ComposerAttachment[]; error: string | null }) {
+    setAttachError(result.error);
+    if (result.attachments.length > 0) setAttachments((current) => [...current, ...result.attachments]);
+    inputRef.current?.focus();
+  }
+
+  function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const pasted = attachmentsFromPaste(event.clipboardData);
+    if (!pasted) return;
+    event.preventDefault();
+    attach(pasted);
+  }
+
+  function onDrop(event: DragEvent<HTMLDivElement>) {
+    setDragging(false);
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    attach(attachmentsFromFiles(Array.from(event.dataTransfer.files)));
+  }
+
+  const openRef = useRef(open);
+  openRef.current = open;
+  useImperativeHandle(
+    ref,
+    () => ({
+      pickFiles: () => fileRef.current?.click(),
+      addSource: setDialog,
+      send: (message) => void openRef.current(message),
+    }),
+    [],
+  );
 
   // Grow the textarea with its content up to the CSS max-height.
   useEffect(() => {
@@ -80,28 +171,78 @@ export function HomeComposer({ placeholder, variant = "flat", decks = [] }: Prop
   const deckLabel = decks.find((deck) => deck.id === deckId)?.name ?? "New deck";
 
   return (
-    <div ref={rootRef} className={`dh-home-composer dh-home-composer--${variant}`}>
+    <div
+      ref={rootRef}
+      className={`dh-home-composer dh-home-composer--${variant}${dragging ? " is-dragging" : ""}`}
+      data-tour="home-composer"
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={onDrop}
+    >
+      <input
+        ref={fileRef}
+        type="file"
+        accept={FILE_ACCEPT}
+        multiple
+        hidden
+        tabIndex={-1}
+        aria-label="Upload files"
+        onChange={(event) => {
+          attach(attachmentsFromFiles(Array.from(event.target.files ?? [])));
+          event.target.value = "";
+        }}
+      />
+      {attachments.length > 0 ? (
+        <div className="dhc-atts">
+          {attachments.map((attachment) => (
+            <div key={attachment.id} className="dhc-att">
+              <span className="dhc-att__icon">
+                <i className={attachmentIcon(attachment)} aria-hidden />
+              </span>
+              <span className="dhc-att__text">
+                <span className="dhc-att__title" title={attachmentTitle(attachment)}>
+                  {attachmentTitle(attachment)}
+                </span>
+                <span className="dhc-att__detail">{attachmentDetail(attachment)}</span>
+              </span>
+              <button
+                type="button"
+                className="dhc-att__remove"
+                aria-label={`Remove ${attachmentTitle(attachment)}`}
+                onClick={() => setAttachments((current) => current.filter((item) => item.id !== attachment.id))}
+              >
+                <i className="ri-close-line" aria-hidden />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <textarea
         ref={inputRef}
         className="dh-home-composer__input"
         rows={1}
         value={text}
-        placeholder={placeholder}
+        placeholder={attachments.length > 0 ? "Add instructions, or just send…" : placeholder}
         aria-label="Make new cards"
         onChange={(event) => {
           voice.clearError();
+          setAttachError(null);
           setText(event.target.value);
         }}
+        onPaste={onPaste}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
           event.preventDefault();
-          void send();
+          send();
         }}
       />
-      {tooLong ? (
-        <p className="dh-home-composer__hint">
-          That&apos;s too long to send from here. Paste it in <Link href="/create">Create</Link>{" "}
-          instead.
+      {attachError ? (
+        <p className="dh-home-composer__hint" role="alert">
+          {attachError}
         </p>
       ) : !online ? (
         <p className="dh-home-composer__hint">Making cards needs a connection.</p>
@@ -124,10 +265,33 @@ export function HomeComposer({ placeholder, variant = "flat", decks = [] }: Prop
           </button>
           {menu === "add" ? (
             <div className="dh-home-composer__menu" role="menu">
-              <Link href="/create?new=1" role="menuitem" className="dh-menu-row">
+              <button
+                type="button"
+                role="menuitem"
+                className="dh-menu-row"
+                onClick={() => {
+                  setMenu(null);
+                  fileRef.current?.click();
+                }}
+              >
                 <i className="ri-attachment-2" aria-hidden />
-                Add a source
-              </Link>
+                Upload files or photos
+              </button>
+              {LINKED_SOURCES.map((source) => (
+                <button
+                  key={source.mode}
+                  type="button"
+                  role="menuitem"
+                  className="dh-menu-row"
+                  onClick={() => {
+                    setMenu(null);
+                    setDialog(source.mode);
+                  }}
+                >
+                  <i className={source.icon} aria-hidden />
+                  {source.label}
+                </button>
+              ))}
               <div className="dh-menu-sep" />
               <Link href="/create?import=anki" role="menuitem" className="dh-menu-row">
                 <i className="ri-folder-download-line" aria-hidden />
@@ -223,11 +387,18 @@ export function HomeComposer({ placeholder, variant = "flat", decks = [] }: Prop
           className="dh-home-composer__send"
           aria-label="Send"
           disabled={!canSend}
-          onClick={() => void send()}
+          onClick={send}
         >
           <i className="ri-arrow-up-line" aria-hidden />
         </button>
       </div>
+      <ComposerSourceDialog
+        mode={dialog}
+        // Connecting Notion or Drive leaves the page; Create is where it carries on.
+        returnTo="/create?new=1"
+        onClose={() => setDialog(null)}
+        onAttach={(attachment) => attach({ attachments: [attachment], error: null })}
+      />
     </div>
   );
-}
+});

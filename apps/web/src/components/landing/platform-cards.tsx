@@ -53,7 +53,7 @@ export function PlatformCards({ webHref }: { webHref: string }) {
         <span className="lp-bento-icon"><i className="ri-macbook-line" aria-hidden /></span>
         <h3 className="lp-bento-title">Mac, Windows and Linux</h3>
         <p className="lp-bento-text">
-          Study offline, see what&apos;s due in your dock, and generate cards with your own Claude or ChatGPT plan.
+          Study offline and see what&apos;s due in your dock.
         </p>
         <div className="lp-apps-actions">
           {desktop ? (

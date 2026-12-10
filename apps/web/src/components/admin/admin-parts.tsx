@@ -5,15 +5,21 @@ import { SkeletonBar } from "@/components/ui/skeleton-bars";
 import type { AdminUser } from "@/lib/admin/client";
 import { makeInitials } from "@/lib/user/display-name";
 
-export type AdminTab = "users" | "decks" | "log";
+export type AdminTab = "users" | "decks" | "feedback" | "ideas" | "log";
 
 const TABS: Array<{ key: AdminTab; label: string }> = [
   { key: "users", label: "Users" },
   { key: "decks", label: "Community decks" },
+  { key: "feedback", label: "Feedback" },
+  { key: "ideas", label: "Ideas" },
   { key: "log", label: "Log" },
 ];
 
-/** The page title with the section switch beside it, the same on all three. */
+export function isAdminTab(value: unknown): value is AdminTab {
+  return TABS.some((tab) => tab.key === value);
+}
+
+/** The page title with the section switch beside it, the same on all of them. */
 export function AdminHead({ tab, onTab }: { tab: AdminTab; onTab: (tab: AdminTab) => void }) {
   return (
     <div className="dh-bench-head">

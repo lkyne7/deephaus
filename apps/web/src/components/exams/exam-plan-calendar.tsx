@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { ExamPlanDayDto } from "@deephaus/shared";
+import { DOW_LABELS, formatDateKey, localDateKey, monthCells, monthIndex } from "@/lib/calendar-month";
 import {
   dateKeyInZone,
   minutesLabel,
@@ -12,56 +13,9 @@ import {
 } from "./exam-helpers";
 import "./exams.css";
 
-const DOW_LABELS = ["S", "M", "T", "W", "T", "F", "S"] as const;
-
-function localKey(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-/** Plan days are plain calendar dates, so the grid is built in UTC to keep them fixed. */
-function keyOf(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
-function dateOf(key: string): Date {
-  return new Date(`${key}T12:00:00Z`);
-}
-
-function monthIndex(key: string): number {
-  return Number(key.slice(0, 4)) * 12 + Number(key.slice(5, 7)) - 1;
-}
-
-function formatKey(key: string, options: Intl.DateTimeFormatOptions): string {
-  return dateOf(key).toLocaleDateString(undefined, { ...options, timeZone: "UTC" });
-}
-
-type CalendarCell = { key: string; day: number; inMonth: boolean };
-
 /** A day with any reviews counts as at least a minute, as in {@link planDayLabel}. */
 function dayMinutes(day: ExamPlanDayDto): number {
   return day.reviews > 0 ? Math.max(1, day.minutes) : day.minutes;
-}
-
-function monthCells(index: number): CalendarCell[] {
-  const year = Math.floor(index / 12);
-  const month = index % 12;
-  const first = new Date(Date.UTC(year, month, 1));
-  const last = new Date(Date.UTC(year, month + 1, 0));
-  // Pad out to full Sunday-start weeks around the month.
-  const cursor = new Date(first);
-  cursor.setUTCDate(cursor.getUTCDate() - cursor.getUTCDay());
-  const cells: CalendarCell[] = [];
-  while (cursor.getTime() <= last.getTime() || cells.length % 7 !== 0) {
-    cells.push({
-      key: keyOf(cursor),
-      day: cursor.getUTCDate(),
-      inMonth: cursor.getUTCMonth() === month,
-    });
-    cursor.setUTCDate(cursor.getUTCDate() + 1);
-  }
-  return cells;
 }
 
 /** The day-by-day plan up to the exam: minutes, new cards and reviews for each day. */
@@ -77,7 +31,7 @@ export function ExamPlanCalendar({
   const byDate = useMemo(() => new Map(days.map((day) => [day.date, day])), [days]);
   const totals = useMemo(() => planTotals(days), [days]);
   const examKey = dateKeyInZone(new Date(examAt), timezone);
-  const todayKey = localKey(new Date());
+  const todayKey = localDateKey(new Date());
   const firstKey = days[0]?.date ?? todayKey;
   const firstMonth = monthIndex(firstKey);
   const lastMonth = Math.max(firstMonth, monthIndex(examKey));
@@ -148,7 +102,7 @@ export function ExamPlanCalendar({
             ]
               .filter(Boolean)
               .join(" ");
-            const dateText = formatKey(cell.key, { weekday: "short", month: "short", day: "numeric" });
+            const dateText = formatDateKey(cell.key, { weekday: "short", month: "short", day: "numeric" });
             if (!day) {
               return (
                 <span key={cell.key} className={classes} title={isExam ? `${dateText}: exam` : undefined}>
@@ -177,10 +131,10 @@ export function ExamPlanCalendar({
         <div className="exam-cal__legend">
           <span className="exam-cal__swatch" aria-hidden />
           {monthIndex(examKey) === shownMonth ? (
-            <span>Exam day, {formatKey(examKey, { weekday: "short", month: "short", day: "numeric" })}</span>
+            <span>Exam day, {formatDateKey(examKey, { weekday: "short", month: "short", day: "numeric" })}</span>
           ) : (
             <button type="button" className="exam-cal__jump" onClick={() => setMonth(monthIndex(examKey))}>
-              Exam day, {formatKey(examKey, { weekday: "short", month: "short", day: "numeric" })}
+              Exam day, {formatDateKey(examKey, { weekday: "short", month: "short", day: "numeric" })}
               <i className="ri-arrow-right-s-line" aria-hidden />
             </button>
           )}
@@ -191,7 +145,7 @@ export function ExamPlanCalendar({
         {selected ? (
           <div className="exam-plan__day" aria-live="polite">
             <div className="exam-plan__date">
-              {formatKey(selected.date, { weekday: "long", month: "short", day: "numeric" })}
+              {formatDateKey(selected.date, { weekday: "long", month: "short", day: "numeric" })}
               {selected.date === examKey ? <span className="dh-pill">Exam day</span> : null}
             </div>
             <dl className="exam-kv-list">

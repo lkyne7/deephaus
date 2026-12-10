@@ -28,6 +28,7 @@ import {
   type SittingAnswer,
   type StudyQueueChain,
   type StudyQueueOptions,
+  ONBOARDING_EVENTS,
 } from "@deephaus/shared";
 import { Image as ExpoImage } from "expo-image";
 import * as Linking from "expo-linking";
@@ -46,6 +47,8 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { useDeckActions } from "@/components/deck-actions";
 import { LoadError } from "@/components/load-error";
 import { ExplainSheet } from "@/components/study/explain-sheet";
+import { FirstCardCoach } from "@/components/study/first-card-coach";
+import { FirstSessionPlan } from "@/components/study/first-session-plan";
 import { HintCard } from "@/components/study/hint-card";
 import { ReviewDock, ReviewDockTools } from "@/components/study/review-dock";
 import { LookOver } from "@/components/study/look-over";
@@ -70,6 +73,7 @@ import { haptics } from "@/lib/haptics";
 import { useHeaderInset } from "@/lib/header-inset";
 import { useStudyLiveActivity } from "@/lib/live-activities/use-study-live-activity";
 import { isCardGoneError, offlineData } from "@/lib/offline-data";
+import { coachSeen, markCoachSeen } from "@/lib/onboarding-store";
 import { posthog } from "@/lib/posthog";
 import { getPowerSync, offlineEnabled } from "@/lib/powersync";
 import { openSection } from "@/lib/sections";
@@ -188,12 +192,15 @@ export function StudySession({
   kind,
   id,
   goal,
+  first = false,
   options = NO_OPTIONS,
 }: {
   kind: StudySessionKind;
   id?: string;
   /** Stop after this many cards (Home's short session), with the rest left for later. */
   goal?: number;
+  /** The first session after setup: a one-time coach on the first answer, and the plan at the end. */
+  first?: boolean;
   /** Set when the finish page asked for more than the ordinary day. */
   options?: StudyQueueOptions;
 }) {
@@ -314,6 +321,22 @@ export function StudySession({
   const reviewedSoFar = stats.again + stats.hard + stats.good + stats.easy;
   const stoppedAtGoal = goalCards != null && reviewedSoFar >= goalCards && queue[index] != null;
   const current = stoppedAtGoal ? null : (queue[index] ?? null);
+  // The first session's coach shows once per phone, over the first answer seen.
+  const [coachOpen, setCoachOpen] = useState(false);
+  useEffect(() => {
+    if (!first) return;
+    let cancelled = false;
+    void coachSeen().then((seen) => {
+      if (!cancelled && !seen) setCoachOpen(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [first]);
+  const closeCoach = useCallback(() => {
+    setCoachOpen(false);
+    markCoachSeen();
+  }, []);
   const [flagOpen, setFlagOpen] = useState(false);
   const suggestAfterSave = useRef(false);
   // The session as last rendered, for work that finishes after the render it started in.
@@ -749,6 +772,10 @@ export function StudySession({
       card: gradedCard,
     };
     studySitting.add(answer);
+    if (first && reviewedSoFar === 0) {
+      posthog.capture(ONBOARDING_EVENTS.firstReviewSaved, { grade: gradeId, deck_id: gradedCard.source_id });
+    }
+    if (coachOpen) closeCoach();
     posthog.capture("card_reviewed", {
       ...(gradedCard.exam_id
         ? { exam_id: gradedCard.exam_id, context: "exam" }
@@ -1369,6 +1396,17 @@ export function StudySession({
           value={stoppedAtGoal ? reviewed / Math.max(1, reviewed + remaining) : 1}
         />
         {noticeLine}
+        {/* Nothing studied (the cards hadn't reached the phone yet) gets the ordinary page, with Reload. */}
+        {first && goalCards != null && id && reviewed > 0 ? (
+          <FirstSessionPlan
+            key={`${sessionKey}:${undoStack.length}`}
+            deckId={id}
+            grades={stats}
+            startedAt={sessionStartedAt}
+            remaining={stoppedAtGoal ? remaining : 0}
+            onKeepGoing={() => setGoalCards(null)}
+          />
+        ) : (
         <SessionFinish
           // A new session, or an answer taken back and given again, is a new ending.
           key={`${sessionKey}:${undoStack.length}`}
@@ -1387,6 +1425,7 @@ export function StudySession({
           onLookOver={setLookOver}
           onDeckSettings={openDeckSettings}
         />
+        )}
         {kind === "deck" ? deckActions.sheets : null}
       </View>
     );
@@ -1555,7 +1594,13 @@ export function StudySession({
             ? { shown: oneByOne.shown, total: oneByOne.total, onRevealAll: revealAnswer }
             : undefined
         }
-        panel={hintOpen && !revealed ? <HintCard card={current} embedded /> : null}
+        panel={
+          hintOpen && !revealed ? (
+            <HintCard card={current} embedded />
+          ) : coachOpen && revealed ? (
+            <FirstCardCoach onClose={closeCoach} />
+          ) : null
+        }
         tools={
           <ReviewDockTools
             start={{

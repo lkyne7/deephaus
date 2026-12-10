@@ -17,6 +17,7 @@ const PRIVATE_PATHS = [
   "/profile",
   "/settings",
   "/community",
+  "/feedback",
   "/onboarding",
   "/onboarding-preview",
   "/login",

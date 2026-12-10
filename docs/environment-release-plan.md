@@ -2973,3 +2973,141 @@ Release source: `2452b8d1` on `main` (#199, on top of the `e543a8f4` release). N
 **Not tested:** a signed-in card run on production, and the phone changes on a device.
 
 Rollback reference: web `dpl_GFRjUFmPBPX8CsMBtdry11iXBxKY` (source `e543a8f4`, #197). Cards already made with drawings keep working after a rollback.
+
+## December 9, 2026 phone launch fixes release
+
+Release source: `672b66a9` on `main` (#200, on top of the `2452b8d1` release). Phone only: the web deploys carry no web change and keep the hosted release in step with `main`. No migration, no PowerSync change, no environment change, no worker redeploy. The fixes reach phones with the next phone build.
+
+- **Fewer requests at launch:** Home and its composer share one request when they ask for the stats, decks or exams at the same moment. A cold launch sends two stats and two deck requests instead of four each.
+- **No reload for the same person:** Home loads again when the account changes, not when its session is renewed.
+- **No false "Offline" label:** with a network, the sync label waits four seconds for sync to connect before it says Offline.
+
+**Validation:**
+- GitHub `checks` passed on #200 (`6592681c`).
+- On #200 merged with `3dcfc2cd` (the same tree as the merge commit): `pnpm test:launch` passed (vitest 750/750); phone vitest 413/413; phone typecheck.
+- iOS simulator with the staging test account, before #199 was merged in: cold launch, sign-out and sign-in.
+
+**Staging:** `dpl_3r8bKVTRJm2m4qw8BnxYM1zNjfMP`, aliased to `deephaus-staging.vercel.app`.
+- Serves the release id. Signed in, Home and seven other pages loaded with no server errors, and Home opened offline. `/api/health` 503 because the staging workers are off; the database is ok.
+
+**Production:** `dpl_DqxuYToW5HR3N1jHAXqaZR8iV54G`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/` and `/pricing` 200.
+- Signed out: `/dashboard` redirects and `/api/decks` answers 401. The 100 requests sampled all answered 200.
+
+**Not tested:** the fixes on a real iPhone, and the sync label with the network off.
+
+Rollback reference: web `dpl_9tuq5bYgF1i16bfKSSNsPpNAJhfL` (source `2452b8d1`, #199).
+
+## December 9, 2026 onboarding release
+
+Release source: `0928d1c2` on `main` (#201, on top of the `672b66a9` release). No migration, no PowerSync change, no environment change, no worker redeploy. The phone's new setup screens ship with the next phone build.
+
+- **Shorter setup:** new accounts answer two questions (what they are studying for, with an exam date, and minutes a day) and go straight to Home.
+- **Home takes what Create takes:** a typed topic, pasted notes, links and files.
+- **Product tour:** shown once on the first visit to Home; replay it from the account menu.
+- **First session:** a new account's first 5 reviews come with grading help, then a plan for the coming days, with the exam date carried into the exam form and an offer of a daily reminder.
+
+**Validation:**
+- GitHub `checks` passed on #201 (`c1a22975`, the same tree as the merge commit).
+- `pnpm test:launch` passed (vitest 759/759); web and phone typechecks.
+
+**Staging:** `dpl_DGZjhxbiELadPJ52aJvokRuwe8XF` (source `c1a22975`), aliased to `deephaus-staging.vercel.app`. Two new accounts, since deleted:
+- Setup, tour, "Make 8 cards on the Krebs cycle" typed on Home, 8 cards, 5 saved reviews, the plan and the prefilled exam form.
+- "photosynthesis" on its own gave 15 cards; Keep going carried on with the deck.
+- A one-page PDF added on Home gave 8 cards, with the extraction worker run locally with `--hosted` because the staging workers are off.
+
+**Production:** `dpl_EM3PeEdn136v7VvcmT74B2eAgW1y`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/` and `/pricing` 200.
+- Signed out: `/dashboard` and `/onboarding` redirect and `/api/decks` answers 401.
+- Signed in with an existing account: no tour, and a topic typed on Home gave the 5 cards asked for.
+
+**Not tested:** setup with a new account on production, turning on the daily reminder from the plan, and the phone screens on a device.
+
+Rollback reference: web `dpl_DqxuYToW5HR3N1jHAXqaZR8iV54G` (source `672b66a9`, #200).
+
+## December 10, 2026 feedback release
+
+Release source: `d4a27537` on `main` (#202, on top of the `0928d1c2` release). Migration `20270106120000_feedback` was applied to staging, then to production before the deploy. No PowerSync change, no environment change, no worker redeploy. The phone's Feedback screens ship with the next phone build.
+
+- **Feedback:** people report bugs, request features and share feedback with up to 3 screenshots, and follow the status and replies. What they send is private to them and the team.
+- **Ideas:** requests an admin has published, which everyone can vote on.
+- **Admin:** Feedback and Ideas in `/admin`; every action is in the admin log.
+- **Slack alerts are off** until `FEEDBACK_SLACK_WEBHOOK_URL` is set on the project.
+
+**Validation:**
+- GitHub `checks` passed on #202 (`5c7f9962`, the same tree as the merge commit).
+- `pnpm test:launch`, web vitest 1673/1673, phone vitest 426/426, web and phone typechecks.
+
+**Staging:** `dpl_TkFmAR6vHkD4WPSA7Nscpkcs2N1q` (source `5c7f9962`), aliased to `deephaus-staging.vercel.app`. Throwaway accounts, since deleted:
+- Sending with screenshots, a repeated send, a file that isn't a picture, voting, replies, publishing, the inbox, and account deletion removing reports and screenshots. The admin routes ran in-process against the staging database.
+- In a browser: a report with a screenshot, sent and opened again.
+
+**Production:** `dpl_7RJwLJshYykBAToH6kxHHxNT1iUE`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/`, `/pricing` and `/support` 200.
+- Signed out: `/feedback` and `/admin` redirect, and the feedback routes answer 401.
+- Signed in: the Feedback page and both of its lists load, and the admin route asks for an authenticator code.
+- No server errors in the 100 requests sampled.
+
+**Not tested:** sending a report on production, the admin screens behind a real authenticator code, a Slack post, and the phone screens on a device.
+
+Rollback reference: web `dpl_EM3PeEdn136v7VvcmT74B2eAgW1y` (source `0928d1c2`, #201). The migration can stay in place.
+
+## December 10, 2026 feedback email release
+
+Release source: `74127751` on `main` (#203, on top of the `d4a27537` release). No migration, no PowerSync change, no environment change, no worker redeploy. The phone form's note ships with the next phone build.
+
+- **Admin:** "Email them" on each report opens a draft to the sender with their message quoted, and a note appears for Apple private relay addresses.
+- **Slack alerts** include the sender's account email. They are still off until `FEEDBACK_SLACK_WEBHOOK_URL` is set.
+- **Feedback form** says we receive the account email and may email about the report.
+- **Privacy policy**, effective December 10, 2026: covers feedback, screenshots, votes, emails and Slack, and no longer describes own-plan generation in the desktop app.
+
+**Validation:**
+- GitHub `checks` passed on #203 (`7f75209c`, the same tree as the merge commit).
+- `pnpm test:launch` 763/763, web vitest 1677/1677, phone vitest, web and phone typechecks.
+- The admin panel in a local browser, with stand-in reports.
+
+**Staging:** `dpl_5Q7jkitRZXZxHYxJ88JKPYVAAgUi` (source `7f75209c`), aliased to `deephaus-staging.vercel.app`. A throwaway account, since deleted, saw the new note and sent a report with a screenshot. `/privacy` shows the new text. `/api/health` 503 because the staging workers are off; the database is ok.
+
+**Production:** `dpl_2ZjtySMqjy5H8MGZ2iZ4x3AdGCL8`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/`, `/pricing` and `/support` 200; `/privacy` shows the new text.
+- Signed out: `/feedback` and `/admin` redirect, and the feedback routes answer 401.
+- No server errors in the 95 requests sampled.
+
+**Not tested:** the button behind a real authenticator code or in a real mail app, a Slack post, and the phone form's note on a device.
+
+Rollback reference: web `dpl_7RJwLJshYykBAToH6kxHHxNT1iUE` (source `d4a27537`, #202). It brings back the earlier privacy policy.
+
+## December 10, 2026 home page desktop card release
+
+Release source: `103d1f2a` on `main` (#205, on top of the `74127751` release). Text only: the home page's desktop card no longer says you can generate cards with your own Claude or ChatGPT plan, which was removed on December 7. No migration, environment change or worker redeploy.
+
+**Validation:** GitHub `checks` passed on #205 (`b8fd1750`, the same tree as the merge commit); `pnpm test:launch` 763/763; web typecheck.
+
+**Staging:** `dpl_BfAcyoyjkauQ9mZpEFmSRK8eACwW` (source `b8fd1750`). The home page shows the new text; `/login` 200.
+
+**Production:** `dpl_GQFujMnYXLC5iGFEyHrGtWt6hVNC`, aliased to `www.deephaus.ai`. The home page shows the new text; `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/pricing`, `/privacy` and `/download` 200.
+
+Rollback reference: web `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY` (source `74127751`, #203, redeployed on December 10 with a new `RESEND_API_KEY`). Don't roll back to an earlier deployment: those hold an invalid key, so university emails fail.
+
+## December 10, 2026 university email release
+
+Release source: `fe2bd715` on `main` (#204, on top of the `103d1f2a` release). Migration `20270107120000_refund_api_rate_limit` was applied to staging (`20261210070051`) and production (`20261210071258`) before each deploy. No PowerSync change or worker redeploy.
+
+- **Cause:** Resend refused the production `RESEND_API_KEY`, so no university code could be sent. The key was replaced and production redeployed at 06:37 UTC, before this release. A real code then arrived and was accepted.
+- **Reporting:** failed emails and missing email settings now go to PostHog.
+- **Message:** a failed email is described as our problem, not the address.
+- **Daily limit:** a code that never went out is given back.
+- **Staging** has its own `RESEND_API_KEY` and `UNIVERSITY_VERIFICATION_FROM_EMAIL` for the first time.
+
+**Validation:**
+- GitHub `checks` passed on #204 (`fbab4ed9`). The merge adds only the home page text from #205.
+- `pnpm test:launch` (169 node tests, 763 vitest), web vitest 1681/1681, web typecheck.
+- A local server with a refused Resend key showed the new message and reported one error, to a local recorder.
+
+**Staging:** `dpl_HvCS1WrKtPy8MfxaovU6kZqSCyHo` (source `fe2bd715`). Signed in, the verification state loads, and personal and alumni addresses are refused. In the database, a refunded use can be taken again and only the service role can run the function.
+
+**Production:** `dpl_5ujpqxKvEhxgGi4MLgSq39VKzWZa`, aliased to `www.deephaus.ai`. `/`, `/login` and `/sw.js` 200; `/api/health` 200 with both workers ok; the send route answers 401 signed out; no server errors logged.
+
+**Not tested:** a real code from staging, a real code from production since this deploy, and a failed email reaching PostHog or Slack from a hosted site.
+
+Rollback reference: web `dpl_GQFujMnYXLC5iGFEyHrGtWt6hVNC` (source `103d1f2a`, #205). The migration can stay in place. Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold the invalid key.

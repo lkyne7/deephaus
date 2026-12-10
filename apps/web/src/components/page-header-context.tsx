@@ -82,6 +82,9 @@ function resolveRouteBreadcrumbs(pathname: string): Breadcrumb[] | null {
   if (pathname === "/community") {
     return [{ label: "Community" }];
   }
+  if (pathname === "/feedback") {
+    return [{ label: "Feedback" }];
+  }
   if (/^\/decks\/[^/]+$/.test(pathname)) {
     return [
       { label: "Decks", href: "/decks" },

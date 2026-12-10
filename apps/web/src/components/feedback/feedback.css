@@ -1,0 +1,35 @@
+/* Feedback: the form, the Ideas list and what someone has sent. The frame and
+   rows are the shared workbench and Community's; only what those lack is here. */
+
+/* The title keeps its width, so in a narrow window the rest moves to a second line. */
+.dh-fb-head { flex-wrap: wrap; }
+.dh-bench-head.dh-fb-head .dh-title { flex: none; }
+
+.dh-fb-form { display: flex; flex-direction: column; gap: 14px; }
+.dh-fb-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.dh-fb-message { min-height: 132px; }
+.dh-fb-text { margin: 0; font: 400 14px/21px var(--font-sans); color: var(--fg-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dh-fb-hint { margin: 0; font: 400 12.5px/18px var(--font-sans); color: var(--fg-quaternary); }
+.dh-fb-hint a { color: var(--fg-primary); text-underline-offset: 2px; }
+.dh-fb-error { margin: 0; font: 400 13px/19px var(--font-sans); color: var(--danger); }
+.dh-fb-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.dh-fb-actions > .dh-fb-hint { flex: 1; }
+.dh-fb-actions > .btn { flex-shrink: 0; }
+
+.dh-fb-shots { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.dh-fb-shot { position: relative; display: block; width: 88px; height: 64px; border: 1px solid var(--border-secondary); border-radius: 10px; background: var(--bg-surface-2); }
+.dh-fb-shot img { display: block; width: 100%; height: 100%; border-radius: 9px; object-fit: cover; }
+.dh-fb-shot button { position: absolute; top: -7px; right: -7px; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--border-secondary); border-radius: 50%; background: var(--bg-surface); color: var(--fg-secondary); font-size: 14px; cursor: pointer; }
+.dh-fb-shot button:hover { color: var(--fg-primary); }
+.dh-fb-shot:focus-visible, .dh-fb-shot button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.dh-fb-vote { display: inline-flex; flex: none; flex-direction: column; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0 0 4px; border: 1px solid var(--border-secondary); border-radius: 10px; background: transparent; color: var(--fg-tertiary); font: 500 13px/16px var(--font-sans); font-variant-numeric: tabular-nums lining-nums; cursor: pointer; }
+.dh-fb-vote > i { font-size: 18px; line-height: 18px; }
+.dh-fb-vote:hover:not(:disabled) { border-color: var(--border-primary); color: var(--fg-primary); }
+.dh-fb-vote[aria-pressed="true"] { border-color: transparent; background: var(--accent-soft); color: var(--accent-ink); }
+.dh-fb-vote:disabled { cursor: default; opacity: 0.6; }
+.dh-fb-vote:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.dh-fb-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font: 400 13px/19px var(--font-sans); color: var(--fg-quaternary); font-variant-numeric: tabular-nums lining-nums; }
+.dh-fb-reply { padding: 12px 14px; border-radius: 12px; background: var(--bg-surface-2); }
+.dh-fb-reply h3 { margin: 0 0 4px; font: 500 12.5px/18px var(--font-sans); color: var(--fg-tertiary); }

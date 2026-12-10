@@ -10,6 +10,17 @@ const ACTION_ICONS: Record<AdminActionRow["action"], string> = {
   verify_deck: "ri-verified-badge-line",
   unverify_deck: "ri-close-circle-line",
   remove_deck: "ri-delete-bin-line",
+  update_feedback: "ri-feedback-line",
+  publish_idea: "ri-lightbulb-line",
+  update_idea: "ri-lightbulb-line",
+  delete_idea: "ri-delete-bin-line",
+};
+
+const TARGET_LABELS: Record<AdminActionRow["target_type"], string> = {
+  user: "User",
+  deck: "Deck",
+  feedback: "Feedback",
+  idea: "Idea",
 };
 
 export function AdminLog({ onTab }: { onTab: (tab: AdminTab) => void }) {
@@ -29,7 +40,7 @@ export function AdminLog({ onTab }: { onTab: (tab: AdminTab) => void }) {
           ) : actions.length === 0 ? (
             <div className="dh-empty">
               <h2>No admin actions yet</h2>
-              <p>Deletions, verifications and removals are listed here.</p>
+              <p>Deletions, verifications, removals and changes to feedback are listed here.</p>
             </div>
           ) : (
             actions.map((action) => (
@@ -40,7 +51,7 @@ export function AdminLog({ onTab }: { onTab: (tab: AdminTab) => void }) {
                   <div className="dh-community-row__meta">
                     {new Date(action.created_at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}
                     {" · "}
-                    {action.target_type === "user" ? "User" : "Deck"} {action.target_id}
+                    {TARGET_LABELS[action.target_type]} {action.target_id}
                   </div>
                 </div>
               </div>

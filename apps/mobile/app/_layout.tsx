@@ -76,6 +76,20 @@ function RootLayoutContent() {
     fullScreenGestureEnabled: false,
   } as const;
 
+  // A native sheet over the sidebar on iOS, as in Claude's app: swipe it down or
+  // tap Close to come back to where you were.
+  const sheetOptions = {
+    presentation: Platform.OS === "ios" ? "modal" : "card",
+    // Native navigation bar on iOS (Liquid Glass close button);
+    // Android keeps the custom PageHeader rendered in-screen.
+    headerShown: Platform.OS === "ios",
+    headerBackButtonDisplayMode: "minimal",
+    ...nativeHeaderStyle(colors),
+    // Native iOS 26 look: transparent glass bar, content scrolls
+    // under (the screen uses automatic content insets).
+    headerTransparent: Platform.OS === "ios",
+  } as const;
+
   return (
     <NavigationThemeProvider value={navigationTheme}>
       <View style={{ flex: 1, backgroundColor: colors.bgCanvas }}>
@@ -92,6 +106,8 @@ function RootLayoutContent() {
           }}
         >
           <Stack.Screen name="index" />
+          {/* A new account's setup, once, before Home; a swipe must not skip it. */}
+          <Stack.Screen name="onboarding" options={{ gestureEnabled: false, animation: "fade" }} />
           <Stack.Screen name="(app)" />
           {/* Sessions sit above the sidebar, so closing one returns to wherever it started. */}
           <Stack.Screen
@@ -117,23 +133,9 @@ function RootLayoutContent() {
               contentStyle: { backgroundColor: colors.bgCanvas },
             }}
           />
-          <Stack.Screen
-            name="profile"
-            options={{
-              title: "Settings",
-              // A native sheet over the sidebar on iOS, as in Claude's app:
-              // swipe it down or tap Close to come back to where you were.
-              presentation: Platform.OS === "ios" ? "modal" : "card",
-              // Native navigation bar on iOS (Liquid Glass close button);
-              // Android keeps the custom PageHeader rendered in-screen.
-              headerShown: Platform.OS === "ios",
-              headerBackButtonDisplayMode: "minimal",
-              ...nativeHeaderStyle(colors),
-              // Native iOS 26 look: transparent glass bar, content scrolls
-              // under (the screen uses automatic content insets).
-              headerTransparent: Platform.OS === "ios",
-            }}
-          />
+          <Stack.Screen name="profile" options={{ ...sheetOptions, title: "Settings" }} />
+          {/* Opened from Settings and from the inbox, over either. */}
+          <Stack.Screen name="feedback" options={{ ...sheetOptions, title: "Feedback" }} />
         </Stack>
       </View>
     </NavigationThemeProvider>
