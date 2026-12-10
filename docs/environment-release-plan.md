@@ -3111,3 +3111,23 @@ Release source: `fe2bd715` on `main` (#204, on top of the `103d1f2a` release). M
 **Not tested:** a real code from staging, a real code from production since this deploy, and a failed email reaching PostHog or Slack from a hosted site.
 
 Rollback reference: web `dpl_GQFujMnYXLC5iGFEyHrGtWt6hVNC` (source `103d1f2a`, #205). The migration can stay in place. Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold the invalid key.
+
+## December 10, 2026 medical cards and Extra high detail release
+
+Release source: `4e19ace5` on `main` (#206, on top of the `fe2bd715` release). No migration, PowerSync change or worker redeploy.
+
+- **Medical cards:** medical and health-sciences material is detected and written with its own rules, at 1.5 times the usual card rate.
+- **Exam and Region:** two new card settings on the web, unset by default. They only affect medical material.
+- **Extra high detail:** a fourth Detail level for every subject, 40 cards per 1,000 words or 60 for medical text and rows of facts. It is saved as High plus `extraDetail: true`, so older apps open the deck as High.
+
+**Validation:**
+- GitHub `checks` passed on #206 (`10762994`), which already had `14d01c8b` merged in.
+- Locally on the same commit: `pnpm typecheck`, `pnpm test:launch` (169 node tests, 787 vitest), web vitest 1685/1685, the desktop, extraction worker and local database tests, web lint and a production web build.
+
+**Staging:** `dpl_HWopjQqF6ikP9DTpG5WWG7QrdLUV` (source `4e19ace5`). The public pages answer 200 and serve the release id. Signed in with the test account, one medical passage made 18 cards in 43 seconds at High and 37 in 82 seconds at Extra high, at Medium quality. Extra high, Exam and Region save to a deck. The test decks were deleted.
+
+**Production:** `dpl_Dtm9PCyfkxQMSWDm7p4vkvNX1Epq`, aliased to `www.deephaus.ai`. `/`, `/login`, `/pricing`, `/privacy`, `/download` and `/sw.js` 200; the release id is served; `/api/health` 200 with both workers ok; the generate route answers 401 signed out.
+
+**Not tested:** a signed-in card run on production, and the phone's Detail menu on a device. The phone part needs a new build; the phone has no Exam or Region settings yet.
+
+Rollback reference: web `dpl_5ujpqxKvEhxgGi4MLgSq39VKzWZa` (source `fe2bd715`, #204). After a rollback, decks saved at Extra high are read as High. Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
