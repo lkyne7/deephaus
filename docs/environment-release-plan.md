@@ -2949,3 +2949,27 @@ Release source: `e543a8f4` on `main` (#197, on top of the `de3d21d5` release). O
 **Not tested:** sending a real code by email, signed-in verification on production, and the phone changes on a device.
 
 Rollback reference: web `dpl_HMoBQa721S7Br4iridjEwKjvHxxF` (source `de3d21d5`, #198). The migration can stay in place, but the older code stores the old domains again, so run it again after going forward.
+
+## December 9, 2026 chemistry cards release
+
+Release source: `2452b8d1` on `main` (#199, on top of the `e543a8f4` release). No migration, no PowerSync change, no environment change, no worker redeploy. The phone's formula blanks ship with the next phone build; drawn structures are ordinary card images and need no build.
+
+- **Chemistry rules:** chemistry material gets its own card rules (formulas in mhchem, one unknown per card), with more for organic chemistry. Formulas a model garbled are repaired in cards and in Hint and Explain.
+- **Drawn structures:** organic cards can show skeletal structures and reaction schemes, drawn on the server with `openchemlib` when cards are saved and stored in `card-media`. `openchemlib` is in `serverExternalPackages`.
+- **More cards for dense notes:** sections that are mostly lists, tables or one-line facts get up to three times the usual cards for their Detail level. Usage is charged per card, so these runs use more of the limit.
+
+**Validation:**
+- GitHub `checks` passed on #199 (`9e4aae4e`); the merge commit differs from it only in this file.
+- `pnpm test:launch` passed (vitest 744/744); web vitest 1619/1619; web, llm, shared and phone typechecks.
+
+**Staging:** `dpl_EC1pWTZ8SVpiWndntkr2AK6ic1wF` (source `9e4aae4e`), aliased to `deephaus-staging.vercel.app`.
+- Signed in, a High quality run on a reaction sheet finished in 41 seconds with 18 cards, 2 of them with drawings. The Create agent added 3 cards, all with drawings.
+- All 10 pictures loaded and were checked by eye; no structure markers were left in the card text.
+
+**Production:** `dpl_9tuq5bYgF1i16bfKSSNsPpNAJhfL`, aliased to `www.deephaus.ai`.
+- `/login` 200 and serves the release id; `/api/health` 200 with both workers ok; `/` and `/pricing` 200.
+- Signed out: `/dashboard` redirects and `/api/generate/text` answers 401. The first 100 requests all answered 200.
+
+**Not tested:** a signed-in card run on production, and the phone changes on a device.
+
+Rollback reference: web `dpl_GFRjUFmPBPX8CsMBtdry11iXBxKY` (source `e543a8f4`, #197). Cards already made with drawings keep working after a rollback.
