@@ -226,7 +226,7 @@ export function UniversitySection({ profile, onProfileUpdated }: Props) {
   }
 
   const showEmailForm = !step && (!verified || changing);
-  const askSupport = problem?.reason === "review" || problem?.reason === "unknown";
+  const askSupport = problem?.reason === "unknown";
 
   return (
     <section className="dhs-sec">

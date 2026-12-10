@@ -30,7 +30,7 @@ function toProblem(e: unknown): Problem {
   const { reason } = errorBody(e);
   return {
     text: e instanceof Error && e.message ? e.message : "Something went wrong. Try again.",
-    askSupport: reason === "review" || reason === "unknown",
+    askSupport: reason === "unknown",
   };
 }
 

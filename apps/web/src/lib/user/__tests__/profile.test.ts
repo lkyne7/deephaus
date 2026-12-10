@@ -39,7 +39,7 @@ describe("profile validation", () => {
     });
   });
 
-  it("uses canonical registry names and reviewed subdomain overrides", async () => {
+  it("uses canonical registry names for subdomains", async () => {
     await expect(resolveUniversityEmail("student@mcmaster.ca")).resolves.toMatchObject({
       universityName: "McMaster University",
       universityDomain: "mcmaster.ca",
@@ -50,18 +50,15 @@ describe("profile validation", () => {
     });
   });
 
-  it("accepts reviewed domains exactly, and sends the rest of the abuse list to review", async () => {
-    for (const domain of ["utexas.edu", "psu.edu", "connect.hku.hk", "studio.unibo.it"]) {
+  it("accepts registered universities on the SWOT abuse list, but not their alumni mail", async () => {
+    for (const domain of ["utexas.edu", "psu.edu", "connect.hku.hk", "studio.unibo.it", "unb.ca"]) {
       await expect(resolveUniversityEmail(`student@${domain}`)).resolves.toBeTruthy();
     }
-    // A subdomain of a reviewed domain is not reviewed itself.
-    await expect(resolveUniversityEmail("someone@forward.utexas.edu")).rejects.toMatchObject({
-      reason: "review",
-    });
-    await expect(resolveUniversityEmail("student@unb.ca")).rejects.toMatchObject({
-      reason: "review",
-      message: expect.stringContaining("University of New Brunswick"),
-    });
+    for (const domain of ["forward.utexas.edu", "alumni.utexas.edu"]) {
+      await expect(resolveUniversityEmail(`someone@${domain}`)).rejects.toMatchObject({
+        reason: "alumni",
+      });
+    }
   });
 
   it("refuses alumni addresses", async () => {

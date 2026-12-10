@@ -84,8 +84,7 @@ UNIVERSITY_VERIFICATION_FROM_EMAIL=Dekki <verify@your-domain.com>
 ```
 
 Recognized institutions come from the bundled university registry and the
-JetBrains `swot` domain list. Personal, alumni, abused, and unknown domains are
-rejected, except for the reviewed ones in `apps/web/src/lib/user/profile.ts`. See
+JetBrains `swot` domain list. Personal, alumni, and unknown domains are rejected. See
 `apps/web/src/lib/user/data/README.md` for how to add a university or a domain.
 
 ### 4. Google Drive imports (optional)

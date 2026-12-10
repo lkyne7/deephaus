@@ -105,10 +105,10 @@ describe("POST /api/profile/university-email/send", () => {
   });
 
   it("says why an address can't be used", async () => {
-    resolveUniversityEmail.mockRejectedValue(new UniversityEmailError("review", "Not yet"));
+    resolveUniversityEmail.mockRejectedValue(new UniversityEmailError("unknown", "Not known"));
     const response = await POST(request());
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "Not yet", reason: "review" });
+    expect(await response.json()).toEqual({ error: "Not known", reason: "unknown" });
   });
 
   it("stores a hashed challenge and sends the code", async () => {

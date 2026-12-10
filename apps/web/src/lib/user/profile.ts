@@ -30,25 +30,8 @@ const RESERVED_USERNAMES = new Set([
   "system",
 ]);
 
-/**
- * Email domains SWOT lists as abused (it guards JetBrains' free licences) that
- * were reviewed as the university's own student or staff mail. Exact domains
- * only, so an alumni or forwarding subdomain is never let in by its parent.
- */
-const APPROVED_ABUSED_DOMAINS = new Set([
-  "mail.utoronto.ca",
-  "utexas.edu",
-  "my.utexas.edu",
-  "tamu.edu",
-  "psu.edu",
-  "hku.hk",
-  "connect.hku.hk",
-  "snu.ac.kr",
-  "studio.unibo.it",
-  "uniroma1.it",
-  "studenti.uniroma1.it",
-  "etu.sorbonne-universite.fr",
-]);
+/** Mail a university forwards for people who have left, e.g. `forward.utexas.edu`. */
+const ALUMNI_SUBDOMAIN = /(^|\.)(alum|alumni|forward)\./;
 
 const PERSONAL_EMAIL_DOMAINS = new Set([
   "gmail.com",
@@ -74,7 +57,6 @@ export type UniversityEmailProblem =
   | "mismatch"
   | "personal"
   | "alumni"
-  | "review"
   | "unknown";
 
 export class UniversityEmailError extends Error {
@@ -168,8 +150,9 @@ async function broadestSchoolDomain(emailDomain: string, schoolName: string): Pr
 
 /**
  * `jbs-swot-email` reads its list from a file beside itself and carries on with
- * an empty one when the file is missing, which lets alumni and abused domains
- * through. Keep it in `serverExternalPackages`, and stop here if it has no data.
+ * an empty one when the file is missing, which lets alumni addresses through
+ * and drops schools only it knows. Keep it in `serverExternalPackages`, and stop
+ * here if it has no data.
  */
 async function requireSchoolList(): Promise<void> {
   if (!(await verify("student@mit.edu")).valid) {
@@ -213,16 +196,16 @@ export async function resolveUniversityEmail(
   await requireSchoolList();
   const result = await verify(normalized);
 
-  if (result.status === "stoplist") {
+  // SWOT marks whole universities as abused to guard JetBrains' free licences, and
+  // that hides its own alumni entries for them. Here a code sent to the address is
+  // proof enough, so only the alumni part still matters.
+  if (
+    result.status === "stoplist" ||
+    (result.status === "abused" && ALUMNI_SUBDOMAIN.test(emailDomain))
+  ) {
     throw new UniversityEmailError(
       "alumni",
       "Alumni and forwarding addresses can't be used. Use your current student or staff email.",
-    );
-  }
-  if (result.status === "abused" && !APPROVED_ABUSED_DOMAINS.has(emailDomain) && university) {
-    throw new UniversityEmailError(
-      "review",
-      `We can't verify ${university.name} addresses automatically yet.`,
     );
   }
   if (!result.valid && !university) {
