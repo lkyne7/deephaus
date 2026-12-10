@@ -1,5 +1,6 @@
 "use client";
 
+import { getDesktopBridge } from "@deephaus/shared";
 import { clearLastAnswers } from "@/lib/client-cache/last-answer";
 
 /** Runtime caches the service worker fills with one account's pages and data (names from @serwist/next). */
@@ -53,6 +54,8 @@ async function deleteMediaManifests(): Promise<void> {
  */
 export async function clearAccountCaches(): Promise<void> {
   clearLastAnswers();
+  // The Dock or taskbar badge is the account's due count; nothing signed out updates it.
+  getDesktopBridge()?.setBadgeCount(0);
   await Promise.all([deleteCaches(isAccountCache), deleteMediaManifests()]);
 }
 

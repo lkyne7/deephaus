@@ -121,3 +121,28 @@ describe("sourceDocToPlainText headings", () => {
     expect(text).toBe("## Glycolysis\n\nGlucose is split.\n\n### Regulation\n\n--- Page 4 ---");
   });
 });
+
+describe("sourceDocToPlainText blocks inside blocks", () => {
+  const p = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
+  const item = (...content: Array<{ type: string; content: object[] }>) => ({ type: "listItem", content });
+
+  it("keeps nested list items and paragraphs apart", () => {
+    const text = sourceDocToPlainText({
+      type: "doc",
+      content: [
+        {
+          type: "bulletList",
+          content: [
+            item(p("Causes"), { type: "orderedList", content: [item(p("Infection")), item(p("Trauma"))] }),
+            item(p("Signs"), p("Fever")),
+          ],
+        },
+        { type: "blockquote", content: [p("First line."), p("Second line.")] },
+        { type: "latexBlock", attrs: { formula: "x^2" } },
+      ],
+    });
+    expect(text).toBe(
+      ["- Causes", "  - Infection", "  - Trauma", "- Signs Fever", "First line. Second line.", "$$x^2$$"].join("\n\n"),
+    );
+  });
+});

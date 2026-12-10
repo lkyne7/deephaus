@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formulaInClozeMode } from "../lib/cloze-segments";
 import { splitMathBlocks, texToSvg } from "../lib/math-svg";
 
 describe("texToSvg", () => {
@@ -37,6 +38,17 @@ describe("texToSvg", () => {
       expect(svg, formula).not.toBeNull();
       expect(svg!.xml, formula).not.toContain("red");
       expect(svg!.xml, formula).not.toContain("merror");
+    }
+  });
+
+  it("draws a blank's hint as it is written, with no backslashes added", () => {
+    const glyphs = (formula: string) =>
+      [...texToSvg(formula)!.xml.matchAll(/data-c="([0-9A-F]+)"/g)]
+        .map((match) => String.fromCodePoint(Number.parseInt(match[1]!, 16)))
+        .join("");
+    for (const hint of ["5% yield", "a_b & #1", "x^2 ~ y", "$5 {set}", "a\\b"]) {
+      const formula = formulaInClozeMode(`k = {{c1::7::${hint}}}`, { mode: "hidden", activeClozeOrd: 1 });
+      expect(glyphs(formula), hint).toContain(`[${hint}]`);
     }
   });
 

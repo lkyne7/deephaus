@@ -8,13 +8,20 @@ vi.mock("react-native", () => ({ AppState: { addEventListener: vi.fn(() => ({ re
 import { utf8StreamDecoder } from "@/lib/create-agent-stream";
 import {
   agentHistory,
+  blankReply,
   classifyChatInput,
   formatElapsed,
+  keepSavedMessages,
   latestAgentMessage,
   pickResumeDeck,
+  replyChips,
   restoreChat,
   serializeChat,
   taskLine,
+  unshownTurns,
+  webOnlyNote,
+  withReplyCard,
+  type AgentMessage,
   type ChatMessage,
   type ChatTask,
 } from "@/lib/create-chat";
@@ -213,5 +220,77 @@ describe("utf8StreamDecoder", () => {
     } finally {
       globalThis.TextDecoder = original;
     }
+  });
+});
+
+describe("a chat that opens late, twice or on another device", () => {
+  const user = (id: string, text: string): ChatMessage => ({ id, role: "user", text, sources: [] });
+  const reply: AgentMessage = {
+    id: "a1",
+    role: "assistant",
+    kind: "agent",
+    status: "running",
+    text: "Here are the first",
+    steps: ["Writing 4 cards"],
+    startedAt: 5,
+    turnId: "turn-1",
+    changes: { edited: 0, added: 4, deleted: 0 },
+  };
+
+  it("never saves over a conversation it could not read", () => {
+    const saved = { version: 1 as const, messages: [user("m1", "old"), user("m2", "older")], tasks: [] };
+    const chat = { version: 1 as const, messages: [user("m3", "new")], tasks: [] };
+    const merged = keepSavedMessages(saved, chat);
+    expect(merged.messages.map((message) => message.id)).toEqual(["m1", "m2", "m3"]);
+    // Saving again doesn't repeat what the first save added.
+    expect(keepSavedMessages(merged, chat).messages.map((message) => message.id)).toEqual(["m1", "m2", "m3"]);
+    expect(keepSavedMessages(null, chat)).toEqual(chat);
+  });
+
+  it("doesn't add a message sent while the chat was opening a second time", () => {
+    const recent = [
+      { id: "turn-2", status: "running" },
+      { id: "turn-1", status: "running" },
+      { id: "turn-0", status: "done" },
+    ];
+    expect(unshownTurns(recent, [user("m1", "hi"), reply]).map((turn) => turn.id)).toEqual(["turn-2"]);
+  });
+
+  it("replays a half-saved reply from nothing", () => {
+    expect(blankReply(reply)).toEqual({
+      id: "a1",
+      role: "assistant",
+      kind: "agent",
+      status: "running",
+      text: "",
+      steps: [],
+      startedAt: 5,
+      turnId: "turn-1",
+    });
+  });
+
+  it("keeps a finished run's job, so its cards can be checked later", () => {
+    const messages: ChatMessage[] = [{ id: "t", role: "assistant", kind: "tasks", taskIds: ["r"] }];
+    const tasks = new Map<string, ChatTask>([
+      ["r", { id: "r", kind: "generation", title: "Notes", status: "ready", cardsAdded: 4, jobId: "job-1", projectId: "deck-1" }],
+    ]);
+    const restored = restoreChat(serializeChat(messages, tasks))!;
+    expect(restored.tasks.get("r")?.jobId).toBe("job-1");
+    expect(restored.resumeJobs).toEqual([]);
+  });
+
+  it("keeps the cards a reply shows, and offers a question's answers", () => {
+    const asked = withReplyCard(reply, {
+      type: "question",
+      question: { question: "Which exam?", options: [{ label: "Step 1" }, { label: "Step 2" }] },
+    })!;
+    expect(replyChips({ ...asked, suggestions: ["Make 10 more"] })).toEqual(["Step 1", "Step 2"]);
+    const proposal = (id: string) => ({ id, cardIds: [id], target: "Card 1", title: "Delete", change: { kind: "delete" as const } });
+    const first = withReplyCard(reply, { type: "review", review: { title: "Fixes", proposals: [proposal("p1")] } })!;
+    const both = withReplyCard(first, { type: "review", review: { title: "More", proposals: [proposal("p2")] } })!;
+    expect(both.review).toMatchObject({ title: "Fixes", proposals: [{ id: "p1" }, { id: "p2" }] });
+    expect(webOnlyNote(both)).toContain("2 suggested changes");
+    expect(webOnlyNote({ ...both, reviewState: { p1: "accepted", p2: "skipped" } })).toBeNull();
+    expect(withReplyCard(reply, { type: "done" })).toBeNull();
   });
 });

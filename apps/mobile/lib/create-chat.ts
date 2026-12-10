@@ -2,6 +2,7 @@ import {
   MAX_CUSTOM_INSTRUCTIONS_CHARS,
   agentChangesText,
   feedbackHistoryNote,
+  type AgentEvent,
   type AgentHistoryTurn,
   type CreateAgentMessage,
   type CreateThreadMessage,
@@ -196,8 +197,11 @@ export function serializeChat(messages: ChatMessage[], tasks: ReadonlyMap<string
       note,
       // A run that ended short can be carried on later, from any device.
       ...(continueJobId ? { continueJobId } : {}),
-      // A run still going is picked up again by its job, on this phone or another device.
-      ...(status === "running" && jobId ? { jobId, ...(projectId ? { projectId } : {}) } : {}),
+      // A run still going is picked up again by its job, on this phone or another
+      // device; a finished one's job finds the cards it made.
+      ...((status === "running" || (kind === "generation" && status === "ready")) && jobId
+        ? { jobId, ...(projectId ? { projectId } : {}) }
+        : {}),
     }));
   return { version: 1, messages: kept, tasks: saved };
 }
@@ -260,6 +264,98 @@ export function restoreChat(
     ];
   });
   return { messages, tasks, resumeTurns, resumeJobs };
+}
+
+/**
+ * A conversation to save over one that couldn't be read when the chat opened
+ * (no connection just then): what was saved stays, with what's new after it.
+ */
+export function keepSavedMessages(saved: unknown, chat: SavedCreateConversation): SavedCreateConversation {
+  const value = saved as Partial<SavedCreateConversation> | null;
+  if (value?.version !== 1 || !Array.isArray(value.messages) || !Array.isArray(value.tasks)) return chat;
+  const messageIds = new Set(chat.messages.map((message) => message.id));
+  const taskIds = new Set(chat.tasks.map((task) => task.id));
+  return {
+    version: 1,
+    messages: [...value.messages.filter((message) => !messageIds.has(message.id)), ...chat.messages].slice(-MAX_SAVED_MESSAGES),
+    tasks: [...value.tasks.filter((task) => !taskIds.has(task.id)), ...chat.tasks],
+  };
+}
+
+/**
+ * Turns still running on the server that the chat doesn't show, oldest first.
+ * `messages` is the chat as it is now: a message sent while it opened is
+ * already in it.
+ */
+export function unshownTurns<T extends { id: string; status: string }>(recent: readonly T[], messages: readonly ChatMessage[]): T[] {
+  const shown = new Set(
+    messages.flatMap((message) =>
+      message.role === "assistant" && message.kind === "agent" && message.turnId ? [message.turnId] : [],
+    ),
+  );
+  return recent.filter((turn) => turn.status === "running" && !shown.has(turn.id)).reverse();
+}
+
+/** A reply about to be replayed from its first event: without this, what was saved of it shows twice. */
+export function blankReply(message: AgentMessage): AgentMessage {
+  return {
+    id: message.id,
+    role: message.role,
+    kind: message.kind,
+    status: message.status,
+    text: "",
+    steps: [],
+    startedAt: message.startedAt,
+    turnId: message.turnId,
+  };
+}
+
+/**
+ * The cards a reply shows under its text (a question's answers, a tick list,
+ * suggested changes, a plan, an exam, sources it added), kept on the message
+ * as the web keeps them. Null for any other event.
+ */
+export function withReplyCard(message: AgentMessage, event: AgentEvent): AgentMessage | null {
+  switch (event.type) {
+    case "question":
+      return { ...message, question: event.question };
+    case "picklist":
+      return { ...message, picklist: event.list, picklistUsed: false };
+    case "review":
+      // Several checks in one reply show as one list.
+      return {
+        ...message,
+        review: message.review
+          ? { title: message.review.title, proposals: [...message.review.proposals, ...event.review.proposals] }
+          : event.review,
+      };
+    case "tasks":
+      return { ...message, tasks: event.tasks };
+    case "exam":
+      return { ...message, exam: event.exam };
+    case "source_added":
+      return { ...message, addedSources: [...(message.addedSources ?? []), event.source] };
+    case "refresh":
+      return { ...message, lasting: true };
+    default:
+      return null;
+  }
+}
+
+/** Tappable replies under the newest reply: a question's answers, else what the assistant suggested. */
+export function replyChips(message: AgentMessage): string[] {
+  return message.question ? message.question.options.map((option) => option.label) : (message.suggestions ?? []);
+}
+
+/** Lists only the web can work through yet, so a reply that says "pick from these" isn't a dead end here. */
+export function webOnlyNote(message: AgentMessage): string | null {
+  const open = (message.review?.proposals ?? []).filter((proposal) => !message.reviewState?.[proposal.id]).length;
+  if (open > 0) return `${open} suggested ${open === 1 ? "change" : "changes"} to accept or skip. Open this deck on the web to go through them.`;
+  if (message.picklist && !message.picklistUsed) {
+    const count = message.picklist.items.length;
+    return `A list of ${count} to pick from. Open this deck on the web to tick them, or say here which ones you want.`;
+  }
+  return null;
 }
 
 /**

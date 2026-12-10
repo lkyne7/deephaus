@@ -103,7 +103,7 @@ export async function runGlobalSearch(
     id: card.id,
     title: cardPreviewText(card) || "Empty card",
     subtitle: card.deck_name,
-    href: `/cards?deck=${encodeURIComponent(card.deck_id)}&q=${encodeURIComponent(trimmed)}`,
+    href: `/cards?deck=${encodeURIComponent(card.deck_id)}&q=${encodeURIComponent(trimmed)}&card=${encodeURIComponent(card.id)}`,
     cardType: card.type,
   }));
 

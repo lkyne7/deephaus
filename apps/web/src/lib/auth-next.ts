@@ -18,3 +18,12 @@ export function safeNextPath(next: string | null | undefined): string | null {
   }
   return next;
 }
+
+/** Set by the middleware on every page request: the path and query asked for. */
+export const REQUEST_PATH_HEADER = "x-dekki-request-path";
+
+/** The sign-in page, returning to `path` afterwards. Home is where sign-in goes anyway. */
+export function signInPath(path: string | null | undefined): string {
+  const next = safeNextPath(path);
+  return next && next !== "/dashboard" ? `/login?next=${encodeURIComponent(next)}` : "/login";
+}

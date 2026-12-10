@@ -416,30 +416,34 @@ const routes: Array<{
       const limit = search.get("limit");
       const offset = search.get("offset");
       const state = search.get("state");
+      const idList = (key: string, max: number) => {
+        const ids = (search.get(key) ?? "")
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean)
+          .slice(0, max);
+        return ids.length > 0 ? ids : undefined;
+      };
+      // Includes the Create page's source, run and single-card filters, as the
+      // server reads them. Left out, a source's cards came back as the whole
+      // deck, and "Select all" over one source selected (then deleted) it all.
       const scope = {
         deck_id: search.get("deck_id") ?? undefined,
         tag: search.get("tag") ?? undefined,
         q: search.get("q") ?? undefined,
         state: state === "active" || state === "suspended" ? state : undefined,
+        source_id: search.get("source_id") ?? undefined,
+        job_ids: idList("job_ids", 50),
+        card_ids: idList("card_ids", 200),
       } as const;
       // "Select all" wants every matching card's id, not a page of cards.
       if (search.get("select_all") === "1") {
         return json(await browseLocalCardTargets(getPowerSync(), scope));
       }
-      // The Cards page's sort and the Create page's source and run filters,
-      // as the server reads them. Left out, a sorted list came back in deck
-      // order and a source's cards came back as the whole deck.
-      const jobIds = (search.get("job_ids") ?? "")
-        .split(",")
-        .map((id) => id.trim())
-        .filter(Boolean)
-        .slice(0, 50);
       return json(
         await browseLocalCards(getPowerSync(), {
           ...scope,
           sort: search.get("sort") ?? undefined,
-          source_id: search.get("source_id") ?? undefined,
-          job_ids: jobIds.length > 0 ? jobIds : undefined,
           limit: limit ? Number.parseInt(limit, 10) : undefined,
           offset: offset ? Number.parseInt(offset, 10) : undefined,
           filters: search.get("filters") === "1",

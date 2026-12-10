@@ -17,6 +17,7 @@ function makeChain(result: QueryResult, onUpdate?: (payload: unknown) => void) {
     "eq",
     "neq",
     "in",
+    "not",
     "order",
     "update",
     "delete",
@@ -129,7 +130,11 @@ describe("deleteSourcePreservingCards", () => {
     expect(cardUpdates.some((u) => (u as { source_chunk_id: null }).source_chunk_id === null)).toBe(
       true,
     );
-    expect(jobUpdates.some((u) => (u as { source_id: string }).source_id === "src-2")).toBe(true);
+    // A run still going is stopped first, and no run can be continued over another source's sections.
+    expect(jobUpdates).toEqual([
+      { cancel_requested_at: expect.any(String) },
+      { source_id: "src-2", unfinished_chunks: null },
+    ]);
     expect(deletedSource).toBe(true);
     expect(invalidateCachedSourceDocument).toHaveBeenCalledWith("src-1");
   });

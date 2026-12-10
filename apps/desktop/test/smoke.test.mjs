@@ -33,14 +33,14 @@ after(async () => {
   for (const dir of userDataDirs) rmSync(dir, { recursive: true, force: true });
 });
 
-async function launch(extraEnv = {}) {
+async function launch(extraEnv = {}, extraArgs = []) {
   const userData = mkdtempSync(path.join(tmpdir(), "deephaus-desktop-"));
   userDataDirs.push(userData);
   // Some hosts (VS Code, agent harnesses) export ELECTRON_RUN_AS_NODE, which
   // would turn the binary into plain Node and skip the Electron runtime.
   const { ELECTRON_RUN_AS_NODE: _ignored, ...baseEnv } = process.env;
   const app = await electron.launch({
-    args: [root],
+    args: [root, ...extraArgs],
     env: {
       ...baseEnv,
       APP_VARIANT: "development",
@@ -155,6 +155,55 @@ test("menu navigation reaches the page through the bridge", async () => {
     });
     await page.waitForFunction(() => window.__paths.length === 1);
     assert.deepEqual(await page.evaluate(() => window.__paths), ["/decks/abc"]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("New Deck in the menu starts a new deck, also from a page that does not listen for it", async () => {
+  const { app, page } = await launch();
+  try {
+    await page.waitForSelector("#app");
+    await app.evaluate(({ Menu }) => {
+      const file = Menu.getApplicationMenu().items.find((item) => item.label === "File");
+      file.submenu.items.find((item) => item.label === "New Deck").click();
+    });
+    // Plain /create reopens the last deck.
+    await page.waitForURL("**/create?new=1", { timeout: 5000 });
+  } finally {
+    await app.close();
+  }
+});
+
+test(
+  "bringing back a window whose page crashed loads the app again",
+  { skip: process.platform !== "darwin" },
+  async () => {
+    const { app, page } = await launch();
+    try {
+      await page.waitForSelector("#app");
+      // Reported, not real: Playwright ends the test when a page it drives crashes.
+      const reloaded = await app.evaluate(async ({ app: electronApp, BrowserWindow }) => {
+        const { webContents } = BrowserWindow.getAllWindows()[0];
+        webContents.isCrashed = () => true;
+        const loaded = new Promise((resolve) => {
+          webContents.once("did-finish-load", () => resolve(true));
+          setTimeout(() => resolve(false), 3000);
+        });
+        electronApp.emit("activate");
+        return loaded;
+      });
+      assert.equal(reloaded, true);
+    } finally {
+      await app.close();
+    }
+  },
+);
+
+test("a first launch from a link that leads nowhere still opens the app", async () => {
+  const { app, page } = await launch({}, ["deephaus-desktop-dev://auth/callback"]);
+  try {
+    await page.waitForSelector("#app", { timeout: 10_000 });
   } finally {
     await app.close();
   }

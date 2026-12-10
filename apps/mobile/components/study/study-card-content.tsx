@@ -63,7 +63,7 @@ export function StudyCardContent({
         {revealed && (card.back || card.extra) ? (
           <>
             <View style={styles.answerDivider} />
-            <RichCardContent content={card.back ?? card.extra} studyView fontScale={fontScale} />
+            <RichCardContent content={card.back || card.extra} studyView fontScale={fontScale} />
           </>
         ) : null}
       </>

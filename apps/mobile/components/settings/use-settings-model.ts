@@ -87,6 +87,9 @@ export function useSettingsModel() {
   // show this device's copy and are locked, with this line saying why.
   const [studyDefaultsNotice, setStudyDefaultsNotice] = useState<string | null>(null);
   const fsrsLoaded = useRef(false);
+  // Study defaults changed but not saved: a refresh (also the one after
+  // Optimize) must not put the saved values back over them.
+  const fsrsDirtyRef = useRef(false);
   const online = useOnline();
   const [savingFsrs, setSavingFsrs] = useState(false);
   const [fsrsSaveError, setFsrsSaveError] = useState<string | null>(null);
@@ -116,20 +119,22 @@ export function useSettingsModel() {
       api.getFsrsSettings(),
       api.getProfile(),
     ]);
-    setStats(statsResult.status === "fulfilled" ? statsResult.value : null);
+    // A failed refresh keeps what is shown.
+    if (statsResult.status === "fulfilled") setStats(statsResult.value);
     if (fsrsResult.status === "fulfilled") {
       const nextFsrs = fsrsResult.value;
       fsrsLoaded.current = true;
       setStudyDefaultsNotice(null);
       setGlobalFsrs(nextFsrs);
       setSavedGlobalFsrs(nextFsrs);
-      setRetentionPct(Math.round(nextFsrs.desiredRetention * 100));
-      setNewCardsPerDay(nextFsrs.newCardsPerDay);
-      setDayStartHour(nextFsrs.dayStartHour ?? 4);
-      setEasyDays(parseEasyDays(nextFsrs.easyDays));
-      setReviewOrder(savedReviewOrder(nextFsrs));
+      if (!fsrsDirtyRef.current) {
+        setRetentionPct(Math.round(nextFsrs.desiredRetention * 100));
+        setNewCardsPerDay(nextFsrs.newCardsPerDay);
+        setDayStartHour(nextFsrs.dayStartHour ?? 4);
+        setEasyDays(parseEasyDays(nextFsrs.easyDays));
+        setReviewOrder(savedReviewOrder(nextFsrs));
+      }
     } else {
-      setGlobalFsrs(null);
       // Nothing loaded this visit: the fields still hold factory defaults.
       // Show what this device last synced instead, and keep them locked, so
       // nobody takes 90% / 10 / 4 AM for their settings or edits what can't
@@ -160,8 +165,6 @@ export function useSettingsModel() {
       setProfile(nextProfile);
       setFullName(nextProfile.full_name);
       setUsername(nextProfile.username);
-    } else {
-      setProfile(null);
     }
     setLoading(false);
   }, []);
@@ -232,6 +235,7 @@ export function useSettingsModel() {
       (savedGlobalFsrs.dayStartHour ?? 4) !== dayStartHour ||
       JSON.stringify(parseEasyDays(savedGlobalFsrs.easyDays)) !== JSON.stringify(easyDays) ||
       JSON.stringify(savedReviewOrder(savedGlobalFsrs)) !== JSON.stringify(reviewOrder));
+  fsrsDirtyRef.current = globalFsrsDirty;
 
   const handleSaveGlobalFsrs = useCallback(async () => {
     if (!easyDays.includes("normal")) return;

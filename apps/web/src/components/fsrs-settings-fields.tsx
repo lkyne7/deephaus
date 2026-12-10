@@ -31,7 +31,7 @@ export function FsrsSettingsFields({
   const readOnly = disabled || inheritedFromGlobal;
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: compact ? 16 : 24 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))", gap: compact ? 16 : 24 }}>
       <div>
         <label
           htmlFor={`${idPrefix}-retention`}

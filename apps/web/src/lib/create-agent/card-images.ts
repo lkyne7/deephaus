@@ -231,7 +231,7 @@ type CommonsPage = {
 export function htmlToText(value: unknown): string {
   if (typeof value !== "string") return "";
   return value
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[a-z/!][^>]*>/gi, " ")
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&quot;/g, "\"")

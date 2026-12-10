@@ -19,6 +19,7 @@ export default async function LoginPage({
   if (user) {
     redirect(safeNext ?? (isOnboardingCompleted(user) ? "/dashboard" : "/onboarding"));
   }
-  // /auth/callback sends a sign-in link that could not be used here.
-  return <AuthForm mode="login" next={safeNext ?? undefined} linkFailed={error === "link"} />;
+  // /auth/callback and the desktop app send a sign-in that could not be finished here.
+  const failure = error === "link" || error === "auth" ? error : undefined;
+  return <AuthForm mode="login" next={safeNext ?? undefined} failure={failure} />;
 }

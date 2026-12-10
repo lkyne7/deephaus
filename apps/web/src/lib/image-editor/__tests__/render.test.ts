@@ -2,7 +2,7 @@
 import { getCardEditorExtensions } from "@deephaus/rich-text";
 import { Editor } from "@tiptap/core";
 import { expect, it } from "vitest";
-import { encodingsFor } from "../render";
+import { encodeForUpload, encodingsFor } from "../render";
 import { replaceEditedImage } from "../replace-image";
 
 const image = (src: string) => ({ type: "image", attrs: { src, displayWidth: 60, aspectRatio: 1.5 } });
@@ -32,4 +32,16 @@ it("says so when the picture has been deleted", () => {
   const editor = editorWith({ type: "paragraph" });
   expect(() => replaceEditedImage(editor, { src: "https://x.test/heart.png", pos: 40 }, "https://x.test/e.png")).toThrow(/no longer/);
   editor.destroy();
+});
+
+it("sends a cut-out that is too big as a PNG in a smaller format", async () => {
+  const sizes: Record<string, number> = { "image/png": 9_700_000, "image/webp": 500_000 };
+  const canvas = (png: number) =>
+    ({
+      toBlob: (done: (blob: Blob) => void, type: string) =>
+        done(new Blob([new Uint8Array(type === "image/png" ? png : sizes[type]!)], { type })),
+    }) as unknown as HTMLCanvasElement;
+  const big = await encodeForUpload(canvas(sizes["image/png"]!), "page-3-figure");
+  expect([big.name, big.type]).toEqual(["page-3-figure.webp", "image/webp"]);
+  expect((await encodeForUpload(canvas(1_000), "page-3-figure")).name).toBe("page-3-figure.png");
 });

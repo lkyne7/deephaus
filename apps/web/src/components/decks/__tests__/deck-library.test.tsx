@@ -116,3 +116,14 @@ it("switches to the bulk bar and panel when a second deck is ticked", async () =
   // One of them is published, so merging is off the table.
   expect(panel?.textContent).toContain("can't be merged");
 });
+
+it("opens a linked deck once a fresh list has it, not the first deck of the old list", async () => {
+  const other = { ...deck, deck_id: "new", name: "Just imported" };
+  const heading = () => host.querySelector("aside h2")?.textContent ?? "";
+  window.history.replaceState(null, "", "/decks?deck=new");
+  await render({ decks: [deck], selectedId: "new", awaitingSelected: true, syncUrl: true });
+  expect(window.location.search).toBe("?deck=new");
+  await render({ decks: [deck, other], selectedId: "new", awaitingSelected: false, syncUrl: true });
+  expect(heading()).toContain("Just imported");
+  expect(window.location.search).toBe("?deck=new");
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { computeHeatmapStats, formatDailyAverage } from "@deephaus/shared";
 import { useChartTip } from "@/components/insights/insights-charts";
 import { LoadErrorState } from "@/components/ui/load-error-state";
@@ -42,6 +42,16 @@ export function ActivityHeatmap({ deckId }: { deckId: string | null }) {
     [data, year, todayKey],
   );
 
+  // On a narrow page the year scrolls sideways: open it on today.
+  const heatRef = useRef<HTMLDivElement>(null);
+  const loaded = Boolean(data);
+  useEffect(() => {
+    const heat = heatRef.current;
+    if (!heat) return;
+    const today = heat.querySelector<HTMLElement>(".is-today");
+    heat.scrollLeft = today ? today.offsetLeft - heat.clientWidth * 0.75 : 0;
+  }, [loaded, year]);
+
   function onPointerOver(event: PointerEvent<HTMLDivElement>) {
     const cell = (event.target as HTMLElement).closest<HTMLElement>("[data-value]");
     if (cell) show(cell, cell.dataset.value ?? "", cell.dataset.day ?? "");
@@ -80,7 +90,7 @@ export function ActivityHeatmap({ deckId }: { deckId: string | null }) {
         <SkeletonBar height={126} radius={8} style={{ margin: "32px 0 40px" }} />
       ) : (
         <>
-          <div className={`dh-heat${isLoading ? " is-loading" : ""}`} style={{ "--weeks": weeks.length } as React.CSSProperties}>
+          <div ref={heatRef} className={`dh-heat${isLoading ? " is-loading" : ""}`} style={{ "--weeks": weeks.length } as React.CSSProperties}>
             <span />
             <div className="dh-heat__months" aria-hidden>
               {ticks.map((tick) => (

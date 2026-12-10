@@ -61,6 +61,7 @@ import { offlineData } from "@/lib/offline-data";
 import { posthog } from "@/lib/posthog";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
+import { PICK_IMAGES } from "@/lib/upload-media";
 import { useOnline } from "@/lib/use-online";
 
 type Step = "goal" | "minutes" | "source" | "writing";
@@ -101,7 +102,8 @@ export default function OnboardingScreen() {
   const [linkOpen, setLinkOpen] = useState(false);
   const [deck, setDeck] = useState<{ id: string; title: string } | null>(null);
   const [taskId, setTaskId] = useState<string | null>(null);
-  const savedAnswers = useRef(false);
+  // The answers last saved, so going back to change one saves again.
+  const savedAnswers = useRef<string | null>(null);
 
   const chosenGoal = goal ?? "curious";
   const withDate = goal != null && goalHasDate(goal);
@@ -154,8 +156,10 @@ export default function OnboardingScreen() {
    * to. Best effort: a failed save mustn't keep anyone out of the app, and
    * Settings can change the limit later.
    */
-  async function saveAnswers(skipped: boolean) {
-    if (savedAnswers.current) return;
+  async function saveAnswers(skipped: boolean, minutes: number) {
+    const answers = JSON.stringify([chosenGoal, minutes, examDate]);
+    if (savedAnswers.current === answers) return;
+    const first = savedAnswers.current === null;
     setSaving(true);
     try {
       await Promise.allSettled([
@@ -164,7 +168,8 @@ export default function OnboardingScreen() {
         }),
         api.updateFsrsSettings({ newCardsPerDay: newCardsForMinutes(minutes) }),
       ]);
-      savedAnswers.current = true;
+      savedAnswers.current = answers;
+      if (!first) return;
       posthog.capture(ONBOARDING_EVENTS.completed, {
         goal: chosenGoal,
         minutes,
@@ -191,8 +196,9 @@ export default function OnboardingScreen() {
   async function answerMinutes(skipped: boolean) {
     if (skipped) posthog.capture(ONBOARDING_EVENTS.skipped, { step: "minutes", platform: PLATFORM });
     else posthog.capture(ONBOARDING_EVENTS.answered, { step: "minutes", minutes, platform: PLATFORM });
-    if (skipped) setMinutes(DEFAULT_ONBOARDING_MINUTES);
-    await saveAnswers(skipped);
+    const chosen = skipped ? DEFAULT_ONBOARDING_MINUTES : minutes;
+    setMinutes(chosen);
+    await saveAnswers(skipped, chosen);
     setStep("source");
   }
 
@@ -206,7 +212,7 @@ export default function OnboardingScreen() {
       void answerMinutes(true);
     } else {
       posthog.capture(ONBOARDING_EVENTS.skipped, { step, platform: PLATFORM });
-      void saveAnswers(true).finally(() => router.replace("/home"));
+      void saveAnswers(true, minutes).finally(() => router.replace("/home"));
     }
   }
 
@@ -276,7 +282,7 @@ export default function OnboardingScreen() {
   }
 
   async function choosePhoto() {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.9 });
+    const result = await ImagePicker.launchImageLibraryAsync({ ...PICK_IMAGES, quality: 0.9 });
     const photo = result.canceled ? null : result.assets[0];
     if (!photo) return;
     const name = photo.fileName ?? `Photo-${Date.now()}.jpg`;

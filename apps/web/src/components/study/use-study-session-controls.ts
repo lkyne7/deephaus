@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { STUDY_ACTION_SHORTCUTS, STUDY_GRADES, type StudyGradeId } from "@/components/study-review-chrome";
 import type { StudyPanelMode } from "@/components/study/study-chrome";
 import {
@@ -58,6 +58,9 @@ export function useStudyPanel(cardKey: string | undefined): StudyPanelState {
 
 /** Typing, and anything that marks its keys as its own, is left alone. */
 export function ignoresStudyShortcuts(target: EventTarget | null): boolean {
+  // A dialog over the card (Flag this card, the picture editor) has the keys to
+  // itself: Enter on its button must not grade the card behind it.
+  if (document.querySelector('[aria-modal="true"]')) return true;
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return (
@@ -67,6 +70,29 @@ export function ignoresStudyShortcuts(target: EventTarget | null): boolean {
     target.isContentEditable ||
     target.closest('[data-study-keys="ignore"]') !== null
   );
+}
+
+/**
+ * Whether the focused control was reached with Tab. A button keeps focus after
+ * a mouse click too, and there Space and Enter still belong to the card.
+ */
+function useFocusFromTab() {
+  const fromTab = useRef(false);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) fromTab.current = true;
+    };
+    const onPointer = () => {
+      fromTab.current = false;
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPointer, true);
+    };
+  }, []);
+  return fromTab;
 }
 
 /**
@@ -104,6 +130,7 @@ export function useStudyShortcuts({
   textScaleIndex: number;
   onTextScaleChange: (index: number) => void;
 }) {
+  const focusFromTab = useFocusFromTab();
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (ignoresStudyShortcuts(event.target)) return;
@@ -130,6 +157,8 @@ export function useStudyShortcuts({
       // Enter on a focused card link opens the link, as anywhere else.
       if (key === "Enter" && event.target instanceof Element && event.target.closest("a[href]")) return;
       if (key === " " || key === "Enter") {
+        // A button reached with Tab answers for itself (Again, Undo, Hint).
+        if (focusFromTab.current && event.target instanceof Element && event.target.closest("button")) return;
         event.preventDefault();
         if (!revealed) onReveal();
         else if (!gradingBlocked) onGrade("good");
@@ -172,6 +201,7 @@ export function useStudyShortcuts({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
+    focusFromTab,
     gradingBlocked,
     onGrade,
     onRedo,

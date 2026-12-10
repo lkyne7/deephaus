@@ -24,6 +24,13 @@ describe("clearAccountCaches", () => {
     expect(deleted.sort()).toEqual(["deephaus-media-user-1", "pages", "pages-rsc"]);
   });
 
+  it("clears the desktop app's due count", async () => {
+    const setBadgeCount = vi.fn();
+    vi.stubGlobal("deephausDesktop", { setBadgeCount });
+    await clearAccountCaches();
+    expect(setBadgeCount).toHaveBeenCalledWith(0);
+  });
+
   it("does nothing, quietly, where Cache Storage is missing or refuses", async () => {
     await expect(clearAccountCaches()).resolves.toBeUndefined();
     vi.stubGlobal("caches", { keys: async () => { throw new Error("SecurityError"); } });

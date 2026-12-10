@@ -181,6 +181,20 @@ describe("GET /auth/callback", () => {
     expect(nothing.headers.get("location")).toBe("https://app.test/login?error=link");
   });
 
+  it("tells a cancelled Google or Apple sign-in apart from a dead email link", async () => {
+    const cancelled = await GET(
+      new NextRequest(
+        "https://app.test/auth/callback?next=%2Fdecks&error=access_denied&error_description=The+user+denied+access",
+      ),
+    );
+    expect(cancelled.headers.get("location")).toBe("https://app.test/login?error=auth&next=%2Fdecks");
+
+    const expired = await GET(
+      new NextRequest("https://app.test/auth/callback?error=access_denied&error_code=otp_expired"),
+    );
+    expect(expired.headers.get("location")).toBe("https://app.test/login?error=link");
+  });
+
   it("still signs the user in when analytics delivery fails", async () => {
     exchangeCodeForSession.mockResolvedValue({ data: { user: newGoogleUser }, error: null });
     flush.mockRejectedValue(new Error("network"));

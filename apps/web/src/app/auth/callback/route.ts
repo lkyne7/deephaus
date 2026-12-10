@@ -31,8 +31,12 @@ export async function GET(request: NextRequest) {
     // The sign-in page says what happened and offers a new code; the landing
     // page showed nothing. `next` is kept so the retry ends up where the link would have.
     const requested = safeNextPath(searchParams.get("next"));
+    // Google or Apple sign-in that was cancelled or refused comes back with an
+    // error and no code. An email link Supabase refused does too, marked `otp_…`.
+    const providerRefused =
+      !code && !tokenHash && searchParams.has("error") && !searchParams.get("error_code")?.startsWith("otp_");
     return NextResponse.redirect(
-      `${origin}/login?error=link${requested ? `&next=${encodeURIComponent(requested)}` : ""}`,
+      `${origin}/login?error=${providerRefused ? "auth" : "link"}${requested ? `&next=${encodeURIComponent(requested)}` : ""}`,
     );
   };
 

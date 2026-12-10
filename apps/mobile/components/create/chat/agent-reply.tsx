@@ -1,4 +1,4 @@
-import { agentChangesText, pastTenseStep, summarizeSteps, type ReplyRating } from "@deephaus/shared";
+import { agentChangesText, cutShortStep, endedMidStep, pastTenseStep, summarizeSteps, type ReplyRating } from "@deephaus/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ChatText } from "@/components/create/chat/chat-text";
@@ -6,7 +6,7 @@ import { ReplySources } from "@/components/create/chat/reply-sources";
 import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { copyText } from "@/lib/clipboard";
-import type { AgentMessage } from "@/lib/create-chat";
+import { replyChips, webOnlyNote, type AgentMessage } from "@/lib/create-chat";
 import { haptics } from "@/lib/haptics";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
@@ -52,7 +52,20 @@ function Thinking({ styles, colors }: { styles: Styles; colors: ThemeColors }) {
  * The steps a reply took, as one line like Claude's: what it's doing now
  * while it works, then a summary that opens into the full list.
  */
-function AgentSteps({ steps, running, styles, colors }: { steps: string[]; running: boolean; styles: Styles; colors: ThemeColors }) {
+function AgentSteps({
+  steps,
+  running,
+  cutShort,
+  styles,
+  colors,
+}: {
+  steps: string[];
+  running: boolean;
+  /** The reply ended before its last step did. */
+  cutShort: boolean;
+  styles: Styles;
+  colors: ThemeColors;
+}) {
   const [open, setOpen] = useState(false);
   const pulse = usePulse();
   if (steps.length === 0) return null;
@@ -82,7 +95,7 @@ function AgentSteps({ steps, running, styles, colors }: { steps: string[]; runni
         hitSlop={6}
       >
         <Text style={styles.stepsText} numberOfLines={open ? undefined : 1}>
-          {summarizeSteps(steps)}
+          {summarizeSteps(steps, { cutShort })}
         </Text>
         <Icon
           name="arrowDown"
@@ -96,7 +109,9 @@ function AgentSteps({ steps, running, styles, colors }: { steps: string[]; runni
           {steps.map((step, i) => (
             <View key={i} style={styles.stepRow}>
               <View style={styles.stepDot} />
-              <Text style={styles.stepText}>{pastTenseStep(step)}</Text>
+              <Text style={styles.stepText}>
+                {cutShort && i === steps.length - 1 ? cutShortStep(step) : pastTenseStep(step)}
+              </Text>
             </View>
           ))}
         </View>
@@ -314,11 +329,18 @@ export function AgentReply({
   const running = message.status === "running";
   const changes = agentChangesText(message.changes);
   const text = message.text.trim();
-  const suggestions = latest && !busy && message.status === "done" ? (message.suggestions ?? []) : [];
+  const suggestions = latest && !busy && message.status === "done" ? replyChips(message) : [];
+  const elsewhere = running ? null : webOnlyNote(message);
 
   return (
     <View style={styles.reply}>
-      <AgentSteps steps={message.steps} running={running && !text} styles={styles} colors={colors} />
+      <AgentSteps
+        steps={message.steps}
+        running={running && !text}
+        cutShort={endedMidStep(message)}
+        styles={styles}
+        colors={colors}
+      />
       {running && !text && message.steps.length === 0 ? <Thinking styles={styles} colors={colors} /> : null}
       {text ? <ChatText text={message.text} /> : null}
       {!running ? <ReplySources sources={message.sources} /> : null}
@@ -348,6 +370,7 @@ export function AgentReply({
           ) : null}
         </View>
       ) : null}
+      {elsewhere ? <Text style={styles.muted}>{elsewhere}</Text> : null}
       {message.outline && !running ? (
         <OutlineChecklist message={message} busy={busy} onGenerate={onGenerateOutline} styles={styles} colors={colors} />
       ) : null}

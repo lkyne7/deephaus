@@ -33,7 +33,8 @@ type Props = {
 export function SendFeedbackDialog({ open, onClose, initialKind = "bug" }: Props) {
   const pathname = usePathname();
   const fileRef = useRef<HTMLInputElement>(null);
-  // One id per report, kept across retries so it is never filed twice.
+  // One id per report, kept across retries so it is never filed twice. A changed
+  // report gets a new one: the server drops a second send under an id it has.
   const idRef = useRef<string | null>(null);
   const [kind, setKind] = useState<FeedbackKind>(initialKind);
   const [message, setMessage] = useState("");
@@ -52,6 +53,10 @@ export function SendFeedbackDialog({ open, onClose, initialKind = "bug" }: Props
     // Only as it opens: typing must not switch the kind back.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialKind]);
+
+  useEffect(() => {
+    idRef.current = null;
+  }, [kind, message, shots]);
 
   const close = useCallback(() => {
     if (sending) return;

@@ -130,11 +130,13 @@ function ReminderOffer() {
         return;
       }
       const minute = timeToMinute(time);
-      await apiFetch(REMINDER_SETTINGS_KEY, {
+      const res = await apiFetch(REMINDER_SETTINGS_KEY, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ enabled: true, daily_reviews: true, ...(minute != null ? { daily_time: minute } : {}) }),
       });
+      // Said to be on, they would come at the default time, or not at all.
+      if (!res.ok) throw new Error("Your reminder time could not be saved. Try again.");
       setState("on");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Reminders could not be turned on.");

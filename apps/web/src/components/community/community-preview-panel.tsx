@@ -263,7 +263,7 @@ export function CommunityPreviewPanel({
 
   return (
     <aside className="dh-panel dh-panel--float dh-bench-panel dh-community-panel" aria-label="Deck preview">
-      <div className="dh-panel__head dh-bench-panel__head">
+      <div className="dh-panel__head dh-bench-panel__head dh-community-panel__head">
         {subject ? <span className="dh-pill">{subject}</span> : null}
         <RelationPill relation={relation} />
         <span className="dh-spacer" />
@@ -271,13 +271,20 @@ export function CommunityPreviewPanel({
           href={`/shared/${deck.id}`}
           className="btn btn-ghost btn-sm"
           title="What's new, suggestions, discussions and the people who keep it up"
+          aria-label="Deck page"
         >
           <i className="ri-team-line" aria-hidden />
-          Deck page
+          <span className="dh-community-panel__action">Deck page</span>
         </Link>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void copyLink()}>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          aria-label={copied ? "Copied" : "Copy link"}
+          title={copied ? "Copied" : "Copy link"}
+          onClick={() => void copyLink()}
+        >
           <i className={copied ? "ri-check-line" : "ri-link"} aria-hidden />
-          {copied ? "Copied" : "Copy link"}
+          <span className="dh-community-panel__action dh-community-panel__action--copy">{copied ? "Copied" : "Copy link"}</span>
         </button>
         <BenchPanelClose />
       </div>

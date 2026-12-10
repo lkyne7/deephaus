@@ -234,3 +234,75 @@ describe("text that opens a line with >", () => {
     expect(richTextToMarkdown(json)).toBe(stored);
   });
 });
+
+describe("what the editor holds, saved and read back", () => {
+  type Mark = { type: string; attrs?: Record<string, unknown> };
+  type Node = { type: string; text?: string; attrs?: Record<string, unknown>; marks?: Mark[]; content?: Node[] };
+  const t = (text: string, ...marks: string[]): Node => ({
+    type: "text",
+    text,
+    ...(marks.length ? { marks: marks.map((type) => (type === "cloze" ? { type, attrs: { id: "c1" } } : { type })) } : {}),
+  });
+  const p = (...content: Node[]): Node => ({ type: "paragraph", content });
+  const li = (...content: Node[]): Node => ({ type: "listItem", content });
+  const doc = (...content: Node[]): Node => ({ type: "doc", content });
+  const save = (...content: Node[]) => richTextToMarkdown(doc(...content));
+  const html = (markdown: string) => richTextToHtml(markdownToRichTextJson(markdown));
+
+  it("keeps nested lists nested and a second paragraph in its item", () => {
+    const nested = { type: "bulletList", content: [li(p(t("b"))), li(p(t("c")))] };
+    const stored = save({ type: "bulletList", content: [li(p(t("a")), nested), li(p(t("d")), p(t("e")))] });
+    expect(stored).toBe("- a\n  - b\n  - c\n- d\n\n  e");
+    expect(html(stored)).toBe(
+      "<ul><li><p>a</p><ul><li><p>b</p></li><li><p>c</p></li></ul></li><li><p>d</p><p>e</p></li></ul>",
+    );
+    expect(richTextToMarkdown(markdownToRichTextJson(stored))).toBe(stored);
+  });
+
+  it("keeps the number a list starts from", () => {
+    const stored = save({ type: "orderedList", attrs: { start: 1914 }, content: [li(p(t("War begins")))] });
+    expect(stored).toBe("1914. War begins");
+    expect(html(stored)).toBe('<ol start="1914"><li><p>War begins</p></li></ol>');
+  });
+
+  it.each([
+    "# of cells",
+    "- 5 degrees",
+    "+ charge",
+    "* note",
+    "1914. War begins",
+    "---",
+    "2*3*4 = 24",
+    "__init__ and _x_",
+    "f[x](y)",
+    "$x and $y",
+    "\\(x\\) is maths",
+    "a `b` c",
+  ])("keeps typed %j as text", (text) => {
+    const stored = save(p(t(text)));
+    expect(markdownToRichTextJson(stored)).toEqual(doc(p(t(text))));
+    expect(richTextToMarkdown(markdownToRichTextJson(stored))).toBe(stored);
+  });
+
+  it("keeps an escaped character escaped when the card is edited", () => {
+    for (const stored of ["2\\*3\\*4", "\\$x and \\$y", "1914\\. War"]) {
+      expect(richTextToMarkdown(markdownToRichTextJson(stored))).toBe(stored);
+    }
+  });
+
+  it("reads bold back whatever it sits against", () => {
+    expect(save(p(t("bold ", "bold"), t("after")))).toBe("**bold** after");
+    expect(html(save(p(t("a"), t("(b)", "bold"), t("c"))))).toBe("<p>a<strong>(b)</strong>c</p>");
+    // A bold sentence with a deletion in it.
+    const stored = save(p(t("The ", "bold"), t("heart", "bold", "cloze"), t(" pumps", "bold")));
+    expect(stored).toBe("**The** {{c1::**heart**}} **pumps**");
+    expect(html(stored)).not.toContain("*");
+  });
+
+  it("keeps `::` in an answer out of the hint", () => {
+    const stored = save(p(t("std::vector", "cloze")));
+    const [node] = markdownToRichTextJson(stored).content![0]!.content!;
+    expect(node!.text).toBe("std::vector");
+    expect(node!.marks![0]!.attrs!.hint).toBeNull();
+  });
+});

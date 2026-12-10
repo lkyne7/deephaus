@@ -79,6 +79,11 @@
     "react-native-worklets": "0.10.1",
     "tus-js-client": "^4.3.1"
   },
+  "reanimated": {
+    "staticFeatureFlags": {
+      "FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS": false
+    }
+  },
   "devDependencies": {
     "@babel/core": "^7.27.4",
     "@types/node": "^22.15.30",

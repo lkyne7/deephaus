@@ -374,6 +374,8 @@ function AccountBackgroundTasks({
     new Map(),
   );
   const storageLoadedRef = useRef(false);
+  /** Runs over a topic: one piece, so a stopped one leaves nothing to continue. */
+  const topicRuns = useRef(new Set<string>());
   const resumedTasksRef = useRef<Set<string>>(new Set());
   const restoredTaskIdsRef = useRef<Set<string>>(new Set());
 
@@ -1067,6 +1069,7 @@ function AccountBackgroundTasks({
       meta?: GenerationTaskMeta,
     ) => {
       const taskId = createTaskId();
+      topicRuns.current.add(taskId);
       appendTask({
         id: taskId,
         kind: "generation",
@@ -1147,7 +1150,7 @@ function AccountBackgroundTasks({
       const jobId = current?.jobId;
       if (!jobId) return;
       // Stopping the current job also stops the sources still queued after it.
-      const result = (await api.cancelJob(jobId)) as { card_count?: number } | undefined;
+      const result = await api.cancelJob(jobId);
       stopPolling(taskId);
       updateTask(taskId, {
         status: "ready",
@@ -1159,7 +1162,7 @@ function AccountBackgroundTasks({
             : (current?.cardsAdded ?? 0),
         stopped: true,
         // The sections it had not reached can be written later.
-        continueJobId: jobId,
+        continueJobId: result?.nothing_left || topicRuns.current.has(taskId) ? undefined : jobId,
         error: null,
       });
     },

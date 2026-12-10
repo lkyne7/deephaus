@@ -84,8 +84,9 @@ export function ExplainPanel({
   const autoKind = useRef<CardExplainKind | null>(requestedKind);
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  // Follows replies while you're at the bottom; scroll up and it stays put.
-  const { atBottom, scrollToBottom } = useStickToBottom(bodyRef);
+  // An explanation opens at its start. Replies are followed while you're at the
+  // bottom; scroll up and it stays put.
+  const { atBottom, scrollToBottom, scrollToTop } = useStickToBottom(bodyRef, { startAtTop: true });
 
   const write = useCallback(
     async (rewrite = false) => {
@@ -111,6 +112,7 @@ export function ExplainPanel({
 
   useEffect(() => {
     let cancelled = false;
+    scrollToTop();
     setState(null);
     setError(null);
     setPhase("reading");
@@ -523,7 +525,7 @@ export function ExplainPanel({
             </div>
           </>
         ) : null}
-        <ChatJumpButton visible={!atBottom} onClick={() => scrollToBottom()} />
+        <ChatJumpButton visible={!atBottom && (threadLength > 0 || asked != null)} onClick={() => scrollToBottom()} />
       </div>
 
       {!busy && explanation ? (

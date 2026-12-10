@@ -39,7 +39,7 @@ export function installMenu(config: DesktopConfig, handlers: MenuHandlers): void
   const fileMenu: MenuItemConstructorOptions = {
     label: "File",
     submenu: [
-      { label: "New Deck", accelerator: "CmdOrCtrl+N", click: () => handlers.navigate("/create") },
+      { label: "New Deck", accelerator: "CmdOrCtrl+N", click: () => handlers.navigate("/create?new=1") },
       { label: "Import…", accelerator: "CmdOrCtrl+Shift+I", click: () => handlers.navigate("/create/import") },
       { type: "separator" },
       ...(isMac

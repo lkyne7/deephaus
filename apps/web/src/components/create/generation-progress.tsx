@@ -89,7 +89,8 @@ export function GenerationProgress({
   title: string;
   /** Fronts of the newest cards this run saved, newest first. */
   previews?: string[];
-  onStop?: () => void;
+  /** Settles once the request to stop was answered, whether or not it went through. */
+  onStop?: () => void | Promise<void>;
 }) {
   const reducedMotion = useReducedMotion() ?? false;
   const now = useNow(true);
@@ -160,7 +161,8 @@ export function GenerationProgress({
             disabled={stopping}
             onClick={() => {
               setStopping(true);
-              onStop();
+              // A request that failed can be made again; one that worked ends this card.
+              void Promise.resolve(onStop()).finally(() => setStopping(false));
             }}
           >
             <i className="ri-stop-fill" aria-hidden />

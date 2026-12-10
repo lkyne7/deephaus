@@ -6,9 +6,9 @@
  */
 
 export type HeatmapStats = {
-  /** Reviews per elapsed day across the period (Anki's "Daily average"). */
+  /** Reviews per day since the first review of the period (Anki's "Daily average"). */
   dailyAverage: number;
-  /** Share of elapsed days with at least one review, 0–1. */
+  /** Share of those days with at least one review, 0–1. */
   daysLearnedPct: number;
   /** Days with at least one review. */
   daysLearned: number;
@@ -31,7 +31,8 @@ function isoDateKey(date: Date): string {
 
 function daysBetween(start: Date, end: Date): number {
   const ms = end.getTime() - start.getTime();
-  return Math.floor(ms / 86_400_000) + 1;
+  // Rounded: the day the clocks go forward is an hour short.
+  return Math.round(ms / 86_400_000) + 1;
 }
 
 /**
@@ -49,10 +50,16 @@ export function computeHeatmapStats(
   const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
 
   // A past year counts all 365/366 days; the current year only counts days that
-  // have actually happened, so the average isn't diluted by the future.
+  // have actually happened, so the average isn't diluted by the future. Nor by
+  // the months before someone started: the count begins on their first review.
   const periodEnd = todayMidnight < yearEnd ? todayMidnight : yearEnd;
-  const elapsedDays =
-    todayMidnight < yearStart ? 0 : Math.max(0, daysBetween(yearStart, periodEnd));
+  const firstReviewed = Object.keys(counts)
+    .filter((key) => counts[key]! > 0)
+    .sort()[0];
+  const [firstYear, firstMonth, firstDay] = (firstReviewed ?? "").split("-").map(Number);
+  const firstDate = firstReviewed ? new Date(firstYear!, firstMonth! - 1, firstDay!) : yearStart;
+  const periodStart = firstDate > yearStart ? firstDate : yearStart;
+  const elapsedDays = periodEnd < periodStart ? 0 : daysBetween(periodStart, periodEnd);
 
   let totalReviews = 0;
   let daysLearned = 0;

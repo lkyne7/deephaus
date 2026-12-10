@@ -153,5 +153,6 @@ function sourceLabel(type: string, title: string | null, storagePath: string | n
     const name = storagePath.split("/").filter(Boolean).at(-1);
     if (name) return name;
   }
+  if (type === "apkg") return "Anki import";
   return `${type.charAt(0).toUpperCase()}${type.slice(1)} source`;
 }

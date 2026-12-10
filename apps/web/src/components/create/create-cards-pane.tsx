@@ -148,7 +148,7 @@ export type CreateCardsPaneProps = {
  */
 function rowAnswerText(card: Pick<DraftCard, "type" | "back" | "extra">): string {
   return cardAnswerText(card)
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[a-z/!][^>]*>/gi, " ")
     .replace(/(\*\*|__|`)/g, "")
     .replace(/&nbsp;/g, " ")
     .replace(/\s+/g, " ")

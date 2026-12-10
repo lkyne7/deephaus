@@ -182,3 +182,33 @@ it("closes only its menu on Escape", async () => {
   expect(onWindowKey).not.toHaveBeenCalled();
   window.removeEventListener("keydown", onWindowKey);
 });
+
+it("opens a long explanation at its start, and follows the reply to a question", async () => {
+  // jsdom has no layout: give the scrolling column a fixed window on tall content.
+  const tops = new WeakMap<Element, number>();
+  const spies = [
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900),
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300),
+    vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) {
+      return tops.get(this) ?? 0;
+    }),
+    vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, top: number) {
+      tops.set(this, top);
+    }),
+  ];
+  Element.prototype.scrollTo = function (this: Element, options?: ScrollToOptions | number) {
+    this.scrollTop = typeof options === "object" ? (options.top ?? 0) : 0;
+  } as typeof Element.prototype.scrollTo;
+  try {
+    await open(saved([]));
+    const body = host.querySelector(".dh-panel__body, .dh-study__panel-body")!;
+    expect(body.textContent).toContain("It turns meaning into speech.");
+    expect(body.scrollTop).toBe(0);
+
+    const chip = [...host.querySelectorAll("button")].find((button) => button.textContent === "Simpler")!;
+    await act(async () => chip.click());
+    expect(body.scrollTop).toBe(900);
+  } finally {
+    spies.forEach((spy) => spy.mockRestore());
+  }
+});

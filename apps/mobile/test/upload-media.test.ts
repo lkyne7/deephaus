@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mediaTypeForName, typedAudioBlob, typedImageUpload } from "../lib/upload-media";
+import { mediaTypeForName, PICK_IMAGES, typedAudioBlob, typedImageUpload } from "../lib/upload-media";
 
 // expo/fetch reads file:// URIs into blobs with no type.
 const untyped = () => new Blob([new Uint8Array([1, 2, 3, 4])]);
@@ -54,5 +54,11 @@ describe("mediaTypeForName", () => {
     expect(mediaTypeForName("a.wav")).toBe("audio/wav");
     expect(mediaTypeForName("a.webp")).toBe("image/webp");
     expect(mediaTypeForName("a.heic")).toBe("");
+  });
+});
+
+describe("PICK_IMAGES", () => {
+  it("asks iOS for JPEG: photos come as HEIC otherwise, which the server and most browsers can't read", () => {
+    expect(PICK_IMAGES.preferredAssetRepresentationMode).toBe("compatible");
   });
 });

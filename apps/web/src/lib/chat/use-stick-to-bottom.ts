@@ -10,9 +10,15 @@ const NEAR_BOTTOM_PX = 48;
  * reply arriving, a progress row growing) while the reader is at the bottom,
  * stops following as soon as they scroll up, and reports when to offer a jump
  * back down.
+ *
+ * `startAtTop` is for a column that opens with something to read from its start
+ * (an explanation): it follows only once the reader has gone to the end.
  */
-export function useStickToBottom(scrollRef: RefObject<HTMLElement | null>) {
-  const pinnedRef = useRef(true);
+export function useStickToBottom(
+  scrollRef: RefObject<HTMLElement | null>,
+  { startAtTop = false }: { startAtTop?: boolean } = {},
+) {
+  const pinnedRef = useRef(!startAtTop);
   /** A smooth scroll we started is still travelling; don't read it as the reader leaving. */
   const travellingRef = useRef(false);
   const [atBottom, setAtBottom] = useState(true);
@@ -27,7 +33,8 @@ export function useStickToBottom(scrollRef: RefObject<HTMLElement | null>) {
       const near = distanceFromEnd(el) <= NEAR_BOTTOM_PX;
       if (near) travellingRef.current = false;
       if (travellingRef.current) return;
-      pinnedRef.current = near;
+      // With nothing to scroll yet, "at the end" says nothing about the reader.
+      pinnedRef.current = near && (!startAtTop || el.scrollHeight > el.clientHeight);
       setAtBottom(near);
     };
     // A wheel, touch or key press is the reader taking over from our scroll.
@@ -58,7 +65,7 @@ export function useStickToBottom(scrollRef: RefObject<HTMLElement | null>) {
     el.addEventListener("wheel", takeOver, { passive: true });
     el.addEventListener("touchstart", takeOver, { passive: true });
     el.addEventListener("keydown", takeOver);
-    el.scrollTop = el.scrollHeight;
+    if (!startAtTop) el.scrollTop = el.scrollHeight;
     measure();
 
     return () => {
@@ -69,7 +76,7 @@ export function useStickToBottom(scrollRef: RefObject<HTMLElement | null>) {
       el.removeEventListener("touchstart", takeOver);
       el.removeEventListener("keydown", takeOver);
     };
-  }, [scrollRef]);
+  }, [scrollRef, startAtTop]);
 
   /** Back to the newest message, and keep following from there. */
   const scrollToBottom = useCallback(
@@ -85,5 +92,12 @@ export function useStickToBottom(scrollRef: RefObject<HTMLElement | null>) {
     [scrollRef],
   );
 
-  return { atBottom, scrollToBottom };
+  /** New content to read from its start: stop following until the reader reaches the end. */
+  const scrollToTop = useCallback(() => {
+    pinnedRef.current = false;
+    travellingRef.current = false;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [scrollRef]);
+
+  return { atBottom, scrollToBottom, scrollToTop };
 }

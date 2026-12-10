@@ -22,6 +22,8 @@ export const generationRunStateSchema = z.object({
   savedCards: z.number().int().min(0),
   occlusionCards: z.number().int().min(0),
   occlusionNote: z.string().max(600).nullable(),
+  /** The source the run writes from. Deleting it hands the job to another source of the deck. */
+  sourceId: z.string().max(64).optional(),
 });
 
 export type GenerationRunState = z.infer<typeof generationRunStateSchema>;

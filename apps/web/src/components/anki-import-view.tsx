@@ -7,6 +7,7 @@ import {
   ImportResult,
   ImportToggle,
 } from "@/components/deck-import-parts";
+import { formatBytes } from "@/components/create/composer-sources";
 import { taskPhaseLabel, useBackgroundTasks } from "@/lib/background-tasks/context";
 import { MAX_APKG_GB, ankiPackageError, onlyFile } from "@/lib/import/import-files";
 
@@ -33,9 +34,12 @@ export function AnkiImportPanel({ onBack, backLabel = "Cancel" }: PanelProps) {
     tasks.find((task) => task.kind === "anki-import");
   const importing = importTask?.status === "running";
   const result = importTask?.ankiResult ?? null;
+  // Pressing Import again on the same file and options would make a second copy.
+  const imported = activeTaskId !== null && importTask?.id === activeTaskId && importTask.status === "ready";
 
   function chooseFiles(files: File[]) {
     if (files.length === 0) return;
+    setActiveTaskId(null);
     const picked = onlyFile(files);
     if ("error" in picked) {
       setError(picked.error);
@@ -65,7 +69,7 @@ export function AnkiImportPanel({ onBack, backLabel = "Cancel" }: PanelProps) {
         hint={
           file ? (
             <>
-              {(file.size / (1024 * 1024)).toFixed(1)} MB · <u>choose another file</u>
+              {formatBytes(file.size)} · <u>choose another file</u>
             </>
           ) : (
             <>
@@ -91,16 +95,29 @@ export function AnkiImportPanel({ onBack, backLabel = "Cancel" }: PanelProps) {
               : "Cards import as new"
           }
           checked={keepScheduling}
-          onChange={setKeepScheduling}
+          onChange={(keep) => {
+            setKeepScheduling(keep);
+            if (imported) setActiveTaskId(null);
+          }}
         />
-        <ImportToggle label="Combine all decks into one" checked={combine} onChange={setCombine} />
+        <ImportToggle
+          label="Combine all decks into one"
+          checked={combine}
+          onChange={(next) => {
+            setCombine(next);
+            if (imported) setActiveTaskId(null);
+          }}
+        />
       </div>
 
       {combine ? (
         <input
           className="input"
           value={deckName}
-          onChange={(e) => setDeckName(e.target.value)}
+          onChange={(e) => {
+            setDeckName(e.target.value);
+            if (imported) setActiveTaskId(null);
+          }}
           placeholder="New deck name"
           aria-label="New deck name"
         />
@@ -136,7 +153,7 @@ export function AnkiImportPanel({ onBack, backLabel = "Cancel" }: PanelProps) {
         onBack={onBack}
         backLabel={backLabel}
         submitLabel={importing ? "Importing in background…" : "Import"}
-        submitDisabled={!file || importing || (combine && !deckName.trim())}
+        submitDisabled={!file || importing || imported || (combine && !deckName.trim())}
         onSubmit={runImport}
       />
 
@@ -177,7 +194,7 @@ export function AnkiImportPanel({ onBack, backLabel = "Cancel" }: PanelProps) {
               <li>{result.occlusionCardsSkipped} image occlusion notes skipped (image missing)</li>
             ) : null}
             {(result.occlusionShapesSkipped ?? 0) > 0 ? (
-              <li>{result.occlusionShapesSkipped} occlusion masks above group 9 left out</li>
+              <li>{result.occlusionShapesSkipped} occlusion masks above group 99 left out</li>
             ) : null}
             {(result.clozeOrdinalsSkipped ?? 0) > 0 ? (
               <li>{result.clozeOrdinalsSkipped} cloze deletions above c99 kept as text, without a card of their own</li>

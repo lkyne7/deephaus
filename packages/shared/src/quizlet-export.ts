@@ -1,4 +1,5 @@
-import { clozeHintPlaceholder } from "./cloze-hint.js";
+import { decodeCardEntities, holdEscapedChars } from "./card-escapes.js";
+import { clozeHintPlaceholder, mapClozes } from "./cloze-hint.js";
 
 /**
  * Quizlet export: a deck as the text Quizlet's "Import" box reads with its
@@ -37,28 +38,9 @@ export type QuizletExportResult = {
 };
 
 const MEDIA_RE = /!\[[^\]]*\]\([^)]+\)|<img\b[^>]*>|<audio\b[^>]*>(?:\s*<\/audio>)?/gi;
+/** A tag on its own or with `name="value"` attributes, so "a<b and c>d" is not one. */
 const ESCAPED_TAG_RE =
-  /<\/?(?:a|b|br|div|em|font|h[1-6]|hr|i|img|li|ol|p|s|small|span|strong|sub|sup|table|tbody|td|th|tr|u|ul)\b[^<>]*>/gi;
-const CLOZE_RE = /\{\{c(\d+)::((?:(?!\}\})[\s\S])*?)\}\}/g;
-
-const NAMED_ENTITIES: Record<string, string> = {
-  nbsp: " ",
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-};
-
-function decodeEntities(value: string): string {
-  return value.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (entity, key: string) => {
-    const lower = key.toLowerCase();
-    if (lower in NAMED_ENTITIES) return NAMED_ENTITIES[lower]!;
-    if (!lower.startsWith("#")) return entity;
-    const code = lower.startsWith("#x") ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10);
-    return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
-  });
-}
+  /<\/?(?:a|b|br|div|em|font|h[1-6]|hr|i|img|li|ol|p|s|small|span|strong|sub|sup|table|tbody|td|th|tr|u|ul)(?:\s+[\w:-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))*\s*\/?>/gi;
 
 function fieldHasMedia(text: string | null | undefined): boolean {
   if (!text) return false;
@@ -75,12 +57,13 @@ function fieldHasMedia(text: string | null | undefined): boolean {
  */
 export function quizletFieldText(raw: string | null | undefined): string {
   if (!raw) return "";
-  const lines = decodeEntities(
-    raw
+  const held = holdEscapedChars(raw);
+  const plain = decodeCardEntities(
+    held.text
       .replace(MEDIA_RE, " ")
       .replace(/<br\s*\/?>|<\/(?:p|div|li|h[1-6]|blockquote|tr)>/gi, "\n")
       .replace(/<li\b[^>]*>/gi, "\n")
-      .replace(/<[^>]+>/g, ""),
+      .replace(/<[a-z/!][^>]*>/gi, ""),
   )
     // Imported decks sometimes hold escaped markup (`&lt;span&gt;`), which only
     // shows up once decoded. Known tag names only, so "a < b" or a
@@ -91,7 +74,9 @@ export function quizletFieldText(raw: string | null | undefined): string {
     .replace(/^\s*>\s?/gm, "")
     .replace(/(\*\*|__|~~|`)/g, "")
     .replace(/(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)/g, "")
-    .replace(/\[([^\]]+)\]\((?:https?:|mailto:)[^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\((?:https?:|mailto:)[^)]*\)/g, "$1");
+  const lines = held
+    .restore(plain)
     .replace(/\t/g, " ")
     .split(/\r\n|\r|\n/)
     .map((line) => line.replace(/\s+/g, " ").trim())
@@ -103,15 +88,11 @@ export function quizletFieldText(raw: string | null | undefined): string {
 export function quizletClozeNumbers(text: string | null | undefined): number[] {
   if (!text) return [];
   const numbers = new Set<number>();
-  for (const match of text.matchAll(CLOZE_RE)) numbers.add(Number(match[1]));
+  mapClozes(text, ({ id, raw }) => {
+    numbers.add(Number(id.slice(1)));
+    return raw;
+  });
   return [...numbers].filter((n) => n > 0).sort((a, b) => a - b);
-}
-
-function splitCloze(content: string): { answer: string; hint: string | null } {
-  const sep = content.indexOf("::");
-  return sep === -1
-    ? { answer: content, hint: null }
-    : { answer: content.slice(0, sep), hint: content.slice(sep + 2) };
 }
 
 /**
@@ -120,9 +101,8 @@ function splitCloze(content: string): { answer: string; hint: string | null } {
  */
 export function clozeToQuizlet(text: string, number: number): { term: string; definition: string } {
   const answers: string[] = [];
-  const masked = text.replace(CLOZE_RE, (_match, n: string, content: string) => {
-    const { answer, hint } = splitCloze(content);
-    if (Number(n) !== number) return answer;
+  const masked = mapClozes(text, ({ id, answer, hint }) => {
+    if (Number(id.slice(1)) !== number) return answer;
     answers.push(quizletFieldText(answer));
     return clozeHintPlaceholder(hint ? quizletFieldText(hint) : null);
   });
@@ -155,7 +135,7 @@ export function buildQuizletExport(cards: QuizletExportSourceCard[]): QuizletExp
   };
 
   for (const card of cards) {
-    if (card.type === "image_occlusion") {
+    if (card.type === "image-occlusion") {
       skippedImageCards += 1;
       continue;
     }

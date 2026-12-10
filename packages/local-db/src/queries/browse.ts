@@ -53,6 +53,8 @@ export interface LocalBrowseParams {
   source_id?: string;
   /** Only cards written by these generation runs. */
   job_ids?: string[];
+  /** These cards too (with `job_ids`, either one; on their own, just these). */
+  card_ids?: string[];
 }
 
 function parseTags(raw: unknown): string[] {
@@ -115,10 +117,16 @@ function buildBrowseWhere(params: LocalBrowseParams): { where: string; args: unk
     clauses.push("gj.source_id = ?");
     args.push(params.source_id);
   }
+  const picked: string[] = [];
   if (params.job_ids && params.job_ids.length > 0) {
-    clauses.push(`c.job_id IN (${params.job_ids.map(() => "?").join(", ")})`);
+    picked.push(`c.job_id IN (${params.job_ids.map(() => "?").join(", ")})`);
     args.push(...params.job_ids);
   }
+  if (params.card_ids && params.card_ids.length > 0) {
+    picked.push(`c.id IN (${params.card_ids.map(() => "?").join(", ")})`);
+    args.push(...params.card_ids);
+  }
+  if (picked.length > 0) clauses.push(`(${picked.join(" OR ")})`);
   if (params.tag) {
     // The tag or one of its subtags ("Cardiology" takes "Cardiology::Arrhythmia"),
     // as in browse_cards. substr, not LIKE: tags can hold % and _.
@@ -356,13 +364,16 @@ export interface LocalBrowseSelectAll {
 
 /**
  * Local mirror of the browse_card_targets RPC: every card the filters match
- * (not one page of them), for "Select all" on the Cards page. Counting tags
+ * (not one page of them), for "Select all" on the Cards and Create pages. Counting tags
  * and suspended cards happens here rather than in SQL, so the per-card
  * suspended check runs once per card.
  */
 export async function browseLocalCardTargets(
   db: AbstractPowerSyncDatabase,
-  params: Pick<LocalBrowseParams, "deck_id" | "tag" | "q" | "state"> = {},
+  params: Pick<
+    LocalBrowseParams,
+    "deck_id" | "tag" | "q" | "state" | "source_id" | "job_ids" | "card_ids"
+  > = {},
   { limit = 50_000, tagLimit = 300 }: { limit?: number; tagLimit?: number } = {},
 ): Promise<LocalBrowseSelectAll> {
   const { where, args } = buildBrowseWhere(params);

@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { AppShellLoader } from "@/components/app-shell-loader";
@@ -10,6 +11,7 @@ import { AppDataProvider } from "@/lib/client-cache/provider";
 import { AppShellUserProvider } from "@/lib/client-cache/user-context";
 import { loadBillingStatus } from "@/lib/billing/server";
 import { isStaffAdmin } from "@/lib/admin/access";
+import { REQUEST_PATH_HEADER, signInPath } from "@/lib/auth-next";
 import { getAuthUser } from "@/lib/data/server-auth";
 import { currentSetupAnswers, isOnboardingCompleted } from "@/lib/onboarding/metadata";
 import { shouldOfferProductTour } from "@/lib/onboarding/product-tour";
@@ -29,7 +31,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const user = await getAuthUser();
 
   if (!user) {
-    redirect("/login");
+    redirect(signInPath((await headers()).get(REQUEST_PATH_HEADER)));
   }
 
   if (!isOnboardingCompleted(user)) {

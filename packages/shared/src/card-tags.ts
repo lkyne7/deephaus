@@ -50,6 +50,31 @@ export function normalizeGeneratedTags(tags: string[] | null | undefined): strin
 }
 
 /**
+ * Keeps one spelling per tag: "Ion channels" becomes "Ion Channels" when that
+ * is how the deck writes it. Sections of a run are written side by side, so
+ * the model can't keep to one by itself. `existing` is every use of a tag in
+ * the deck; the most used spelling wins, and new tags keep their first one.
+ */
+export function createTagSpeller(existing: Iterable<string>): (tags: readonly string[]) => string[] {
+  const uses = new Map<string, number>();
+  for (const tag of existing) uses.set(tag, (uses.get(tag) ?? 0) + 1);
+  const spelling = new Map<string, string>();
+  for (const [tag, count] of uses) {
+    const known = spelling.get(tag.toLowerCase());
+    if (known === undefined || count > uses.get(known)!) spelling.set(tag.toLowerCase(), tag);
+  }
+  return (tags) => {
+    const out = new Set<string>();
+    for (const tag of tags) {
+      const key = tag.toLowerCase();
+      if (!spelling.has(key)) spelling.set(key, tag);
+      out.add(spelling.get(key)!);
+    }
+    return [...out];
+  };
+}
+
+/**
  * Anki-style subtags: `Cardiology::Arrhythmia` is the tag `Arrhythmia` under
  * `Cardiology`. Tags are stored as full paths; these helpers read the
  * hierarchy out of them. Matching is by exact path prefix, as on the server

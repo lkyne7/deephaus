@@ -72,7 +72,15 @@ export default function ReviewSuggestionsScreen() {
     }, [load]),
   );
 
-  const current = suggestions[Math.min(index, suggestions.length - 1)] ?? null;
+  // Past the end once the last one in the list has been dealt with.
+  const position = Math.max(0, Math.min(index, suggestions.length - 1));
+  const current = suggestions[position] ?? null;
+
+  /** A note is for the author of the suggestion it was written under. */
+  const show = (next: number) => {
+    setNote("");
+    setIndex(next);
+  };
 
   const act = async (action: "accept" | "reject" | "request_changes") => {
     if (!current || !publicationId) return;
@@ -108,11 +116,11 @@ export default function ReviewSuggestionsScreen() {
     ...(check
       ? []
       : [{ label: checking ? "Checking…" : "Check with AI", sfIcon: "sparkles" as const, disabled: checking, onPress: () => void runCheck() }]),
-    { label: "Ask for changes", sfIcon: "arrow.uturn.backward", onPress: () => void act("request_changes") },
+    { label: "Ask for changes", sfIcon: "arrow.uturn.backward", disabled: busy, onPress: () => void act("request_changes") },
   ];
-  if (index > 0) menuItems.push({ label: "Previous", sfIcon: "chevron.left", onPress: () => setIndex((i) => i - 1) });
-  if (index < suggestions.length - 1) {
-    menuItems.push({ label: "Next", sfIcon: "chevron.right", onPress: () => setIndex((i) => i + 1) });
+  if (position > 0) menuItems.push({ label: "Previous", sfIcon: "chevron.left", onPress: () => show(position - 1) });
+  if (position < suggestions.length - 1) {
+    menuItems.push({ label: "Next", sfIcon: "chevron.right", onPress: () => show(position + 1) });
   }
 
   const confirmReject = () =>
@@ -124,7 +132,7 @@ export default function ReviewSuggestionsScreen() {
   return (
     <View style={styles.root}>
       <ScreenHeader
-        title={suggestions.length > 0 ? `${Math.min(index, suggestions.length - 1) + 1} of ${suggestions.length}` : "Suggestions"}
+        title={suggestions.length > 0 ? `${position + 1} of ${suggestions.length}` : "Suggestions"}
         backFallback="/community"
         actions={
           current

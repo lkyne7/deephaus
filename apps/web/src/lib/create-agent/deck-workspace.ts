@@ -157,7 +157,7 @@ export function renumber(cards: WorkspaceCard[]): void {
 export function plainText(value: string | null | undefined): string {
   if (!value) return "";
   return value
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[a-z/!][^>]*>/gi, " ")
     .replace(/\{\{c\d+::([\s\S]+?)(?:::([\s\S]+?))?\}\}/g, "$1")
     .replace(/[*_`#>]+/g, "")
     .replace(/\s+/g, " ")

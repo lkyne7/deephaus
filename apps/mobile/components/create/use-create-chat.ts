@@ -17,9 +17,13 @@ import { useBackgroundTasks, type BackgroundTask } from "@/lib/background-tasks-
 import { cancelAgentTurn, recentAgentTurns, resumeAgentTurn, sendAgentTurn } from "@/lib/create-agent-stream";
 import {
   agentHistory,
+  blankReply,
+  keepSavedMessages,
   messageId,
   restoreChat,
   serializeChat,
+  unshownTurns,
+  withReplyCard,
   type AgentMessage,
   type ChatMessage,
   type ChatTask,
@@ -28,9 +32,23 @@ import { generationSettings, type CreateOptions } from "@/lib/create-options";
 import { friendlyError } from "@/lib/friendly-error";
 import { haptics } from "@/lib/haptics";
 import { offlineData } from "@/lib/offline-data";
+import { useOnline } from "@/lib/use-online";
 
 /** Saves wait this long after the last change, so a streaming reply saves once. */
 const SAVE_DELAY_MS = 1200;
+/** Cards moved back per request (the route takes up to 500). */
+const MOVE_BATCH_SIZE = 200;
+/** How often a reply waiting to be picked back up looks whether the current one has ended. */
+const TURN_WAIT_MS = 300;
+
+/** For dates given in a message ("my exam is on 15 January"); the server reads them in UTC without it. */
+function deviceTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 type CardSnapshot = { front: string | null; back: string | null; cloze_text: string | null; extra: string | null; tags: string[] };
 
@@ -43,7 +61,13 @@ type FollowTurnArgs = {
 };
 
 /** What the latest reply changed, so Undo can put it back. Held for this session only. */
-type UndoRecord = { messageId: string; before: Map<string, CardSnapshot>; created: string[] };
+type UndoRecord = {
+  messageId: string;
+  before: Map<string, CardSnapshot>;
+  created: string[];
+  suspended: string[];
+  moved: string[];
+};
 
 function liveTask(task: BackgroundTask): ChatTask {
   return {
@@ -103,6 +127,9 @@ export function useCreateChat({
   const undoRef = useRef<UndoRecord | null>(null);
   const dirtyRef = useRef(false);
   const loadedRef = useRef<string | null>(null);
+  /** The open deck's saved conversation couldn't be read, so it must not be saved over. */
+  const unreadRef = useRef(false);
+  const online = useOnline();
   /** Work waiting for a deck's conversation to open (a message sent as the deck was made). */
   const queuedRef = useRef<{ deckId: string; action: () => void }[]>([]);
 
@@ -143,8 +170,24 @@ export function useCreateChat({
     });
   }, [liveTasks]);
 
+  /** Save a deck's chat as it stands now. A failed save stays due while the deck is open. */
+  const saveChat = useCallback((deck: string) => {
+    const chat = serializeChat(messagesRef.current, tasksRef.current);
+    dirtyRef.current = false;
+    const saving = unreadRef.current
+      ? api.getDeckConversation(deck).then(({ conversation }) => api.saveDeckConversation(deck, keepSavedMessages(conversation, chat)))
+      : api.saveDeckConversation(deck, chat);
+    void saving.catch(() => {
+      if (deckRef.current === deck) dirtyRef.current = true;
+    });
+  }, []);
+
   // Open the deck's saved conversation; a new deck starts empty.
   useEffect(() => {
+    // The deck being left: its last changes may still be waiting to be saved.
+    const leaving = loadedRef.current;
+    if (leaving && leaving !== deckId && dirtyRef.current && messagesRef.current.length > 0) saveChat(leaving);
+    unreadRef.current = false;
     turnRef.current?.abort();
     turnRef.current = null;
     turnIdRef.current = null;
@@ -154,10 +197,9 @@ export function useCreateChat({
     setMessages([]);
     setSavedTasks(new Map());
     loadedRef.current = null;
-    if (!deckId) {
-      setLoadedFor(null);
-      return;
-    }
+    // Cleared even for another deck, so coming straight back to this one counts as opening it again.
+    setLoadedFor(null);
+    if (!deckId) return;
     let live = true;
     setLoading(true);
     void (async () => {
@@ -183,7 +225,8 @@ export function useCreateChat({
           }
         }
       } catch {
-        // Offline: an empty chat, as before.
+        // Offline: an empty chat until it can be read (below).
+        if (live) unreadRef.current = true;
       }
       if (!live) return;
       setLoading(false);
@@ -193,14 +236,9 @@ export function useCreateChat({
       // saved turns. So does one from the last few minutes the saved chat never
       // recorded: the app closed straight after sending, or it was sent on another device.
       const resume = [...(restored?.resumeTurns ?? [])];
-      const known = new Set(
-        (restored?.messages ?? []).flatMap((message) =>
-          message.role === "assistant" && message.kind === "agent" && message.turnId ? [message.turnId] : [],
-        ),
-      );
       const recent = await recentAgentTurns(deckId);
       if (!live) return;
-      const missing = recent.filter((turn) => turn.status === "running" && !known.has(turn.id)).reverse();
+      const missing = unshownTurns(recent, messagesRef.current);
       if (missing.length > 0) {
         const added: ChatMessage[] = [];
         for (const turn of missing) {
@@ -223,6 +261,8 @@ export function useCreateChat({
         setMessages((prev) => [...prev, ...added]);
       }
       for (const turn of resume) {
+        // A message sent as this opened is being answered; following another turn would cut it off.
+        while (live && turnRef.current) await new Promise((resolve) => setTimeout(resolve, TURN_WAIT_MS));
         if (!live || deckRef.current !== deckId) return;
         await followTurnRef.current({ replyId: turn.messageId, deckId, turnId: turn.turnId });
       }
@@ -233,6 +273,40 @@ export function useCreateChat({
     // Only when the deck changes; live tasks are read once at load.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deckId]);
+
+  // Back online after opening without the saved conversation: it goes above what's here.
+  useEffect(() => {
+    if (!online || !deckId || loadedFor !== deckId || !unreadRef.current) return;
+    let live = true;
+    void api
+      .getDeckConversation(deckId)
+      .then(({ conversation }) => {
+        if (!live || !unreadRef.current) return;
+        unreadRef.current = false;
+        const restored = restoreChat(conversation, tasksRef.current);
+        if (!restored) return;
+        const shown = new Set(messagesRef.current.map((message) => message.id));
+        setMessages((prev) => [...restored.messages.filter((message) => !shown.has(message.id)), ...prev]);
+        setSavedTasks((prev) => new Map([...restored.tasks, ...prev]));
+        for (const job of restored.resumeJobs) {
+          followGenerationRun({ projectId: deckId, deckName: deckTitle, jobId: job.jobId, taskId: job.taskId, title: job.title, cardsAdded: job.cardsAdded });
+        }
+        void (async () => {
+          for (const turn of restored.resumeTurns) {
+            if (shown.has(turn.messageId)) continue;
+            while (live && turnRef.current) await new Promise((resolve) => setTimeout(resolve, TURN_WAIT_MS));
+            if (!live || deckRef.current !== deckId) return;
+            await followTurnRef.current({ replyId: turn.messageId, deckId, turnId: turn.turnId });
+          }
+        })();
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // The deck's title is only a label for runs picked up again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, deckId, loadedFor]);
 
   // Run what was waiting for this deck; anything aimed at another deck is dropped.
   useEffect(() => {
@@ -252,14 +326,9 @@ export function useCreateChat({
   // Save after changes, once things settle. Only conversations this page changed.
   useEffect(() => {
     if (!deckId || loadedFor !== deckId || !dirtyRef.current || messages.length === 0) return;
-    const timer = setTimeout(() => {
-      dirtyRef.current = false;
-      void api.saveDeckConversation(deckId, serializeChat(messagesRef.current, tasksRef.current)).catch(() => {
-        dirtyRef.current = true;
-      });
-    }, SAVE_DELAY_MS);
+    const timer = setTimeout(() => saveChat(deckId), SAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [deckId, loadedFor, messages, tasks]);
+  }, [deckId, loadedFor, messages, saveChat, tasks]);
 
   // Leaving the app saves straight away, so a reply still running there can be
   // found again from the saved chat (the server keeps working on it).
@@ -267,13 +336,10 @@ export function useCreateChat({
     const subscription = AppState.addEventListener("change", (state) => {
       const deck = deckRef.current;
       if (state === "active" || !deck || loadedRef.current !== deck || !dirtyRef.current || messagesRef.current.length === 0) return;
-      dirtyRef.current = false;
-      void api.saveDeckConversation(deck, serializeChat(messagesRef.current, tasksRef.current)).catch(() => {
-        dirtyRef.current = true;
-      });
+      saveChat(deck);
     });
     return () => subscription.remove();
-  }, []);
+  }, [saveChat]);
 
   const change = useCallback((update: (prev: ChatMessage[]) => ChatMessage[]) => {
     dirtyRef.current = true;
@@ -374,12 +440,20 @@ export function useCreateChat({
       const before = new Map<string, CardSnapshot>();
       const created: string[] = [];
       const editedIds = new Set<string>();
+      const suspended = new Set<string>();
+      const moved = new Set<string>();
       const changes: CreateAgentChanges = { edited: 0, added: 0, deleted: 0 };
+      // A replay starts from the reply's first event, whatever was already saved of it.
+      let replaying = resuming;
       let failure: string | null = null;
       let ended: FollowedTurn["status"] | null = null;
 
       const onEvent = (event: SequencedAgentEvent) => {
         if (stale() || stopped()) return;
+        if (replaying) {
+          replaying = false;
+          patchAgent(replyId, blankReply);
+        }
         switch (event.type) {
           case "step":
             patchAgent(replyId, (m) => ({ ...m, steps: [...m.steps, event.label] }));
@@ -402,6 +476,8 @@ export function useCreateChat({
           case "edited":
           case "added":
           case "deleted":
+          case "suspended":
+          case "moved":
             if (resuming) {
               // Already in the deck (synced down): the sender or the server made these changes.
               tallyAgentChange(event, changes, editedIds);
@@ -425,6 +501,18 @@ export function useCreateChat({
             } else if (event.type === "added") {
               created.push(...event.cards.map((card) => card.id));
               changes.added += event.cards.length;
+            } else if (event.type === "suspended") {
+              for (const id of event.ids) {
+                if (event.suspended) suspended.add(id);
+                else suspended.delete(id);
+              }
+              tallyAgentChange(event, changes, editedIds);
+            } else if (event.type === "moved") {
+              for (const id of event.ids) {
+                moved.add(id);
+                before.delete(id);
+              }
+              tallyAgentChange(event, changes, editedIds);
             } else {
               // The web holds these in an undo window; here they go straight away.
               // A connection lost before this arrived leaves them to the server.
@@ -449,6 +537,7 @@ export function useCreateChat({
             failure = event.message;
             break;
           default:
+            patchAgent(replyId, (m) => withReplyCard(m, event) ?? m);
             break;
         }
       };
@@ -472,8 +561,12 @@ export function useCreateChat({
         failure = "This reply was cut off before it finished. Anything it changed is in the deck; ask it to carry on.";
       }
 
-      const canUndo = !resuming && (before.size > 0 || created.length > 0);
-      if (!resuming || canUndo) undoRef.current = canUndo ? { messageId: replyId, before, created } : null;
+      const canUndo = !resuming && (before.size > 0 || created.length > 0 || suspended.size > 0 || moved.size > 0);
+      if (!resuming) {
+        undoRef.current = canUndo
+          ? { messageId: replyId, before, created, suspended: [...suspended], moved: [...moved] }
+          : null;
+      }
       const touched = [...new Set([...created, ...editedIds])].slice(0, 200);
       patchAgent(replyId, (m) => ({
         ...m,
@@ -482,7 +575,11 @@ export function useCreateChat({
         changes: { ...changes },
         canUndo,
         ...(touched.length ? { cardIds: touched } : {}),
-        ...(wasStopped ? { stopped: true, suggestions: undefined } : {}),
+        // A finished reply has finished its plan; a stopped or failed one shows where it got to.
+        ...(m.tasks && !failure && !wasStopped
+          ? { tasks: m.tasks.map((task) => (task.status === "active" ? { ...task, status: "done" as const } : task)) }
+          : {}),
+        ...(wasStopped ? { stopped: true, suggestions: undefined, question: undefined } : {}),
       }));
       setReplying(false);
       if (!resuming && !failure && !wasStopped && (changes.added > 0 || changes.edited > 0)) haptics.success();
@@ -518,6 +615,7 @@ export function useCreateChat({
           message,
           history,
           view,
+          timezone: deviceTimeZone(),
           qualityLevel: options.qualityLevel,
           // A card run the reply asks for goes with the composer's settings; the server adds its instructions.
           runSettings: generationSettings(options) as Record<string, unknown>,
@@ -594,6 +692,7 @@ export function useCreateChat({
       const record = undoRef.current;
       if (!record || record.messageId !== replyId || undoing) return;
       setUndoing(true);
+      const home = deckRef.current;
       let failed = 0;
       for (const [id, snap] of record.before) {
         try {
@@ -608,6 +707,17 @@ export function useCreateChat({
         } catch {
           failed++;
         }
+      }
+      if (record.suspended.length > 0) {
+        await offlineData.browseBatch({ action: "unsuspend", card_ids: record.suspended }).catch(() => {
+          failed += record.suspended.length;
+        });
+      }
+      for (let i = 0; home && i < record.moved.length; i += MOVE_BATCH_SIZE) {
+        const ids = record.moved.slice(i, i + MOVE_BATCH_SIZE);
+        await api.browseBatch({ action: "move", deck_id: home, card_ids: ids }).catch(() => {
+          failed += ids.length;
+        });
       }
       undoRef.current = null;
       setUndoing(false);

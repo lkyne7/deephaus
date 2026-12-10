@@ -78,3 +78,19 @@ test("cloze cards whose answer contains braces can be created", async (t) => {
   assert.equal(data.failed[0].index, 1);
   assert.equal(saved[0].cloze_text, "One half is {{c1::\\frac{1}{2}}}");
 });
+
+test("question-only formulas leave none of the answer behind", async (t) => {
+  const [formula, inside, hinted] = await queueText(t, [
+    "Slope is {{c1::$\\frac{x^{2}}{b}$}} here",
+    "$E = {{c1::\\frac{a^{2}}{b}}}$ and {{c2::k}}",
+    "{{c1::$\\frac{x^{2}}{b}$::a fraction}}",
+  ]);
+  assert.equal(formula, "Slope is {{c1::...}} here");
+  assert.equal(inside, "$E = {{c1::...}}$ and {{c2::...}}");
+  assert.equal(hinted, "{{c1::...::a fraction}}");
+});
+
+test("text with < and > is kept when markup is taken out", async (t) => {
+  const [text] = await queueText(t, ["If p < 0.05 and <b>r</b> > 0.8, {{c1::reject}}"]);
+  assert.equal(text, "If p < 0.05 and r > 0.8, {{c1::...}}");
+});

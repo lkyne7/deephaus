@@ -32,6 +32,29 @@ export function sourceDocToPlainText(json: JSONContent): string {
     return (node.content ?? []).map(inlineText).join("");
   }
 
+  /** A block's text; blocks inside it (two paragraphs in a cell) keep a space between them. */
+  function blockText(node: JSONContent): string {
+    const children = node.content ?? [];
+    if (!children.length) return inlineText(node).trim();
+    const isInline = (child: JSONContent) => ["text", "latexInline", "hardBreak"].includes(child.type ?? "");
+    if (children.some(isInline)) return children.map(inlineText).join("").trim();
+    return children.map(blockText).filter(Boolean).join(" ");
+  }
+
+  /** One line per item, nested lists indented under the item they belong to. */
+  function listLines(node: JSONContent, depth: number): string[] {
+    return (node.content ?? []).flatMap((item) => {
+      const children = item.content ?? [];
+      const isList = (child: JSONContent) => /^(?:bullet|ordered|task)List$/.test(child.type ?? "");
+      const text = blockText({ ...item, content: children.filter((child) => !isList(child)) });
+      const box = node.type === "taskList" ? `[${item.attrs?.checked ? "x" : " "}] ` : "";
+      return [
+        ...(text ? [`${"  ".repeat(depth)}- ${box}${text}`] : []),
+        ...children.filter(isList).flatMap((child) => listLines(child, text ? depth + 1 : depth)),
+      ];
+    });
+  }
+
   function pageMarker(text: string): string | null {
     const match = text.trim().match(/^(page|slide)\s+(\d+)$/i);
     if (!match) return null;
@@ -56,20 +79,11 @@ export function sourceDocToPlainText(json: JSONContent): string {
         return;
       }
       case "bulletList":
-      case "orderedList": {
-        for (const item of node.content ?? []) {
-          const text = (item.content ?? []).map(inlineText).join("").trim();
-          if (text) lines.push(`- ${text}`);
-        }
+      case "orderedList":
+        lines.push(...listLines(node, 0));
         return;
-      }
       case "taskList": {
-        const items = (node.content ?? [])
-          .map((item) => {
-            const text = (item.content ?? []).map(inlineText).join("").trim();
-            return text ? `- [${item.attrs?.checked ? "x" : " "}] ${text}` : null;
-          })
-          .filter(Boolean);
+        const items = listLines(node, 0);
         if (items.length) lines.push(items.join("\n"));
         return;
       }
@@ -90,7 +104,7 @@ export function sourceDocToPlainText(json: JSONContent): string {
         return;
       }
       case "blockquote": {
-        const text = (node.content ?? []).map(inlineText).join("").trim();
+        const text = blockText(node);
         if (text) lines.push(text);
         return;
       }
@@ -100,7 +114,7 @@ export function sourceDocToPlainText(json: JSONContent): string {
         const rows = (node.content ?? [])
           .map((row) =>
             (row.content ?? [])
-              .map((cell) => (cell.content ?? []).map(inlineText).join("").trim())
+              .map(blockText)
               .join("\t"),
           )
           .filter(Boolean);
@@ -108,7 +122,7 @@ export function sourceDocToPlainText(json: JSONContent): string {
         return;
       }
       default: {
-        const text = (node.content ?? []).map(inlineText).join("").trim();
+        const text = blockText(node);
         if (text) lines.push(text);
       }
     }

@@ -21,6 +21,7 @@ describe("inbox text", () => {
   it("shows what a reply said", () => {
     const reply = entry("discussion_reply", { thread_id: "t", title: "Adenosine wording", excerpt: "Yes, 6 mg then 12 mg." });
     expect(inboxTitle(reply)).toBe("@ana replied");
+    expect(inboxTitle(entry("discussion_reply", { thread_id: "t", new_thread: true }))).toBe("@ana started a discussion");
     expect(inboxDetail(reply)).toBe('"Yes, 6 mg then 12 mg." · Cardiology');
   });
 

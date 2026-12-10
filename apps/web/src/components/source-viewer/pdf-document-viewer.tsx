@@ -17,6 +17,7 @@ import {
   textInsideBox,
   type Box,
 } from "@/lib/pdf-viewer/helpers";
+import { encodeForUpload } from "@/lib/image-editor/render";
 import { loadPdfJs, pdfAssetOptions, type PdfJsViewer } from "@/lib/pdf-viewer/load-pdfjs";
 import { isTypingTarget, useModKeyLabel } from "@/lib/keyboard-shortcuts";
 import { HoverHint, useHoverHint } from "@/components/ui/hover-hint";
@@ -776,7 +777,7 @@ export function PdfDocumentViewer({
   );
 
   /** Cut the dragged area out of its page as a picture, sharper than the screen shows it. */
-  const cropArea = useCallback(async (picked: AreaPick): Promise<Blob> => {
+  const cropArea = useCallback(async (picked: AreaPick): Promise<File> => {
     const pageView = viewerRef.current?.getPageView(picked.page - 1);
     const pdfPage = pageView?.pdfPage;
     if (!pageView || !pdfPage) throw new Error("That page isn't ready yet.");
@@ -810,9 +811,8 @@ export function PdfDocumentViewer({
     );
     full.width = 0;
     full.height = 0;
-    return new Promise<Blob>((resolve, reject) =>
-      cut.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The picture couldn't be saved."))), "image/png"),
-    );
+    // A photo on a large page is several times the upload limit as a PNG.
+    return encodeForUpload(cut, `page-${picked.page}-figure`);
   }, []);
 
   const occludeArea = useCallback(async () => {
@@ -820,9 +820,9 @@ export function PdfDocumentViewer({
     setWorking(true);
     setNotice(null);
     try {
-      const blob = await cropArea(area);
+      const file = await cropArea(area);
       const form = new FormData();
-      form.append("file", blob, `page-${area.page}-figure.png`);
+      form.append("file", file);
       const res = await fetch(`/api/sources/${sourceId}/media`, { method: "POST", credentials: "include", body: form });
       if (!res.ok) throw new Error("upload");
       const data = (await res.json()) as { url?: string };

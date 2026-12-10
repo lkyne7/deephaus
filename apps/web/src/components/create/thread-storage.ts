@@ -88,6 +88,39 @@ function slimOldCards(messages: ThreadMessage[]): ThreadMessage[] {
   return out;
 }
 
+type AgentReply = Extract<ThreadMessage, { kind: "agent" }>;
+
+/** A reply about to be replayed from its first event: without this, what was saved of it shows twice. */
+export function blankReply(message: AgentReply): AgentReply {
+  return {
+    id: message.id,
+    role: message.role,
+    kind: message.kind,
+    status: message.status,
+    text: "",
+    steps: [],
+    startedAt: message.startedAt,
+    turnId: message.turnId,
+  };
+}
+
+/**
+ * Turns still running on the server that the conversation doesn't show, oldest
+ * first. `messages` is the conversation as it is now: a message sent while it
+ * opened (handed over from Home) is already in it.
+ */
+export function unshownTurns<T extends { id: string; status: string }>(
+  recent: readonly T[],
+  messages: readonly ThreadMessage[],
+): T[] {
+  const shown = new Set(
+    messages.flatMap((message) =>
+      message.role === "assistant" && message.kind === "agent" && message.turnId ? [message.turnId] : [],
+    ),
+  );
+  return recent.filter((turn) => turn.status === "running" && !shown.has(turn.id)).reverse();
+}
+
 /** The stored form of a conversation: only what's needed to redraw it. */
 export function serializeConversation(
   messages: ThreadMessage[],

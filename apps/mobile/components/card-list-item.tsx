@@ -39,6 +39,8 @@ type Props = {
 const TEXT = { fontSize: 16, lineHeight: 22 } as const;
 const QUESTION_LINES = 3;
 const ANSWER_LINES = 2;
+/** Two dollar signs: RichCardContent tells a formula from a pair of prices. */
+const MAY_HOLD_FORMULA = /\$[^$]*\$/;
 /** Rows are flat; the pressed and selected tint reaches this far past the text. */
 const BLEED = 12;
 
@@ -158,7 +160,7 @@ export function CardListItem({
             textStyle={{ ...TEXT, fontWeight: "500", color: colors.fgPrimary }}
           />
           {answer ? (
-            occlusion || cloze ? (
+            occlusion || (cloze && !MAY_HOLD_FORMULA.test(answer)) ? (
               <Text style={styles.answer} numberOfLines={ANSWER_LINES}>
                 {answer}
               </Text>

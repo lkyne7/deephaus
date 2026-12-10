@@ -36,7 +36,7 @@ const STOP_WORDS = new Set(
  */
 export function contentWords(text: string): string[] {
   return text
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[a-z/!][^>]*>/gi, " ")
     .replace(/\{\{c\d+::([\s\S]+?)(?:::[\s\S]+?)?\}\}/g, "$1")
     .split(/[^\p{L}\p{N}]+/u)
     .flatMap((word) => {

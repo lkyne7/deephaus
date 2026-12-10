@@ -8,6 +8,7 @@ import {
   TextField,
   VStack,
   type TextFieldRef,
+  useNativeState,
 } from "@expo/ui/swift-ui";
 import {
   buttonStyle,
@@ -121,8 +122,13 @@ export function NumberFieldRow({
   locked?: boolean;
 }) {
   const field = useRef<TextFieldRef>(null);
-  // What the field shows. Starts empty so the value is pushed in on mount.
-  const shown = useRef("");
+  // The field starts with its value: text pushed in while it is still being
+  // mounted is lost, and the placeholder would pass for the setting.
+  const initialText = value == null ? "" : String(value);
+  // What the field holds right now, whether or not it has reported it.
+  const fieldState = useNativeState(initialText);
+  // What the field shows.
+  const shown = useRef(initialText);
   const valueRef = useRef(value);
   valueRef.current = value;
   const digitsLimit = String(max).length;
@@ -142,28 +148,36 @@ export function NumberFieldRow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, max]);
 
+  const accept = (text: string): number | null => {
+    const digits = text.replace(/\D/g, "").slice(0, digitsLimit);
+    if (digits !== text) {
+      show(digits);
+    } else {
+      shown.current = digits;
+    }
+    if (digits === "") {
+      if (allowEmpty) onChange(null);
+      return valueRef.current;
+    }
+    const next = Math.min(max, Number(digits));
+    onChange(next);
+    return next;
+  };
+
   return (
     <LabeledContent label={label}>
       <TextField
         ref={field}
+        text={fieldState}
         placeholder={placeholder}
         maxLength={digitsLimit}
-        onTextChange={(text) => {
-          const digits = text.replace(/\D/g, "").slice(0, digitsLimit);
-          if (digits !== text) {
-            show(digits);
-          } else {
-            shown.current = digits;
-          }
-          if (digits === "") {
-            if (allowEmpty) onChange(null);
-            return;
-          }
-          onChange(Math.min(max, Number(digits)));
-        }}
+        onTextChange={accept}
         onFocusChange={(focused) => {
           if (focused) return;
-          const current = valueRef.current;
+          // The field can drop its report of the last digit typed.
+          const typed = fieldState.get();
+          const current =
+            typeof typed === "string" && typed !== shown.current ? accept(typed) : valueRef.current;
           // Tidy the text when editing ends: put back an emptied value, drop
           // leading zeros, and show a number that was lowered to the maximum.
           if (shown.current === "" && !allowEmpty) show(current == null ? "" : String(current));

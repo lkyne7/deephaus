@@ -18,6 +18,7 @@ import { serverError } from "@/lib/friendly-error";
 import { haptics } from "@/lib/haptics";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
+import { PICK_IMAGES } from "@/lib/upload-media";
 
 const KIND_OPTIONS = FEEDBACK_KINDS.map((kind) => ({ value: kind.value, label: kind.short }));
 
@@ -53,7 +54,7 @@ export function SendFeedbackSheet({
     setAdding(true);
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
+        ...PICK_IMAGES,
         quality: 0.6,
         allowsMultipleSelection: room > 1,
         selectionLimit: room,

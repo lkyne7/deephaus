@@ -13,6 +13,7 @@ import {
   type GeneratedCard,
   type QualityLevel,
   type SourceType,
+  createTagSpeller,
 } from "@deephaus/shared";
 import {
   chunkGenerationPasses,
@@ -40,7 +41,15 @@ import { drawCardStructures, structureStore } from "@/lib/structures/cards";
 import { createServiceClient } from "@/lib/supabase/server";
 import { loadGenerationStyle } from "@/lib/generation-style/service";
 import type { SourceOcclusionRun } from "@/lib/jobs/source-occlusion";
-import { stepClock, stepOutcome, stepWorkMs, type GenerationRunState } from "@/lib/jobs/run-state";
+import { unfinishedSections } from "@/lib/jobs/continue-run";
+import { isJobTerminal } from "@/lib/jobs/limits";
+import {
+  occlusionCreditKey,
+  stepClock,
+  stepOutcome,
+  stepWorkMs,
+  type GenerationRunState,
+} from "@/lib/jobs/run-state";
 
 const USE_MOCK_LLM = process.env.DEEPHAUS_USE_MOCK_LLM === "true";
 
@@ -131,10 +140,10 @@ function avoidQuestionText(card: {
   front?: string | null;
   cloze_text?: string | null;
 }): string {
-  return cardQuestionKey(card).replace(/<[^>]+>/g, " ").slice(0, MAX_AVOID_QUESTION_CHARS).trim();
+  return cardQuestionKey(card).replace(/<[a-z/!][^>]*>/gi, " ").slice(0, MAX_AVOID_QUESTION_CHARS).trim();
 }
 
-/** What the deck already asks: an index to reject repeats, and questions per source chunk. */
+/** What the deck already holds: an index to reject repeats, questions per source chunk, and how it spells its tags. */
 export async function loadDeckQuestions(supabase: SupabaseClient, projectId: string) {
   // The API returns at most 1,000 rows per request, so page up to the cap;
   // otherwise a large deck is only checked against its newest 1,000 cards.
@@ -143,7 +152,7 @@ export async function loadDeckQuestions(supabase: SupabaseClient, projectId: str
     const { data: page, error } = await supabase
       .from("cards")
       .select(
-        "type, front, back, cloze_text, source_chunk_id, generation_jobs!inner(sources!inner(project_id))",
+        "type, front, back, cloze_text, tags, source_chunk_id, generation_jobs!inner(sources!inner(project_id))",
       )
       .eq("generation_jobs.sources.project_id", projectId)
       .order("created_at", { ascending: false })
@@ -156,20 +165,23 @@ export async function loadDeckQuestions(supabase: SupabaseClient, projectId: str
 
   const index = new CardQuestionIndex();
   const byChunkId = new Map<string, string[]>();
+  const tags: string[] = [];
   for (const card of data as Array<{
     type: string;
     front: string | null;
     back: string | null;
     cloze_text: string | null;
+    tags?: string[] | null;
     source_chunk_id: string | null;
   }>) {
     index.add(card);
+    tags.push(...(card.tags ?? []));
     if (!card.source_chunk_id) continue;
     const questions = byChunkId.get(card.source_chunk_id) ?? [];
     if (questions.length < MAX_AVOID_QUESTIONS_PER_CHUNK) questions.push(avoidQuestionText(card));
     byChunkId.set(card.source_chunk_id, questions);
   }
-  return { index, byChunkId };
+  return { index, byChunkId, spellTags: createTagSpeller(tags) };
 }
 
 /** Place a new batch before existing cards (lower sort_order = earlier in the queue). */
@@ -277,7 +289,47 @@ export async function trimJobCardsToLimit(
   jobId: string,
   limit: number = MAX_CARDS_PER_JOB,
 ): Promise<number> {
-  const rows: Array<{ id: string; source_chunk_id: string | null }> = [];
+  const rows = await loadJobTextCards(supabase, jobId);
+  if (rows.length <= limit) return rows.length;
+
+  // Sections in source order, each with its cards in order.
+  const sections = new Map<string | null, typeof rows>();
+  for (const row of rows) {
+    const section = sections.get(row.source_chunk_id) ?? [];
+    section.push(row);
+    sections.set(row.source_chunk_id, section);
+  }
+  const kept = selectForCoverage([...sections.values()], limit);
+  const dropped = rows.filter((row) => !kept.has(row));
+  await deleteJobCards(supabase, dropped);
+  return rows.length - dropped.length;
+}
+
+/**
+ * Cut a run to the cards the person's usage limit pays for, in source order:
+ * sections written side by side can overshoot it. Unlike a run at the card
+ * cap, this one can be continued, so it says which sections lost cards (they
+ * are still owed) instead of leaving every section a card or two.
+ */
+export async function cutJobCardsAtUsageLimit(
+  supabase: SupabaseClient,
+  jobId: string,
+  limit: number,
+): Promise<{ kept: number; cutChunkIds: Set<string> }> {
+  const rows = await loadJobTextCards(supabase, jobId);
+  const dropped = rows.slice(limit);
+  await deleteJobCards(supabase, dropped);
+  return {
+    kept: rows.length - dropped.length,
+    cutChunkIds: new Set(dropped.flatMap((row) => (row.source_chunk_id ? [row.source_chunk_id] : []))),
+  };
+}
+
+type JobTextCard = { id: string; source_chunk_id: string | null };
+
+/** A run's text cards, in source order. */
+async function loadJobTextCards(supabase: SupabaseClient, jobId: string): Promise<JobTextCard[]> {
+  const rows: JobTextCard[] = [];
   for (let offset = 0; ; offset += 1000) {
     const { data, error } = await supabase
       .from("cards")
@@ -291,17 +343,10 @@ export async function trimJobCardsToLimit(
     rows.push(...((data ?? []) as typeof rows));
     if ((data?.length ?? 0) < 1000) break;
   }
-  if (rows.length <= limit) return rows.length;
+  return rows;
+}
 
-  // Sections in source order, each with its cards in order.
-  const sections = new Map<string | null, typeof rows>();
-  for (const row of rows) {
-    const section = sections.get(row.source_chunk_id) ?? [];
-    section.push(row);
-    sections.set(row.source_chunk_id, section);
-  }
-  const kept = selectForCoverage([...sections.values()], limit);
-  const dropped = rows.filter((row) => !kept.has(row));
+async function deleteJobCards(supabase: SupabaseClient, dropped: JobTextCard[]): Promise<void> {
   for (let i = 0; i < dropped.length; i += 200) {
     const { error } = await supabase
       .from("cards")
@@ -309,7 +354,6 @@ export async function trimJobCardsToLimit(
       .in("id", dropped.slice(i, i + 200).map((row) => row.id));
     if (error) throw error;
   }
-  return rows.length - dropped.length;
 }
 
 /**
@@ -500,6 +544,18 @@ export async function processGenerationJob(
   let occlusion: SourceOcclusionRun | null = null;
   let occlusionCards = resume?.occlusionCards ?? 0;
 
+  /** The source this run writes from, as its first step found it. */
+  let runSourceId: string | undefined = resume?.sourceId;
+  /**
+   * Section numbers for the job row, or none once the source was deleted: the
+   * job then belongs to another source, where they would name other text.
+   */
+  const stillOwed = async (sections: number[]): Promise<number[] | null> => {
+    if (sections.length === 0) return null;
+    const { data } = await supabase.from("generation_jobs").select("source_id").eq("id", jobId).maybeSingle();
+    return data && data.source_id !== runSourceId ? null : sections;
+  };
+
   const updateJob = async (
     status: string,
     fields: Record<string, unknown> = {},
@@ -543,6 +599,25 @@ export async function processGenerationJob(
       qualityLevel: terms?.qualityLevel ?? storedSettings.qualityLevel,
     };
     chargeLevel = settings.qualityLevel;
+
+    // Its source was deleted between two steps: the run ends with the cards it
+    // has, rather than carrying on through another source's sections.
+    runSourceId ??= source.id as string;
+    if (resume && runSourceId !== source.id) {
+      priorSaved = (await loadJobProgress(supabase, jobId, priorSaved))?.saved ?? priorSaved;
+      if (hasCreditReservation) {
+        const hold = { userId: creditOwnerId, idempotencyKey: creditIdempotencyKey };
+        try {
+          if (priorSaved > 0) await settleAiCredits({ ...hold, chargedCredits: creditsForCards(priorSaved, chargeLevel) });
+          else await releaseAiCredits(hold);
+        } catch (creditError) {
+          if (!usageRecordAlreadyClosed(creditError)) throw creditError;
+        }
+      }
+      terminal = true;
+      await updateJob("ready", { progress: 100, token_usage: resume.tokenUsage, error: null, unfinished_chunks: null });
+      return null;
+    }
 
     const sourceType = source.type as SourceType;
     const isTopic = isTopicSource(source);
@@ -603,7 +678,7 @@ export async function processGenerationJob(
     };
 
     const toCardRow = (card: GeneratedCard, sortOrder: number) =>
-      generatedCardRow(card, sortOrder, {
+      generatedCardRow({ ...card, tags: deckQuestions.spellTags(card.tags) }, sortOrder, {
         jobId,
         autoTags: settings.autoTags,
         isTopic,
@@ -703,7 +778,7 @@ export async function processGenerationJob(
             extra: card.type === "cloze" ? (card.extra ?? null) : null,
             occlusion_data: null,
             one_by_one: card.type === "cloze" && card.oneByOne === true,
-            tags: settings.autoTags ? card.tags : [],
+            tags: settings.autoTags ? deckQuestions.spellTags(card.tags) : [],
             sort_order: index,
             source_chunk_id: matchingChunk?.id ?? null,
             source_ref: card.sourceRef ?? matchingChunk?.source_ref ?? "Selection::1",
@@ -817,7 +892,6 @@ export async function processGenerationJob(
                   droppedOnStop.push(chunkIndex);
                   return;
                 }
-                writtenThisStep.add(chunkIndex);
                 const position = chunkPosition.get(chunkIndex) ?? 0;
                 const rows = chunkCards
                   .filter((card) => !isRepeat(card))
@@ -828,10 +902,13 @@ export async function processGenerationJob(
                     ),
                   )
                   .filter((row): row is CardRow => row !== null);
-                if (rows.length === 0) return;
-                for (const row of await insertCardRows(supabase, rows, project.user_id as string)) {
-                  savedCards.push({ id: row.id, key: cardQuestionKey(row) });
+                if (rows.length > 0) {
+                  for (const row of await insertCardRows(supabase, rows, project.user_id as string)) {
+                    savedCards.push({ id: row.id, key: cardQuestionKey(row) });
+                  }
                 }
+                // Only once its cards are in the deck: a section whose save failed is still owed.
+                writtenThisStep.add(chunkIndex);
               },
             },
           );
@@ -857,7 +934,7 @@ export async function processGenerationJob(
               occlusionCards = diagrams.cards;
               occlusionNote = diagrams.note;
             }
-            await updateJob("generating", { unfinished_chunks: sectionList([...unfinished, ...failed]) });
+            await updateJob("generating", { unfinished_chunks: await stillOwed(sectionList([...unfinished, ...failed])) });
             return {
               step: outcome.step,
               pending: unfinished,
@@ -868,27 +945,38 @@ export async function processGenerationJob(
               savedCards: priorSaved + savedCards.length,
               occlusionCards,
               occlusionNote,
+              sourceId: runSourceId,
             };
           }
           failedChunks += outcome.abandoned;
+          /** Sections written past the usage limit, whose cards it doesn't pay for. */
+          let cutSections: number[] = [];
+          if (priorSaved + savedCards.length > cardLimit) {
+            if (usageLimited) {
+              const cut = await cutJobCardsAtUsageLimit(supabase, jobId, cardLimit);
+              priorSaved = cut.kept;
+              cutSections = persistedChunks
+                .filter((chunk) => cut.cutChunkIds.has(chunk.id))
+                .map((chunk) => chunk.chunk_index);
+            } else {
+              // Chunks can overshoot the card cap; thin every section rather than cut the last ones.
+              priorSaved = await trimJobCardsToLimit(supabase, jobId, cardLimit);
+            }
+            savedCards.length = 0;
+          }
           leftSections = sectionList([
             ...(closing ? chunks.map((chunk) => chunk.index) : unfinished),
             ...droppedOnStop,
             ...failed,
+            ...cutSections,
           ]);
-
-          // Chunks can overshoot the run's limit; thin every section rather than cut the last ones.
-          if (priorSaved + savedCards.length > cardLimit) {
-            priorSaved = await trimJobCardsToLimit(supabase, jobId, cardLimit);
-            savedCards.length = 0;
-          }
           cards = [];
           generationDetail = result.detail;
           coverageNote =
             [
               failedSectionsNote(failedChunks, runChunks.length),
               closing ? unreachedSectionsNote(chunks.length, runChunks.length) : null,
-              limitReached ? usageLimitSectionsNote(unfinished.length, runChunks.length) : null,
+              limitReached ? usageLimitSectionsNote(sectionList([...unfinished, ...cutSections]).length, runChunks.length) : null,
             ]
               .filter(Boolean)
               .join(" ") || null;
@@ -966,7 +1054,7 @@ export async function processGenerationJob(
       progress: 100,
       token_usage: tokenUsage,
       error: note,
-      ...(runSections ? { unfinished_chunks: leftSections.length > 0 ? leftSections : null } : {}),
+      ...(runSections ? { unfinished_chunks: await stillOwed(leftSections) } : {}),
     });
     return null;
   } catch (error) {
@@ -1005,7 +1093,7 @@ export async function processGenerationJob(
       ? runSections
       : (stepSections as number[] | null)?.filter((index) => !writtenThisStep.has(index)) ?? null;
     await updateJob("failed", {
-      ...(owed ? { unfinished_chunks: owed.length > 0 ? owed : null } : {}),
+      ...(owed ? { unfinished_chunks: await stillOwed(owed) } : {}),
       error:
         keptCards + (cardsRolledBack ? 0 : occlusionCards) > 0
           ? `${message} ${savedCardsNote(keptCards + (cardsRolledBack ? 0 : occlusionCards))}`
@@ -1014,4 +1102,75 @@ export async function processGenerationJob(
     });
     return null;
   }
+}
+
+/**
+ * End a run whose first step was cut off in every try (its server was lost),
+ * so no hand-off says where it got to. Cards it saved stay and are charged
+ * for, the rest of its usage hold goes back, and the sections without cards
+ * are left for Continue. Nothing else frees the hold: the check for stuck
+ * runs skips a run that has ended.
+ */
+export async function closeInterruptedJob(jobId: string, supabase: SupabaseClient): Promise<void> {
+  const { data: job, error: jobError } = await supabase
+    .from("generation_jobs")
+    .select("status, source_id, credit_transaction_id, unfinished_chunks, sources(projects(user_id))")
+    .eq("id", jobId)
+    .maybeSingle();
+  if (jobError) throw jobError;
+  // Deleted with its deck, or ended by a try that was lost only afterwards.
+  if (!job || isJobTerminal(job.status as string)) return;
+  const userId = (job.sources as unknown as { projects: { user_id: string } }).projects.user_id;
+
+  const progress = await loadJobProgress(supabase, jobId, 0);
+  const saved = progress?.saved ?? 0;
+  if (job.credit_transaction_id) {
+    const idempotencyKey = `generation:${jobId}`;
+    try {
+      if (saved > 0) {
+        const { qualityLevel } = await reservedRunTerms(supabase, job.credit_transaction_id as string, "medium");
+        await settleAiCredits({ userId, idempotencyKey, chargedCredits: creditsForCards(saved, qualityLevel) });
+      } else {
+        await releaseAiCredits({ userId, idempotencyKey });
+      }
+    } catch (error) {
+      // Already closed by a try that charged and was then cut off; anything else is tried again.
+      if (!usageRecordAlreadyClosed(error)) throw error;
+    }
+  }
+  // Most runs hold nothing for picture cards.
+  await releaseAiCredits({ userId, idempotencyKey: occlusionCreditKey(jobId) }).catch(() => undefined);
+
+  let owed = unfinishedSections(job.unfinished_chunks);
+  if (progress?.chunkIds.size && owed.length > 0) {
+    const written = new Set<number>();
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await supabase
+        .from("source_chunks")
+        .select("id, chunk_index")
+        .eq("source_id", job.source_id)
+        .order("chunk_index", { ascending: true })
+        .range(offset, offset + 999);
+      if (error) throw error;
+      for (const chunk of data ?? []) {
+        if (progress.chunkIds.has(chunk.id as string)) written.add(chunk.chunk_index as number);
+      }
+      if ((data?.length ?? 0) < 1000) break;
+    }
+    owed = owed.filter((index) => !written.has(index));
+  }
+  const { error } = await supabase
+    .from("generation_jobs")
+    .update({
+      status: "failed",
+      progress: 100,
+      unfinished_chunks: owed.length > 0 ? owed : null,
+      error:
+        saved > 0
+          ? `Generation was interrupted. ${savedCardsNote(saved)}`
+          : "Generation was interrupted before any cards were written. Try again.",
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", jobId);
+  if (error) throw error;
 }

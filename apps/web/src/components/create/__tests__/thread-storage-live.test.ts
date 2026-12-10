@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { restoreConversation, serializeConversation } from "@/components/create/thread-storage";
+import { blankReply, restoreConversation, serializeConversation, unshownTurns } from "@/components/create/thread-storage";
 import type { BackgroundTask } from "@/lib/background-tasks/context";
 import type { ThreadMessage } from "@/components/create/create-thread";
 import { formatElapsed, generationPhaseText } from "@/components/create/generation-progress";
@@ -73,5 +73,36 @@ describe("restoreConversation picks up work that kept going on the server", () =
     const old = restoreConversation(JSON.parse(JSON.stringify(serializeConversation(reply(now - 2 * 86_400_000), new Map()))), new Map(), now)!;
     expect(old.resumeTurns).toEqual([]);
     expect(old.messages[0]).toMatchObject({ status: "error" });
+  });
+});
+
+describe("picking replies back up", () => {
+  const reply = (turnId: string) =>
+    ({ id: "a1", role: "assistant", kind: "agent", status: "running", text: "Half a rep", steps: ["Reading"], startedAt: 5, turnId }) as Extract<
+      ThreadMessage,
+      { kind: "agent" }
+    >;
+
+  it("clears what was saved of a reply before it is replayed, keeping which turn it is", () => {
+    expect(blankReply({ ...reply("turn-1"), review: { title: "Check", proposals: [] } })).toEqual({
+      id: "a1",
+      role: "assistant",
+      kind: "agent",
+      status: "running",
+      text: "",
+      steps: [],
+      startedAt: 5,
+      turnId: "turn-1",
+    });
+  });
+
+  it("adds only running turns the conversation doesn't show, oldest first", () => {
+    const recent = [
+      { id: "turn-4", status: "running" },
+      { id: "turn-3", status: "done" },
+      { id: "turn-2", status: "running" },
+      { id: "turn-1", status: "running" },
+    ];
+    expect(unshownTurns(recent, [reply("turn-1")]).map((turn) => turn.id)).toEqual(["turn-2", "turn-4"]);
   });
 });

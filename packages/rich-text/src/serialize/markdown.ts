@@ -8,6 +8,7 @@ import {
 } from "@deephaus/shared";
 import type { JSONContent } from "@tiptap/core";
 import { clozeToMarkdown } from "../extensions/cloze.js";
+import { formulaSources, lexInlineMarkdown } from "./from-markdown.js";
 
 function escapeHtmlAttribute(value: string): string {
   return value
@@ -27,14 +28,96 @@ export function escapeCardText(text: string): string {
   return text.replace(/&(?=#?[a-z0-9]+;)/gi, "&amp;").replace(/<(?=[a-z/!?])/gi, "&lt;");
 }
 
-function applyMarks(text: string, marks: JSONContent["marks"] = []): string {
-  const has = (name: string) => marks.some((mark) => mark.type === name);
-  let out = has("code") ? text : escapeCardText(text);
+const DELIMITERS = /[*_`~[]/g;
 
-  if (has("code")) out = `\`${out}\``;
-  if (has("bold")) out = `**${out}**`;
-  if (has("italic")) out = `*${out}*`;
-  if (has("strike")) out = `~~${out}~~`;
+/**
+ * Text that Markdown would read as formatting (`2*3*4`, `f[x](y)`, `__init__`)
+ * is escaped; anything else is written as typed. Addresses are left whole,
+ * since an escape inside one would become part of it.
+ */
+function escapeInlineSyntax(text: string, inLink: boolean, around: Around): string {
+  let out = text;
+  if (inLink) out = escapeMarkdownLinkText(text);
+  // `\(x\)` would lose its backslashes. `\$` is how a dollar sign is typed.
+  else if (!around.literal) out = text.replace(/\\(?=[!-#%-/:-@[-`{-~])/g, "\\\\");
+  if (out.search(DELIMITERS) < 0) return out;
+  const tokens = lexInlineMarkdown(out);
+  const isAddress = (token: { type: string; raw: string }) => token.type === "link" && !token.raw.startsWith("[");
+  const plain = tokens.every((token) => ["text", "escape", "html", "br"].includes(token.type) || isAddress(token));
+  if (plain && !(around.escapeStars && out.includes("*"))) return out;
+  return tokens
+    .map((token) =>
+      isAddress(token) || token.type === "escape" ? token.raw : token.raw.replace(DELIMITERS, "\\$&"),
+    )
+    .join("");
+}
+
+type Around = {
+  /** What sits either side of a run of text, as Markdown will see it ("" at an edge). */
+  before: string;
+  after: string;
+  /** The line has `$` signs that would pair up into a formula. */
+  escapeDollars?: boolean;
+  /** The line has bold or italic text, whose `*` a typed one could pair with. */
+  escapeStars?: boolean;
+  /** A plain cloze answer, which is read as written and not as Markdown. */
+  literal?: boolean;
+};
+
+const WORD = /[^\s\p{P}\p{S}]/u;
+const PUNCTUATION = /[\p{P}\p{S}]/u;
+
+/**
+ * Bold, italic and strike. Markdown only reads `**` beside a word, not beside
+ * a space (`**bold **`) or between a letter and punctuation (`a**(b)**`), so
+ * outer spaces are moved out and the tags are written where `**` would show.
+ */
+function wrapEmphasis(text: string, marks: { bold: boolean; italic: boolean; strike: boolean }, around: Around): string {
+  if (!marks.bold && !marks.italic && !marks.strike) return text;
+  const core = text.trim();
+  if (!core) return text;
+  const start = text.indexOf(core);
+  const lead = text.slice(0, start);
+  const trail = text.slice(start + core.length);
+  const before = lead ? " " : around.before;
+  const after = trail ? " " : around.after;
+  const useTags =
+    /[*~_\\]/.test(before) ||
+    /[*~_]/.test(after) ||
+    /^[*~_]|[*~_\\]$/.test(core) ||
+    (PUNCTUATION.test(core[0]!) && WORD.test(before)) ||
+    (PUNCTUATION.test(core[core.length - 1]!) && WORD.test(after));
+  let out = core;
+  if (marks.bold) out = useTags ? `<strong>${out}</strong>` : `**${out}**`;
+  if (marks.italic) out = useTags ? `<em>${out}</em>` : `*${out}*`;
+  if (marks.strike) out = useTags ? `<s>${out}</s>` : `~~${out}~~`;
+  return `${lead}${out}${trail}`;
+}
+
+const TAG_MARKS = new Set(["underline", "superscript", "subscript", "link"]);
+
+function isWrappedInTag(marks: JSONContent["marks"] = []): boolean {
+  return marks.some((mark) => TAG_MARKS.has(mark.type) || (mark.type === "textStyle" && Boolean(mark.attrs?.color)));
+}
+
+function applyMarks(text: string, marks: JSONContent["marks"] = [], around: Around = { before: "", after: "" }): string {
+  const has = (name: string) => marks.some((mark) => mark.type === name);
+  // An unsafe address (javascript:, data:, …) is dropped and the text kept.
+  const href = has("link") ? safeLinkHref(marks.find((mark) => mark.type === "link")?.attrs?.href) : null;
+  let out = text;
+  if (has("code")) {
+    out = `\`${out}\``;
+  } else {
+    out = escapeInlineSyntax(escapeCardText(out), href != null, around);
+    if (around.escapeDollars) out = out.replace(/(?<!\\)((?:\\\\)*)\$/g, "$1\\$");
+  }
+
+  // Inside a tag or link, `**` sits against its brackets and not the next word.
+  out = wrapEmphasis(
+    out,
+    { bold: has("bold"), italic: has("italic"), strike: has("strike") },
+    isWrappedInTag(marks) ? { before: "", after: "" } : around,
+  );
   if (has("underline")) out = `<u>${out}</u>`;
   if (has("superscript")) out = `<sup>${out}</sup>`;
   if (has("subscript")) out = `<sub>${out}</sub>`;
@@ -42,11 +125,7 @@ function applyMarks(text: string, marks: JSONContent["marks"] = []): string {
   if (typeof color === "string" && color) {
     out = `<span style="color:${color}">${out}</span>`;
   }
-  if (has("link")) {
-    // An unsafe address (javascript:, data:, …) is dropped and the text kept.
-    const href = safeLinkHref(marks.find((mark) => mark.type === "link")?.attrs?.href);
-    if (href) out = `[${escapeMarkdownLinkText(out)}](${markdownLinkDestination(href)})`;
-  }
+  if (href) out = `[${out}](${markdownLinkDestination(href)})`;
 
   return out;
 }
@@ -66,6 +145,13 @@ function clozeMarkOf(node: JSONContent): ClozeMark | null {
 
 function withoutCloze(marks: JSONContent["marks"]): JSONContent["marks"] {
   return marks?.filter((mark) => mark.type !== "cloze");
+}
+
+/** An answer read as written: the same test `clozeBodyToHtml` makes. */
+function isLiteralAnswer(nodes: JSONContent[]): boolean {
+  return nodes.every(
+    (node) => node.type !== "text" || (!withoutCloze(node.marks)?.length && !/[*_~<`&[]|::/.test(node.text ?? "")),
+  );
 }
 
 function latexInlineSource(node: JSONContent): string {
@@ -111,56 +197,120 @@ function serializeCodeRunWithCloze(
   return { text: `\`${text}\``, end };
 }
 
+/** Two formulas side by side would read as one `$$`, so a space goes between them. */
+function endsInDollar(text: string): boolean {
+  return /(?<!\\)\$$/.test(text);
+}
+
+/** The first character a node puts after the text before it. */
+function firstCharacter(node: JSONContent | undefined): string {
+  if (!node) return "";
+  if (node.type !== "text") return node.type === "hardBreak" ? "\n" : "x";
+  const text = node.text ?? "";
+  if (/^\s/.test(text)) return " ";
+  if (isWrappedInTag(node.marks)) return "<";
+  if (node.marks?.some((mark) => ["bold", "italic", "strike"].includes(mark.type))) return "*";
+  return isCodeText(node) ? "`" : text.slice(0, 1);
+}
+
 /**
  * Consecutive text nodes that share one cloze deletion (same id and hint) are
  * emitted as a single `{{cN::...}}` so inline styling inside the deletion —
  * e.g. a bold/underlined cue letter — does not split it into several blanks.
  */
-function serializeInline(nodes: JSONContent[] | undefined): string {
-  if (!nodes?.length) return "";
-  const out: string[] = [];
+function serializeInlineNodes(nodes: JSONContent[], escapeDollars: boolean): string {
+  let out = "";
+  // Markdown sees a deletion or a formula as one word.
+  let before = "";
+  const escapeStars = nodes.some((node) => node.marks?.some((mark) => mark.type === "bold" || mark.type === "italic"));
+  const push = (text: string, asWord = false) => {
+    if (!text) return;
+    out += text;
+    before = asWord ? "x" : text.slice(-1);
+  };
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i]!;
     const codeRun = isCodeText(node) ? serializeCodeRunWithCloze(nodes, i) : null;
     if (codeRun) {
-      out.push(codeRun.text);
+      push(codeRun.text);
       i = codeRun.end - 1;
       continue;
     }
     const cloze = clozeMarkOf(node);
     if (cloze) {
       let inner = "";
-      let j = i;
-      while (j < nodes.length) {
-        const next = clozeMarkOf(nodes[j]!);
-        if (!next || next.id !== cloze.id || next.hint !== cloze.hint) break;
-        inner +=
-          nodes[j]!.type === "latexInline"
-            ? latexInlineSource(nodes[j]!)
-            : applyMarks(nodes[j]!.text ?? "", withoutCloze(nodes[j]!.marks));
-        j += 1;
+      let innerBefore = "";
+      let end = i;
+      while (end < nodes.length && sameCloze(clozeMarkOf(nodes[end]!), cloze)) end += 1;
+      const literal = isLiteralAnswer(nodes.slice(i, end));
+      for (let j = i; j < end; j += 1) {
+        const formula = nodes[j]!.type === "latexInline";
+        let text = formula
+          ? latexInlineSource(nodes[j]!)
+          : applyMarks(nodes[j]!.text ?? "", withoutCloze(nodes[j]!.marks), {
+              before: innerBefore,
+              after: j + 1 < end ? firstCharacter(nodes[j + 1]) : "",
+              escapeDollars,
+              escapeStars,
+              literal,
+            });
+        // `std::vector` as an answer is not "std" with the hint "vector".
+        if (!formula && !isCodeText(nodes[j])) text = text.replace(/(?<!\{\{c\d+)::/g, ":&#58;");
+        inner += formula && endsInDollar(inner) ? ` ${text}` : text;
+        innerBefore = formula ? "x" : text.slice(-1);
       }
-      out.push(clozeToMarkdown(inner, cloze.id, cloze.hint));
-      i = j - 1;
+      push(clozeToMarkdown(inner, cloze.id, cloze.hint), true);
+      i = end - 1;
       continue;
     }
-    if (node.type === "text") out.push(applyMarks(node.text ?? "", node.marks));
-    else if (node.type === "hardBreak") out.push("  \n");
-    else if (node.type === "latexInline") out.push(latexInlineSource(node));
+    if (node.type === "text") {
+      const next = nodes[i + 1];
+      const after = next && clozeMarkOf(next) ? "x" : firstCharacter(next);
+      push(applyMarks(node.text ?? "", node.marks, { before, after, escapeDollars, escapeStars }));
+    } else if (node.type === "hardBreak") push("  \n");
+    else if (node.type === "latexInline") push(`${endsInDollar(out) ? " " : ""}${latexInlineSource(node)}`, true);
   }
-  return out.join("");
+  return out;
+}
+
+function serializeInline(nodes: JSONContent[] | undefined): string {
+  if (!nodes?.length) return "";
+  const out = serializeInlineNodes(nodes, false);
+  if (!nodes.some((node) => node.type === "text" && node.text?.includes("$"))) return out;
+  // Dollar signs in the text that would pair up into a formula are escaped.
+  const formulas = nodes.filter((node) => node.type === "latexInline").map(latexInlineSource);
+  const read = formulaSources(out);
+  const same = read.length === formulas.length && read.every((source, index) => source === formulas[index]);
+  return same ? out : serializeInlineNodes(nodes, true);
+}
+
+/**
+ * Text that opens a line the way a block does (">90%", "# of cells",
+ * "1914. War begins", "+ charge") is escaped: left as it is, it would be read
+ * back as a quotation, heading or list and lose those characters.
+ */
+function escapeLineStarts(text: string): string {
+  return text
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/^([ \t]*)>/, "$1&gt;")
+        .replace(/^([ \t]*)(?=#{1,6}(?:\s|$)|[-+](?:\s|$)|\*(?:\s|$)|-+\s*$|(?:[-*_]\s*){3,}$)/, "$1\\")
+        .replace(/^([ \t]*\d{1,9})(?=[.)](?:\s|$))/, "$1\\")
+        .replace(/^([ \t]*)=(?==*\s*$)/, "$1&#61;"),
+    )
+    .join("\n");
 }
 
 function serializeBlock(node: JSONContent): string {
   switch (node.type) {
     case "paragraph":
-      // Text that opens a line with `>` (">90%") is written `&gt;`: left as it
-      // is, it would be read back as a quotation and lose the character.
-      return `${serializeInline(node.content).replace(/(^| {2}\n)([ \t]*)>/g, "$1$2&gt;")}\n\n`;
+      return `${escapeLineStarts(serializeInline(node.content))}\n\n`;
     case "heading": {
       const level = Number(node.attrs?.level ?? 2);
       const prefix = "#".repeat(Math.min(Math.max(level, 2), 3));
-      return `${prefix} ${serializeInline(node.content)}\n\n`;
+      // A heading is one line of Markdown, so a line break in it is a tag.
+      return `${prefix} ${serializeInline(node.content).replace(/ {2}\n/g, "<br>")}\n\n`;
     }
     case "blockquote":
       return (
@@ -172,7 +322,7 @@ function serializeBlock(node: JSONContent): string {
               .map((line) => `> ${line}`)
               .join("\n"),
           )
-          .join("\n") + "\n\n"
+          .join("\n>\n") + "\n\n"
       );
     case "codeBlock": {
       const language = typeof node.attrs?.language === "string" ? node.attrs.language : "";
@@ -181,13 +331,13 @@ function serializeBlock(node: JSONContent): string {
     case "bulletList":
       return (
         node.content
-          ?.map((item) => `- ${serializeListItem(item)}`)
+          ?.map((item) => serializeListItem(item, "- "))
           .join("\n") + "\n\n"
       );
     case "taskList":
       return (
         node.content
-          ?.map((item) => `- [${item.attrs?.checked ? "x" : " "}] ${serializeListItem(item)}`)
+          ?.map((item) => `- ${serializeListItem(item, `[${item.attrs?.checked ? "x" : " "}] `, 2)}`)
           .join("\n") + "\n\n"
       );
     case "callout": {
@@ -206,12 +356,15 @@ function serializeBlock(node: JSONContent): string {
       return `**${serializeInline(node.content)}**\n\n`;
     case "toggleContent":
       return node.content?.map(serializeBlock).join("") ?? "";
-    case "orderedList":
+    case "orderedList": {
+      const start = Number(node.attrs?.start ?? 1);
+      const first = Number.isInteger(start) && start >= 0 ? start : 1;
       return (
         node.content
-          ?.map((item, index) => `${index + 1}. ${serializeListItem(item)}`)
+          ?.map((item, index) => serializeListItem(item, `${first + index}. `))
           .join("\n") + "\n\n"
       );
+    }
     case "latexBlock":
       return `\n$$\n${String(node.attrs?.formula ?? "")}\n$$\n\n`;
     case "image": {
@@ -281,8 +434,23 @@ function serializeTable(table: JSONContent): string {
     .join("\n");
 }
 
-function serializeListItem(item: JSONContent): string {
-  return item.content?.map((child) => serializeBlock(child).trim()).join(" ") ?? "";
+/**
+ * An item's first block follows its marker; the rest (a nested list, a second
+ * paragraph) go on their own lines, indented so they stay part of the item.
+ */
+function serializeListItem(item: JSONContent, marker: string, indent = marker.length): string {
+  let out = "";
+  for (const child of item.content ?? []) {
+    const text = serializeBlock(child).trim();
+    if (!text) continue;
+    if (!out) {
+      out = text;
+      continue;
+    }
+    const isList = ["bulletList", "orderedList", "taskList"].includes(child.type ?? "");
+    out += (isList ? "\n" : "\n\n") + text.replace(/^(?=.)/gm, " ".repeat(indent));
+  }
+  return `${marker}${out}`;
 }
 
 export function richTextToMarkdown(json: JSONContent): string {

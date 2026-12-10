@@ -8,6 +8,7 @@ vi.mock("@/lib/browse/cards", async (importOriginal) => ({
 vi.mock("@/lib/community/load-community-decks", () => ({ loadCommunityDecks: vi.fn(async () => []) }));
 vi.mock("@/lib/study/deck-summaries", () => ({ fetchStudyDeckSummaries: vi.fn(async () => []) }));
 
+import { loadBrowseCards } from "@/lib/browse/cards";
 import { deckSearchPattern, runGlobalSearch } from "../global-search";
 
 /** Records the deck query and answers it with `rows` and an exact `count`. */
@@ -73,5 +74,17 @@ describe("runGlobalSearch", () => {
 
     expect(from).not.toHaveBeenCalled();
     expect(result.totals.deck).toBe(0);
+  });
+
+  it("links a card hit to that card, not just to a list it may not lead", async () => {
+    vi.mocked(loadBrowseCards).mockResolvedValueOnce({
+      cards: [{ id: "c2", deck_id: "d1", deck_name: "Deck", type: "basic", front: "Two cells", back: "x" }],
+      total: 1,
+      limit: 5,
+      offset: 0,
+    } as unknown as Awaited<ReturnType<typeof loadBrowseCards>>);
+    const { results } = await runGlobalSearch(projectsClient([], 0).client, "user", "cells", 4);
+
+    expect(results.find((hit) => hit.kind === "card")?.href).toBe("/cards?deck=d1&q=cells&card=c2");
   });
 });

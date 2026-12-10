@@ -76,6 +76,7 @@
 .dh-study__card--skeleton { display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .dh-study__question, .dh-study__answer { color: var(--fg-primary); font-size: var(--study-face-size, 34px); line-height: 1.3; letter-spacing: -0.008em; }
 .dh-study__extra { color: var(--fg-tertiary); font-size: var(--study-extra-size, 25px); line-height: 1.42; }
+.dh-study__answer + .dh-study__extra { margin-top: 24px; }
 .dh-study__question strong, .dh-study__question b, .dh-study__answer strong, .dh-study__answer b, .dh-study__extra strong, .dh-study__extra b { font-weight: 600; }
 .dh-study__question p, .dh-study__answer p, .dh-study__extra p { margin: 0; }
 .dh-study__question p + p, .dh-study__answer p + p, .dh-study__extra p + p { margin-top: 0.6em; }

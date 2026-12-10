@@ -95,11 +95,13 @@ export default function HomeScreen() {
   }, [focused, tasks, finishing, dismissTask, reload]);
 
   // A failed load is not "no decks": leave it unknown (or as it was), or an
-  // account full of decks gets the first-run page.
+  // account full of decks gets the first-run page. The error clears as the next
+  // load starts, so no numbers at all is unknown too.
   const deckCount = Math.max(home.projects.length, home.stats?.per_deck?.length ?? 0);
+  const hasStats = home.stats != null;
   useEffect(() => {
-    if (!home.loading && !home.loadError) setDecksKnown(deckCount > 0);
-  }, [home.loading, home.loadError, deckCount]);
+    if (hasStats && !home.loading && !home.loadError) setDecksKnown(deckCount > 0);
+  }, [hasStats, home.loading, home.loadError, deckCount]);
 
   // A failed run goes back into Create's composer, where it was sent. The
   // phone may have given up on a run the server is still working on, or has

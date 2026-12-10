@@ -422,6 +422,8 @@ export function StudyCardFace({
   const transition = motionTransition(undefined, undefined, reducedMotion ?? false);
   const answer = card.type === "cloze" ? card.extra : card.back || card.extra;
   const answerIsExtra = card.type === "cloze" || !card.back;
+  // A basic card can have both; the notes go under the answer, as on the phone.
+  const notes = card.type === "basic" && card.back ? card.extra : null;
 
   return (
     // The next card replaces the graded one at once, with no slide or fade between them.
@@ -446,6 +448,11 @@ export function StudyCardFace({
             <div className={answerIsExtra ? "dh-study__extra" : "dh-study__answer"}>
               <CardContentRenderer content={answer} studyView />
             </div>
+            {notes ? (
+              <div className="dh-study__extra">
+                <CardContentRenderer content={notes} studyView />
+              </div>
+            ) : null}
           </m.div>
         ) : null}
       </AnimatePresence>

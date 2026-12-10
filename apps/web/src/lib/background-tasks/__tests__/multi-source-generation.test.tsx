@@ -189,3 +189,53 @@ it("calls the run off when its row is dismissed while it is being created", asyn
   await until(() => expect(requests).toContain("POST /api/jobs/job-1/cancel"));
   expect(requests).not.toContain("GET /api/jobs/job-1");
 });
+
+it("offers to continue a run that failed part way", async () => {
+  serve({
+    "POST /api/generate/sources": () => started("job-1"),
+    "GET /api/jobs/job-1": () =>
+      job("job-1", "failed", { card_count: 4, error: "Something went wrong.", unfinished_chunks: [3, 4] }),
+  });
+
+  await act(async () => void run());
+  await until(() => expect(actions.tasks[0]?.status).toBe("failed"));
+  expect(actions.tasks[0]).toMatchObject({ cardsAdded: 4, continueJobId: "job-1" });
+});
+
+it.each([
+  ["a topic run", { sourceMode: "topic" as const, topicQuery: "The Krebs cycle" }, "/api/generate/topic", undefined],
+  ["a whole source", { sourceMode: "text" as const, existingSourceId: "src-1" }, "/api/generate", "job-1"],
+])("offers to continue a stopped run only when it has sections left: %s", async (_name, input, path, continueJobId) => {
+  serve({
+    [`POST ${path}`]: () => started("job-1"),
+    "GET /api/jobs/job-1": () => job("job-1", "generating"),
+    "POST /api/jobs/job-1/cancel": () => Response.json({ card_count: 2 }),
+  });
+  await act(async () => void actions.startDeckGeneration({ projectId: "deck-1", deckName: "Biology", settings: {}, ...input }));
+  await until(() => expect(actions.tasks[0]?.jobId).toBe("job-1"));
+  await act(async () => actions.stopGeneration(actions.tasks[0]!.id, "job-1"));
+  expect(actions.tasks[0]).toMatchObject({ status: "ready", stopped: true, cardsAdded: 2 });
+  expect(actions.tasks[0]?.continueJobId).toBe(continueJobId);
+});
+
+it("doesn't offer to continue a run that had written everything when Stop arrived", async () => {
+  serve({
+    "POST /api/generate": () => started("job-1"),
+    "GET /api/jobs/job-1": () => job("job-1", "generating"),
+    "POST /api/jobs/job-1/cancel": () => Response.json({ card_count: 23, nothing_left: true }),
+  });
+  await act(
+    async () =>
+      void actions.startDeckGeneration({
+        projectId: "deck-1",
+        deckName: "Biology",
+        settings: {},
+        sourceMode: "text",
+        existingSourceId: "src-1",
+      }),
+  );
+  await until(() => expect(actions.tasks[0]?.jobId).toBe("job-1"));
+  await act(async () => actions.stopGeneration(actions.tasks[0]!.id, "job-1"));
+  expect(actions.tasks[0]).toMatchObject({ status: "ready", cardsAdded: 23 });
+  expect(actions.tasks[0]?.continueJobId).toBeUndefined();
+});

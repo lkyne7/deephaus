@@ -6,6 +6,17 @@
  */
 
 import { CARD_IMAGE_MIME_TYPES } from "@deephaus/shared";
+import type { ImagePickerOptions, UIImagePickerPreferredAssetRepresentationMode } from "expo-image-picker";
+
+/**
+ * Picking pictures to upload. The picker hands over an iPhone photo as it was
+ * taken, HEIC, unless asked for the compatible form (JPEG): card media and
+ * photo sources don't take HEIC, and most browsers can't show it.
+ */
+export const PICK_IMAGES = {
+  mediaTypes: ["images"],
+  preferredAssetRepresentationMode: "compatible" as UIImagePickerPreferredAssetRepresentationMode.Compatible,
+} satisfies ImagePickerOptions;
 
 const TYPE_BY_EXTENSION: Record<string, string> = {
   jpg: "image/jpeg",
@@ -54,7 +65,8 @@ export function typedAudioBlob(blob: Blob, filename: string, mimeType?: string |
 
 /**
  * Label a picked image and name it to match. The picker re-encodes HEIC to JPEG
- * but keeps the original file name, so the name follows the type, not the reverse.
+ * (see PICK_IMAGES) but can keep the original file name, so the name follows
+ * the type, not the reverse.
  */
 export function typedImageUpload(
   blob: Blob,

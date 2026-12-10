@@ -12,6 +12,7 @@ import { taskPhaseLabel, type BackgroundTask } from "@/lib/background-tasks-cont
 import type { CreateRun } from "@/lib/create-runs";
 import { haptics } from "@/lib/haptics";
 import { loadJobCards } from "@/lib/job-cards";
+import { openDeck } from "@/lib/sections";
 import { radius, type ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 
@@ -179,9 +180,14 @@ export function ReadyBlock({
 
   const openReview = () => {
     haptics.light();
+    // A run from a chat saved without its job: the deck shows its newest cards first.
+    if (!jobId) {
+      openDeck(deckId);
+      return;
+    }
     router.push({
       pathname: "/create/review",
-      params: { deck: deckId, job: jobId ?? "", name: deckTitle },
+      params: { deck: deckId, job: jobId, name: deckTitle },
     });
   };
 

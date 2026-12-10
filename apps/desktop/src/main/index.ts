@@ -67,6 +67,8 @@ function main(): void {
     if (target.isMinimized()) target.restore();
     target.show();
     target.focus();
+    // A page that crashed stays blank, and on macOS closing the window only hides it.
+    if (target.webContents.isCrashed()) void openWindow().loadApp();
   }
 
   async function handleDeepLink(raw: string): Promise<void> {
@@ -145,7 +147,11 @@ function main(): void {
     // The window and its first request go first; the menu and the link
     // scheme registration (a registry write on Windows) don't hold them up.
     const target = openWindow();
-    const loaded = queuedLink ? handleDeepLink(queuedLink) : target.loadApp();
+    // A link that leads nowhere must not leave the first window blank.
+    const loaded =
+      queuedLink && resolveDeepLink(config, queuedLink).kind !== "ignore"
+        ? handleDeepLink(queuedLink)
+        : target.loadApp();
     queuedLink = undefined;
 
     installMenu(config, {

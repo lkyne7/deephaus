@@ -360,7 +360,7 @@ export default function ExamDetailScreen() {
             />
             {active && isCramWindow(exam.exam_at) ? <BadgePill label="Cram" tone="orange" /> : null}
             <Text style={styles.dateText} numberOfLines={2}>
-              {formatExamDate(exam)} · {examCountdown(exam.exam_at)}
+              {formatExamDate(exam)} · {examCountdown(exam.exam_at, Date.now(), exam.timezone)}
             </Text>
           </View>
 

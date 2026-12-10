@@ -1,3 +1,4 @@
+import type { GenerationSettings } from "@deephaus/shared";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { DrawerActions } from "expo-router/react-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -39,6 +40,7 @@ import {
   useStartCreateRun,
   type CreateHandoff,
 } from "@/lib/create-runs";
+import { generationSettings } from "@/lib/create-options";
 import { deckDisplayName } from "@/lib/deck-name";
 import { serifFont } from "@/lib/fonts";
 import { friendlyError } from "@/lib/friendly-error";
@@ -174,7 +176,10 @@ export default function CreateScreen() {
         let newDeck = false;
         if (!deckId) {
           const name = deckTitleFromInput("topic", text);
-          const project = await api.createProject({ name, deck_name: name });
+          // The deck keeps the composer's card options, as on the web: cards the
+          // assistant writes itself follow the deck's, not the message's.
+          const settings = generationSettings(message.options) as GenerationSettings;
+          const project = await api.createProject({ name, deck_name: name, settings });
           deckId = project.id;
           newDeck = true;
           setDeck({ id: deckId, title: name });
@@ -184,6 +189,11 @@ export default function CreateScreen() {
         const target = deckId;
         following.current = true;
         chatRef.current.whenLoaded(target, () => {
+          // Sent from Home while this deck's last reply is still going: it waits in the composer.
+          if (chatRef.current.replying) {
+            setDraft(message.text);
+            return;
+          }
           void chatRef.current.send(text, target, newDeck ? { newDeck: true } : {});
         });
       } catch (error) {

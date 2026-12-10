@@ -18,13 +18,15 @@ type Step = "email" | "code";
 /** A sign-in link only works once, for a while, in the browser that asked for it. */
 const SIGN_IN_LINK_FAILED =
   "That sign-in link has expired, was already used, or was opened in a different browser. Enter your email and we'll send a new code.";
+/** Google or Apple sign-in was cancelled or refused. */
+const PROVIDER_SIGN_IN_FAILED = "Sign-in didn't finish. Try again, or enter your email and we'll send a code.";
 
 /**
  * One form for signing in and creating an account: Apple, Google, or an email
  * code (new addresses get an account). A password stays available for people
  * who set one. The consent line under the buttons is the terms agreement.
  */
-export function AuthForm({ mode, next, linkFailed = false }: { mode: Mode; next?: string; linkFailed?: boolean }) {
+export function AuthForm({ mode, next, failure }: { mode: Mode; next?: string; failure?: "link" | "auth" }) {
   const router = useRouter();
   const [step, setStep] = useState<Step>("email");
   const [usePassword, setUsePassword] = useState(false);
@@ -32,7 +34,9 @@ export function AuthForm({ mode, next, linkFailed = false }: { mode: Mode; next?
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(linkFailed ? SIGN_IN_LINK_FAILED : null);
+  const [error, setError] = useState<string | null>(
+    failure === "link" ? SIGN_IN_LINK_FAILED : failure === "auth" ? PROVIDER_SIGN_IN_FAILED : null,
+  );
   const [notice, setNotice] = useState<string | null>(null);
   const [socialBusy, setSocialBusy] = useState<"google" | "apple" | null>(null);
   const [resendIn, setResendIn] = useState(0);
@@ -158,8 +162,12 @@ export function AuthForm({ mode, next, linkFailed = false }: { mode: Mode; next?
     if (busy || resendIn > 0) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       if (await sendCode()) setNotice("We sent a new code.");
+    } catch {
+      turnstile.current?.reset();
+      setError("Something went wrong. Check your connection and try again.");
     } finally {
       setBusy(false);
     }

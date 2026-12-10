@@ -52,7 +52,7 @@ function stripClozeSyntax(text: string): string {
 function cleanField(value: string | null | undefined): string {
   if (!value?.trim()) return "";
   return stripClozeSyntax(value)
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[a-z/!][^>]*>/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
 }

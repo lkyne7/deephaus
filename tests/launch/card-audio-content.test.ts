@@ -67,6 +67,12 @@ describe("audio clips in card content", () => {
     expect(cardTextForSpeech(null)).toBe("");
   });
 
+  it("reads escaped characters aloud without their backslashes", () => {
+    expect(cardTextForSpeech("2\\*3\\*4 costs \\$5")).toBe("2*3*4 costs $5");
+    expect(cardTextForSpeech("1914\\. War began\n\n{{c1::std:&#58;vector}}")).toBe("1914. War began\nstd::vector");
+    expect(cardTextForSpeech("$\\|x\\|$ and caf&#233;")).toBe("$\\|x\\|$ and café");
+  });
+
   it("keeps audio uploads under the 4.5 MB function body cap", () => {
     expect(MAX_CARD_AUDIO_BYTES).toBeLessThan(4.5 * 1000 * 1000 - 64 * 1024);
     expect(cardAudioSizeError(MAX_CARD_AUDIO_BYTES)).toBeNull();

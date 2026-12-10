@@ -158,6 +158,7 @@
   .dhs-grid2, .dhs-plans { grid-template-columns: minmax(0, 1fr); }
   .dhs-thumbs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dhs-row { flex-wrap: wrap; }
+  .dhs-row__main { flex-basis: 160px; }
   .dhs-field-action { flex-wrap: wrap; }
   .dhs-field-action .field { flex-basis: 100%; }
 }

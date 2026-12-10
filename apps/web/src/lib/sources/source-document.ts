@@ -133,6 +133,109 @@ function textToBlocks(text: string): JSONContent[] {
   return blocks.length ? blocks : [{ type: "paragraph" }];
 }
 
+/** A line this long was probably wrapped by what it was copied from. */
+const WRAPPED_LINE_CHARS = 60;
+/** More rows than this stay as lines: a table that size makes the editor slow. */
+const MAX_TEXT_TABLE_ROWS = 100;
+
+/**
+ * Notes someone pasted, or had read from a photo, into blocks. Unlike text
+ * pulled out of a file, their lines mean something: `## Heading`, `- item`,
+ * `1. item`, and rows of tab-separated cells become what they are written as,
+ * and a short line stays a line of its own.
+ */
+export function notesToBlocks(text: string): JSONContent[] {
+  const blocks: JSONContent[] = [];
+  const lines = (text ?? "").replace(/\r\n?/g, "\n").split("\n");
+  let pending: string[] = [];
+  let afterBlank = true;
+
+  const flush = () => {
+    const joined = pending.join(" ").replace(/\s+/g, " ").trim();
+    if (joined) blocks.push(paragraph(joined));
+    pending = [];
+  };
+  const addItem = (type: "bulletList" | "orderedList", item: string, number: number) => {
+    flush();
+    const last = blocks.at(-1);
+    const entry = { type: "listItem", content: [paragraph(item.trim())] };
+    const start = (last?.attrs?.start as number | undefined) ?? 1;
+    const follows = last?.type === type && (type === "bulletList" || number === start + last.content!.length);
+    if (follows) last.content!.push(entry);
+    else blocks.push({ type, ...(type === "orderedList" ? { attrs: { start: number } } : {}), content: [entry] });
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flush();
+      afterBlank = true;
+      continue;
+    }
+    const wasAfterBlank = afterBlank;
+    afterBlank = false;
+
+    const marker = parseMarkerLine(line);
+    const title = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
+    if (marker || title) {
+      flush();
+      blocks.push(marker ? heading(marker) : heading(title![2]!, Math.min(3, title![1]!.length)));
+      continue;
+    }
+
+    const bullet = /^[-*•]\s+(.+)$/.exec(trimmed);
+    if (bullet) {
+      addItem("bulletList", bullet[1]!, 1);
+      continue;
+    }
+    const numbered = /^(\d{1,3})[.)]\s+(.+)$/.exec(trimmed);
+    if (numbered) {
+      addItem("orderedList", numbered[2]!, Number(numbered[1]));
+      continue;
+    }
+
+    const cells = trimmed.includes("\t") ? trimmed.split("\t") : null;
+    if (cells) {
+      let end = index + 1;
+      while (end < lines.length && lines[end]!.trim().includes("\t")) end += 1;
+      const rows = lines.slice(index, end).map((row) => row.replace(/^ +| +$/g, "").split("\t"));
+      const width = Math.max(...rows.map((row) => row.length));
+      flush();
+      if (rows.length > 1 && rows.length <= MAX_TEXT_TABLE_ROWS) {
+        blocks.push({
+          type: "table",
+          content: rows.map((row) => ({
+            type: "tableRow",
+            content: Array.from({ length: width }, (_, column) => ({
+              type: "tableCell",
+              attrs: { colspan: 1, rowspan: 1 },
+              content: [paragraph((row[column] ?? "").trim())],
+            })),
+          })),
+        });
+      } else {
+        for (const row of rows) blocks.push(paragraph(row.join(" ").replace(/\s+/g, " ").trim()));
+      }
+      index = end - 1;
+      continue;
+    }
+
+    // An indented line right under a list item is the rest of that item.
+    const last = blocks.at(-1);
+    if (!wasAfterBlank && !pending.length && /^\s/.test(line) && /List$/.test(last?.type ?? "")) {
+      const itemText = last!.content!.at(-1)!.content![0]!.content![0]!;
+      itemText.text = `${itemText.text} ${trimmed}`;
+      continue;
+    }
+
+    if (pending.length && pending.at(-1)!.length < WRAPPED_LINE_CHARS) flush();
+    pending.push(trimmed);
+  }
+  flush();
+  return blocks.length ? blocks : [{ type: "paragraph" }];
+}
+
 // --- PDF: rich text + inline figures ----------------------------------------
 
 /**
@@ -375,7 +478,7 @@ export async function buildSourceDocument(
   }
 
   // Text, video, youtube, topic — plus any document whose rich build failed.
-  const blocks = textToBlocks(rawText);
+  const blocks = source.type === "text" ? notesToBlocks(rawText) : textToBlocks(rawText);
   return {
     content: blocks.length ? doc(blocks) : emptySourceDoc(),
     rawText: rawText || null,
