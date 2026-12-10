@@ -38,6 +38,7 @@ function playablePage<T extends { cards: LibraryCardMedia[] }>(payload: T, limit
 }
 
 import { sourceDocToPlainText } from "@deephaus/rich-text";
+import { isNewCardMove, type CardPosition } from "@deephaus/shared";
 import type { JSONContent } from "@tiptap/core";
 import {
   batchLocalCardAction,
@@ -61,6 +62,8 @@ import {
   getLocalStudyQueuePayload,
   listLocalProjects,
   localCardExists,
+  moveLocalNewCards,
+  restoreLocalCardPositions,
   restoreLocalReviewState,
   saveLocalSourceDocument,
   SourceDocumentConflictError,
@@ -491,6 +494,16 @@ const routes: Array<{
       // Moving and tagging are the server's to decide: a move depends on which
       // decks follow a Community deck and on where a card's images are kept.
       // Suspend and delete wait their turn behind local writes still queued.
+      if (isNewCardMove(body.action) || body.action === "restore_order") {
+        if (ctx.askServer && !(await hasPendingPowerSyncWrites())) return null;
+        if (body.action === "restore_order") {
+          const positions = Array.isArray(body.positions) ? (body.positions as CardPosition[]) : [];
+          await restoreLocalCardPositions(getPowerSync(), positions);
+          return json({ restored: positions.length });
+        }
+        const ids = Array.isArray(body.card_ids) ? (body.card_ids as string[]) : [];
+        return json(await moveLocalNewCards(getPowerSync(), { cardIds: ids, move: body.action }));
+      }
       const serverOnly = body.action === "move" || body.action === "tag" || body.action === "untag";
       if (ctx.askServer && (serverOnly || !(await hasPendingPowerSyncWrites()))) return null;
       if (serverOnly) {
@@ -535,7 +548,7 @@ const routes: Array<{
           occlusion_data: body.occlusion_data,
           source_ref: (body.source_ref as string | null | undefined) ?? null,
           source_quote: (body.source_quote as string | null | undefined) ?? null,
-          append: body.append !== false,
+          append: body.append === true,
         });
       } catch (error) {
         if (!(error instanceof LocalCardParentMissingError)) throw error;

@@ -2,10 +2,13 @@ import { Picker, Text, Toggle } from "@expo/ui/swift-ui";
 import { disabled, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import {
   MAX_REVIEWS_PER_DAY_LIMIT,
+  NEW_CARD_PLACEMENTS,
+  NEW_CARD_PLACEMENT_LABELS,
   NEW_CARD_POSITIONS,
   NEW_CARD_POSITION_LABELS,
   REVIEW_SORT_ORDERS,
   REVIEW_SORT_ORDER_LABELS,
+  type NewCardPlacement,
   type NewCardPosition,
   type ReviewOrderSettings,
   type ReviewSortOrder,
@@ -51,6 +54,20 @@ export function ReviewOrderRows({
         {NEW_CARD_POSITIONS.map((position) => (
           <Text key={position} modifiers={[tag(position)]}>
             {NEW_CARD_POSITION_LABELS[position]}
+          </Text>
+        ))}
+      </Picker>
+      <Picker
+        label="Add new cards"
+        selection={value.newCardPlacement}
+        onSelectionChange={(placement: string) =>
+          set({ newCardPlacement: placement as NewCardPlacement })
+        }
+        modifiers={menu}
+      >
+        {NEW_CARD_PLACEMENTS.map((placement) => (
+          <Text key={placement} modifiers={[tag(placement)]}>
+            {NEW_CARD_PLACEMENT_LABELS[placement]}
           </Text>
         ))}
       </Picker>

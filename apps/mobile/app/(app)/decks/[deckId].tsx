@@ -235,7 +235,7 @@ export default function DeckScreen() {
   const loadStatsRef = useRef(loadStats);
   loadStatsRef.current = loadStats;
 
-  // The first few cards in deck order, which puts the newest batch first.
+  // The newest few cards, so a batch just made is on screen wherever it joined the deck.
   const loadCards = useCallback(
     async (silent = false) => {
       if (!id) return;
@@ -246,6 +246,7 @@ export default function DeckScreen() {
           deck_id: id,
           limit: SAMPLE_SIZE,
           offset: 0,
+          sort: "newest",
         });
         if (requestId !== cardsRequestRef.current) return;
         setCards(result.cards);
@@ -382,7 +383,6 @@ export default function DeckScreen() {
       const card = await offlineData.createCard({
         project_id: id,
         type,
-        append: false,
       });
       router.push(`/decks/card/${card.id}?blank=1`);
     } catch (e) {

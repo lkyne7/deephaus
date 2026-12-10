@@ -366,6 +366,7 @@ const generationSettingsBaseSchema = z.object({
    */
   spaceOutSiblings: z.boolean().optional(),
   newCardPosition: z.enum(["after", "mixed", "before"]).optional(),
+  newCardPlacement: z.enum(["end", "start"]).optional(),
   reviewSortOrder: z.enum(["due", "retrievability", "random"]).optional(),
   maxReviewsPerDay: z.number().int().min(0).max(9999).nullable().optional(),
 });
@@ -395,6 +396,7 @@ export type GenerationSettings = {
   paused?: boolean;
   spaceOutSiblings?: boolean;
   newCardPosition?: "after" | "mixed" | "before";
+  newCardPlacement?: "end" | "start";
   reviewSortOrder?: "due" | "retrievability" | "random";
   maxReviewsPerDay?: number | null;
 };

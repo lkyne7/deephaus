@@ -12,6 +12,7 @@ import {
   type ExplainThreadMessage,
 } from "@deephaus/shared";
 import type { TutorCandidate, TutorCardInput } from "@deephaus/llm";
+import { firstNewPosition, newCardPlace } from "@/lib/cards/new-card-place";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -228,18 +229,12 @@ export async function applyCardFix(
 /** Adds a suggested card to the same deck and source as the card being studied. */
 export async function addSuggestedCard(
   supabase: Supabase,
+  userId: string,
   card: ExplainCard,
   front: string,
   back: string,
 ): Promise<{ id: string }> {
-  const { data: edge } = await supabase
-    .from("cards")
-    .select("sort_order, generation_jobs!inner(sources!inner(project_id))")
-    .eq("generation_jobs.sources.project_id", card.project_id)
-    .order("sort_order", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  const edgeOrder = (edge as { sort_order?: number } | null)?.sort_order;
+  const place = await newCardPlace(supabase, card.project_id, userId);
   const { data, error } = await supabase
     .from("cards")
     .insert({
@@ -248,7 +243,7 @@ export async function addSuggestedCard(
       front,
       back,
       tags: [],
-      sort_order: edgeOrder == null ? 0 : edgeOrder + 1,
+      sort_order: firstNewPosition(place, 1),
       user_edited: true,
     })
     .select("id")

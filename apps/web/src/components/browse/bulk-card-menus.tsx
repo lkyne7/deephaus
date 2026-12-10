@@ -1,6 +1,12 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { NEW_CARD_MOVE_LABELS, type NewCardMove } from "@deephaus/shared";
+
+export const NEW_CARD_MOVE_ICONS: Record<NewCardMove, string> = {
+  study_first: "ri-skip-up-line",
+  study_last: "ri-skip-down-line",
+};
 
 type DeckOption = { id: string; name: string };
 
@@ -119,6 +125,47 @@ export function MoveCardsMenu({
             )}
           </div>
           <div className="dh-bench-pop__hint">Review history moves with the cards.</div>
+        </>
+      )}
+    </BulkPopover>
+  );
+}
+
+/** "Order": put the selected cards first or last among their deck's new cards. */
+export function OrderCardsMenu({
+  count,
+  disabled,
+  onMove,
+}: {
+  count: number;
+  disabled: boolean;
+  onMove: (move: NewCardMove) => void;
+}) {
+  return (
+    <BulkPopover label="Order" disabled={disabled}>
+      {(close) => (
+        <>
+          <div className="dh-bench-pop__title">When to study {count.toLocaleString()} cards</div>
+          <div className="dh-bench-pop__list">
+            {(["study_first", "study_last"] as const).map((move) => (
+              <button
+                key={move}
+                type="button"
+                className="dh-menu-row"
+                onClick={() => {
+                  close();
+                  onMove(move);
+                }}
+              >
+                <i className={NEW_CARD_MOVE_ICONS[move]} aria-hidden />
+                <span className="dh-bench-pop__name">{NEW_CARD_MOVE_LABELS[move]}</span>
+              </button>
+            ))}
+          </div>
+          <div className="dh-bench-pop__hint">
+            Moves cards you haven&apos;t studied ahead of or behind the deck&apos;s other new cards. Studied cards
+            come back when they&apos;re due.
+          </div>
         </>
       )}
     </BulkPopover>

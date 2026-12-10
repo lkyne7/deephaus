@@ -356,6 +356,43 @@ function readCards(db: Database): CardRow[] {
   }));
 }
 
+/**
+ * A note's place in Anki's line of new cards, which a person can rearrange
+ * there (Reposition) and which need not follow the order cards were made in.
+ * A new card keeps it in `due`; newer versions leave a studied card's old one
+ * in its data as `pos`. Null when Anki no longer knows it.
+ */
+function ankiPosition(cards: CardRow[]): number | null {
+  const known: number[] = [];
+  for (const card of cards) {
+    if (card.type === 0) {
+      known.push(card.due);
+      continue;
+    }
+    try {
+      const original = card.data ? (JSON.parse(card.data) as { pos?: unknown } | null)?.pos : undefined;
+      if (typeof original === "number") known.push(original);
+    } catch {
+      // Older collections keep other text here.
+    }
+  }
+  return known.length > 0 ? known.reduce((a, b) => Math.min(a, b)) : null;
+}
+
+/**
+ * The order cards were made in, with the cards Anki has a position for put in
+ * that order among themselves. The others were studied already, so they only
+ * need to stay where they were.
+ */
+function inAnkiOrder(cards: ImportedCard[], positions: Map<ImportedCard, number | null>): ImportedCard[] {
+  const made = [...cards].sort((a, b) => a.sortOrder - b.sortOrder);
+  const placed = made
+    .filter((card) => positions.get(card) != null)
+    .sort((a, b) => positions.get(a)! - positions.get(b)!);
+  let next = 0;
+  return made.map((card) => (positions.get(card) != null ? placed[next++]! : card));
+}
+
 /** Review history grouped by Anki card id. Empty when the table is missing. */
 function readRevlog(db: Database): Map<number, AnkiRevlogRow[]> {
   const byCard = new Map<number, AnkiRevlogRow[]>();
@@ -564,7 +601,9 @@ export async function parseApkgCollectionBytes(
     let occlusionNotesSkipped = 0;
     let clozeOrdinalsSkipped = 0;
 
-    const pushCard = (deckId: string, card: ImportedCard, note: NoteRow) => {
+    const positions = new Map<ImportedCard, number | null>();
+    const pushCard = (deckId: string, card: ImportedCard, note: NoteRow, rows: CardRow[]) => {
+      positions.set(card, ankiPosition(rows));
       if (note.guid) card.ankiGuid = note.guid;
       const noteType = notetypes.get(note.mid)?.name?.trim();
       if (noteType) card.ankiNoteType = noteType;
@@ -619,7 +658,7 @@ export async function parseApkgCollectionBytes(
           sortOrder: sorted[0].id,
           reviews,
           history,
-        }, note);
+        }, note, sorted);
         cardCount += 1;
         occlusionNoteCount += 1;
         continue;
@@ -683,7 +722,7 @@ export async function parseApkgCollectionBytes(
           sortOrder: sorted[0].id,
           reviews,
           history,
-        }, note);
+        }, note, sorted);
         cardCount += 1;
       } else {
         // Basic: first non-empty field -> front, every other one -> back. A
@@ -717,7 +756,7 @@ export async function parseApkgCollectionBytes(
           sortOrder: primary.id,
           reviews,
           history,
-        }, note);
+        }, note, [primary]);
         cardCount += 1;
       }
     }
@@ -728,9 +767,9 @@ export async function parseApkgCollectionBytes(
 
     const decks: ImportedDeck[] = [];
     let fsrsPresetCount = 0;
-    for (const [deckId, importedCards] of deckCards) {
-      if (importedCards.length === 0) continue;
-      importedCards.sort((a, b) => a.sortOrder - b.sortOrder);
+    for (const [deckId, unordered] of deckCards) {
+      if (unordered.length === 0) continue;
+      const importedCards = inAnkiOrder(unordered, positions);
       importedCards.forEach((card, index) => {
         card.sortOrder = index;
       });

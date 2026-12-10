@@ -99,7 +99,7 @@ export const POST = withApiTiming(async function POST(
       });
     }
 
-    const created = await addSuggestedCard(supabase, card, suggestion.front, suggestion.back);
+    const created = await addSuggestedCard(supabase, user!.id, card, suggestion.front, suggestion.back);
     const saved = await saveExplanation(supabase, user!.id, card, row, { thread });
     return NextResponse.json({
       state: await toState(supabase, card, saved, { kind: "explain" }),

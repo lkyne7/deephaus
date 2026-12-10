@@ -17,6 +17,7 @@ export * from "./queries/card-explanation";
 export * from "./queries/user-scope";
 export * from "./mutations/reviews";
 export * from "./mutations/cards";
+export * from "./mutations/card-order";
 export {
   createLibraryMediaSource,
   getLibraryMedia,

@@ -42,10 +42,13 @@ import { drawCardStructures, structureStore } from "@/lib/structures/cards";
 import { createServiceClient } from "@/lib/supabase/server";
 import { loadGenerationStyle } from "@/lib/generation-style/service";
 import type { SourceOcclusionRun } from "@/lib/jobs/source-occlusion";
+import { firstNewPosition, newCardPlace, type NewCardPlace } from "@/lib/cards/new-card-place";
 import { unfinishedSections } from "@/lib/jobs/continue-run";
 import { isJobTerminal } from "@/lib/jobs/limits";
 import {
   occlusionCreditKey,
+  placeRunState,
+  runStatePlace,
   stepClock,
   stepOutcome,
   stepWorkMs,
@@ -99,39 +102,20 @@ export function textCardMixLabel(cardTypes: ("basic" | "cloze")[]): string {
     .join(" or ");
 }
 
-/** Lowest sort_order in a deck, or null when the deck has no cards yet. */
-export async function deckMinSortOrder(
-  supabase: SupabaseClient,
-  projectId: string,
-  excludeJobId?: string,
-): Promise<number | null> {
-  let query = supabase
-    .from("cards")
-    .select("sort_order, generation_jobs!inner(sources!inner(project_id))")
-    .eq("generation_jobs.sources.project_id", projectId);
-  if (excludeJobId) query = query.neq("job_id", excludeJobId);
-  const { data, error } = await query
-    .order("sort_order", { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  if (error || !data) return null;
-  return data.sort_order;
-}
-
 /**
- * Sort order for a card saved as its chunk finishes: the whole run lands before
- * the deck's existing cards, in source order, whichever chunk completes first.
+ * Sort order for a card saved as its chunk finishes: the whole run lands in one
+ * block, in source order, whichever chunk completes first.
  */
 export function chunkSortOrder(
-  existingMin: number | null,
+  place: NewCardPlace,
   chunkPosition: number,
   chunkCount: number,
   cardPosition: number,
 ): number {
-  const start = (existingMin ?? 0) - chunkCount * SORT_SLOTS_PER_CHUNK;
   return (
-    start + chunkPosition * SORT_SLOTS_PER_CHUNK + Math.min(cardPosition, SORT_SLOTS_PER_CHUNK - 1)
+    firstNewPosition(place, chunkCount * SORT_SLOTS_PER_CHUNK) +
+    chunkPosition * SORT_SLOTS_PER_CHUNK +
+    Math.min(cardPosition, SORT_SLOTS_PER_CHUNK - 1)
   );
 }
 
@@ -185,9 +169,9 @@ export async function loadDeckQuestions(supabase: SupabaseClient, projectId: str
   return { index, byChunkId, spellTags: createTagSpeller(tags) };
 }
 
-/** Place a new batch before existing cards (lower sort_order = earlier in the queue). */
-function prependSortOrders(rows: CardRow[], existingMin: number | null): CardRow[] {
-  const start = existingMin === null ? 0 : existingMin - rows.length;
+/** A batch written in one go, in order, where the deck's new cards are added. */
+function placeRows(rows: CardRow[], place: NewCardPlace): CardRow[] {
+  const start = firstNewPosition(place, rows.length);
   return rows.map((row, index) => ({
     ...row,
     sort_order: start + index,
@@ -653,8 +637,10 @@ export async function processGenerationJob(
     }
 
     const deckQuestions = await loadDeckQuestions(supabase, project.id);
-    // Fixed at the first step: this run's own cards have lowered the deck's minimum since.
-    const existingMin = resume ? resume.existingMin : await deckMinSortOrder(supabase, project.id);
+    // Fixed at the first step: this run's own cards have moved the deck's edge since.
+    const place: NewCardPlace = resume
+      ? runStatePlace(resume)
+      : await newCardPlace(supabase, project.id, project.user_id as string);
     let repeatsSkipped = 0;
 
     // Adaptive generation: how this person edits cards and what this deck's
@@ -850,7 +836,7 @@ export async function processGenerationJob(
               chunks: runChunks,
               partial: runChunks.length < allChunks.length,
               chunkById,
-              sortOrderFor: (position, slot) => chunkSortOrder(existingMin, position, runChunks.length, slot),
+              sortOrderFor: (position, slot) => chunkSortOrder(place, position, runChunks.length, slot),
               shouldStop: isStopRequested,
             });
           }
@@ -904,7 +890,7 @@ export async function processGenerationJob(
                   .map((card, cardPosition) =>
                     toCardRow(
                       card,
-                      chunkSortOrder(existingMin, position, runChunks.length, cardPosition),
+                      chunkSortOrder(place, position, runChunks.length, cardPosition),
                     ),
                   )
                   .filter((row): row is CardRow => row !== null);
@@ -944,7 +930,7 @@ export async function processGenerationJob(
             return {
               step: outcome.step,
               pending: unfinished,
-              existingMin,
+              ...placeRunState(place),
               tokenUsage,
               failedChunks,
               failed,
@@ -1003,7 +989,7 @@ export async function processGenerationJob(
 
     // A stop that lands during a single model call drops that call's cards.
     const rows = (await isStopRequested()) ? [] : textRows;
-    const rowsToInsert = prependSortOrders(rows, existingMin);
+    const rowsToInsert = placeRows(rows, place);
     const newCardCount = priorSaved + savedCards.length + rowsToInsert.length;
 
     const occlusionResult = occlusion ? await (occlusion as SourceOcclusionRun).done : null;

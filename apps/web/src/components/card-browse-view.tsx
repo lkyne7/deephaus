@@ -26,12 +26,18 @@ import { ImageOcclusionCardSection } from "@/components/image-occlusion/image-oc
 import {
   CARD_SORT_OPTIONS,
   DEFAULT_CARD_SORT,
+  MAX_NEW_CARD_MOVE,
   cardTypeLabel,
+  newCardMoveNotice,
   plainText,
   stripClozeMarkup,
+  type CardPosition,
   type CardSort,
   type CardType,
   type ImageOcclusionData,
+  type NewCardMove,
+  type NewCardMoveNotice,
+  type NewCardMoveResult,
 } from "@deephaus/shared";
 import { CardSaveStatus } from "@/components/card-save-status";
 import {
@@ -48,7 +54,7 @@ import { CardPanelMenu } from "@/components/card-editor/card-panel-menu";
 import { useAutoSaveCard } from "@/hooks/use-auto-save-card";
 import { BATCH_REQUEST_SIZE, CardBatchRequestError, sendCardBatch, type CardBatchResult } from "@/lib/cards/batch-request";
 import { buildCardUpdateBody, cardUpdateSnapshot, updateCardApi } from "@/lib/cards/update";
-import { MoveCardsMenu, TagCardsMenu } from "@/components/browse/bulk-card-menus";
+import { MoveCardsMenu, OrderCardsMenu, TagCardsMenu } from "@/components/browse/bulk-card-menus";
 import { CardsListSkeleton } from "@/components/browse/cards-skeleton";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
 import { BulkBar } from "@/components/workbench/bulk-bar";
@@ -60,6 +66,7 @@ import {
 import { useListSelection } from "@/components/workbench/use-list-selection";
 import { useSettled } from "@/components/workbench/use-settled";
 import { cardStatsKey, scheduleLine, type CardStats } from "@/lib/cards/card-stats";
+import { deckStudyHref } from "@/lib/study/study-href";
 import { swrFetcher } from "@/lib/client-cache/fetcher";
 import { invalidateDeckCaches } from "@/lib/client-cache/prefetch";
 import "@/components/workbench/workbench.css";
@@ -82,6 +89,14 @@ type BatchAction =
   | { action: "tag" | "untag"; tag: string };
 
 type BatchResult = CardBatchResult;
+
+/** A bulk action's result message, with what can be done about it. */
+type BrowseNotice = {
+  message: string;
+  /** Where the cards were, to undo Study first or Study last. */
+  undo?: CardPosition[];
+  study?: NewCardMoveNotice["study"];
+};
 
 async function errorText(res: Response): Promise<string> {
   const text = await res.text();
@@ -137,7 +152,7 @@ export function CardBrowseView({ initialDecks }: Props) {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<BrowseNotice | null>(null);
   /** How far a bulk action over many cards has got, while it runs. */
   const [batchProgress, setBatchProgress] = useState<{ verb: string; done: number; total: number } | null>(null);
   const [tagsVersion, setTagsVersion] = useState(0);
@@ -318,7 +333,8 @@ export function CardBrowseView({ initialDecks }: Props) {
   // A result message steps aside by itself.
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 7000);
+    // One with buttons stays long enough to read and reach them.
+    const timer = window.setTimeout(() => setNotice(null), notice.undo || notice.study ? 20_000 : 7000);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
@@ -438,7 +454,9 @@ export function CardBrowseView({ initialDecks }: Props) {
       if (generation !== selectAllGenerationRef.current) return;
       setAllMatching(selection);
       if (selection.truncated) {
-        setNotice(`Selected the first ${cardsNoun(selection.ids.length)}; that's the most one selection can hold.`);
+        setNotice({
+          message: `Selected the first ${cardsNoun(selection.ids.length)}; that's the most one selection can hold.`,
+        });
       }
     } catch (e) {
       if (generation !== selectAllGenerationRef.current) return;
@@ -537,19 +555,20 @@ export function CardBrowseView({ initialDecks }: Props) {
         }
         setTagsVersion((version) => version + 1);
         const changed = result.updated ?? 0;
-        setNotice(
-          batch.action === "tag"
-            ? changed === 0 ? `Those cards already have “${tag}”.` : `Tagged ${cardsNoun(changed)} “${tag}”.`
-            : changed === 0 ? `None of those cards have “${tag}”.` : `Removed “${tag}” from ${cardsNoun(changed)}.`,
-        );
+        setNotice({
+          message:
+            batch.action === "tag"
+              ? changed === 0 ? `Those cards already have “${tag}”.` : `Tagged ${cardsNoun(changed)} “${tag}”.`
+              : changed === 0 ? `None of those cards have “${tag}”.` : `Removed “${tag}” from ${cardsNoun(changed)}.`,
+        });
         return;
       }
 
       if (batch.action === "move") {
         const moved = result.moved ?? 0;
         const kept = result.kept_for_images ?? 0;
-        setNotice(
-          [
+        setNotice({
+          message: [
             moved > 0 ? `Moved ${cardsNoun(moved)} to ${batch.deckName}.` : "Those cards are already in that deck.",
             kept > 0
               ? `${cardsNoun(kept)} stayed: ${kept === 1 ? "its" : "their"} images belong to the source ${kept === 1 ? "it" : "they"} came from.`
@@ -557,17 +576,18 @@ export function CardBrowseView({ initialDecks }: Props) {
           ]
             .filter(Boolean)
             .join(" "),
-        );
+        });
         if (moved > 0) invalidateDeckCaches();
       } else {
         const done = result.updated ?? ids.length;
-        setNotice(
-          batch.action === "delete"
-            ? `Deleted ${cardsNoun(done)}.`
-            : batch.action === "suspend"
-              ? `Suspended ${cardsNoun(done)}.`
-              : `Unsuspended ${cardsNoun(done)}.`,
-        );
+        setNotice({
+          message:
+            batch.action === "delete"
+              ? `Deleted ${cardsNoun(done)}.`
+              : batch.action === "suspend"
+                ? `Suspended ${cardsNoun(done)}.`
+                : `Unsuspended ${cardsNoun(done)}.`,
+        });
         // Deck card counts and due counts changed.
         invalidateDeckCaches();
       }
@@ -587,6 +607,50 @@ export function CardBrowseView({ initialDecks }: Props) {
       // The bulk bar unmounts with the selection; keep the shortcuts live.
       listRef.current?.focus({ preventScroll: true });
     }
+  }
+
+  /** One request for Study first, Study last or their undo, then the list as it now stands. */
+  async function changeOrder<T>(body: Record<string, unknown>, done: (result: T) => void) {
+    setBatchBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch("/api/browse/batch", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(await errorText(res));
+      done((await res.json()) as T);
+      await loadCards();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't change the order");
+    } finally {
+      setBatchBusy(false);
+      listRef.current?.focus({ preventScroll: true });
+    }
+  }
+
+  async function moveInLine(move: NewCardMove, ids: string[] = bulkIds) {
+    if (ids.length === 0) return;
+    if (ids.length > MAX_NEW_CARD_MOVE) {
+      setError(`Choose up to ${MAX_NEW_CARD_MOVE.toLocaleString()} cards to move at once.`);
+      return;
+    }
+    await changeOrder<NewCardMoveResult>({ action: move, card_ids: ids }, (result) => {
+      setNotice({
+        ...newCardMoveNotice(move, result),
+        undo: result.previous.length > 0 ? result.previous : undefined,
+      });
+      if (result.moved > 0 && bulk) clearSelection();
+    });
+  }
+
+  async function undoMove(positions: CardPosition[]) {
+    await changeOrder({ action: "restore_order", positions }, () =>
+      setNotice({ message: "Back in the order they were." }),
+    );
   }
 
   async function toggleSuspendForTargets() {
@@ -861,7 +925,25 @@ export function CardBrowseView({ initialDecks }: Props) {
           ) : notice ? (
             <div className="dh-note dh-bench-notice" role="status">
               <i className="ri-check-line" aria-hidden />
-              <span>{notice}</span>
+              <span>{notice.message}</span>
+              {notice.study ? (
+                <Link
+                  className="dh-bench-notice__action"
+                  href={deckStudyHref(notice.study.deckId, { newLimit: notice.study.newLimit })}
+                >
+                  {notice.study.label}
+                </Link>
+              ) : null}
+              {notice.undo ? (
+                <button
+                  type="button"
+                  className="dh-bench-notice__action"
+                  disabled={batchBusy}
+                  onClick={() => void undoMove(notice.undo!)}
+                >
+                  Undo
+                </button>
+              ) : null}
               <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)}>
                 <i className="ri-close-line" aria-hidden />
               </button>
@@ -946,6 +1028,11 @@ export function CardBrowseView({ initialDecks }: Props) {
               disabled={batchBusy}
               onMove={(deck) => void runBatch({ action: "move", deck_id: deck.id, deckName: deck.name })}
             />
+            <OrderCardsMenu
+              count={bulkIds.length}
+              disabled={batchBusy}
+              onMove={(move) => void moveInLine(move)}
+            />
             <TagCardsMenu
               knownTags={tags}
               selectionTags={selectionTags}
@@ -1028,6 +1115,7 @@ export function CardBrowseView({ initialDecks }: Props) {
                     .catch(() => undefined)
                     .finally(() => router.push(href));
                 }}
+                onMoveInLine={(move) => void moveInLine(move, [focused.id])}
                 onDelete={() => void runBatch("delete", [focused.id])}
               />
               <BenchPanelClose />

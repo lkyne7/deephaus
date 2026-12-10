@@ -4,6 +4,7 @@ import {
   CARD_SORT_OPTIONS,
   DEFAULT_CARD_SORT,
   hasTagHierarchy,
+  NEW_CARD_MOVE_LABELS,
   tagLeafName,
   tagMatchesFilter,
   type CardSort,
@@ -79,6 +80,16 @@ const CardRow = memo(function CardRow({
             label: selected ? "Deselect" : "Select",
             sfIcon: selected ? "xmark.circle" : "checkmark.circle",
             onPress: () => onToggle(card.id),
+          },
+          {
+            label: NEW_CARD_MOVE_LABELS.study_first,
+            sfIcon: "arrow.up.to.line",
+            onPress: () => onAction("study_first", card.id),
+          },
+          {
+            label: NEW_CARD_MOVE_LABELS.study_last,
+            sfIcon: "arrow.down.to.line",
+            onPress: () => onAction("study_last", card.id),
           },
           card.suspended
             ? {
@@ -337,7 +348,7 @@ export default function BrowseScreen() {
 
   const cardAction = useCallback(
     async (action: CardBatchAction, id: string) => {
-      if (!(await runCardBatchAction(action, [id]))) return;
+      if (!(await runCardBatchAction(action, [id], () => void load(0, false, true)))) return;
       if (action === "delete") {
         setSelected((prev) => {
           const next = new Set(prev);
@@ -367,7 +378,7 @@ export default function BrowseScreen() {
   );
 
   async function batchAction(action: CardBatchAction) {
-    if (!(await runCardBatchAction(action, Array.from(selected)))) return;
+    if (!(await runCardBatchAction(action, Array.from(selected), () => void load(0, false, true)))) return;
     setSelected(new Set());
     await load(0, false);
   }

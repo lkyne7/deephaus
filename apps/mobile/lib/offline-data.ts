@@ -26,8 +26,11 @@ import type {
   SubmitReviewResponse,
 } from "@deephaus/api-client";
 import type {
+  CardPosition,
   CardSort,
   DraftCard,
+  NewCardMove,
+  NewCardMoveResult,
   Project,
   StudyFinishResponse,
   StudyQueueOptions,
@@ -51,6 +54,8 @@ import {
   listLocalProjects,
   LocalCardParentMissingError,
   localCardExists,
+  moveLocalNewCards,
+  restoreLocalCardPositions,
   restoreLocalReviewState,
   shouldUseLocalRead,
   shouldUseLocalWrite,
@@ -309,6 +314,31 @@ async function requireUserId(): Promise<string> {
   return userId;
 }
 
+/**
+ * A bulk action on cards. Locally, every card is its own write and its own
+ * upload: a few hundred cards take minutes to reach the server and other
+ * devices. Online, with nothing queued ahead of it, a big selection goes
+ * straight to the server and the replica catches up from sync; a small one
+ * stays instant.
+ */
+async function bulkWrite<T>(
+  count: number,
+  remote: () => Promise<T>,
+  local: () => Promise<T>,
+): Promise<T> {
+  if (count > LOCAL_BULK_MAX && (await canSendBulkToServer())) {
+    try {
+      const result = await remote();
+      markPowerSyncServerWrite();
+      return result;
+    } catch (error) {
+      if (isApiError(error) || !replicaIsUsable()) throw error;
+      return local();
+    }
+  }
+  return writeWithOfflineFallback(remote, local);
+}
+
 export const offlineData = {
   isOffline: offlineEnabled,
 
@@ -560,22 +590,26 @@ export const offlineData = {
       });
       return { ok: true };
     };
-    // Locally, every card is its own write and its own upload: a few hundred
-    // cards take minutes to reach the server and other devices. Online, with
-    // nothing queued ahead of it, a big selection goes straight to the server
-    // and the replica catches up from sync; a small one stays instant.
-    if (body.card_ids.length > LOCAL_BULK_MAX && (await canSendBulkToServer())) {
-      try {
-        const result = await remote();
-        markPowerSyncServerWrite();
-        return result;
-      } catch (error) {
-        // Some parts may have gone through; the local path repeats them harmlessly.
-        if (isApiError(error) || !replicaIsUsable()) throw error;
-        return local();
-      }
-    }
-    return writeWithOfflineFallback(remote, local);
+    // Some parts of a failed request may have gone through; the local path repeats them harmlessly.
+    return bulkWrite(body.card_ids.length, remote, local);
+  },
+
+  /** Study first or Study last: the unstudied cards move within their decks' line. */
+  async moveNewCards(move: NewCardMove, cardIds: string[]): Promise<NewCardMoveResult> {
+    return bulkWrite(
+      cardIds.length,
+      () => api.moveNewCards({ action: move, card_ids: cardIds }),
+      () => moveLocalNewCards(getPowerSync(), { cardIds, move }),
+    );
+  },
+
+  /** Undo a move, from the positions it answered with. */
+  async restoreCardOrder(positions: CardPosition[]): Promise<void> {
+    await bulkWrite<unknown>(
+      positions.length,
+      () => api.restoreCardOrder({ action: "restore_order", positions }),
+      () => restoreLocalCardPositions(getPowerSync(), positions),
+    );
   },
 
   async listProjects(): Promise<Project[]> {

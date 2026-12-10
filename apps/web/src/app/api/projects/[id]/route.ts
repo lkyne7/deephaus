@@ -66,6 +66,7 @@ const patchSchema = z.object({
       // Review order and limits; null clears the deck's review cap.
       spaceOutSiblings: z.boolean().optional(),
       newCardPosition: z.enum(["after", "mixed", "before"]).optional(),
+      newCardPlacement: z.enum(["end", "start"]).optional(),
       reviewSortOrder: z.enum(["due", "retrievability", "random"]).optional(),
       maxReviewsPerDay: z.number().int().min(0).max(9999).nullable().optional(),
     })

@@ -168,6 +168,7 @@ const user_study_settings = new Table({
   // Review order and limits (booleans sync as 0/1).
   space_out_siblings: column.integer,
   new_card_position: column.text,
+  new_card_placement: column.text,
   review_sort_order: column.text,
   max_reviews_per_day: column.integer,
 });

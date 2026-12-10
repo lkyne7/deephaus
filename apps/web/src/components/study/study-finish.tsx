@@ -1,5 +1,6 @@
 "use client";
 
+import { deckStudyHref } from "@/lib/study/study-href";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -79,11 +80,6 @@ function formatFinishTime(iso: string, now = new Date()): string {
   if (days <= 0) return `at ${time}`;
   if (days === 1) return `tomorrow at ${time}`;
   return `on ${at.toLocaleDateString([], { weekday: "long" })} at ${time}`;
-}
-
-function deckStudyHref(deckId: string, options: StudyQueueOptions = {}): string {
-  const query = studyQueueQuery(options);
-  return `/decks/${deckId}/study${query ? `?${query}` : ""}`;
 }
 
 function reviewHref(options: StudyQueueOptions = {}): string {

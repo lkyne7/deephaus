@@ -101,6 +101,7 @@ export function settingsRow(overrides: Record<string, unknown> = {}) {
     easy_days: ["normal", "normal", "normal", "normal", "normal", "normal", "normal"],
     space_out_siblings: true,
     new_card_position: "after",
+    new_card_placement: "end",
     review_sort_order: "due",
     max_reviews_per_day: null,
     ...overrides,
