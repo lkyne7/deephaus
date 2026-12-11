@@ -3202,3 +3202,35 @@ Release source: `084e6e25` on `main` (#209, on top of the `91d78f40` release). W
 **Not tested:** signed-in use of production. The phone part (one unused font package dropped) rides along with the next native build.
 
 Rollback reference: web `dpl_2X5y6acXjpoHf3Rc6MH1oo4vh53U` (source `91d78f40`, #208). Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
+
+## December 11, 2026 sidebar Recents release
+
+Release source: `034d468b` on `main` (#210, on top of the `084e6e25` release). It also carries #211 (`811876c3`), which removes the unused card assistant-edit route; #211 has no migration and no worker or PowerSync change. One migration; no worker redeploy.
+
+- **Recents order:** every deck worked on in Create is listed, newest request or edit first. Opening a deck or a card no longer moves it.
+- **Status dot** on the right: work going on, finished and not opened yet, or failed. Chat replies with no card run now count too.
+- **Pins:** pin on hover on web, press and hold on the phone. Pinned decks sit in their own section above Recents.
+- **Sidebar:** Pinned and Recents each fold, + starts a new deck, and full-width lines set them apart from the menu and the account row. On web they fade with the menu labels as the sidebar opens and closes. The profile button sits centred in the account row.
+
+**Migration:** `20270109120000_create_recents`, on staging and then production (`20261211225939`) before the web deploy. It adds one table with owner-only row-level security and no grants for signed-out users. The backfill comes from saved conversations, paid card runs and agent turns: 38 rows on production.
+
+**Validation:**
+- GitHub `checks` passed on #210 (`d8ddf9ba`, which already had `084e6e25` merged in). The merge adds only #211, which passed its own checks.
+- Locally on `d8ddf9ba`: web and phone type checks, `pnpm test:launch` (176 node tests, 818 vitest), web vitest 1797/1797, and phone 437/437.
+- On the dev site and the iPhone simulator with staging data:
+  - opening decks left the order alone, while a request moved the deck to the top;
+  - pin, unpin, and folding Pinned and Recents all worked;
+  - the fade on open and close matched the menu labels.
+
+**Staging:** `dpl_FuGRZi5oth8jCGuri9Dpot9cashp` (source `034d468b`). It replaced #211's own staging deploy `dpl_JCt9fX8PF5mq5JzCUBTPKjuRPHyV` (`811876c3`), whose session smoked #211 on both.
+- Signed in with the test account: Recents listed 30 decks, and pin and unpin left the order unchanged. Another account's or a missing deck was refused (404).
+- The sidebar showed full-width lines and the avatar centred (11 px above and below), with no page or server errors.
+
+**Production:** `dpl_7REZXscL1whaGRncceFZtM382DxU`, aliased to `www.deephaus.ai`.
+- `/`, `/login`, `/pricing`, `/privacy`, `/download` and `/sw.js` answer 200, and the release id is served.
+- `/api/health` is 200 with both workers ok.
+- The Recents and pin routes answer 401 signed out.
+
+**Not tested:** signed-in use of production. The phone part needs a new build.
+
+Rollback reference: web `dpl_6syFjwMCsbc1wXGAYaC4yHSXxGHj` (source `084e6e25`, #209). The table can stay in place. After a rollback, Recents goes back to the conversation's last save and pins are not shown. Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
