@@ -60,7 +60,6 @@ import { useFirstSession } from "@/lib/onboarding/first-session";
 import { useStudyControllerBridge } from "@/lib/study/controller";
 import { discussHref, FlagCardDialog, useDeckShared } from "@/components/shared-deck/study-share";
 import { timeLeftLabel } from "@/components/exams/exam-helpers";
-import { useAiContext } from "@/lib/ai-assistant/context";
 import { invalidateStudyCaches } from "@/lib/client-cache/prefetch";
 import { cacheKeys } from "@/lib/client-cache/keys";
 import {
@@ -1452,20 +1451,6 @@ function StudyCardView({
     answerFields: card.type === "cloze" ? [card.extra] : [card.back, card.extra],
     revealed,
     enabled: audioAutoplay,
-  });
-
-  // Expose the current card to the topbar AI assistant.
-  useAiContext({
-    page: "study-card",
-    deckId: card.deck_id,
-    card: {
-      id: card.id,
-      type: card.type,
-      front: card.front,
-      back: card.back,
-      cloze_text: card.cloze_text,
-      extra: card.extra,
-    },
   });
 
   const busy = submitting || gradesSaving;

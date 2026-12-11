@@ -112,7 +112,6 @@ import { Hint } from "@/components/ui/hover-hint";
 import type { SourceCardLink } from "@/components/source-card-links";
 import { PageHeaderSlot } from "@/components/page-header-context";
 import type { TopbarMenuItem } from "@/components/topbar-more-menu";
-import { useAiContext } from "@/lib/ai-assistant/context";
 import { cardPreviewText, type BrowseCardRow, type BrowseCardState } from "@/lib/browse/cards";
 import {
   fetchDeckSources,
@@ -774,22 +773,6 @@ export function CreateDeckView({
         : [],
     [activeSourceId, cards, showCardHighlights],
   );
-
-  useAiContext({
-    page: "create",
-    deckId: projectId,
-    card: focused
-      ? {
-          id: focused.id,
-          type: focused.type,
-          front: focused.front,
-          back: focused.back,
-          cloze_text: focused.cloze_text,
-          extra: focused.extra,
-        }
-      : null,
-    sourceText: null,
-  });
 
   useEffect(() => {
     cardsLengthRef.current = cards.length;
