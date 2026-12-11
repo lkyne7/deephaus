@@ -223,7 +223,7 @@ Rollback reference: web `dpl_Fe2DEzqWEqFYUBx9STWZnd9uSwHK` (source `19c5914`). B
 
 Release source: `be7bf27` on `main` (PR #50 on top of #49).
 
-- **#50: own-plan generation.** The desktop app can generate cards through the Claude Code or Codex CLI a user is signed in to, on every plan including Basic. Local jobs reserve no credits. It is desktop-only because of provider terms; see `docs/local-ai-engines.md`. The privacy policy gained a disclosure paragraph and is now effective November 6, 2026.
+- **#50: own-plan generation.** The desktop app can generate cards through the Claude Code or Codex CLI a user is signed in to, on every plan including Basic. Local jobs reserve no credits. It is desktop-only because of provider terms. (Removed again on 2026-12-07.) The privacy policy gained a disclosure paragraph and is now effective November 6, 2026.
 - **#49: redesign.** First production release of the web redesign, which had merged but not been deployed. It has no migrations, new environment variables, worker or PowerSync changes, and removes no routes.
 - Database: `local_generation_engine` applied individually to staging (ledger `20261106221500`, through the dashboard because the CLI token has expired) and `rdfijwmxlyvykcnxfurd` (`20261106222810`) before the deploy. Two nullable columns on `generation_jobs`; all 260 production jobs unchanged.
 - Validation: CI green on `0341561`, whose tree matches the merge. Locally: web 507/507, desktop 12/12, launch 172/172, web typecheck, lint with no errors.
