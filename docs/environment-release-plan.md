@@ -3182,3 +3182,23 @@ Release source: `91d78f40` on `main` (#208, on top of the `e594547e` release). O
 **Not tested:** signed-in use of production, an Anki import through the redeployed worker, and the phone screens in a simulator or on a device. The phone part needs a new build.
 
 Rollback reference: web `dpl_9vS3C5bJG2sa5vpdDHZ1oNXi1zr4` (source `e594547e`, #207); Anki worker `e594547e`. The migration and sync rules can stay in place. Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
+
+## December 11, 2026 codebase cleanup release
+
+Release source: `084e6e25` on `main` (#209, on top of the `91d78f40` release). Web only. No migrations, no PowerSync change, and neither worker was redeployed (nothing they build from changed).
+
+- **Removed unused code:** 20 web and phone files nothing imported, including the old topbar AI assistant popover and the page-context store only it read. The Create page and study screen no longer write to that store.
+- **Removed one-off scripts:** six July debug scripts in `apps/web/.imgtest` and `scripts/supabase/apply-pending-20260703.sql`, a copy of July migrations already in `supabase/migrations`.
+- **Removed unused packages:** `tiptap-extension-auto-joiner` (web) and `@expo-google-fonts/quicksand` (phone).
+
+**Validation:**
+- GitHub `checks` passed on #209 (`0bc7db42`). The merge adds nothing to it.
+- Locally on the same tree: type checks (web, phone, desktop, e2e, monitoring), web lint, `pnpm test:launch` (818 vitest), web vitest 1782/1782 and phone 437/437.
+
+**Staging:** `dpl_31Yx9k3ifkCSSywBbcsdEA1xhuJN` (source `084e6e25`). Signed in with the test account: eleven pages loaded, a study card revealed with its four grade buttons, and the Create page opened with its message box, with no server or page errors. The release id is served. `/api/health` is 503 there because neither worker was running for staging.
+
+**Production:** `dpl_6syFjwMCsbc1wXGAYaC4yHSXxGHj`, aliased to `www.deephaus.ai`. The public pages and `/sw.js` 200; the release id is served; `/api/health` 200 with both workers ok; a signed-out `/cards` link goes to sign-in and keeps its address. `vercel logs` returned only one record, so it shows no errors but proves little.
+
+**Not tested:** signed-in use of production. The phone part (one unused font package dropped) rides along with the next native build.
+
+Rollback reference: web `dpl_2X5y6acXjpoHf3Rc6MH1oo4vh53U` (source `91d78f40`, #208). Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
