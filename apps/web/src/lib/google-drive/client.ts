@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceClient } from "@/lib/supabase/server";
 import { canonicalAppOrigin } from "@/lib/notion/client";
+import { alternateAppOrigin } from "@/lib/site/url";
 
 export const GOOGLE_DRIVE_STATE_COOKIE = "google_drive_oauth_state";
 export const GOOGLE_DRIVE_CALLBACK_PATH = "/api/google-drive/callback";
@@ -54,6 +55,9 @@ export function googleDriveConfigured(): boolean {
 }
 
 export function googleDriveRedirectUri(origin: string): string {
+  const alternate = alternateAppOrigin(origin);
+  if (alternate) return `${alternate}${GOOGLE_DRIVE_CALLBACK_PATH}`;
+
   const explicit = process.env.GOOGLE_REDIRECT_URI?.trim();
   if (explicit) return explicit;
   const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
