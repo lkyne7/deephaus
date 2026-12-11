@@ -28,6 +28,7 @@ import {
   type ChatMessage,
   type ChatTask,
 } from "@/lib/create-chat";
+import { deckWorkedOn } from "@/lib/deck-activity";
 import { generationSettings, type CreateOptions } from "@/lib/create-options";
 import { friendlyError } from "@/lib/friendly-error";
 import { haptics } from "@/lib/haptics";
@@ -593,6 +594,7 @@ export function useCreateChat({
     async (text: string, targetDeck: string, view: AgentView = {}) => {
       const message = text.trim();
       if (!message || turnRef.current) return;
+      deckWorkedOn(targetDeck);
       const replyId = messageId();
       // The turn's id comes from here, so an app closed straight after sending can still find the reply.
       const turnId = Crypto.randomUUID();
@@ -693,6 +695,7 @@ export function useCreateChat({
       if (!record || record.messageId !== replyId || undoing) return;
       setUndoing(true);
       const home = deckRef.current;
+      deckWorkedOn(home);
       let failed = 0;
       for (const [id, snap] of record.before) {
         try {

@@ -3,6 +3,7 @@ import type { AgentApplyResponse, AgentEvent } from "@deephaus/shared";
 import { detailChoice, parseGenerationSettings } from "@deephaus/shared";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
+import { markDeckWorkedOn } from "@/lib/create-agent/recent-decks";
 import { createClient } from "@/lib/supabase/server";
 import { DeckWorkspace, loadDeckSnapshot } from "@/lib/create-agent/deck-workspace";
 import { applyProposals, applyRequestSchema } from "@/lib/create-agent/proposals";
@@ -55,6 +56,7 @@ export const POST = withApiTiming(async function POST(
   const events: AgentEvent[] = [];
   const workspace = new DeckWorkspace(supabase, snapshot, (event) => events.push(event), {}, { userId });
   const outcome = await applyProposals(workspace, parsed.data.proposals);
+  await markDeckWorkedOn(supabase, userId, deckId);
   const body: AgentApplyResponse = { events, applied: outcome.applied, failed: outcome.failed };
   return NextResponse.json(body);
 }, "POST /api/projects/[id]/agent/apply");

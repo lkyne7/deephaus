@@ -17,6 +17,7 @@ import { CardRowsSkeleton } from "@/components/ui/skeleton-patterns";
 import { plainCardText } from "@/lib/card-preview";
 import { loadJobCards } from "@/lib/job-cards";
 import { goBackOrReplace } from "@/lib/navigation";
+import { deckWorkedOn } from "@/lib/deck-activity";
 import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 
@@ -64,6 +65,7 @@ export function ReviewNewCardsScreen({ base }: { base: "/home" | "/create" }) {
 
   async function remove(ids: string[]) {
     if (!(await runCardBatchAction("delete", ids))) return;
+    deckWorkedOn(deck);
     const gone = new Set(ids);
     const remaining = cards.filter((card) => !gone.has(card.id));
     setCards(remaining);

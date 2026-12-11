@@ -77,8 +77,13 @@ function mockSupabase(source: Record<string, unknown>) {
   cardsChain.select.mockReturnValue(cardsChain);
   cardsChain.eq.mockReturnValue(cardsChain);
 
+  const createRecents = {
+    upsert: vi.fn(async (): Promise<{ error: { message: string } | null }> => ({ error: null })),
+  };
+
   const supabase = {
     from: vi.fn((table: string) => {
+      if (table === "create_recents") return createRecents;
       if (table === "sources") return sourceQuery;
       if (table === "projects") return projectQuery;
       if (table === "generation_jobs") return generationJobs;
@@ -87,7 +92,7 @@ function mockSupabase(source: Record<string, unknown>) {
     }),
   };
 
-  return { supabase, projectQuery, generationJobs };
+  return { supabase, projectQuery, generationJobs, createRecents };
 }
 
 describe("generation credit accounting", () => {
@@ -272,5 +277,41 @@ describe("deck study settings across generation runs", () => {
       useGlobalFsrsSettings: false,
       fsrsParams: [0.4, 1.2, 3.1],
     });
+  });
+});
+
+describe("a run's deck in Recents", () => {
+  const source = {
+    id: "source-1",
+    project_id: "project-1",
+    type: "text",
+    raw_text: "Photosynthesis turns light into chemical energy.",
+    projects: { user_id: "user-1", settings: {} },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.OPENAI_API_KEY = "test-key";
+    delete process.env.DEEPHAUS_USE_MOCK_LLM;
+    reserveAiCredits.mockResolvedValue({ id: "credit-1" });
+    processGenerationJob.mockResolvedValue(undefined);
+  });
+
+  it("lists the deck without moving one that is already there", async () => {
+    const { supabase, createRecents } = mockSupabase(source);
+    await runGenerationJob(supabase as never, "source-1");
+    expect(createRecents.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ project_id: "project-1", user_id: "user-1" }),
+      { onConflict: "project_id", ignoreDuplicates: true },
+    );
+  });
+
+  it("still runs when the deck can't be listed", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { supabase, createRecents } = mockSupabase(source);
+    createRecents.upsert.mockResolvedValueOnce({ error: { message: "no such table" } });
+    await runGenerationJob(supabase as never, "source-1");
+    expect(processGenerationJob).toHaveBeenCalled();
+    logged.mockRestore();
   });
 });

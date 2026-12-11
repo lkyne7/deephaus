@@ -37,6 +37,7 @@ import type { AgentAnalyst } from "@/lib/create-agent/workspace-tools";
 import { isValidTimeZone } from "@/lib/exams/time";
 import { createServiceClient } from "@/lib/supabase/server";
 import { invalidateUserStudyCaches } from "@/lib/cache/invalidate";
+import { markDeckWorkedOn } from "@/lib/create-agent/recent-decks";
 import { TURN_KEEP_MS, TURN_PING_MS, TurnRecorder } from "@/lib/create-agent/turns";
 import { drawCardStructures, structureStore } from "@/lib/structures/cards";
 import {
@@ -182,6 +183,7 @@ export const POST = withApiTiming(async function POST(
         () => undefined,
       );
   }
+  await markDeckWorkedOn(supabase, userId, deckId);
   /** A turn that never got going is closed, so nobody waits on it. */
   const abandonTurn = async () => {
     if (turnId && service) await service.from("agent_turns").update({ status: "error" }).eq("id", turnId);

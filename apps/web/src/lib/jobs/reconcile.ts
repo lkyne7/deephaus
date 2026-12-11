@@ -1,10 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { releaseAiCredits } from "@/lib/credits/service";
-import { TERMINAL_JOB_STATUSES, isJobTerminal } from "@/lib/jobs/limits";
+import { STALE_JOB_MS, TERMINAL_JOB_STATUSES, isJobTerminal } from "@/lib/jobs/limits";
 import { occlusionCreditKey } from "@/lib/jobs/run-state";
-
-/** Jobs non-terminal for longer than this are marked failed. */
-const STALE_JOB_MS = 15 * 60 * 1000;
 
 /**
  * Repair generation jobs left in a non-terminal state (e.g. serverless timeout or

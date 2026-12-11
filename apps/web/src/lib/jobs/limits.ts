@@ -13,3 +13,6 @@ export function isJobTerminal(status: string): boolean {
  * server rather than after the fact.
  */
 export const TERMINAL_JOB_STATUSES = "(ready,failed)";
+
+/** Jobs not heard from for longer than this, and not finished, are marked failed. */
+export const STALE_JOB_MS = 15 * 60 * 1000;
