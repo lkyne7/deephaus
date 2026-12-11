@@ -4,7 +4,6 @@ vi.mock("../../packages/llm/node_modules/openai/index.mjs", () => ({ default: cl
 vi.mock("../../packages/llm/node_modules/@anthropic-ai/sdk/index.mjs", () => ({ default: class { beta = { messages: { stream: anthropicStream } }; } }));
 import { resolveHelperModel } from "../../packages/llm/src/helper-model";
 import { generateCardMnemonic } from "../../packages/llm/src/mnemonic";
-import { editCardsWithInstruction } from "../../packages/llm/src/edit-cards";
 import { hintForCard } from "../../packages/llm/src/assistant";
 
 const RETIRED = /gpt-4o/;
@@ -50,16 +49,13 @@ describe("card helper model", () => {
     expect(openaiCreate).not.toHaveBeenCalled();
   });
 
-  it("sends assistant edits to a reasoning OpenAI model without a temperature when there is no Anthropic key", async () => {
+  it("sends helper requests to a reasoning OpenAI model without a temperature when there is no Anthropic key", async () => {
     openaiCreate.mockResolvedValue({
-      choices: [{ message: { content: JSON.stringify({ summary: "Tightened", cards: [] }) } }],
+      choices: [{ message: { content: JSON.stringify({ front: "Speech production?", back: "Broca builds speech", cloze_text: null, extra: null }) } }],
       usage: { total_tokens: 7 },
     });
-    const result = await editCardsWithInstruction(
-      { cards: [{ id: "c1", ...card, cloze_text: null, extra: null, tags: [] }], instruction: "Shorter" },
-      { apiKey: "o" },
-    );
-    expect(result.summary).toBe("Tightened");
+    const result = await generateCardMnemonic({ card: { ...card, cloze_text: null, extra: null } }, { apiKey: "o" });
+    expect(result.card.back).toBe("Broca builds speech");
     const request = openaiCreate.mock.calls[0]![0];
     expect(request.model).not.toMatch(RETIRED);
     expect(request.temperature).toBeUndefined();

@@ -93,7 +93,7 @@ import {
   suggestDeckName,
   type ComposerAttachment,
 } from "@/components/create/composer-sources";
-import { ASSISTANT_EDIT_SUGGESTIONS } from "@/lib/cards/assistant-edit";
+import { CREATE_CHAT_SUGGESTIONS } from "@/lib/create/chat-suggestions";
 import {
   agentHistory,
   cancelAgentTurn,
@@ -4644,7 +4644,7 @@ export function CreateDeckView({
                   {errorBanner}
                   {showSuggestions && leftTab === "chat" && !openingLeft ? (
                     <div className="dhc-suggest">
-                      {ASSISTANT_EDIT_SUGGESTIONS.slice(0, EDIT_SUGGESTION_COUNT).map(
+                      {CREATE_CHAT_SUGGESTIONS.slice(0, EDIT_SUGGESTION_COUNT).map(
                         (suggestion) => (
                           <button
                             key={suggestion.label}
