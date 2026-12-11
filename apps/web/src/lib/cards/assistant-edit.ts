@@ -1,7 +1,7 @@
 /**
  * Shared contract for POST /api/cards/assistant-edit (Create page card
  * assistant). Pure types + constants only — safe to import from both the
- * route handler and client components (see assistant-edit-client.ts for fetch).
+ * route handler and client components.
  */
 
 /** Hard cap on cards per request (keeps latency + cost bounded). */
