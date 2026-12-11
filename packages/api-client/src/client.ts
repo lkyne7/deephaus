@@ -191,9 +191,15 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
         method: "PUT",
         body: JSON.stringify({ conversation }),
       }),
-    /** Decks most recently worked on in Create, newest first. */
+    /** Decks worked on in Create, the one last asked for something or edited first. */
     getCreateRecents: () =>
       apiRequest<{ decks: CreateRecentDeck[] }>(c, "/api/create/recents"),
+    /** A deck's place in Recents: worked on just now, pinned or unpinned. */
+    updateDeckRecent: (id: string, change: { edited: true } | { pinned: boolean }) =>
+      apiRequest<void>(c, `/api/projects/${id}/recent`, {
+        method: "PATCH",
+        body: JSON.stringify(change),
+      }),
     /** Thumbs up or down on a Create assistant reply; rating null clears it. */
     rateAgentReply: (deckId: string, body: AgentReplyFeedbackBody) =>
       apiRequest<{ ok?: boolean }>(c, `/api/projects/${deckId}/agent/feedback`, {

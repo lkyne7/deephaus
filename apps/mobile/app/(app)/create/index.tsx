@@ -31,7 +31,7 @@ import { api } from "@/lib/api";
 import { useBackgroundTasks } from "@/lib/background-tasks-context";
 import { classifyChatInput, pickResumeDeck, type ChatTask } from "@/lib/create-chat";
 import { deckTitleFromInput, truncateTitle } from "@/lib/create-input";
-import { readLastCreateDeck, rememberCreateDeck } from "@/lib/create-last-deck";
+import { readLastCreateDeck, rememberCreateDeck, setOpenCreateDeck } from "@/lib/create-last-deck";
 import {
   findRunByTask,
   removeCreateRun,
@@ -109,7 +109,9 @@ export default function CreateScreen() {
   // The open deck is the one to come back to.
   useEffect(() => {
     if (deck) rememberCreateDeck(deck);
+    setOpenCreateDeck(deck?.id ?? null);
   }, [deck]);
+  useEffect(() => () => setOpenCreateDeck(null), []);
 
   // Opening Create picks up the deck last open here, as on the web, unless a
   // link or Home's composer said where to go.

@@ -27,6 +27,7 @@ import { ScreenHeader } from "@/components/ui/screen-header";
 import { FormFieldsSkeleton } from "@/components/ui/skeleton-patterns";
 import { ImageOcclusionCardSection } from "@/components/image-occlusion/image-occlusion-card-section";
 import { useAutoSaveCard } from "@/hooks/use-auto-save-card";
+import { deckWorkedOn } from "@/lib/deck-activity";
 import { KeyboardScreen } from "@/components/ui/keyboard-screen";
 import { deckDisplayName } from "@/lib/deck-name";
 import { useHeaderInset } from "@/lib/header-inset";
@@ -80,6 +81,8 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
   const { cardId, blank } = useLocalSearchParams<{ cardId: string; blank?: string }>();
   const navigation = useNavigation();
   const pathname = usePathname();
+  // Cards opened from Create, or from Home's composer: editing one is work on its deck there.
+  const inCreate = fallbackHref === "/create" || fallbackHref === "/home";
   const headerInset = useHeaderInset();
   const leavingRef = useRef(false);
   // Set once the card is deleted, so leaving no longer waits on its edits.
@@ -206,6 +209,7 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
       tags: parseTagsInput(draft.tagsInput),
     });
     const saved = await offlineData.updateCard(card.id, body);
+    if (inCreate) deckWorkedOn(card.deck_id);
     if(!isCurrent()) return;
     setCard((current) =>
       current
@@ -223,7 +227,7 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
           }
         : current,
     );
-  }, [card, draft, cardType, occlusionData, occlusionFront, occlusionBack]);
+  }, [card, draft, cardType, inCreate, occlusionData, occlusionFront, occlusionBack]);
 
   const { status: saveStatus, error: saveError, flush, discard } = useAutoSaveCard({
     cardId: card?.id ?? null,
@@ -353,6 +357,7 @@ export function CardEditorScreen({ fallbackHref }: { fallbackHref: Href }) {
                 // that fails must not block deleting it.
                 await flush().catch(() => undefined);
                 await offlineData.deleteCard(card.id);
+                if (inCreate) deckWorkedOn(card.deck_id);
                 deletedRef.current = true;
                 await discard();
                 setCard(null);

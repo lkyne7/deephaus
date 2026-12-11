@@ -1,3 +1,14 @@
+import {
+  foldedRecentState,
+  markWorkSeen,
+  parseSeenWork,
+  recentRows,
+  RECENTS_POLL_MS,
+  type CreateRecentDeck,
+  type RecentRow,
+  type SeenWork,
+} from "@deephaus/shared";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router, type Href } from "expo-router";
 import {
   useDrawerProgress,
@@ -7,12 +18,16 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type PressableProps,
 } from "react-native";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,6 +35,7 @@ import { openBackgroundTask } from "@/components/background-tasks-banner";
 import { BrandName } from "@/components/ui/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
+import { NativeLinkMenu } from "@/components/ui/native-menu";
 import { useAuth } from "@/lib/auth-context";
 import {
   taskPhaseLabel,
@@ -27,12 +43,15 @@ import {
   type BackgroundTask,
 } from "@/lib/background-tasks-context";
 import { api } from "@/lib/api";
+import { useOpenCreateDeck } from "@/lib/create-last-deck";
+import { onDeckWorkedOn } from "@/lib/deck-activity";
 import { deckDisplayName } from "@/lib/deck-name";
 import { haptics } from "@/lib/haptics";
 import { offlineData } from "@/lib/offline-data";
-import { radius, type ThemeColors } from "@/lib/theme";
+import type { ThemeColors } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-context";
 import { openDeck, openSection, registerSectionDrawer } from "@/lib/sections";
+import { RecentDot } from "./recent-dot";
 import {
   SIDEBAR_START_SCALE,
   SIDEBAR_VEIL_INPUT,
@@ -40,32 +59,19 @@ import {
   sidebarWidth,
 } from "./sidebar-motion";
 
-const RECENT_DECKS = 8;
+/** Rows drawn at first, and added each time the list is scrolled to its end. */
+const RECENTS_PAGE = 20;
+const RECENTS_CLOSED_KEY = "dekki.sidebar.recents-closed";
+const PINNED_CLOSED_KEY = "dekki.sidebar.pinned-closed";
+const RECENTS_SEEN_KEY = "dekki.sidebar.recents-seen";
+const FOLDED_LABELS = { running: "working", failed: "something didn't finish", ready: "something finished" };
 
-type RecentState = "running" | "ready" | "failed" | null;
-type RecentInfo = { state: RecentState; title: string; cards: number };
-
-/**
- * What each deck's Create work is doing, for its Recents row, as on the web:
- * a run still going, new cards not seen yet, or a run that failed.
- */
-function recentStates(tasks: BackgroundTask[]) {
-  const states = new Map<string, RecentInfo & { at: number }>();
-  for (const task of tasks) {
-    if (task.kind !== "generation" || !task.projectId) continue;
-    const state: RecentState = task.status === "running" ? "running" : task.status === "failed" ? "failed" : "ready";
-    const prev = states.get(task.projectId);
-    // A run still going shows first; otherwise the newest run's outcome, so
-    // an old failure doesn't mark a deck whose next run worked.
-    if (prev && (prev.state === "running" ? true : state !== "running" && prev.at >= task.createdAt)) continue;
-    states.set(task.projectId, {
-      state,
-      title: task.deckName ?? task.title,
-      cards: task.cardsAdded ?? 0,
-      at: task.createdAt,
-    });
-  }
-  return states as Map<string, RecentInfo>;
+/** What a Recents row's dot says, for VoiceOver. */
+function recentLabel({ name, state, cards }: RecentRow) {
+  if (state === "running") return `${name}, working${cards ? `, ${cards} cards so far` : ""}`;
+  if (state === "ready") return `${name}, ${cards ? `${cards} new cards` : "finished"}`;
+  if (state === "failed") return `${name}, didn't finish`;
+  return name;
 }
 
 /** Drawer screens, in sidebar order. `name` is the folder under app/(app). */
@@ -99,8 +105,25 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
   const growOrigin = `${((screenWidth / 2 / sidebarWidth(screenWidth)) * 100).toFixed(1)}%`;
   const { user } = useAuth();
   const { tasks } = useBackgroundTasks();
-  // Decks worked on in Create, newest first, like Claude's recent chats.
-  const [recents, setRecents] = useState<{ id: string; name: string }[] | null>(null);
+  // Decks worked on in Create, the last one asked for something or edited
+  // first, like Claude's recent chats. Opening one moves nothing.
+  const [recents, setRecents] = useState<CreateRecentDeck[] | null>(null);
+  // Finished work already looked at on this phone, so its dot is gone.
+  const [seen, setSeen] = useState<SeenWork>({});
+  // Folded or not, remembered on this phone.
+  const [recentsClosed, setRecentsClosed] = useState(false);
+  const [pinnedClosed, setPinnedClosed] = useState(false);
+  useEffect(() => {
+    void AsyncStorage.getItem(RECENTS_CLOSED_KEY)
+      .then((stored) => setRecentsClosed(stored === "1"))
+      .catch(() => undefined);
+    void AsyncStorage.getItem(PINNED_CLOSED_KEY)
+      .then((stored) => setPinnedClosed(stored === "1"))
+      .catch(() => undefined);
+    void AsyncStorage.getItem(RECENTS_SEEN_KEY)
+      .then((stored) => setSeen((marked) => ({ ...parseSeenWork(stored), ...marked })))
+      .catch(() => undefined);
+  }, []);
 
   const activeSection = state.routes[state.index]?.name;
 
@@ -116,24 +139,75 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
     return () => registerSectionDrawer(null);
   }, [navigation]);
 
-  // Refresh each time the sidebar opens, so a deck made or studied a moment
-  // ago is already listed.
+  // Counts changes made here, so a list read before one can't undo it on screen.
+  const changes = useRef(0);
+  // Refresh as the sidebar opens, so a deck made or studied a moment ago is
+  // already listed, and while it stays open, so the dots keep up.
   const loadDecks = useCallback(() => {
+    const asOf = changes.current;
     void Promise.all([offlineData.listProjects().catch(() => []), api.getCreateRecents()])
       .then(([projects, { decks }]) => {
+        if (changes.current !== asOf) return;
         const names = new Map(projects.map((project) => [project.id, deckDisplayName(project.deck_name || project.name)]));
         // A deck deleted since drops out; names follow renames made on this phone.
         setRecents(
           decks
             .filter((deck) => projects.length === 0 || names.has(deck.id))
-            .map((deck) => ({ id: deck.id, name: names.get(deck.id) ?? deck.name })),
+            .map((deck) => ({ ...deck, name: names.get(deck.id) ?? deck.name })),
         );
       })
       .catch(() => undefined);
   }, []);
   useEffect(() => {
-    if (drawerStatus === "open") loadDecks();
+    if (drawerStatus !== "open") return;
+    loadDecks();
+    const timer = setInterval(loadDecks, RECENTS_POLL_MS);
+    return () => clearInterval(timer);
   }, [drawerStatus, loadDecks]);
+
+  const changeDeck = useCallback((id: string, change: Partial<CreateRecentDeck>) => {
+    changes.current += 1;
+    setRecents((prev) => prev?.map((deck) => (deck.id === id ? { ...deck, ...change } : deck)) ?? prev);
+  }, []);
+  /** The server has a change made here: read the list again. */
+  const changeSaved = useCallback(() => {
+    changes.current += 1;
+    loadDecks();
+  }, [loadDecks]);
+  // A request or an edit in Create moves its deck up before the sidebar is opened.
+  useEffect(
+    () =>
+      onDeckWorkedOn((id, saved) => {
+        if (saved) changeSaved();
+        else changeDeck(id, { activeAt: new Date().toISOString() });
+      }),
+    [changeDeck, changeSaved],
+  );
+
+  async function setPinned(deck: RecentRow, pinned: boolean) {
+    haptics.light();
+    changeDeck(deck.id, { pinnedAt: pinned ? new Date().toISOString() : null });
+    try {
+      await api.updateDeckRecent(deck.id, { pinned });
+    } catch {
+      // Back to where it was.
+      changeDeck(deck.id, { pinnedAt: recents?.find((item) => item.id === deck.id)?.pinnedAt ?? null });
+      Alert.alert(pinned ? "Couldn't pin the deck" : "Couldn't unpin the deck", "Check your connection and try again.");
+    }
+    changeSaved();
+  }
+
+  // The deck open on Create shows its own results, so they count as seen.
+  const createDeckId = useOpenCreateDeck();
+  const openDeckId = activeSection === "create" ? createDeckId : null;
+  useEffect(() => {
+    const open = recents?.find((deck) => deck.id === openDeckId);
+    if (open) setSeen((marked) => markWorkSeen(marked, open));
+  }, [openDeckId, recents]);
+  useEffect(() => {
+    if (Object.keys(seen).length === 0) return;
+    void AsyncStorage.setItem(RECENTS_SEEN_KEY, JSON.stringify(seen)).catch(() => undefined);
+  }, [seen]);
 
   // A firm tap as the sidebar commits to opening or closing (menu button,
   // swipe, or a tap on the page), as in Claude's app. Status flips once each
@@ -157,17 +231,27 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
       (task.status === "running" || task.status === "failed") &&
       !(task.kind === "generation" && task.projectId),
   );
-  const states = useMemo(() => recentStates(tasks), [tasks]);
-  // A deck whose first run just started may not have a saved conversation yet:
-  // it still belongs at the top while it runs.
-  const recentRows = useMemo(() => {
-    const listed = recents ?? [];
-    const known = new Set(listed.map((deck) => deck.id));
-    const extra = [...states.entries()]
-      .filter(([id, info]) => !known.has(id) && info.state === "running")
-      .map(([id, info]) => ({ id, name: info.title }));
-    return [...extra, ...listed].slice(0, RECENT_DECKS);
-  }, [recents, states]);
+  const rows = useMemo(
+    () =>
+      recentRows({
+        decks: recents ?? [],
+        tasks: tasks.filter((task) => task.kind === "generation"),
+        openDeckId,
+        seen,
+      }),
+    [openDeckId, recents, seen, tasks],
+  );
+  const pinned = rows.filter((deck) => deck.pinned);
+  const unpinned = rows.filter((deck) => !deck.pinned);
+  // Folded, the heading carries one dot for the whole list.
+  const foldedState = recentsClosed ? foldedRecentState(unpinned) : null;
+  const pinnedFoldedState = pinnedClosed ? foldedRecentState(pinned) : null;
+  const [shown, setShown] = useState(RECENTS_PAGE);
+  const showMore = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+    if (recentsClosed || shown >= unpinned.length) return;
+    if (contentOffset.y + layoutMeasurement.height > contentSize.height - 300) setShown(shown + RECENTS_PAGE);
+  };
 
   const name =
     (user?.user_metadata?.full_name as string | undefined)?.trim() ||
@@ -180,6 +264,24 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
     choseItem.current = true;
     navigation.closeDrawer();
     action();
+  }
+
+  function toggleRecents() {
+    const next = !recentsClosed;
+    haptics.light();
+    setRecentsClosed(next);
+    void AsyncStorage.setItem(RECENTS_CLOSED_KEY, next ? "1" : "0").catch(() => undefined);
+  }
+
+  function togglePinned() {
+    const next = !pinnedClosed;
+    haptics.light();
+    setPinnedClosed(next);
+    void AsyncStorage.setItem(PINNED_CLOSED_KEY, next ? "1" : "0").catch(() => undefined);
+  }
+
+  function startNewDeck() {
+    go(() => openSection("create", { fresh: String(Date.now()) }));
   }
 
   function openTask(task: BackgroundTask) {
@@ -195,6 +297,28 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
       openBackgroundTask(task);
     });
   }
+
+  const recentRow = (deck: RecentRow) => (
+    <NativeLinkMenu
+      key={deck.id}
+      href={`/create?deck=${deck.id}` as Href}
+      label={deck.name}
+      entries={[
+        {
+          label: deck.pinned ? "Unpin" : "Pin",
+          sfIcon: deck.pinned ? "pin.slash" : "pin",
+          onPress: () => void setPinned(deck, !deck.pinned),
+        },
+      ]}
+      // Opened the way the sidebar opens everything else, not as a link.
+      onPress={(event) => {
+        event.preventDefault();
+        go(() => openSection("create", { deck: deck.id, deckName: deck.name }));
+      }}
+    >
+      <RecentDeckRow deck={deck} animate={drawerStatus === "open"} styles={styles} />
+    </NativeLinkMenu>
+  );
 
   return (
     // The top row starts at the safe area and is as tall as a navigation bar, so
@@ -227,6 +351,8 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
           style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          onScroll={showMore}
+          scrollEventThrottle={100}
         >
           {SIDEBAR_SECTIONS.map((section) => {
             const active = section.name === activeSection;
@@ -254,6 +380,9 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
               </Pressable>
             );
           })}
+
+          {/* Sets work in progress, pins and Recents apart from the menu. */}
+          <View style={styles.divider} />
 
           {visibleTasks.length > 0 ? (
             <>
@@ -286,47 +415,67 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
             </>
           ) : null}
 
-          <Text style={styles.caption} accessibilityRole="header">
-            Recents
-          </Text>
-          {recents == null && recentRows.length === 0 ? null : recentRows.length === 0 ? (
-            <Text style={styles.recentsEmpty}>Decks you make in Create show up here.</Text>
-          ) : (
-            recentRows.map((deck) => {
-              const info = states.get(deck.id);
-              const state = info?.state ?? null;
-              const label =
-                state === "running"
-                  ? `${deck.name}, making cards${info!.cards ? `, ${info!.cards} so far` : ""}`
-                  : state === "ready"
-                    ? `${deck.name}, ${info!.cards ? `${info!.cards} new cards` : "finished"}`
-                    : state === "failed"
-                      ? `${deck.name}, didn't finish`
-                      : deck.name;
-              return (
+          {pinned.length > 0 ? (
+            <>
+              <View style={styles.recentsHead}>
                 <Pressable
-                  key={deck.id}
-                  onPress={() => go(() => openSection("create", { deck: deck.id, deckName: deck.name }))}
+                  onPress={togglePinned}
                   accessibilityRole="button"
-                  accessibilityLabel={label}
-                  style={({ pressed }) => [styles.listRow, pressed && styles.navRowPressed]}
+                  accessibilityLabel={
+                    pinnedFoldedState ? `Pinned, ${FOLDED_LABELS[pinnedFoldedState]}` : "Pinned"
+                  }
+                  accessibilityState={{ expanded: !pinnedClosed }}
+                  style={({ pressed }) => [styles.recentsToggle, pressed && styles.pressed]}
                 >
-                  <Text style={[styles.listLabel, styles.deckLabel]} numberOfLines={1}>
-                    {deck.name}
-                  </Text>
-                  {state === "running" ? (
-                    <View style={styles.due}>
-                      {info!.cards > 0 ? <Text style={styles.dueText}>{info!.cards}</Text> : null}
-                      <ActivityIndicator size="small" color={colors.accent} />
-                    </View>
-                  ) : state === "ready" ? (
-                    <View style={styles.readyDot} />
-                  ) : state === "failed" ? (
-                    <Icon name="warning" size={16} color={colors.fgError} />
+                  <Text style={styles.recentsTitle}>Pinned</Text>
+                  <Icon
+                    name={pinnedClosed ? "arrowRightSmall" : "arrowDown"}
+                    size={12}
+                    color={colors.fgTertiary}
+                  />
+                  {pinnedFoldedState ? (
+                    <RecentDot state={pinnedFoldedState} animate={drawerStatus === "open"} />
                   ) : null}
                 </Pressable>
-              );
-            })
+              </View>
+              {pinnedClosed ? null : pinned.map(recentRow)}
+            </>
+          ) : null}
+
+          <View style={styles.recentsHead}>
+            <Pressable
+              onPress={toggleRecents}
+              accessibilityRole="button"
+              accessibilityLabel={
+                foldedState ? `Recents, ${FOLDED_LABELS[foldedState]}` : "Recents"
+              }
+              accessibilityState={{ expanded: !recentsClosed }}
+              style={({ pressed }) => [styles.recentsToggle, pressed && styles.pressed]}
+            >
+              <Text style={styles.recentsTitle}>Recents</Text>
+              <Icon
+                name={recentsClosed ? "arrowRightSmall" : "arrowDown"}
+                size={12}
+                color={colors.fgTertiary}
+              />
+              {foldedState ? (
+                <RecentDot state={foldedState} animate={drawerStatus === "open"} />
+              ) : null}
+            </Pressable>
+            <Pressable
+              onPress={startNewDeck}
+              accessibilityRole="button"
+              accessibilityLabel="New deck"
+              accessibilityHint="Opens Create, ready to type"
+              style={({ pressed }) => [styles.recentsAdd, pressed && styles.navRowPressed]}
+            >
+              <Icon name="add" size={18} color={colors.fgSecondary} />
+            </Pressable>
+          </View>
+          {recentsClosed || (recents == null && rows.length === 0) ? null : rows.length === 0 ? (
+            <Text style={styles.recentsEmpty}>Decks you make in Create show up here.</Text>
+          ) : (
+            unpinned.slice(0, shown).map(recentRow)
           )}
         </ScrollView>
 
@@ -352,14 +501,38 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
             variant="primary"
             size="lg"
             accessibilityHint="Opens Create, ready to type"
-            onPress={() =>
-              go(() => openSection("create", { fresh: String(Date.now()) }))
-            }
+            onPress={startNewDeck}
           />
         </View>
       </Animated.View>
       <Animated.View pointerEvents="none" style={[styles.behindDim, behindDim]} />
     </View>
+  );
+}
+
+/** A deck's row. The menu around it passes in the press handlers. */
+function RecentDeckRow({
+  deck,
+  animate,
+  styles,
+  ...trigger
+}: PressableProps & { deck: RecentRow; animate: boolean; styles: ReturnType<typeof createStyles> }) {
+  return (
+    <Pressable
+      {...trigger}
+      accessibilityRole="button"
+      accessibilityLabel={recentLabel(deck)}
+      style={({ pressed }) => [styles.listRow, pressed && styles.navRowPressed]}
+    >
+      <Text
+        style={[styles.listLabel, styles.deckLabel, deck.state === "ready" && styles.deckLabelReady]}
+        numberOfLines={1}
+      >
+        {deck.name}
+      </Text>
+      {deck.state === "running" && deck.cards > 0 ? <Text style={styles.cardCount}>{deck.cards}</Text> : null}
+      {deck.state ? <RecentDot state={deck.state} animate={animate} /> : null}
+    </Pressable>
   );
 }
 
@@ -421,24 +594,46 @@ function createStyles(colors: ThemeColors) {
     taskIcon: { width: 20 },
     taskText: { flex: 1, minWidth: 0, paddingVertical: 4 },
     taskPhase: { fontSize: 13, lineHeight: 17, color: colors.fgTertiary },
-    due: { flexDirection: "row", alignItems: "center", gap: 5 },
-    dueDot: {
-      width: 6,
-      height: 6,
-      borderRadius: radius.pill,
-      backgroundColor: colors.dueDot,
+    recentsHead: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginTop: 10,
     },
-    dueText: { fontSize: 13, lineHeight: 18, color: colors.fgTertiary },
-    readyDot: { width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colors.accent },
+    recentsToggle: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      minHeight: 44,
+      paddingHorizontal: 12,
+    },
+    recentsTitle: { fontSize: 13, lineHeight: 18, color: colors.fgTertiary },
+    recentsAdd: {
+      width: 44,
+      height: 44,
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: 12,
+    },
+    deckLabelReady: { fontWeight: "600" },
+    cardCount: { fontSize: 13, lineHeight: 18, color: colors.fgTertiary },
     recentsEmpty: { paddingHorizontal: 12, paddingVertical: 6, fontSize: 14, lineHeight: 19, color: colors.fgTertiary },
     footer: {
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
       paddingTop: 10,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.borderSecondary,
       paddingLeft: 16,
       paddingRight: 14,
     },
     pressed: { opacity: 0.6 },
+    divider: {
+      height: StyleSheet.hairlineWidth,
+      marginTop: 12,
+      marginHorizontal: 12,
+      backgroundColor: colors.borderSecondary,
+    },
   });
 }

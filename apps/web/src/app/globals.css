@@ -1253,11 +1253,36 @@ textarea {
 .notion-sidebar-kbd { position: absolute; top: 50%; right: 8px; display: inline-flex; align-items: center; height: 20px; margin-top: -10px; padding: 0 5px; border-radius: 5px; background: var(--hover); color: var(--fg-quaternary); font: 500 11px/1 var(--font-sans); transition: opacity var(--motion-fast) var(--motion-ease) 0.04s; }
 .notion-sidebar--collapsed .notion-sidebar-kbd { opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }
 .notion-sidebar-spacer { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* Hairlines set Pinned and Recents apart from the menu above and the account below. */
+.notion-sidebar-spacer::before { content: ""; flex: 0 0 1px; margin: 10px 18px 0; background: var(--border-secondary); }
+.notion-sidebar-footer { position: relative; }
+.notion-sidebar-footer::before { content: ""; position: absolute; top: 0; left: 18px; right: 18px; height: 1px; background: var(--border-secondary); }
+/* Pinned, Recents and their lines fade with the menu's labels as the sidebar opens and closes. */
+.notion-sidebar-spacer::before, .notion-sidebar-footer::before, .notion-sidebar-recents { opacity: 1; transition: opacity var(--motion-fast) var(--motion-ease) 0.04s; }
+.notion-sidebar--collapsed .notion-sidebar-spacer::before, .notion-sidebar--collapsed .notion-sidebar-footer::before, .notion-sidebar--collapsed .notion-sidebar-recents { opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }
+.notion-sidebar--collapsed .notion-sidebar-recents { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .notion-sidebar-spacer::before, .notion-sidebar-footer::before, .notion-sidebar-recents { transition: none !important; } }
 /* Holds the open rail's width so names are clipped, not re-truncated, as it moves. */
 .notion-sidebar-recents { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; width: 271px; padding: 0 8px; box-sizing: border-box; }
-.notion-sidebar-section-label { padding: 18px 10px 6px; font: 400 12px/16px var(--font-sans); color: var(--fg-quaternary); }
+.notion-sidebar-recents-head { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; padding: 14px 4px 2px 0; }
+.notion-sidebar-recents-toggle { display: inline-flex; align-items: center; gap: 2px; height: 26px; padding: 0 6px 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--fg-quaternary); font: 400 12px/16px var(--font-sans); cursor: pointer; }
+.notion-sidebar-recents-toggle i { font-size: 14px; line-height: 1; opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease), rotate var(--motion-fast) var(--motion-ease); }
+.notion-sidebar-recents-toggle[aria-expanded="false"] i { opacity: 1; rotate: -90deg; }
+.notion-sidebar-recents-head:hover .notion-sidebar-recents-toggle i, .notion-sidebar-recents-toggle:focus-visible i { opacity: 1; }
+.notion-sidebar-recents-toggle:hover { color: var(--fg-primary); }
+.notion-sidebar-recents-add { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 7px; color: var(--fg-quaternary); font-size: 16px; text-decoration: none; }
+.notion-sidebar-recents-add:hover { background: var(--hover); color: var(--fg-primary); }
+@media (hover: none) { .notion-sidebar-recents-toggle i { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .notion-sidebar-recents-toggle i { transition: none; } }
 .notion-sidebar-recents-empty { margin: 0; padding: 2px 10px; font: 400 13px/19px var(--font-sans); color: var(--fg-quaternary); }
-.notion-sidebar-recent { display: flex; align-items: center; gap: 8px; flex-shrink: 0; height: 32px; padding: 0 10px; border-radius: 9px; color: var(--fg-tertiary); font: 400 13.5px/20px var(--font-sans); text-decoration: none; }
+.notion-sidebar-pinned { display: flex; flex-direction: column; flex-shrink: 0; gap: 1px; }
+.notion-sidebar-recent { display: flex; align-items: center; flex-shrink: 0; height: 32px; padding-right: 10px; border-radius: 9px; color: var(--fg-tertiary); font: 400 13.5px/20px var(--font-sans); }
+.notion-sidebar-recent-link { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; height: 100%; padding-left: 10px; border-radius: 9px; color: inherit; text-decoration: none; }
+/* No width until the row is pointed at or tabbed into, so names keep the whole row. */
+.notion-sidebar-recent-pin { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 0; height: 24px; padding: 0; overflow: hidden; border: 0; border-radius: 6px; background: transparent; color: var(--fg-quaternary); font-size: 15px; opacity: 0; cursor: pointer; }
+.notion-sidebar-recent:hover .notion-sidebar-recent-pin, .notion-sidebar-recent:focus-within .notion-sidebar-recent-pin { width: 24px; margin: 0 -5px 0 4px; opacity: 1; }
+.notion-sidebar-recent-pin:hover { background: var(--hover); color: var(--fg-primary); }
+@media (hover: none) { .notion-sidebar-recent-pin { width: 24px; margin: 0 -5px 0 4px; opacity: 1; } }
 .notion-sidebar-recent:hover { background: var(--hover); color: var(--fg-primary); }
 .notion-sidebar-recent.is-active { background: var(--active); color: var(--fg-primary); }
 .notion-sidebar-recent-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2495,13 +2520,15 @@ textarea.input { min-height: 62px; }
 .dh-empty h2 { margin: 0 0 2px; font: 400 21px/27px var(--font-serif); color: var(--fg-primary); }
 .dh-empty p { margin: 0 0 12px; font: 400 13.5px/20px var(--font-sans); color: var(--fg-quaternary); }
 
-/* Recents rows with Create work in flight: a spinner while generating, a dot for
-   cards not opened yet, a warning when a run failed (like Claude's chat list). */
-.notion-sidebar-recent-status { display: inline-flex; flex: none; align-items: center; gap: 6px; }
-.notion-sidebar-recent-spinner { flex: none; font-size: 12px; color: var(--fg-tertiary); }
-.notion-sidebar-recent-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-.notion-sidebar-recent-failed { flex: none; font-size: 14px; color: var(--danger); }
+/* The dot at the end of a Recents row, as in Claude's list: pulsing while the deck
+   is being worked on, solid once it finished and hasn't been looked at, red when it
+   failed. Nothing to say, no dot. It sits under the middle of the heading's +. */
+.notion-sidebar-recent-dot { flex: none; width: 8px; height: 8px; margin: 0 3px 0 10px; border-radius: 50%; background: var(--accent); }
+.notion-sidebar-recent-dot.is-running { animation: dh-voice-pulse 1.4s ease-in-out infinite; }
+.notion-sidebar-recent-dot.is-failed { background: var(--danger); }
+.notion-sidebar-recents-toggle .notion-sidebar-recent-dot { margin: 0 0 0 4px; }
 .notion-sidebar-recent.is-ready .notion-sidebar-recent-name { color: var(--fg-primary); font-weight: 500; }
+@media (prefers-reduced-motion: reduce) { .notion-sidebar-recent-dot.is-running { animation: none; } }
 
 /* The small card beside a count of cards (lib/card-icon.ts). */
 .dh-card-icon {

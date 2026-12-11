@@ -34,6 +34,7 @@ import {
 } from "react";
 import { createDeepHausClient } from "@deephaus/api-client";
 import { interruptedTaskMessage } from "@/lib/interrupted-task";
+import { deckWorkedOn } from "@/lib/deck-activity";
 import { markPowerSyncServerWrite } from "@/lib/powersync";
 import { useAuth } from "@/lib/auth-context";
 import { API_BASE_URL } from "@/lib/config";
@@ -814,6 +815,7 @@ function AccountBackgroundTasks({
       settings?: Partial<GenerationSettings>,
       meta?: GenerationTaskMeta,
     ) => {
+      deckWorkedOn(projectId);
       const taskId = createTaskId();
       appendTask({
         id: taskId,
@@ -855,6 +857,7 @@ function AccountBackgroundTasks({
       mimeType?: string,
       meta?: GenerationTaskMeta,
     ) => {
+      deckWorkedOn(projectId);
       const taskId = createTaskId();
       appendTask({
         id: taskId,
@@ -990,6 +993,7 @@ function AccountBackgroundTasks({
       settings?: Partial<GenerationSettings>,
       meta?: GenerationTaskMeta,
     ) => {
+      deckWorkedOn(projectId);
       const taskId = createTaskId();
       appendTask({
         id: taskId,
@@ -1029,6 +1033,7 @@ function AccountBackgroundTasks({
       settings?: Partial<GenerationSettings>,
       meta?: GenerationTaskMeta,
     ) => {
+      deckWorkedOn(projectId);
       const taskId = createTaskId();
       appendTask({
         id: taskId,
@@ -1068,6 +1073,7 @@ function AccountBackgroundTasks({
       settings?: Partial<GenerationSettings>,
       meta?: GenerationTaskMeta,
     ) => {
+      deckWorkedOn(projectId);
       const taskId = createTaskId();
       topicRuns.current.add(taskId);
       appendTask({
@@ -1114,6 +1120,7 @@ function AccountBackgroundTasks({
       settings?: Partial<GenerationSettings>,
       meta?: GenerationTaskMeta & { chunkIndices?: number[] },
     ) => {
+      deckWorkedOn(projectId);
       const taskId = createTaskId();
       appendTask({
         id: taskId,
@@ -1173,6 +1180,7 @@ function AccountBackgroundTasks({
     (from: ContinueGenerationInput, onNotStarted?: () => void) => {
       const continueJobId = from.continueJobId;
       if (!continueJobId) return null;
+      deckWorkedOn(from.projectId);
       const taskId = createTaskId();
       appendTask({
         id: taskId,

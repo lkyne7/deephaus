@@ -1,3 +1,4 @@
+import { listDeckWithRun } from "@/lib/create-agent/recent-decks";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   MAX_CARDS_PER_JOB,
@@ -303,6 +304,7 @@ export async function insertGenerationJob(
     }
     throw new Error(error.message);
   }
+  await listDeckWithRun(supabase, project.user_id, source.project_id as string);
   return job;
 }
 

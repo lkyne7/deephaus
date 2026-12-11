@@ -985,7 +985,7 @@ export type SharedSuggestion = {
 export type FlagReason = "wrong" | "unclear" | "duplicate" | "outdated" | "other";
 
 /** A deck in the Create sidebar's Recents: one with a saved Create conversation. */
-export type CreateRecentDeck = { id: string; name: string; updatedAt: string };
+export type { CreateRecentDeck } from "@deephaus/shared";
 
 /** POST /api/projects/:id/agent/feedback. */
 export type AgentReplyFeedbackBody = {

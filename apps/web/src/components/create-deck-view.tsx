@@ -101,6 +101,8 @@ import {
   resumeAgentTurn,
   sendAgentTurn,
 } from "@/lib/create-agent/client";
+import { deckWorkedOn } from "@/lib/create-agent/deck-activity";
+import { replyEnded, replyStarted } from "@/lib/create-agent/replying-decks";
 import type { AgentRequest } from "@/lib/create-agent/events";
 import type { AgentAddedSource, AgentEvent, AgentView } from "@/lib/create-agent/events";
 import type { AgentApplyResponse, AgentPickItem } from "@deephaus/shared";
@@ -143,7 +145,7 @@ type SourceViewTab = "notes" | "original";
 
 const NEW_DECK_VALUE = "__new__";
 
-/** Decks with a Create conversation, newest first: where a bare /create resumes without a stored deck. */
+/** Decks worked on in Create, the latest first: where a bare /create resumes without a stored deck. */
 async function fetchCreateRecentIds(): Promise<string[]> {
   try {
     const res = await apiFetch(cacheKeys.createRecents, { credentials: "include" });
@@ -1536,6 +1538,7 @@ export function CreateDeckView({
     });
     if (!response.ok) throw new Error("Couldn't save the style guide. Try again.");
     if (projectIdRef.current === deckId) setStyleGuide(next.trim());
+    deckWorkedOn(deckId);
   }, []);
 
   const topbarDeckLabel = useMemo(() => {
@@ -1688,7 +1691,7 @@ export function CreateDeckView({
         headers: { "Content-Type": "application/json" },
         body: `{"conversation":${body}}`,
       })
-        // The sidebar's Recents lists decks by their latest Create activity.
+        // Results on screen here count as looked at in the sidebar's Recents.
         .then(() => void mutateSwr(cacheKeys.createRecents))
         .catch(() => {
         // The conversation is a convenience: losing a save never blocks the work.
@@ -1883,6 +1886,7 @@ export function CreateDeckView({
         setError(friendlyError(err, "Could not create the deck"));
         return;
       }
+      deckWorkedOn(pid);
       const base = {
         projectId: pid,
         deckName:
@@ -1960,6 +1964,7 @@ export function CreateDeckView({
       const unused = all.filter((source) => source.cardCount === 0);
       const targets = chosen ?? (!instructions && unused.length > 0 ? unused : all);
       const label = targets.length === 1 ? targets[0]!.title : plural(targets.length, "source");
+      deckWorkedOn(projectId);
       const taskId = startMultiSourceGeneration({
         projectId,
         deckName: topbarDeckLabel,
@@ -2007,6 +2012,7 @@ export function CreateDeckView({
         setError(friendlyError(err, "Could not create the deck"));
         return false;
       }
+      deckWorkedOn(pid);
       // Topic decks have no stored source; generation starts right away.
       const taskId = startDeckGeneration({
         projectId: pid,
@@ -2031,10 +2037,18 @@ export function CreateDeckView({
     [appendThread, createProject, deckName, projectId, runSettings, startDeckGeneration],
   );
 
+  /** The deck each card opened on this page belongs to. */
+  const cardDeckRef = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (focusedId && projectIdRef.current) cardDeckRef.current.set(focusedId, projectIdRef.current);
+  }, [focusedId]);
+
   const handleCardSaved = useCallback((updated: OverlayCard) => {
     // The overlay owns the PUT (auto-save); we just sync the list row in place.
     setCards((prev) => prev.map((c) => (c.id === updated.id ? { ...c, ...updated } : c)));
     setPanelCard((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+    // The last edit can land after another deck was opened; it belongs to the card's own.
+    deckWorkedOn(cardDeckRef.current.get(updated.id));
   }, []);
 
   const handleGenerateFromSelection = useCallback(
@@ -2054,6 +2068,7 @@ export function CreateDeckView({
         return;
       }
       setError(null);
+      deckWorkedOn(projectId);
       const taskId = startDeckGeneration({
         projectId,
         deckName: (deckName ?? "").trim() || topbarDeckLabel,
@@ -2530,6 +2545,8 @@ export function CreateDeckView({
       const turn = new AbortController();
       agentTurnRef.current = turn;
       agentTurnIdRef.current = { deckId, turnId };
+      // A replayed reply may have finished long ago; the server says if it hasn't.
+      if (!resuming) replyStarted(turnId, deckId);
       setEditRunning(true);
       // Stop ends the turn here; anything it already changed stays (and can be undone).
       const stopped = () => stoppedTurnRef.current === turn;
@@ -2676,6 +2693,8 @@ export function CreateDeckView({
       } catch (err) {
         if (!stopped()) failure = friendlyError(err, "The assistant couldn't be reached. Please try again.");
       }
+      // Switching decks only stops following the reply; the server carries on with it.
+      void replyEnded(turnId, turn.signal.aborted && !stopped());
       if (reloadTimer !== null) window.clearTimeout(reloadTimer);
       if (agentTurnRef.current === turn) {
         agentTurnRef.current = null;
@@ -2747,6 +2766,7 @@ export function CreateDeckView({
       // A deck made for this message isn't in this render's state yet.
       const deckId = options.deckId ?? projectId;
       if (!deckId || editRunning) return;
+      deckWorkedOn(deckId);
       const replyId = messageId();
       // The turn's id comes from here, so a page closed straight after sending can still find the reply.
       const turnId = crypto.randomUUID();
@@ -2795,6 +2815,7 @@ export function CreateDeckView({
     async (replyId: string) => {
       const record = agentUndoRef.current;
       if (!record || record.messageId !== replyId || assistantUndoing) return;
+      deckWorkedOn(projectId);
       setAssistantUndoing(true);
       setError(null);
       const restored: string[] = [];
@@ -2904,6 +2925,7 @@ export function CreateDeckView({
         (proposal) => wanted.has(proposal.id) && reply.reviewState?.[proposal.id] !== "accepted",
       );
       if (proposals.length === 0) return;
+      deckWorkedOn(projectId);
       const sent = proposals.map((proposal) => proposal.id);
       setApplyingProposals((prev) => new Set([...prev, ...sent]));
       setError(null);
@@ -3038,6 +3060,7 @@ export function CreateDeckView({
       const snapshot = assistantSnapshotRef.current;
       if (snapshot.size === 0 || assistantUndoing) return;
       setAssistantUndoing(true);
+      deckWorkedOn(projectIdRef.current);
       setError(null);
       const restored: string[] = [];
       const failed: string[] = [];
@@ -3113,6 +3136,7 @@ export function CreateDeckView({
     async (id: string, action: CardAiAction) => {
       const card = cardsRef.current.find((c) => c.id === id);
       if (!card || cardActionBusy.has(id)) return;
+      deckWorkedOn(projectId);
       setCardActionBusy((prev) => new Map(prev).set(id, action));
       setError(null);
       try {
@@ -3166,6 +3190,7 @@ export function CreateDeckView({
     if (!regenNotice) return;
     const { id, previous } = regenNotice;
     showRegenNotice(null);
+    deckWorkedOn(projectIdRef.current);
     // Optimistic restore; the PUT confirms it.
     setCards((prev) => prev.map((c) => (c.id === id ? { ...c, ...previous, tags: [...previous.tags] } : c)));
     reloadCardEditors([id]);
@@ -3203,6 +3228,7 @@ export function CreateDeckView({
       });
       const card = await readJson<Parameters<typeof apiCardToDraft>[0]>(res);
       const draft = apiCardToDraft(card);
+      deckWorkedOn(pid);
       // The list runs newest first, so a new card always goes on top.
       setCards((prev) => {
         if (prev.some((c) => c.id === draft.id)) return prev;
@@ -3711,6 +3737,7 @@ export function CreateDeckView({
     (ids: string[]) => {
       markSeen(ids);
       requestCardDelete(ids);
+      deckWorkedOn(projectIdRef.current);
     },
     [markSeen, requestCardDelete],
   );
@@ -3733,6 +3760,7 @@ export function CreateDeckView({
     async (sourceId: string) => {
       if (!projectId) return;
       await deleteSourceApi(sourceId);
+      deckWorkedOn(projectId);
       if (cardQueryRef.current.sourceId === sourceId) cardQueryRef.current = { ...cardQueryRef.current, sourceId: null };
       setCardQuery(cardQueryRef.current);
       await Promise.all([loadProjectSources(projectId), loadDeckCards(projectId, { soft: true })]);
@@ -3808,6 +3836,7 @@ export function CreateDeckView({
       () => setOffer(continueJobId),
     );
     if (!taskId) return;
+    deckWorkedOn(task.projectId ?? projectId);
     setOffer(undefined);
     setError(null);
     setActiveTaskId(taskId);
@@ -4038,6 +4067,7 @@ export function CreateDeckView({
     const chunkIndices = sections.flatMap((section) => section!.chunkIndices);
     if (chunkIndices.length === 0) return;
     setError(null);
+    deckWorkedOn(projectId);
     const taskId = startDeckGeneration({
       projectId,
       deckName: topbarDeckLabel,
@@ -4388,6 +4418,7 @@ export function CreateDeckView({
               key={activeSource.id}
               sourceId={activeSource.id}
               showToolbar={false}
+              onSaved={() => deckWorkedOn(projectId)}
               scrollTarget={sourceScrollTarget}
               cardLinks={cardLinks}
               activeCardId={focusedId}
