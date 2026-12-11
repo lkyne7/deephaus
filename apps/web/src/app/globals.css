@@ -1141,7 +1141,7 @@ button.notion-sidebar-item:focus-visible {
 
 .notion-sidebar-footer {
   flex-shrink: 0;
-  padding: 6px 8px 8px;
+  padding: 8px;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -1254,9 +1254,9 @@ textarea {
 .notion-sidebar--collapsed .notion-sidebar-kbd { opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }
 .notion-sidebar-spacer { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 /* Hairlines set Pinned and Recents apart from the menu above and the account below. */
-.notion-sidebar-spacer::before { content: ""; flex: 0 0 1px; margin: 10px 18px 0; background: var(--border-secondary); }
+.notion-sidebar-spacer::before { content: ""; flex: 0 0 1px; margin: 10px 0 0; background: var(--border-secondary); }
 .notion-sidebar-footer { position: relative; }
-.notion-sidebar-footer::before { content: ""; position: absolute; top: 0; left: 18px; right: 18px; height: 1px; background: var(--border-secondary); }
+.notion-sidebar-footer::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: var(--border-secondary); }
 /* Pinned, Recents and their lines fade with the menu's labels as the sidebar opens and closes. */
 .notion-sidebar-spacer::before, .notion-sidebar-footer::before, .notion-sidebar-recents { opacity: 1; transition: opacity var(--motion-fast) var(--motion-ease) 0.04s; }
 .notion-sidebar--collapsed .notion-sidebar-spacer::before, .notion-sidebar--collapsed .notion-sidebar-footer::before, .notion-sidebar--collapsed .notion-sidebar-recents { opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }

@@ -480,7 +480,8 @@ export function AppSidebar({ state, navigation }: DrawerContentComponentProps) {
         </ScrollView>
 
         {/* Like Claude's app: your picture bottom-left, the main action bottom-right. */}
-        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+        {/* The same space above and below the buttons, so they sit centred under the line. */}
+        <View style={[styles.footer, { paddingVertical: Math.max(insets.bottom - 10, 12) }]}>
           {/* System buttons with SF Symbols: glass on iOS 26, standard elsewhere. */}
           <Button
             iconOnly
@@ -622,7 +623,6 @@ function createStyles(colors: ThemeColors) {
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
-      paddingTop: 10,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: colors.borderSecondary,
       paddingLeft: 16,
@@ -632,7 +632,8 @@ function createStyles(colors: ThemeColors) {
     divider: {
       height: StyleSheet.hairlineWidth,
       marginTop: 12,
-      marginHorizontal: 12,
+      // Edge to edge, past the list's side padding, like the line above the footer.
+      marginHorizontal: -8,
       backgroundColor: colors.borderSecondary,
     },
   });
