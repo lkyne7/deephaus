@@ -3261,3 +3261,27 @@ Release source: `17177da3` on `main` (#212, on top of the `034d468b` release). W
 **Retried deliveries:** after the deploy, both failed deliveries were retried from RevenueCat's webhook page with Luke's yes. Both were recorded in `billing_events`, and both customers now have Pro (active, Stripe) in `billing_accounts`. Nothing in the production log said the lookup had fallen back to the event payload, so the new v1 key appears to work.
 
 Rollback reference: web `dpl_7REZXscL1whaGRncceFZtM382DxU` (source `034d468b`, #210). Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
+
+## December 12, 2026 local generation columns removal (#213, 313ed77e)
+
+**Change:** migration `20270110120000_drop_local_generation_columns.sql` drops `generation_jobs.local_engine` and `local_scope`, and the `generation_jobs_local_engine_check` constraint with them. They were added for own-plan generation through the desktop app, which was removed on 2026-12-07.
+
+**Checked before dropping:**
+- No code read or wrote either column.
+- No row on staging or production held a value in them.
+- No function, view or index depended on them.
+- `generation_jobs` is in the `powersync` publication without a column list, and the phone's local schema never declared these columns.
+
+**Validation:** `pnpm test:launch` (replays every migration in PGlite, 818 vitest) and GitHub `checks` on #213 passed.
+
+**Staging:** applied as ledger version `20261212020628`, and the columns and constraint are gone. A signed-in smoke on `deephaus-staging.vercel.app` passed:
+- 11 pages returned 200.
+- Study reveal showed 4 grade buttons.
+- The Create message box was present.
+- No server or page errors.
+
+**Production:** applied as ledger version `20261212025624`, and the columns and constraint are gone. `/`, `/login` and `/api/health` return 200.
+
+**Not redeployed:** web, workers and PowerSync. This release is database-only, and no app code changed. Web stays on `dpl_3QDESgztgdrQ7ZYKguARamkECwJk` (`17177da3`, #212).
+
+**Rollback:** re-add the two nullable columns with the check from `20261106120000_local_generation_engine.sql`. No data was lost: both columns were empty.
