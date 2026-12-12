@@ -3234,3 +3234,30 @@ Release source: `034d468b` on `main` (#210, on top of the `084e6e25` release). I
 **Not tested:** signed-in use of production. The phone part needs a new build.
 
 Rollback reference: web `dpl_6syFjwMCsbc1wXGAYaC4yHSXxGHj` (source `084e6e25`, #209). The table can stay in place. After a rollback, Recents goes back to the conversation's last save and pins are not shown. Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
+
+## December 11, 2026 RevenueCat webhook release
+
+Release source: `17177da3` on `main` (#212, on top of the `034d468b` release). Web only: no migration, no worker or PowerSync change.
+
+**Why:** production had never processed a RevenueCat webhook. The production `REVENUECAT_SECRET_API_KEY` was an API v2 key, and the webhook's subscriber lookup (`GET /v1/subscribers`) only accepts v1 keys. Every delivery returned 503 until RevenueCat gave up after six attempts. Two Stripe Pro deliveries were lost this way: a renewal on Nov 14 and a purchase on Dec 10. The error only reached the Vercel log, never PostHog.
+
+- **Lookup failures name their cause:** missing key, HTTP status, timeout, network error or invalid response. A missing key and 401/403 count as permanent.
+- **Permanent failure:** purchases, renewals, cancellations, expirations and the other event types that state their entitlements are applied from the event itself, for the event's own user. Other types still return 503 so RevenueCat retries.
+- **Error tracking:** every webhook failure, and every fallback to the event payload, goes to PostHog error tracking with the reason and event type.
+
+**Configuration:** before this deploy, Luke created a v1 secret key in RevenueCat and replaced `REVENUECAT_SECRET_API_KEY` (Production) in Vercel. The deploy picks it up. The old v2 key still exists in RevenueCat.
+
+**Validation:**
+- GitHub `checks` passed on #212.
+- Locally: web typecheck, billing and API vitest (354), and `pnpm test:launch` (176 node tests, 818 vitest).
+
+**Staging:** `dpl_85ENb7ctWhP6nJRefH1XEtx2DCn6` (source `17177da3`). `/login` served the sign-in form, and the webhook answered 401 without the secret. Health was 503 only because the staging workers run on the dev Mac and were off.
+
+**Production:** `dpl_3QDESgztgdrQ7ZYKguARamkECwJk`, aliased to `www.deephaus.ai`.
+- `/login` is 200.
+- `/api/health` is 200 with both workers ok.
+- The webhook answers 401 without the secret.
+
+**Not yet done:** the new key hasn't been checked against RevenueCat. That happens when the two failed deliveries are retried from RevenueCat's webhook page, after which both customers' `billing_accounts` rows should show Pro.
+
+Rollback reference: web `dpl_7REZXscL1whaGRncceFZtM382DxU` (source `034d468b`, #210). Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
