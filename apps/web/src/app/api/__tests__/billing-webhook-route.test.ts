@@ -2,11 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { createServiceClient } = vi.hoisted(() => ({
+const { createServiceClient, captureServerException } = vi.hoisted(() => ({
   createServiceClient: vi.fn(),
+  captureServerException: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/lib/supabase/server", () => ({ createServiceClient }));
+vi.mock("@/lib/posthog-server", () => ({
+  captureServerException,
+  getPostHogServer: () => null,
+}));
 
 import { POST } from "@/app/api/billing/revenuecat/webhook/route";
 import {
@@ -215,6 +220,83 @@ describe("RevenueCat webhook", () => {
       expect(lookup).toHaveBeenCalledTimes(2);
     },
   );
+
+  it.each([401, 403])(
+    "applies a purchase from the event when RevenueCat rejects the key with %s",
+    async (status) => {
+      const state: FakeState = { events: new Map(), account: null };
+      createServiceClient.mockReturnValue(fakeService(state).client);
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status })));
+
+      const response = await POST(webhookRequest({
+        ...baseEvent,
+        type: "INITIAL_PURCHASE",
+        entitlement_ids: ["pro"],
+        store: "STRIPE",
+      }));
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        ok: true,
+        lookupFailure: { reason: `http_${status}`, permanent: true },
+      });
+      expect(state.account).toMatchObject({ plan: "pro", status: "active", source: "stripe" });
+      expect(state.events.get("evt-1")?.user_id).toBe(USER_ID);
+      expect(captureServerException).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "RevenueCatReconciliationUnavailable" }),
+        expect.objectContaining({ reason: `http_${status}`, applied_from_event: true }),
+        USER_ID,
+      );
+    },
+  );
+
+  it("applies a purchase from the event when the secret key is missing", async () => {
+    delete process.env.REVENUECAT_SECRET_API_KEY;
+    const state: FakeState = { events: new Map(), account: null };
+    createServiceClient.mockReturnValue(fakeService(state).client);
+
+    const response = await POST(webhookRequest(baseEvent));
+
+    expect(response.status).toBe(200);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(state.account).toMatchObject({ plan: "plus", status: "active" });
+  });
+
+  it.each(["PRODUCT_CHANGE", "TEST", "TRANSFER"])(
+    "keeps a %s event retryable when the key is rejected, since its payload cannot stand in",
+    async (type) => {
+      const state: FakeState = { events: new Map(), account: null };
+      createServiceClient.mockReturnValue(fakeService(state).client);
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
+
+      const response = await POST(webhookRequest({ ...baseEvent, type }));
+
+      expect(response.status).toBe(503);
+      expect(state.account).toBeNull();
+      expect(state.events.size).toBe(0);
+      expect(captureServerException).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "RevenueCatReconciliationUnavailable" }),
+        expect.objectContaining({ reason: "http_403", revenuecat_event_type: type }),
+        USER_ID,
+      );
+    },
+  );
+
+  it("reports a transient lookup failure with its reason and asks RevenueCat to retry", async () => {
+    const state: FakeState = { events: new Map(), account: null };
+    createServiceClient.mockReturnValue(fakeService(state).client);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 502 })));
+
+    const response = await POST(webhookRequest({ ...baseEvent, type: "INITIAL_PURCHASE" }));
+
+    expect(response.status).toBe(503);
+    expect(state.account).toBeNull();
+    expect(captureServerException).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining("temporarily unavailable (http_502)") }),
+      expect.objectContaining({ reason: "http_502" }),
+      USER_ID,
+    );
+  });
 
   it("aborts a stalled subscriber lookup and leaves the event retryable", async () => {
     const state: FakeState = { events: new Map(), account: null };
