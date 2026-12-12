@@ -9,10 +9,32 @@ import {
 } from "@/lib/billing/revenuecat-webhook";
 import { isPlanKey } from "@/lib/billing/plans";
 import { revenueCatAnalyticsEvent } from "@/lib/billing/revenuecat-analytics";
-import { getPostHogServer } from "@/lib/posthog-server";
+import { captureServerException, getPostHogServer } from "@/lib/posthog-server";
 import { createServiceClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
+
+const ROUTE = "/api/billing/revenuecat/webhook";
+
+/** Billing failures must reach error tracking (and its Slack alert), not only the Vercel log. */
+async function reportWebhookFailure(
+  error: unknown,
+  event: RevenueCatWebhookEvent | null,
+  properties: Record<string, unknown> = {},
+): Promise<void> {
+  const userId = event?.app_user_id ? normalizeRevenueCatUserId(event.app_user_id) : null;
+  await captureServerException(
+    error,
+    {
+      route: ROUTE,
+      revenuecat_event_id: event?.id,
+      revenuecat_event_type: event?.type,
+      revenuecat_store: event?.store,
+      ...properties,
+    },
+    userId ?? undefined,
+  );
+}
 
 /** Never throws: an analytics failure must not make RevenueCat retry billing. */
 async function captureSubscriptionEvent(
@@ -58,10 +80,21 @@ export async function POST(request: Request) {
     );
   }
 
+  const event = parsed.data.event;
   try {
     const service = createServiceClient();
-    const event = parsed.data.event;
     const result = await processRevenueCatWebhookEvent(service, event);
+
+    if (result.lookupFailure) {
+      // The purchase is applied from the event, but every later reconciliation
+      // will fail the same way until the key is fixed.
+      const failure = new RevenueCatReconciliationUnavailable(result.lookupFailure);
+      console.error("RevenueCat lookup failed; applied the event payload instead:", failure);
+      await reportWebhookFailure(failure, event, {
+        reason: result.lookupFailure.reason,
+        applied_from_event: true,
+      });
+    }
 
     // Subscription lifecycle changes only ever arrive server-side. Retries are
     // skipped so revenue counts once; ignored events (sandbox, unknown users)
@@ -73,6 +106,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {
     console.error("RevenueCat webhook processing failed:", error);
+    await reportWebhookFailure(error, event, {
+      reason: error instanceof RevenueCatReconciliationUnavailable ? error.reason : undefined,
+    });
     return NextResponse.json(
       { error: "Webhook processing failed" },
       { status: error instanceof RevenueCatReconciliationUnavailable ? 503 : 500 },

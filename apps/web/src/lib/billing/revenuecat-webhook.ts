@@ -201,16 +201,42 @@ export function billingUpdateFromRevenueCatEvent(
   };
 }
 
+/**
+ * Why a subscriber lookup failed. `permanent` failures will not clear up on a
+ * RevenueCat retry (no key, or a key RevenueCat rejects, such as an API v2 key
+ * on this v1 endpoint), so retrying them only burns the six delivery attempts.
+ */
+export type SubscriberLookupFailure = {
+  reason: string;
+  permanent: boolean;
+};
+
 type SubscriberLookup =
   | { kind: "found"; subscriber: RevenueCatSubscriber }
   | { kind: "missing" }
-  | { kind: "unavailable" };
+  | ({ kind: "unavailable" } & SubscriberLookupFailure);
 
 export class RevenueCatReconciliationUnavailable extends Error {
-  constructor() {
-    super("RevenueCat subscriber reconciliation is temporarily unavailable");
+  readonly reason: string;
+  readonly permanent: boolean;
+
+  constructor(failure: SubscriberLookupFailure = { reason: "unknown", permanent: false }) {
+    super(
+      `RevenueCat subscriber reconciliation is ${
+        failure.permanent ? "misconfigured" : "temporarily unavailable"
+      } (${failure.reason})`,
+    );
     this.name = "RevenueCatReconciliationUnavailable";
+    this.reason = failure.reason;
+    this.permanent = failure.permanent;
   }
+}
+
+function lookupFailure(status: number): SubscriberLookupFailure {
+  // 401/403 mean the secret key itself is wrong: a v2 key, a public key, a key
+  // from another project, or a revoked one. GET /v1/subscribers needs a v1
+  // secret key.
+  return { reason: `http_${status}`, permanent: status === 401 || status === 403 };
 }
 
 function timestamp(value: string | null | undefined): number | null {
@@ -240,7 +266,9 @@ export async function fetchRevenueCatSubscriber(
 ): Promise<SubscriberLookup> {
   const apiKey =
     options.apiKey ?? process.env.REVENUECAT_SECRET_API_KEY?.trim();
-  if (!apiKey) return { kind: "unavailable" };
+  if (!apiKey) {
+    return { kind: "unavailable", reason: "missing_api_key", permanent: true };
+  }
 
   try {
     const response = await (options.fetchImpl ?? fetch)(
@@ -257,14 +285,16 @@ export async function fetchRevenueCatSubscriber(
       },
     );
     if (response.status === 404) return { kind: "missing" };
-    if (!response.ok) return { kind: "unavailable" };
+    if (!response.ok) return { kind: "unavailable", ...lookupFailure(response.status) };
     const parsed = revenueCatSubscriberSchema.safeParse(await response.json());
     return parsed.success
       ? { kind: "found", subscriber: parsed.data.subscriber }
-      : { kind: "unavailable" };
-  } catch {
+      : { kind: "unavailable", reason: "invalid_response", permanent: false };
+  } catch (error) {
     // Leave failed lookups retryable; acknowledging them would lose this update.
-    return { kind: "unavailable" };
+    const reason =
+      error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network_error";
+    return { kind: "unavailable", reason, permanent: false };
   }
 }
 
@@ -329,6 +359,31 @@ export function billingUpdateFromRevenueCatSubscriber(
     event_timestamp_ms: event.event_timestamp_ms,
     updated_at: new Date(event.event_timestamp_ms).toISOString(),
   };
+}
+
+/**
+ * Event types whose payload states the account's entitlements outright, so it
+ * can stand in for the subscriber snapshot when that cannot be fetched. Other
+ * types (TEST, TRANSFER, PRODUCT_CHANGE, REFUND, INVOICE_ISSUANCE, ...) carry
+ * partial or unrelated entitlement lists and would wrongly downgrade the user.
+ */
+const SELF_DESCRIBING_EVENT_TYPES = new Set([
+  "INITIAL_PURCHASE",
+  "RENEWAL",
+  "UNCANCELLATION",
+  "NON_RENEWING_PURCHASE",
+  "SUBSCRIPTION_EXTENDED",
+  "TEMPORARY_ENTITLEMENT_GRANT",
+  "CANCELLATION",
+  "BILLING_ISSUE",
+  "EXPIRATION",
+]);
+
+function canUseEventPayload(event: RevenueCatWebhookEvent, userId: string): boolean {
+  if (!SELF_DESCRIBING_EVENT_TYPES.has(event.type)) return false;
+  const owner = event.app_user_id ? normalizeRevenueCatUserId(event.app_user_id) : null;
+  if (owner !== userId) return false;
+  return event.type === "EXPIRATION" || entitlementIds(event).length > 0;
 }
 
 async function billingEventExists(
@@ -433,7 +488,13 @@ export async function processRevenueCatWebhookEvent(
     apiKey?: string;
     fetchImpl?: typeof fetch;
   } = {},
-): Promise<{ duplicate: boolean; stale: boolean; ignored: boolean }> {
+): Promise<{
+  duplicate: boolean;
+  stale: boolean;
+  ignored: boolean;
+  /** Set when a permanent lookup failure was bridged with the event payload. */
+  lookupFailure?: SubscriberLookupFailure;
+}> {
   if (await billingEventExists(service, event.id)) {
     return { duplicate: true, stale: false, ignored: false };
   }
@@ -455,27 +516,30 @@ export async function processRevenueCatWebhookEvent(
   let stale = false;
   let ignored = !acceptsEnvironment(event.environment) || candidateIds.length === 0;
   const reconciledUsers: string[] = [];
+  let failure: SubscriberLookupFailure | undefined;
 
   if (!ignored) {
     for (const userId of candidateIds) {
       const lookup = await fetchRevenueCatSubscriber(userId, { ...options, environment: event.environment });
+      let update: BillingAccountUpdate;
       if (lookup.kind === "unavailable") {
-        // Do not write the deduplication record until all accounts reconcile.
-        // Earlier account updates are safe to repeat using their event timestamp.
-        throw new RevenueCatReconciliationUnavailable();
-      }
-      if (lookup.kind !== "found") {
+        const { reason, permanent } = lookup;
+        if (!permanent || !canUseEventPayload(event, userId)) {
+          // Do not write the deduplication record until all accounts reconcile.
+          // Earlier account updates are safe to repeat using their event timestamp.
+          throw new RevenueCatReconciliationUnavailable({ reason, permanent });
+        }
+        // A retry cannot fix a bad key, and the six attempts would run out with
+        // the purchase lost. Apply what the event itself says instead.
+        failure = { reason, permanent };
+        update = billingUpdateFromRevenueCatEvent(event, userId);
+      } else if (lookup.kind !== "found") {
         ignored = true;
         continue;
+      } else {
+        update = billingUpdateFromRevenueCatSubscriber(lookup.subscriber, event, userId);
       }
-      const result = await applyAccountUpdate(
-        service,
-        billingUpdateFromRevenueCatSubscriber(
-          lookup.subscriber,
-          event,
-          userId,
-        ),
-      );
+      const result = await applyAccountUpdate(service, update);
       if (result === "missing") {
         ignored = true;
       } else {
@@ -493,5 +557,10 @@ export async function processRevenueCatWebhookEvent(
       ? reconciledUsers[0]!
       : null;
   const inserted = await recordBillingEvent(service, event, eventUserId);
-  return { duplicate: !inserted, stale, ignored };
+  return {
+    duplicate: !inserted,
+    stale,
+    ignored,
+    ...(failure ? { lookupFailure: failure } : {}),
+  };
 }
