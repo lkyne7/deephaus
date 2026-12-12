@@ -3258,6 +3258,6 @@ Release source: `17177da3` on `main` (#212, on top of the `034d468b` release). W
 - `/api/health` is 200 with both workers ok.
 - The webhook answers 401 without the secret.
 
-**Not yet done:** the new key hasn't been checked against RevenueCat. That happens when the two failed deliveries are retried from RevenueCat's webhook page, after which both customers' `billing_accounts` rows should show Pro.
+**Retried deliveries:** after the deploy, both failed deliveries were retried from RevenueCat's webhook page with Luke's yes. Both were recorded in `billing_events`, and both customers now have Pro (active, Stripe) in `billing_accounts`. Nothing in the production log said the lookup had fallen back to the event payload, so the new v1 key appears to work.
 
 Rollback reference: web `dpl_7REZXscL1whaGRncceFZtM382DxU` (source `034d468b`, #210). Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
