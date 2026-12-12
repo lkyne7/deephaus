@@ -54,8 +54,7 @@ export interface StyleExample {
 
 /**
  * What a generation run is told about style. Every field is finished prompt
- * text, so the same object works on the server and in the desktop app's
- * local engines.
+ * text.
  */
 export interface GenerationStyle {
   /** How the learner likes cards in general, most important first. */
