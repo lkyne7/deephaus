@@ -17,15 +17,8 @@
 .dh-auth__alt a { color: var(--fg-primary); text-decoration: underline; text-underline-offset: 2px; }
 .dh-auth__legal a { color: var(--fg-primary); text-decoration: underline; text-underline-offset: 2px; }
 .dh-auth__legal { margin: 0; font: 400 12.5px/18px var(--font-sans); color: var(--fg-quaternary); text-align: center; }
-.dh-auth__right { display: grid; place-items: center; padding: 40px; border-left: 1px solid var(--border-secondary); background: var(--bg-sidebar); }
-.dh-auth__sample { display: flex; flex-direction: column; gap: 10px; width: 420px; max-width: 100%; }
-.dh-auth__sample-card { padding: 30px 28px; text-align: center; }
-.dh-auth__sample-card p { margin: 0; font: 400 25px/33px var(--font-card); color: var(--fg-primary); }
-.dh-auth__sample-card b { font-weight: 600; color: var(--accent-ink); }
-.dh-auth__grades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 8px; border-radius: 16px; }
-.dh-auth__grades > span { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60px; padding-bottom: 6px; font: 500 14.5px/21px var(--font-sans); color: var(--fg-primary); }
-.dh-auth__grades small { font: 400 12px/17px var(--font-sans); color: var(--fg-quaternary); }
-.dh-auth__grades u { position: absolute; left: 0; right: 0; bottom: 6px; width: 18px; height: 2.5px; margin: auto; border-radius: 9px; }
+/* The picture side: a landscape with a card stack studying itself in front. */
+.dh-auth__right { position: relative; isolation: isolate; display: grid; place-items: center; margin: 12px; padding: 40px; border-radius: 28px; overflow: clip; }
 
 .dh-consent { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; min-height: 100dvh; padding: 24px; box-sizing: border-box; background: var(--bg-canvas); color: var(--fg-primary); }
 .dh-consent__brand { display: inline-flex; align-items: center; gap: 9px; }

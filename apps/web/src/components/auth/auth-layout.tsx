@@ -2,14 +2,9 @@ import "./auth.css";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { BrandLockup } from "@/components/brand-mark";
+import { ScenePhoto } from "@/components/landing/scene-photo";
+import { StudyDeck } from "@/components/landing/study-deck";
 import { ThemeToggle } from "@/components/theme-provider";
-
-const GRADES = [
-  { label: "Again", interval: "<1m", color: "var(--grade-again)" },
-  { label: "Hard", interval: "2d", color: "var(--grade-hard)" },
-  { label: "Good", interval: "4d", color: "var(--grade-good)" },
-  { label: "Easy", interval: "9d", color: "var(--grade-easy)" },
-];
 
 export function AuthLayout({
   title,
@@ -35,23 +30,9 @@ export function AuthLayout({
           {children}
         </div>
       </div>
-      <aside className="dh-auth__right" aria-hidden>
-        <div className="dh-auth__sample">
-          <div className="dh-surface dh-surface--raised dh-auth__sample-card">
-            <p>
-              The heart&apos;s natural pacemaker is the <b>SA node</b>.
-            </p>
-          </div>
-          <div className="dh-surface dh-surface--raised dh-auth__grades">
-            {GRADES.map((grade) => (
-              <span key={grade.label}>
-                {grade.label}
-                <small>{grade.interval}</small>
-                <u style={{ background: grade.color }} />
-              </span>
-            ))}
-          </div>
-        </div>
+      <aside className="dh-auth__right">
+        <ScenePhoto name="dusk" />
+        <StudyDeck />
       </aside>
     </main>
   );

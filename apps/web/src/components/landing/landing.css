@@ -11,6 +11,13 @@
   scroll-margin-top: 84px;
 }
 
+/* Links, summaries and other bare controls get the app's focus ring. */
+.lp-root :is(a, summary):focus-visible {
+  outline: none;
+  border-radius: 8px;
+  box-shadow: var(--focus-ring);
+}
+
 .lp-container {
   max-width: 1140px;
   margin: 0 auto;
@@ -18,11 +25,36 @@
 }
 
 /* Nav */
+/* Frosted, so the page shows softly through it; a hairline fades in once the
+   page has moved (where the browser can tie that to the scroll position). */
 .lp-nav {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: var(--bg-canvas);
+  border-bottom: 1px solid transparent;
+  background: color-mix(in srgb, var(--bg-canvas) 80%, transparent);
+  -webkit-backdrop-filter: saturate(1.6) blur(16px);
+  backdrop-filter: saturate(1.6) blur(16px);
+}
+
+@supports (animation-timeline: scroll()) {
+  .lp-nav {
+    animation: lp-nav-edge linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 56px;
+  }
+}
+
+@keyframes lp-nav-edge {
+  to { border-bottom-color: var(--border-secondary); }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .lp-nav {
+    background: var(--bg-canvas);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 .lp-nav-inner {
@@ -32,7 +64,7 @@
   padding: 0 24px;
   display: flex;
   align-items: center;
-  gap: 26px;
+  gap: 16px;
 }
 
 .lp-nav-brand {
@@ -45,20 +77,31 @@
 
 .lp-nav-links {
   display: flex;
-  gap: 26px;
+  gap: 2px;
   flex: 1;
 }
 
 .lp-nav-link {
+  padding: 6px 11px;
+  border-radius: 8px;
   color: var(--fg-tertiary);
-  font: 400 14px/21px var(--font-sans);
+  font: 400 14px/20px var(--font-sans);
   text-decoration: none;
-  transition: color 120ms ease;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
 }
 
-.lp-nav-link:hover,
+.lp-nav-link:hover {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+.lp-nav-link:active {
+  background: var(--active);
+}
+
 .lp-nav-link[aria-current="page"] {
   color: var(--fg-primary);
+  font-weight: 500;
 }
 
 .lp-nav-actions {
@@ -85,12 +128,18 @@
   color: var(--fg-secondary);
   font-size: 20px;
   cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
 }
 
 .lp-menu-button:hover,
 .lp-menu-button[aria-expanded="true"] {
   background: var(--hover);
   color: var(--fg-primary);
+}
+
+.lp-menu-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .lp-menu-panel {
@@ -100,32 +149,50 @@
   right: 0;
   display: flex;
   flex-direction: column;
-  padding: 8px 20px 16px;
+  gap: 2px;
+  padding: 6px 10px 12px;
   background: var(--bg-canvas);
   border-bottom: 1px solid var(--border-secondary);
-  box-shadow: 0 12px 24px -16px rgb(0 0 0 / 0.25);
+  box-shadow: 0 16px 28px -18px rgb(0 0 0 / 0.3);
+  transition: opacity var(--motion-base) var(--motion-ease-out), translate var(--motion-base) var(--motion-ease-out),
+    display var(--motion-base) allow-discrete;
+}
+
+@starting-style {
+  .lp-menu-panel {
+    opacity: 0;
+    translate: 0 -6px;
+  }
 }
 
 .lp-menu-panel[hidden] {
   display: none;
+  opacity: 0;
+  translate: 0 -6px;
 }
 
 .lp-menu-link {
   display: flex;
   align-items: center;
   min-height: 46px;
+  padding: 0 10px;
+  border-radius: 10px;
   color: var(--fg-primary);
   font: 400 16px/24px var(--font-sans);
   text-decoration: none;
-  border-bottom: 1px solid var(--border-secondary);
 }
 
-.lp-menu-link:last-child {
-  border-bottom: 0;
+.lp-menu-link:hover {
+  background: var(--hover);
+}
+
+.lp-menu-link:active {
+  background: var(--active);
 }
 
 .lp-menu-link[aria-current="page"] {
-  color: var(--accent-ink);
+  background: var(--hover);
+  font-weight: 500;
 }
 
 .lp-menu-link--secondary {
@@ -139,9 +206,9 @@
 
 .lp-hero-inner {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.13fr) minmax(0, 1fr);
   align-items: center;
-  gap: 56px;
+  gap: 48px;
 }
 
 .lp-hero-copy {
@@ -155,6 +222,39 @@
   font: 400 clamp(42px, 4.6vw, 60px) / 1.1 var(--font-serif);
   letter-spacing: -0.022em;
   color: var(--fg-primary);
+}
+
+/* Pages under the landing page (search-landing-page.tsx): their headings say
+   what the page is about in full, so they are longer and set a little smaller. */
+.lp-headline--page {
+  font-size: clamp(36px, 3.9vw, 50px);
+  text-wrap: balance;
+}
+
+.lp-hero--wide {
+  padding-bottom: 72px;
+}
+
+.lp-hero-copy--center {
+  align-items: center;
+  max-width: 760px;
+  margin: 16px auto 44px;
+  text-align: center;
+}
+
+.lp-hero-copy--center .lp-hero-ctas {
+  justify-content: center;
+}
+
+/* What you get, two to a row. */
+.lp-points {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.lp-section-head--tight {
+  margin-bottom: 8px;
 }
 
 .lp-headline-accent {
@@ -177,227 +277,65 @@
 }
 
 .lp-btn-lg {
-  height: 42px;
-  padding: 0 18px;
-  font-size: 14px;
-  line-height: 20px;
-  border-radius: 11px;
+  height: 46px;
+  padding: 0 20px;
+  font-size: 15px;
+  line-height: 22px;
+  border-radius: 12px;
+}
+
+/* A little depth on the main actions: a lit top edge and a shadow that
+   deepens under the pointer. */
+.lp-root .btn-primary,
+.lp-btn-on-scene {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.14);
+}
+
+.lp-root .btn-primary:hover:not(:disabled),
+.lp-btn-on-scene:hover {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 2px 4px rgb(0 0 0 / 0.1), 0 8px 20px rgb(0 0 0 / 0.14);
+}
+
+.lp-root .btn:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.lp-root .btn-secondary:hover:not(:disabled) {
+  border-color: var(--fg-quaternary);
+}
+
+/* The closing action sits on the dusk picture: always light, whatever the theme. */
+.lp-btn-on-scene {
+  background: #faf9f5;
+  color: #1f1e1b;
+}
+
+.lp-btn-on-scene:hover {
+  background: #ffffff;
+}
+
+.lp-root .lp-btn-on-scene:focus-visible {
+  box-shadow: 0 0 0 3px rgb(250 249 245 / 0.5);
 }
 
 .lp-hero-trust {
-  display: flex;
-  flex-wrap: wrap;
   margin: 16px 0 0;
   color: var(--fg-quaternary);
   font: 400 13px/19px var(--font-sans);
 }
 
-.lp-hero-trust span + span::before {
-  content: "·";
-  margin: 0 5px;
-}
 
-/* Hero study demo */
-.lp-demo {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  min-width: 0;
-}
-
-.lp-demo-composer {
-  padding: 10px 10px 8px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-secondary);
-  border-radius: 16px;
-  box-shadow: var(--shadow-sm);
-}
-
-.lp-demo-composer-text {
-  margin: 0;
-  min-height: 30px;
-  padding: 2px 6px;
-  color: var(--fg-quaternary);
-  font: 400 14px/23px var(--font-sans);
-}
-
-.lp-demo-composer-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.lp-demo-tool {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 7px;
-  color: var(--fg-tertiary);
-  font: 400 13px/1 var(--font-sans);
-  white-space: nowrap;
-}
-
-.lp-demo-tool i {
-  font-size: 15px;
-}
-
-.lp-demo-add {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--border-primary);
-  border-radius: 9px;
-  background: var(--bg-surface);
-  color: var(--fg-tertiary);
-  font-size: 17px;
-}
-
-.lp-demo-send {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 17px;
-}
-
-.lp-demo-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  width: 100%;
-  min-height: 184px;
-  padding: 26px 28px;
-  border: 1px solid var(--border-secondary);
-  border-radius: 20px;
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-md);
-  color: var(--fg-primary);
-  font: inherit;
-  text-align: center;
-  cursor: pointer;
-}
-
-.lp-demo-card-q {
-  margin: 0;
-  font: 400 24px/32px var(--font-card, var(--font-serif));
-  color: var(--fg-primary);
-  text-wrap: balance;
-}
-
-.lp-demo-cloze-blank {
-  display: inline-block;
-  min-width: 84px;
-  border-bottom: 1.5px solid var(--border-primary);
-  line-height: 24px;
-  color: transparent;
-  user-select: none;
-}
-
-.lp-demo-cloze-answer {
-  color: var(--accent-ink);
-  font-weight: 600;
-}
-
-.lp-demo-card-a {
-  margin: 14px 0 0;
-  font: 400 16px/23px var(--font-card, var(--font-serif));
-  color: var(--fg-tertiary);
-  text-wrap: pretty;
-}
-
-.lp-demo-card-a strong {
-  color: var(--fg-primary);
-  font-weight: 600;
-}
-
-.lp-demo-reveal-hint {
-  margin-top: 12px;
-  color: var(--fg-quaternary);
-  font: 400 12.5px/18px var(--font-sans);
-}
-
-.lp-demo-dock {
-  padding: 8px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-secondary);
-  border-radius: 16px;
-  box-shadow: var(--shadow-md);
-}
-
-.lp-demo-grades {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-}
-
-.lp-demo-grade {
+/* The hero's picture frame: a landscape with the card stack in front of it. */
+.lp-hero-stage {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  height: 60px;
-  padding: 0 0 6px;
-  border: 0;
-  border-radius: 13px;
-  background: none;
-  color: var(--fg-primary);
-  cursor: pointer;
-  transition: background 120ms ease, opacity 120ms ease;
-}
-
-.lp-demo-grade:disabled {
-  opacity: 0.7;
-  cursor: default;
-}
-
-.lp-demo-grade:not(:disabled):hover,
-.lp-demo-grade.is-flashing {
-  background: var(--hover);
-}
-
-.lp-demo-grade-label {
-  font: 500 14.5px/21px var(--font-sans);
-}
-
-.lp-demo-grade-interval {
-  font: 400 12px/17px var(--font-sans);
-  color: var(--fg-quaternary);
-  font-variant-numeric: tabular-nums;
-}
-
-.lp-demo-grade-mark {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 6px;
-  width: 18px;
-  height: 2.5px;
-  margin: auto;
-  border-radius: 9px;
-}
-
-.lp-demo-grade-again .lp-demo-grade-mark { background: var(--grade-again); }
-.lp-demo-grade-hard .lp-demo-grade-mark { background: var(--grade-hard); }
-.lp-demo-grade-good .lp-demo-grade-mark { background: var(--grade-good); }
-.lp-demo-grade-easy .lp-demo-grade-mark { background: var(--grade-easy); }
-
-.lp-demo-foot {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 6px;
-  color: var(--fg-quaternary);
-  font: 400 12.5px/18px var(--font-sans);
-  font-variant-numeric: tabular-nums;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: 68px 40px 64px;
+  border-radius: 32px;
+  overflow: clip;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16), var(--shadow-sm);
 }
 
 /* Source strip */
@@ -429,27 +367,6 @@
   white-space: nowrap;
 }
 
-/* Three promises */
-.lp-pillars {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 40px;
-  padding-top: 44px;
-  padding-bottom: 44px;
-}
-
-.lp-pillar-title {
-  margin: 0 0 6px;
-  font: 400 24px/30px var(--font-serif);
-  color: var(--fg-primary);
-}
-
-.lp-pillar-text {
-  margin: 0;
-  color: var(--fg-tertiary);
-  font: 400 14px/21px var(--font-sans);
-}
-
 /* Section headers */
 .lp-section-head {
   display: flex;
@@ -476,68 +393,916 @@
   font: 400 15px/24px var(--font-sans);
 }
 
-/* How it works */
+/* How it works: the Create page on a landscape, then the three steps. */
+/* The spaced repetition guide (app/(marketing)/spaced-repetition): a reading
+   page, so the body sits in one column at a reading width. */
+.lp-guide-head {
+  padding: 40px 0 8px;
+}
+
+.lp-guide-intro {
+  max-width: 760px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.lp-guide-lead {
+  margin: 20px auto 0;
+  max-width: 620px;
+  color: var(--fg-secondary);
+  font: 400 20px/31px var(--font-serif);
+  text-wrap: pretty;
+}
+
+.lp-guide-figure {
+  max-width: 760px;
+  margin: 44px auto 0;
+}
+
+.lp-guide-figure figcaption {
+  margin-top: 12px;
+  color: var(--fg-quaternary);
+  font: 400 13px/20px var(--font-sans);
+  text-align: center;
+}
+
+.lp-guide-body {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 40px 0 72px;
+}
+
+.lp-guide-body section + section {
+  margin-top: 44px;
+}
+
+.lp-guide-body h2 {
+  margin: 0 0 14px;
+  font: 400 28px/1.25 var(--font-serif);
+  letter-spacing: -0.01em;
+  color: var(--fg-primary);
+  text-wrap: balance;
+}
+
+.lp-guide-body p {
+  margin: 0 0 16px;
+  color: var(--fg-secondary);
+  font: 400 17px/28px var(--font-serif);
+  text-wrap: pretty;
+}
+
+.lp-guide-body strong {
+  color: var(--fg-primary);
+  font-weight: 600;
+}
+
+/* The four ratings, each marked in its grade colour as in the app. */
+.lp-guide-grades {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 22px;
+  padding: 0;
+  list-style: none;
+}
+
+.lp-guide-grade {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-secondary);
+  border-left: 3px solid var(--guide-grade);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--fg-secondary);
+  font: 400 14.5px/22px var(--font-sans);
+}
+
+.lp-guide-grade-name {
+  color: var(--fg-primary);
+  font-weight: 600;
+}
+
+.lp-guide-grade--again { --guide-grade: var(--grade-again); }
+.lp-guide-grade--hard { --guide-grade: var(--grade-hard); }
+.lp-guide-grade--good { --guide-grade: var(--grade-good); }
+.lp-guide-grade--easy { --guide-grade: var(--grade-easy); }
+
+.lp-guide-habits {
+  display: grid;
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: habit;
+}
+
+.lp-guide-habits li {
+  position: relative;
+  padding-left: 44px;
+  counter-increment: habit;
+}
+
+/* A real sequence of habits, so numbered. */
+.lp-guide-habits li::before {
+  content: counter(habit);
+  position: absolute;
+  top: 1px;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-primary);
+  border-radius: 50%;
+  color: var(--fg-secondary);
+  font: 500 13px/1 var(--font-sans);
+}
+
+.lp-guide-habits h3 {
+  margin: 0 0 4px;
+  color: var(--fg-primary);
+  font: 600 16px/24px var(--font-sans);
+}
+
+.lp-guide-habits p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 26px;
+}
+
+.lp-guide-try {
+  padding: 72px 0 80px;
+  border-top: 1px solid var(--border-secondary);
+}
+
+.lp-guide-try-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 56px;
+}
+
+.lp-guide-try-copy p {
+  margin: 18px 0 26px;
+  max-width: 440px;
+  color: var(--fg-tertiary);
+  font: 400 18px/28px var(--font-serif);
+}
+
+.lp-guide-sources {
+  padding: 40px 0 56px;
+  border-top: 1px solid var(--border-secondary);
+}
+
+.lp-guide-sources h2 {
+  max-width: 720px;
+  margin: 0 auto 12px;
+  color: var(--fg-secondary);
+  font: 600 13px/20px var(--font-sans);
+}
+
+.lp-guide-sources ol {
+  max-width: 720px;
+  margin: 0 auto;
+  padding-left: 18px;
+  color: var(--fg-tertiary);
+  font: 400 13px/21px var(--font-sans);
+}
+
+.lp-guide-sources li + li {
+  margin-top: 8px;
+}
+
+.lp-guide-sources a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 900px) {
+  .lp-guide-try-inner {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 36px;
+  }
+
+  .lp-guide-try {
+    padding: 56px 0;
+  }
+}
+
+@media (max-width: 520px) {
+  .lp-guide-head {
+    padding-top: 20px;
+  }
+
+  .lp-guide-lead {
+    font-size: 18px;
+    line-height: 28px;
+  }
+
+  .lp-guide-body h2 {
+    font-size: 24px;
+  }
+
+  .lp-guide-grade {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+/* What spaced repetition is: two short paragraphs beside the forgetting curve. */
+.lp-srs {
+  padding: 72px 0 80px;
+  border-top: 1px solid var(--border-secondary);
+}
+
+.lp-srs-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: center;
+  gap: 56px;
+}
+
+.lp-srs-copy .lp-section-title {
+  margin-bottom: 20px;
+}
+
+.lp-srs-text {
+  max-width: 440px;
+  margin: 0 0 14px;
+  color: var(--fg-secondary);
+  font: 400 17px/27px var(--font-serif);
+}
+
+.lp-srs-link {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--accent-ink);
+  font: 500 14px/20px var(--font-sans);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+.lp-srs-link:hover {
+  text-decoration-thickness: 2px;
+}
+
+@media (max-width: 900px) {
+  .lp-srs-inner {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+
+  .lp-srs {
+    padding: 56px 0;
+  }
+}
+
 .lp-how {
   padding: 72px 0 80px;
   border-top: 1px solid var(--border-secondary);
 }
 
-.lp-how-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 56px;
-  align-items: center;
+.lp-create-stage {
+  position: relative;
+  isolation: isolate;
+  padding: 60px 56px;
+  border-radius: 32px;
+  overflow: clip;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16), var(--shadow-sm);
+  container: lp-create / inline-size;
 }
 
+/* Create demo (create-demo.tsx): a picture of the Create page. Nothing in it
+   takes a pointer or a selection, and its height never changes. */
+.lp-cr-fit {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.lp-cr {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1.18fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 540px;
+  overflow: hidden;
+  border: 1px solid var(--border-secondary);
+  border-radius: 18px;
+  background: var(--bg-canvas);
+  box-shadow:
+    0 2px 4px rgb(8 24 26 / 0.12),
+    0 24px 60px -10px rgb(8 24 26 / 0.34);
+  color: var(--fg-primary);
+  font: 400 13.5px/20px var(--font-sans);
+  transition: opacity 0.4s var(--motion-ease);
+}
+
+.lp-cr.is-leaving {
+  opacity: 0.25;
+}
+
+.lp-cr i {
+  line-height: 1;
+}
+
+.lp-cr-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 17px;
+  padding-top: 15px;
+  border-right: 1px solid var(--border-secondary);
+  background: var(--bg-surface-2);
+  color: var(--fg-tertiary);
+  font-size: 16px;
+}
+
+.lp-cr-rail i:first-child {
+  margin-bottom: 8px;
+}
+
+.lp-cr-rail .is-current {
+  color: var(--fg-primary);
+  font-size: 19px;
+}
+
+/* Chat */
+.lp-cr-chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0 14px 14px;
+}
+
+.lp-cr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  height: 48px;
+  padding: 0 6px;
+  color: var(--fg-tertiary);
+  font-size: 13px;
+}
+
+.lp-cr-deck,
+.lp-cr-head-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.lp-cr-deck {
+  color: var(--fg-primary);
+  font-weight: 500;
+}
+
+.lp-cr-deck i {
+  color: var(--fg-tertiary);
+  font-size: 15px;
+}
+
+.lp-cr-deck-name {
+  animation: lp-cr-fade var(--motion-slow) var(--motion-ease-out);
+}
+
+@keyframes lp-cr-fade {
+  from { opacity: 0; }
+}
+
+@keyframes lp-cr-rise {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+/* The chat keeps its newest lines at the foot and lets older ones go up and
+   out of sight, fading at the top edge. */
+.lp-cr-thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 36px);
+  mask-image: linear-gradient(to bottom, transparent, #000 36px);
+}
+
+.lp-cr-thread-in {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  padding: 10px 0 14px;
+}
+
+.lp-cr-user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  margin-bottom: 18px;
+  animation: lp-cr-rise 0.28s var(--motion-ease-out);
+}
+
+.lp-cr-user--later {
+  margin-top: 22px;
+}
+
+.lp-cr-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px 0 9px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--fg-secondary);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.lp-cr-file i {
+  color: var(--grade-again);
+  font-size: 15px;
+}
+
+.lp-cr-bubble {
+  padding: 8px 14px;
+  border-radius: 16px;
+  background: var(--bg-surface-2);
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.lp-cr-status {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 20px;
+  color: var(--fg-tertiary);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  animation: lp-cr-fade var(--motion-slow) var(--motion-ease-out);
+}
+
+/* The app's working text: a band of light passing through the words. */
+.lp-cr-shimmer {
+  background: linear-gradient(
+      100deg,
+      var(--fg-quaternary) 0%,
+      var(--fg-quaternary) 38%,
+      var(--fg-primary) 50%,
+      var(--fg-quaternary) 62%,
+      var(--fg-quaternary) 100%
+    )
+    0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: lp-cr-shimmer 1.5s linear infinite;
+}
+
+@keyframes lp-cr-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -66% 0; }
+}
+
+.lp-cr-reply {
+  margin-top: 6px;
+  animation: lp-cr-rise 0.32s var(--motion-ease-out);
+}
+
+.lp-cr-reply p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.lp-cr-added {
+  display: block;
+  margin-top: 6px;
+  color: var(--fg-tertiary);
+  font-size: 12.5px;
+}
+
+.lp-cr-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 14px 0 10px;
+  animation: lp-cr-rise 0.32s var(--motion-ease-out);
+}
+
+.lp-cr-suggestion {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  font-size: 12.5px;
+  white-space: nowrap;
+  transition:
+    background var(--motion-fast) var(--motion-ease),
+    scale var(--motion-fast) var(--motion-ease);
+}
+
+/* The suggestion being taken. */
+.lp-cr-suggestion.is-pressed {
+  background: var(--bg-surface-2);
+  scale: 0.96;
+}
+
+.lp-cr-composer {
+  flex-shrink: 0;
+  padding: 10px 10px 8px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 16px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.lp-cr-file--attached {
+  margin-bottom: 8px;
+  background: var(--bg-canvas);
+}
+
+.lp-cr-input {
+  margin: 0 0 6px;
+  padding: 0 4px;
+  overflow: hidden;
+  color: var(--fg-quaternary);
+  font-size: 14px;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lp-cr-input.has-text {
+  color: var(--fg-primary);
+}
+
+.lp-cr-caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 17px;
+  margin-left: 1px;
+  background: var(--accent);
+  vertical-align: -3px;
+  animation: lp-cr-blink 1s steps(2, jump-none) infinite;
+}
+
+@keyframes lp-cr-blink {
+  to { opacity: 0; }
+}
+
+.lp-cr-composer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-tertiary);
+}
+
+.lp-cr-add {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  font-size: 16px;
+}
+
+.lp-cr-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.lp-cr-model i:first-child {
+  font-size: 14px;
+}
+
+.lp-cr-mic {
+  font-size: 16px;
+}
+
+.lp-cr-send {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 38%, var(--bg-surface));
+  color: var(--on-accent);
+  font-size: 16px;
+  transition: background var(--motion-base) var(--motion-ease);
+}
+
+.lp-cr-send.is-ready {
+  background: var(--accent);
+}
+
+/* Cards */
+.lp-cr-cards {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0 14px;
+  border-left: 1px solid var(--border-secondary);
+}
+
+.lp-cr-cards-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  height: 48px;
+}
+
+.lp-cr-search {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--fg-quaternary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lp-cr-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.lp-cr-button--primary {
+  border-color: transparent;
+  background: var(--action-primary-bg);
+  color: var(--action-primary-fg);
+}
+
+.lp-cr-filters {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+  padding-bottom: 8px;
+}
+
+.lp-cr-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 999px;
+  color: var(--fg-secondary);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.lp-cr-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  /* More cards than fit fade out at the foot of the list. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
+}
+
+.lp-cr-empty {
+  position: absolute;
+  inset: 0 0 60px;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--fg-quaternary);
+  font-size: 13px;
+  text-align: center;
+  animation: lp-cr-fade var(--motion-slow) var(--motion-ease-out);
+}
+
+/* Each new card opens a row at the top and pushes the rest down. */
+.lp-cr-card {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: lp-cr-card 0.42s var(--motion-ease-out);
+}
+
+@keyframes lp-cr-card {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+.lp-cr-card-inner {
+  min-height: 0;
+  margin: 0 -8px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: 10px;
+  transition: background 0.5s var(--motion-ease);
+}
+
+/* A card the chat is working on glows softly; one it changed is marked. */
+.lp-cr-card.is-working .lp-cr-card-inner {
+  animation: lp-cr-working 1.2s var(--motion-ease) infinite alternate;
+}
+
+@keyframes lp-cr-working {
+  to { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+}
+
+.lp-cr-card.is-edited .lp-cr-card-inner {
+  animation: lp-cr-edited 2.4s var(--motion-ease-out);
+}
+
+@keyframes lp-cr-edited {
+  from { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+}
+
+.lp-cr-card-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.lp-cr-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.lp-cr-card-edited {
+  color: var(--accent-ink);
+}
+
+/* The figure from the lecture, on its card. */
+.lp-cr-figure {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 88px;
+  height: 60px;
+  overflow: hidden;
+  border: 1px solid var(--border-secondary);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  animation: lp-cr-figure 0.42s var(--motion-ease-out);
+}
+
+@keyframes lp-cr-figure {
+  from {
+    opacity: 0;
+    scale: 0.9;
+  }
+}
+
+.lp-cr-figure svg {
+  display: block;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lp-cr-figure-band {
+  fill: color-mix(in srgb, var(--grade-again) 16%, transparent);
+}
+
+.lp-cr-figure-axis {
+  stroke: var(--border-primary);
+  stroke-width: 1;
+}
+
+.lp-cr-figure-threshold {
+  stroke: var(--fg-quaternary);
+  stroke-width: 0.8;
+  stroke-dasharray: 2 2;
+}
+
+.lp-cr-figure-line {
+  stroke: var(--accent-ink);
+  stroke-width: 1.6;
+}
+
+.lp-cr-card-text {
+  margin: 0;
+  padding-top: 11px;
+  animation: lp-cr-fade 0.4s var(--motion-ease-out);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.lp-cr-cloze {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+.lp-cr-card-answer {
+  margin: 1px 0 0;
+  color: var(--fg-tertiary);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.lp-cr-card-meta {
+  display: block;
+  padding: 2px 0 11px;
+  color: var(--fg-quaternary);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+/* Tight columns: the side rail goes, then the cards move under the chat. */
+@container lp-create (max-width: 860px) {
+  .lp-cr {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+
+  .lp-cr-rail,
+  .lp-cr-head-action,
+  .lp-cr-filters {
+    display: none;
+  }
+}
+
+@container lp-create (max-width: 640px) {
+  .lp-cr {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 262px 300px;
+    height: auto;
+  }
+
+  .lp-cr-reply,
+  .lp-cr-suggestions,
+  .lp-cr-button:not(.lp-cr-button--primary) {
+    display: none;
+  }
+
+  .lp-cr-cards {
+    border-top: 1px solid var(--border-secondary);
+    border-left: 0;
+  }
+}
+
+/* The three steps, under the picture. */
 .lp-steps {
-  display: flex;
-  flex-direction: column;
-}
-
-.lp-step {
+  padding: 0;
+  list-style: none;
   display: grid;
-  grid-template-columns: 36px 1fr;
-  gap: 16px;
-}
-
-.lp-step-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 40px;
+  margin-top: 48px;
 }
 
 .lp-step-num {
   display: grid;
   place-items: center;
-  flex-shrink: 0;
   width: 36px;
   height: 36px;
+  margin-bottom: 14px;
   border: 1px solid var(--border-secondary);
   border-radius: 10px;
-  background: var(--bg-canvas);
   color: var(--fg-tertiary);
   font-size: 18px;
 }
 
-.lp-step-line {
-  flex: 1;
-  width: 1px;
-  min-height: 24px;
-  margin: 6px 0;
-  background: var(--border-secondary);
-}
-
-.lp-step-body {
-  padding-bottom: 28px;
-}
-
-.lp-step:last-child .lp-step-body {
-  padding-bottom: 0;
-}
-
 .lp-step-title {
-  margin: 4px 0 4px;
-  font: 400 21px/27px var(--font-serif);
+  margin: 0 0 6px;
+  font: 400 22px/28px var(--font-serif);
   color: var(--fg-primary);
 }
 
@@ -545,138 +1310,6 @@
   margin: 0;
   color: var(--fg-tertiary);
   font: 400 14px/22px var(--font-sans);
-}
-
-/* Generation demo */
-.lp-gen {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
-  align-items: stretch;
-  padding: 12px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-secondary);
-  border-radius: 20px;
-  box-shadow: var(--shadow-md);
-}
-
-.lp-gen-source {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  padding: 14px 16px;
-  border-radius: 12px;
-  background: var(--bg-canvas);
-}
-
-.lp-gen-source-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--fg-tertiary);
-  font: 400 12.5px/18px var(--font-sans);
-}
-
-.lp-gen-source-head i {
-  color: var(--fg-quaternary);
-  font-size: 15px;
-}
-
-.lp-gen-text {
-  margin: 0;
-  color: var(--fg-tertiary);
-  font: 400 15px/23px var(--font-serif);
-}
-
-.lp-gen-hl {
-  border-radius: 3px;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  transition: background 400ms ease, color 400ms ease;
-}
-
-.lp-gen-hl.is-active {
-  background: var(--accent-soft);
-  color: var(--fg-primary);
-}
-
-.lp-gen-status {
-  margin-top: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--fg-quaternary);
-  font: 400 12px/17px var(--font-sans);
-}
-
-.lp-gen-status i {
-  color: var(--accent);
-  font-size: 14px;
-}
-
-.lp-gen-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-.lp-gen-card-slot {
-  position: relative;
-  display: grid;
-}
-
-.lp-gen-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border: 1px solid var(--border-secondary);
-  border-radius: 14px;
-  background: var(--bg-surface);
-}
-
-/* Holds each slot at its final card height without affecting layout. */
-.lp-gen-card-sizer {
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.lp-gen-card-face,
-.lp-gen-placeholder {
-  position: absolute;
-  inset: 0;
-}
-
-.lp-gen-card-type {
-  color: var(--fg-quaternary);
-  font: 400 12px/17px var(--font-sans);
-}
-
-.lp-gen-card-q {
-  margin: 0;
-  color: var(--fg-primary);
-  font: 400 15.5px/22px var(--font-serif);
-}
-
-.lp-gen-card-a {
-  margin: 0;
-  color: var(--fg-quaternary);
-  font: 400 13px/19px var(--font-sans);
-}
-
-.lp-gen-placeholder {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  border: 1px dashed var(--border-secondary);
-  border-radius: 14px;
-  color: var(--fg-quaternary);
-  font: 400 12.5px/18px var(--font-sans);
 }
 
 /* Features */
@@ -700,12 +1333,6 @@
   background: var(--bg-surface);
   border: 1px solid var(--border-secondary);
   border-radius: 16px;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
-}
-
-.lp-bento-cell:hover {
-  border-color: var(--border-primary);
-  box-shadow: var(--shadow-sm);
 }
 
 .lp-span-7 { grid-column: span 7; }
@@ -857,11 +1484,6 @@
   font-size: 18px;
 }
 
-.lp-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 
 /* Community decks */
 .lp-community-stack {
@@ -889,24 +1511,7 @@
   font-size: 14px;
 }
 
-/* Source icons */
-.lp-source-icons {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
 
-.lp-source-icon {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--border-secondary);
-  border-radius: 10px;
-  background: var(--bg-canvas);
-  color: var(--fg-tertiary);
-  font-size: 18px;
-}
 
 /* FAQ */
 /* Apps: everywhere you study */
@@ -930,12 +1535,6 @@
   background: var(--bg-surface);
   border: 1px solid var(--border-secondary);
   border-radius: 16px;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
-}
-
-.lp-apps-card:hover {
-  border-color: var(--border-primary);
-  box-shadow: var(--shadow-sm);
 }
 
 .lp-apps-actions {
@@ -951,11 +1550,14 @@
   color: var(--fg-tertiary);
   font: 400 13px/19px var(--font-sans);
   text-decoration: underline;
+  text-decoration-color: var(--border-primary);
   text-underline-offset: 3px;
+  transition: color var(--motion-fast) var(--motion-ease), text-decoration-color var(--motion-fast) var(--motion-ease);
 }
 
 .lp-apps-link:hover {
   color: var(--fg-primary);
+  text-decoration-color: currentColor;
 }
 
 .lp-apps-soon {
@@ -983,7 +1585,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 2px;
+  padding: 13px 2px;
   color: var(--fg-primary);
   font: 400 19px/26px var(--font-serif);
   cursor: pointer;
@@ -995,14 +1597,49 @@
 }
 
 .lp-faq-q i {
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
   color: var(--fg-quaternary);
   font-size: 18px;
-  transition: transform 160ms ease;
+  transition: rotate var(--motion-slow) var(--motion-ease-out), background var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+
+.lp-faq-q:hover i {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+.lp-faq-q:active i {
+  background: var(--active);
 }
 
 .lp-faq-item[open] .lp-faq-q i {
-  transform: rotate(45deg);
+  rotate: 45deg;
+}
+
+/* Answers ease open where the browser can animate to a natural height. */
+@supports (interpolate-size: allow-keywords) {
+  .lp-faq-item {
+    interpolate-size: allow-keywords;
+  }
+
+  .lp-faq-item::details-content {
+    block-size: 0;
+    overflow-y: clip;
+    opacity: 0;
+    transition: block-size 0.26s var(--motion-ease-out), opacity 0.2s var(--motion-ease),
+      content-visibility 0.26s allow-discrete;
+  }
+
+  .lp-faq-item[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
 }
 
 .lp-faq-a {
@@ -1016,37 +1653,29 @@
   padding: 0 0 80px;
 }
 
+/* The closing lines sit on the dusk picture, so their colours are fixed. */
 .lp-cta-panel {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 56px 32px;
-  border-radius: 20px;
-  background: var(--bg-surface-2);
+  gap: 28px;
+  padding: 104px 32px 100px;
+  border-radius: 28px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
   text-align: center;
 }
 
 .lp-cta-title {
   margin: 0;
-  font: 400 clamp(30px, 3.4vw, 40px) / 1.2 var(--font-serif);
+  font: 400 clamp(30px, 3.4vw, 42px) / 1.2 var(--font-serif);
   letter-spacing: -0.015em;
-  color: var(--fg-primary);
+  color: #faf9f5;
   text-wrap: balance;
 }
 
-.lp-cta-sub {
-  margin: 0 0 14px;
-  max-width: 460px;
-  color: var(--fg-tertiary);
-  font: 400 15px/24px var(--font-sans);
-}
 
-.lp-cta-note {
-  margin-top: 6px;
-  color: var(--fg-quaternary);
-  font: 400 12.5px/18px var(--font-sans);
-}
 
 /* Footer */
 .lp-footer {
@@ -1056,8 +1685,8 @@
 
 .lp-footer-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
-  gap: 40px;
+  grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr));
+  gap: 32px;
   margin-bottom: 36px;
 }
 
@@ -1105,6 +1734,10 @@
   color: var(--fg-primary);
 }
 
+.lp-footer-col .lp-footer-link {
+  align-self: flex-start;
+}
+
 .lp-footer-link--muted,
 .lp-footer-link--muted:hover {
   color: var(--fg-quaternary);
@@ -1137,31 +1770,34 @@
   font: 400 12.5px/18px var(--font-sans);
 }
 
+/* Shorter windows: less landscape above and below the cards. */
+@media (min-width: 1001px) and (max-height: 760px) {
+  .lp-hero-stage {
+    padding: 44px 40px 40px;
+  }
+}
+
 @media (max-width: 1000px) {
   .lp-hero-inner {
     grid-template-columns: minmax(0, 1fr);
     gap: 40px;
   }
 
-  .lp-demo {
-    max-width: 520px;
+  .lp-hero-stage {
+    max-width: 600px;
     width: 100%;
     margin: 0 auto;
-  }
-
-  .lp-how-grid {
-    grid-template-columns: 1fr;
-    gap: 40px;
+    box-sizing: border-box;
   }
 
   .lp-span-7,
-  .lp-span-6,
-  .lp-span-5 {
+  .lp-span-5,
+  .lp-span-6 {
     grid-column: span 12;
   }
 
   .lp-footer-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .lp-apps {
@@ -1200,20 +1836,32 @@
     display: block;
   }
 
-  .lp-demo-composer-text {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .lp-hero-stage {
+    padding: 36px 18px 32px;
+    border-radius: 24px;
   }
 
-  .lp-demo-tool--settings,
-  .lp-demo-foot span:last-child {
-    display: none;
+  .lp-create-stage {
+    padding: 24px 14px;
+    border-radius: 24px;
   }
 
-  .lp-pillars {
+  .lp-steps {
     grid-template-columns: 1fr;
-    gap: 24px;
+    gap: 28px;
+    margin-top: 36px;
+  }
+
+  .lp-points {
+    grid-template-columns: 1fr;
+  }
+
+  .lp-hero--wide {
+    padding-bottom: 48px;
+  }
+
+  .lp-hero-copy--center {
+    margin: 0 auto 32px;
   }
 
   .lp-how,
@@ -1221,10 +1869,6 @@
   .lp-apps-section,
   .lp-faq {
     padding: 56px 0;
-  }
-
-  .lp-gen {
-    grid-template-columns: 1fr;
   }
 
   .lp-apps {
@@ -1237,6 +1881,35 @@
   }
 
   .lp-cta-panel {
-    padding: 44px 24px;
+    padding: 52px 24px 44px;
+    border-radius: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* In-page links (How it works, FAQ) glide instead of jumping. */
+  html:has(.lp-root) {
+    scroll-behavior: smooth;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Sections that fade up as they scroll into view (reveal.tsx) are simply
+     there. The inline starting style comes from the server, hence !important. */
+  .lp-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .lp-menu-panel,
+  .lp-faq-item::details-content,
+  .lp-faq-q i {
+    transition: none;
+  }
+
+  .lp-cr *,
+  .lp-cr {
+    animation: none;
+    transition: none;
   }
 }

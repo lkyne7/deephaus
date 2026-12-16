@@ -3,9 +3,10 @@ import type { User } from "@supabase/supabase-js";
 import { BrandLockup } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-provider";
 import { DOWNLOAD_PAGE, INTEGRATIONS_PAGE, IOS_APP } from "@/lib/apps";
+import { SEARCH_PAGE_LIST } from "@/lib/site/search-pages";
 import { MarketingMenu, type MenuLink } from "./marketing-menu";
 
-type Current = "home" | "pricing" | "download";
+type Current = "home" | "pricing" | "download" | "other";
 
 /** Top bar shared by the landing, pricing and download pages. */
 export function MarketingNav({ user, current }: { user: User | null; current: Current }) {
@@ -85,6 +86,17 @@ export function MarketingFooter({ user }: { user: User | null }) {
               <span className="lp-footer-link lp-footer-link--muted">iPhone and iPad (coming soon)</span>
             )}
             <Link href={INTEGRATIONS_PAGE} className="lp-footer-link">ChatGPT, Claude and Cursor</Link>
+          </div>
+          <div className="lp-footer-col">
+            <h2 className="lp-footer-col-title">Explore</h2>
+            <Link href="/spaced-repetition" className="lp-footer-link">
+              What is spaced repetition?
+            </Link>
+            {SEARCH_PAGE_LIST.map((page) => (
+              <Link href={`/${page.slug}`} className="lp-footer-link" key={page.slug}>
+                {page.label}
+              </Link>
+            ))}
           </div>
           <div className="lp-footer-col">
             <h2 className="lp-footer-col-title">{user ? "Account" : "Get started"}</h2>

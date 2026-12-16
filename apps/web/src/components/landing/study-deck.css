@@ -1,0 +1,274 @@
+/* Study deck (study-deck.tsx): a stack of cards with the answer buttons under
+   it. A picture that plays on its own; nothing in it takes input. */
+.lp-deck {
+  width: min(100%, 400px);
+  pointer-events: none;
+  user-select: none;
+}
+
+.lp-deck-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 30px;
+}
+
+.lp-deck-stack {
+  position: relative;
+  height: 248px;
+}
+
+.lp-deck-card {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 0;
+  border-radius: 22px;
+  background: var(--bg-surface);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--fg-primary) 7%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 14px 32px -14px rgb(12 34 44 / 0.34);
+  transition: box-shadow 0.26s var(--motion-ease, ease);
+  will-change: transform, opacity;
+}
+
+/* The chosen grade colours the light under the card as it goes. */
+.lp-deck-card[data-grade] {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--fg-primary) 7%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 18px 34px -14px color-mix(in srgb, var(--deck-tint) 70%, transparent);
+}
+
+.lp-deck-card[data-grade="again"] { --deck-tint: var(--grade-again); }
+.lp-deck-card[data-grade="hard"] { --deck-tint: var(--grade-hard); }
+.lp-deck-card[data-grade="good"] { --deck-tint: var(--grade-good); }
+.lp-deck-card[data-grade="easy"] { --deck-tint: var(--grade-easy); }
+
+.lp-deck-face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 44px 34px 30px;
+  text-align: center;
+}
+
+.lp-deck-label {
+  position: absolute;
+  top: 18px;
+  left: 0;
+  right: 0;
+  color: var(--fg-quaternary);
+  font: 400 12px/16px var(--font-sans);
+}
+
+.lp-deck-question {
+  margin: 0;
+  color: var(--fg-primary);
+  font: 400 23px/31px var(--font-card);
+  text-wrap: balance;
+}
+
+/* A hidden word: a ruled gap that the word comes up through. */
+.lp-deck-blank {
+  padding: 0 3px;
+  border-bottom: 1.5px solid var(--accent-ink);
+  color: transparent;
+  transition: color 0.3s var(--motion-ease, ease);
+}
+
+.lp-deck-blank[data-revealed] {
+  color: var(--accent-ink);
+}
+
+/* The answer opens under the question, which rises to make room. */
+.lp-deck-answer {
+  display: grid;
+  grid-template-rows: 0fr;
+  width: 100%;
+  transition: grid-template-rows 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lp-deck-answer[data-open] {
+  grid-template-rows: 1fr;
+}
+
+.lp-deck-answer-in {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lp-deck-rule {
+  flex-shrink: 0;
+  width: 44px;
+  height: 1px;
+  margin: 18px 0 16px;
+  background: var(--border-primary);
+  transform: scaleX(0);
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lp-deck-answer p {
+  margin: 0;
+  color: var(--accent-ink);
+  font: 400 21px/29px var(--font-card);
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 0.3s var(--motion-ease, ease),
+    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lp-deck-answer[data-open] .lp-deck-rule {
+  transform: scaleX(1);
+  transition-delay: 0.05s;
+}
+
+.lp-deck-answer[data-open] p {
+  opacity: 1;
+  transform: none;
+  transition-delay: 0.1s;
+}
+
+/* The answer bar: one button, then the four grades. */
+.lp-deck-bar {
+  position: relative;
+  height: 72px;
+  border-radius: 22px;
+  background: var(--bg-surface);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--fg-primary) 7%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 14px 32px -16px rgb(12 34 44 / 0.34);
+}
+
+.lp-deck-show,
+.lp-deck-grades {
+  position: absolute;
+  inset: 7px;
+  transition:
+    opacity 0.2s var(--motion-ease, ease),
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lp-deck-show {
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  background: var(--action-primary-bg);
+  color: var(--action-primary-fg);
+  font: 500 15px/22px var(--font-sans);
+}
+
+.lp-deck-show[data-pressed] {
+  transform: scale(0.975);
+  opacity: 0.86;
+  transition-duration: 0.09s;
+}
+
+.lp-deck-grades {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.lp-deck-bar[data-phase="show"] .lp-deck-grades,
+.lp-deck-bar[data-phase="grades"] .lp-deck-show {
+  opacity: 0;
+  transform: scale(0.97);
+}
+
+.lp-deck-bar[data-phase="grades"] .lp-deck-show {
+  transition-duration: 0.12s;
+}
+
+.lp-deck-grade {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 7px;
+  border-radius: 16px;
+  color: var(--fg-primary);
+  font: 500 14.5px/20px var(--font-sans);
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity 0.22s var(--motion-ease, ease),
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.16s var(--motion-ease, ease);
+}
+
+.lp-deck-bar[data-phase="grades"] .lp-deck-grade {
+  opacity: 1;
+  transform: none;
+}
+
+.lp-deck-bar[data-phase="grades"] .lp-deck-grade:nth-child(1) { transition-delay: 0.06s, 0.06s, 0s; }
+.lp-deck-bar[data-phase="grades"] .lp-deck-grade:nth-child(2) { transition-delay: 0.09s, 0.09s, 0s; }
+.lp-deck-bar[data-phase="grades"] .lp-deck-grade:nth-child(3) { transition-delay: 0.12s, 0.12s, 0s; }
+.lp-deck-bar[data-phase="grades"] .lp-deck-grade:nth-child(4) { transition-delay: 0.15s, 0.15s, 0s; }
+
+.lp-deck-grade small {
+  color: var(--fg-quaternary);
+  font: 400 12px/16px var(--font-sans);
+}
+
+.lp-deck-grade i {
+  position: absolute;
+  bottom: 7px;
+  left: 50%;
+  width: 18px;
+  height: 2.5px;
+  margin-left: -9px;
+  border-radius: 9px;
+  background: var(--deck-grade);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lp-deck-grade--again { --deck-grade: var(--grade-again); }
+.lp-deck-grade--hard { --deck-grade: var(--grade-hard); }
+.lp-deck-grade--good { --deck-grade: var(--grade-good); }
+.lp-deck-grade--easy { --deck-grade: var(--grade-easy); }
+
+.lp-deck-grade[data-chosen] {
+  background: color-mix(in srgb, var(--deck-grade) 15%, transparent);
+}
+
+.lp-deck-grade[data-chosen] i {
+  transform: scaleX(1.7);
+}
+
+@media (max-width: 420px) {
+  .lp-deck-stack {
+    height: 228px;
+  }
+
+  .lp-deck-face {
+    padding: 42px 22px 26px;
+  }
+
+  .lp-deck-question {
+    font-size: 21px;
+    line-height: 28px;
+  }
+
+  .lp-deck-answer p {
+    font-size: 19px;
+    line-height: 26px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-deck *,
+  .lp-deck *::after {
+    transition: none !important;
+  }
+}
