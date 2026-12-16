@@ -3285,3 +3285,31 @@ Rollback reference: web `dpl_7REZXscL1whaGRncceFZtM382DxU` (source `034d468b`, #
 **Not redeployed:** web, workers and PowerSync. This release is database-only, and no app code changed. Web stays on `dpl_3QDESgztgdrQ7ZYKguARamkECwJk` (`17177da3`, #212).
 
 **Rollback:** re-add the two nullable columns with the check from `20261106120000_local_generation_engine.sql`. No data was lost: both columns were empty.
+
+## December 15, 2026 desktop 1.0.5 release (#215, 62d70565)
+
+**What's in it:**
+- Everything from the unpublished 1.0.4: the #207 shell fixes (blank windows, File menu items, app links, the Dock badge), crash reports (#181) and links opening in the browser (#147).
+- Own-plan generation is gone, including the desktop `ai` IPC bridge.
+- The update check works again (#215).
+
+**Why not 1.0.4:**
+- In the signed 1.0.4 build, every update check failed with `Cannot set properties of undefined (setting 'autoDownload')`.
+- The updater now loads `electron-updater` with `import()`. Node can't expose a getter-defined export of a CommonJS module, so the destructured `autoUpdater` was undefined. #215 reads it from `default` instead.
+- The `desktop-v1.0.4` tag is fixed to the broken commit `3caa57b4`, so the same changes ship as 1.0.5.
+- The `v1.0.4` GitHub release stays an unpublished draft. electron-updater ignores drafts.
+
+**Build:** tag `desktop-v1.0.5` at `62d70565`, run `49684813719`. macOS, Windows and Linux all passed. The draft was created before the tag was pushed, then published as Latest once the files were checked.
+
+**Validation:**
+- GitHub `checks` passed on #215.
+- Desktop typecheck and tests passed (15).
+- Signed Mac app:
+  - Version 1.0.5, universal (x86_64 + arm64).
+  - Notarized with a stapled ticket. `spctl` accepts it as a Notarized Developer ID.
+  - Loads `www.deephaus.ai/login`.
+  - The `deephausDesktop` bridge has no `ai` entry.
+  - Check for Updates returns `idle` on 1.0.5.
+- After publishing, all `releases/latest/download/` files used by `/download` return 200, and `latest-mac.yml` reports 1.0.5.
+
+**Not checked:** Windows and Linux installers were not run. Windows is still unsigned, as 1.0.3 was.
