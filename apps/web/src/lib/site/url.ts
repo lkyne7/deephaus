@@ -11,6 +11,25 @@ export function hostIsIndexable(host: string | null): boolean {
   return name === "www.deephaus.ai" || name === "deephaus.ai";
 }
 
+/**
+ * Other public hosts that serve this same production app (the Dekki beta).
+ * Sign-in and OAuth state cookies belong to one host, so an integration
+ * (Notion, Google Drive) started on one of these must come back to it rather
+ * than to the canonical deephaus.ai callback.
+ */
+const ALTERNATE_APP_HOSTS: ReadonlySet<string> = new Set(["beta.dekki.ai"]);
+
+/** The request's own https origin when it is an alternate app host, else null. */
+export function alternateAppOrigin(origin: string): string | null {
+  try {
+    const url = new URL(origin);
+    if (url.protocol !== "https:" || url.port) return null;
+    return ALTERNATE_APP_HOSTS.has(url.hostname.toLowerCase()) ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Public marketing pages that belong in the sitemap. */
 export const PUBLIC_PAGES: ReadonlyArray<{ path: string; priority: number }> = [
   { path: "/", priority: 1 },
