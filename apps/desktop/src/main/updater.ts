@@ -17,9 +17,15 @@ let updater: Promise<typeof import("electron-updater").autoUpdater> | null = nul
  * The updater library, loaded and set up once, the first time it is needed.
  * Loading it is ~160 files on the main thread, so it waits for the first
  * check instead of running while the page is still starting.
+ *
+ * electron-updater defines `autoUpdater` with a getter, and Node's `import()`
+ * of a CommonJS package can't see getter exports, so the named export is
+ * undefined: read it from `default` (module.exports). 1.0.4's first build
+ * destructured the named export and every update check failed.
  */
 function ensureUpdater() {
-  updater ??= import("electron-updater").then(({ autoUpdater }) => {
+  updater ??= import("electron-updater").then((updaterModule) => {
+    const autoUpdater = updaterModule.default.autoUpdater;
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
     if (variant === "staging") {
