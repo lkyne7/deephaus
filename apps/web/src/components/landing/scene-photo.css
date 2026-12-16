@@ -1,0 +1,48 @@
+/* Landscape photographs (scene-photo.tsx). The parent clips the picture and
+   stacks its own content above. */
+.lp-scene {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  background: #6f9a9c;
+}
+
+.lp-scene-photo {
+  object-fit: cover;
+}
+
+.lp-scene--haze .lp-scene-photo {
+  object-position: 42% 100%;
+}
+
+.lp-scene--morning .lp-scene-photo {
+  object-position: 50% 62%;
+}
+
+.lp-scene--dusk .lp-scene-photo {
+  object-position: 50% 38%;
+}
+
+/* Film grain, so the soft focus keeps some texture. */
+.lp-scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .6 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* Dark theme: the photographs come down a little, so they don't glare. */
+[data-theme="dark"] .lp-scene-photo {
+  filter: brightness(0.84);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .lp-scene-photo {
+    filter: brightness(0.84);
+  }
+}

@@ -1,5 +1,7 @@
+/* Shared by the pricing and download pages: a centred title, then the
+   plans or downloads on a landscape, as the landing page's hero is. */
 .pricing-hero {
-  padding: 56px 0 44px;
+  padding: 56px 0 36px;
   text-align: center;
 }
 
@@ -25,11 +27,33 @@
   font: 400 20px/30px var(--font-serif);
 }
 
+.pricing-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  margin-bottom: 80px;
+  padding: 56px 48px;
+  border-radius: 32px;
+}
+
+/* Each card's rows (name, summary, price, yearly, button, list) line up
+   across the three cards, whatever the length of each. */
 .pricing-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  padding-bottom: 72px;
+  grid-auto-rows: auto;
+  column-gap: 16px;
+  row-gap: 0;
+  max-width: 1040px;
+  margin: 0 auto;
+}
+
+.pricing-grid > .pricing-card {
+  display: grid;
+  grid-row: span 6;
+  grid-template-rows: subgrid;
+  row-gap: 14px;
+  align-content: start;
 }
 
 .pricing-card {
@@ -38,10 +62,22 @@
   flex-direction: column;
   gap: 14px;
   min-width: 0;
-  padding: 24px;
+  padding: 28px;
   border: 1px solid var(--border-secondary);
-  border-radius: 16px;
+  border-radius: 20px;
   background: var(--bg-surface);
+}
+
+.pricing-stage .pricing-card {
+  border-color: color-mix(in srgb, var(--border-secondary) 60%, transparent);
+  box-shadow:
+    0 2px 4px rgb(8 24 26 / 0.08),
+    0 18px 44px -12px rgb(8 24 26 / 0.3);
+}
+
+.pricing-stage .pricing-card-featured {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: -1px;
 }
 
 .pricing-card-featured {
@@ -58,6 +94,11 @@
 .pricing-plan {
   margin: 0;
   font: 400 24px/30px var(--font-serif);
+}
+
+.pricing-grid .pricing-plan-copy {
+  min-height: 0;
+  margin: -6px 0 0;
 }
 
 .pricing-plan-copy {
@@ -108,8 +149,8 @@
   display: flex;
   align-items: flex-start;
   gap: 9px;
-  color: var(--fg-tertiary);
-  font: 400 13.5px/20px var(--font-sans);
+  color: var(--fg-secondary);
+  font: 400 14px/21px var(--font-sans);
 }
 
 .pricing-features i {
@@ -119,45 +160,76 @@
 }
 
 .pricing-matrix-section {
-  padding: 72px 0 88px;
+  padding: 72px 0 80px;
   border-top: 1px solid var(--border-secondary);
 }
 
 .pricing-matrix-wrap {
   position: relative;
-  overflow-x: auto;
+  max-width: 1040px;
+  margin: 0 auto;
 }
 
+/* The label column takes what is left; the three plans share the rest equally. */
 .pricing-matrix {
   width: 100%;
-  min-width: 660px;
-  border-collapse: collapse;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.pricing-matrix-label {
+  width: 37%;
 }
 
 .pricing-matrix th,
 .pricing-matrix td {
-  padding: 13px 16px;
+  padding: 13px 12px;
   border-bottom: 1px solid var(--border-secondary);
   text-align: center;
   color: var(--fg-tertiary);
-  font: 400 13.5px/20px var(--font-sans);
+  font: 400 14px/20px var(--font-sans);
 }
 
-.pricing-matrix th {
+.pricing-matrix tbody th {
+  padding-left: 4px;
   color: var(--fg-primary);
-  font-weight: 500;
-  border-bottom-color: var(--border-primary);
-}
-
-.pricing-matrix th:first-child,
-.pricing-matrix td:first-child {
-  width: 40%;
-  padding-left: 2px;
+  font-weight: 400;
   text-align: left;
 }
 
-.pricing-matrix td:first-child {
+/* The plan names stay in view under the site header while the table scrolls. */
+.pricing-matrix thead th {
+  position: sticky;
+  top: var(--lp-nav-height, 68px);
+  z-index: 1;
+  padding: 14px 12px 12px;
+  border-bottom-color: var(--border-primary);
+  background: var(--bg-canvas);
+  vertical-align: bottom;
+}
+
+.pricing-matrix-plan {
+  display: block;
   color: var(--fg-primary);
+  font: 400 20px/26px var(--font-serif);
+}
+
+.pricing-matrix-price {
+  display: block;
+  color: var(--fg-quaternary);
+  font: 400 12.5px/18px var(--font-sans);
+}
+
+.pricing-matrix .pricing-matrix-group th {
+  padding: 28px 4px 8px;
+  color: var(--fg-quaternary);
+  font: 500 12.5px/18px var(--font-sans);
+  text-align: left;
+}
+
+.pricing-matrix tbody:first-of-type .pricing-matrix-group th {
+  padding-top: 18px;
 }
 
 .pricing-matrix i {
@@ -177,7 +249,8 @@
   text-align: center;
 }
 
-.pricing-matrix .sr-only {
+.pricing-matrix .sr-only,
+.pricing-matrix-wrap .sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -189,11 +262,31 @@
   border: 0;
 }
 
+@media (max-width: 1000px) {
+  .pricing-stage {
+    padding: 40px 28px;
+  }
+
+  .pricing-grid {
+    column-gap: 12px;
+  }
+
+  .pricing-card {
+    padding: 22px;
+  }
+}
+
+/* One plan to a row: each card lays itself out again. */
 @media (max-width: 820px) {
   .pricing-grid {
     grid-template-columns: 1fr;
+    row-gap: 14px;
     max-width: 520px;
-    margin: 0 auto;
+  }
+
+  .pricing-grid > .pricing-card {
+    display: flex;
+    grid-row: auto;
   }
 
   .pricing-plan-copy {
@@ -203,10 +296,42 @@
 
 @media (max-width: 720px) {
   .pricing-hero {
-    padding: 40px 0 32px;
+    padding: 40px 0 28px;
   }
 
-  .pricing-grid {
-    padding-bottom: 56px;
+  .pricing-stage {
+    margin-bottom: 56px;
+    padding: 20px 14px;
+    border-radius: 24px;
+  }
+
+  .pricing-matrix-section {
+    padding: 56px 0;
+  }
+
+  /* All three plans stay side by side on a phone: labels wrap instead. */
+  .pricing-matrix-label {
+    width: 40%;
+  }
+
+  .pricing-matrix th,
+  .pricing-matrix td {
+    padding: 11px 4px;
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .pricing-matrix thead th {
+    padding: 12px 4px 10px;
+  }
+
+  .pricing-matrix-plan {
+    font-size: 17px;
+    line-height: 22px;
+  }
+
+  /* The Price rows below give the prices. */
+  .pricing-matrix-price {
+    display: none;
   }
 }

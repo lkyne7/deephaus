@@ -14,6 +14,7 @@ import {
 } from "@deephaus/shared";
 import { BrandMark } from "@/components/brand-mark";
 import { CardStackIllustration } from "@/components/onboarding/card-stack-illustration";
+import { ScenePhoto } from "@/components/landing/scene-photo";
 import { ThemeToggle } from "@/components/theme-provider";
 import { DatePicker } from "@/components/ui/date-picker";
 import { addDays, localDateKey } from "@/lib/calendar-month";
@@ -237,7 +238,8 @@ export function OnboardingFlow({ initialStep = 0, previewMode = false }: Onboard
         {step === "welcome" && (
           <div className="onboarding-screen">
             <div className="onboarding-col center">
-              <div style={{ marginBottom: 28 }}>
+              <div className="onboarding-scene">
+                <ScenePhoto name="morning" />
                 <CardStackIllustration />
               </div>
               <div style={{ marginBottom: 10 }}>
@@ -249,8 +251,8 @@ export function OnboardingFlow({ initialStep = 0, previewMode = false }: Onboard
                 study less.
               </h1>
               <p className="onboarding-lead" style={{ maxWidth: 410 }}>
-                Two quick questions, then bring in what you&apos;re studying. You&apos;ll be on your
-                first cards in a couple of minutes.
+                Dekki turns what you&apos;re studying into flashcards, then brings each one back right
+                before you&apos;d forget it. Two quick questions and you&apos;ll be on your first cards.
               </p>
               <div style={{ marginTop: 32, width: "100%", display: "flex", flexDirection: "column", gap: 12 }}>
                 <button type="button" className="onboarding-btn onboarding-btn-primary" onClick={() => go(1)}>

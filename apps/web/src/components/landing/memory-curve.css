@@ -1,0 +1,164 @@
+/* memory-curve.tsx: the forgetting curve, with and without reviews. */
+.lp-curve {
+  --curve-draw: 2.6s;
+  position: relative;
+  padding: 34px 30px 14px 26px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 24px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+  user-select: none;
+}
+
+.lp-curve-plot {
+  position: relative;
+  height: 220px;
+}
+
+.lp-curve-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+}
+
+.lp-curve-axis {
+  stroke: var(--border-primary);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.lp-curve-forgotten {
+  stroke: var(--fg-quaternary);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.lp-curve-reviewed {
+  stroke: var(--accent-ink);
+  stroke-width: 2.25;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Each review: the point where the memory is brought back to full. */
+.lp-curve-dot {
+  position: absolute;
+  top: 0;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border: 2px solid var(--bg-surface);
+  border-radius: 50%;
+  background: var(--accent-ink);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-ink) 30%, transparent);
+}
+
+.lp-curve-tag {
+  position: absolute;
+  translate: -50% 0;
+  color: var(--fg-tertiary);
+  font: 500 12.5px/1 var(--font-sans);
+  white-space: nowrap;
+}
+
+.lp-curve-tag--kept {
+  top: -24px;
+  color: var(--accent-ink);
+}
+
+.lp-curve-tag--lost {
+  bottom: 12px;
+}
+
+.lp-curve-ticks {
+  position: relative;
+  height: 30px;
+}
+
+.lp-curve-tick {
+  position: absolute;
+  top: 10px;
+  translate: -50% 0;
+  color: var(--fg-quaternary);
+  font: 400 12px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lp-curve-tick:first-child {
+  translate: -4px 0;
+}
+
+/* Drawn left to right once it is in view: the line is uncovered at an even
+   pace, and each review's dot appears as the line reaches it. */
+.lp-curve[data-state="waiting"] .lp-curve-wipe {
+  clip-path: inset(0 100% 0 0);
+}
+
+.lp-curve[data-state="waiting"] .lp-curve-dot {
+  opacity: 0;
+}
+
+.lp-curve[data-state="drawing"] .lp-curve-wipe {
+  animation: lp-curve-wipe var(--curve-draw) linear both;
+}
+
+.lp-curve[data-state="drawing"] .lp-curve-dot {
+  animation: lp-curve-dot 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--at) * var(--curve-draw));
+}
+
+/* "With reviews" names the line once the line has reached it. */
+.lp-curve[data-state="waiting"] .lp-curve-tag--kept {
+  opacity: 0;
+}
+
+.lp-curve[data-state="drawing"] .lp-curve-tag--kept {
+  animation: lp-curve-fade 0.5s ease both;
+  animation-delay: calc(0.62 * var(--curve-draw));
+}
+
+@keyframes lp-curve-fade {
+  from { opacity: 0; }
+}
+
+@keyframes lp-curve-wipe {
+  from { clip-path: inset(-12px 100% -12px 0); }
+  to { clip-path: inset(-12px -12px -12px 0); }
+}
+
+@keyframes lp-curve-dot {
+  from {
+    opacity: 0;
+    scale: 0.3;
+  }
+}
+
+@media (max-width: 520px) {
+  .lp-curve {
+    padding: 32px 26px 10px 18px;
+    border-radius: 20px;
+  }
+
+  .lp-curve-plot {
+    height: 180px;
+  }
+
+  .lp-curve-tick {
+    font-size: 11px;
+  }
+
+  /* Too tight for every day under the axis: keep the first, a middle and the last. */
+  .lp-curve-tick:nth-child(2),
+  .lp-curve-tick:nth-child(3),
+  .lp-curve-tick:nth-child(5) {
+    display: none;
+  }
+}

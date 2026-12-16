@@ -54,61 +54,47 @@
   text-underline-offset: 3px;
 }
 
-.download-highlights {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 32px;
-  padding-top: 64px;
-  padding-bottom: 88px;
+/* The three download cards sit on the landscape like the plans do. */
+.download-stage .download-grid {
+  max-width: 1040px;
+  margin: 0 auto;
 }
 
-.download-highlight i {
-  color: var(--fg-quaternary);
-  font-size: 20px;
+.download-stage {
+  margin-bottom: 0;
 }
 
-.download-highlight h2 {
-  margin: 8px 0 6px;
-  color: var(--fg-primary);
-  font: 400 22px/28px var(--font-serif);
+.download-stage + .download-note {
+  margin-bottom: 80px;
 }
 
-.download-highlight p {
-  margin: 0;
-  color: var(--fg-tertiary);
-  font: 400 14px/22px var(--font-sans);
-}
-
-.download-elsewhere {
-  padding-top: 56px;
-}
-
-.download-elsewhere-title {
-  margin: 0 0 16px;
-  color: var(--fg-primary);
-  font: 400 22px/28px var(--font-serif);
-  text-align: center;
+.download-points {
+  max-width: 1040px;
+  margin: 0 auto;
 }
 
 .download-elsewhere-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  max-width: 1040px;
+  margin: 0 auto;
 }
 
 .download-elsewhere-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
-  padding: 20px 22px;
+  gap: 6px;
+  padding: 26px;
   border: 1px solid var(--border-secondary);
-  border-radius: 16px;
+  border-radius: 20px;
   background: var(--bg-surface);
 }
 
 .download-elsewhere-card > i {
-  color: var(--fg-tertiary);
+  margin-bottom: 8px;
+  color: var(--fg-quaternary);
   font-size: 22px;
   line-height: 26px;
 }
@@ -116,15 +102,28 @@
 .download-elsewhere-card h3 {
   margin: 0;
   color: var(--fg-primary);
-  font: 500 15px/22px var(--font-sans);
+  font: 400 21px/28px var(--font-serif);
 }
 
 .download-elsewhere-card p {
-  margin: 2px 0 0;
+  margin: 0 0 14px;
   color: var(--fg-tertiary);
-  font: 400 13.5px/20px var(--font-sans);
+  font: 400 14px/22px var(--font-sans);
 }
 
 .download-elsewhere-card > :last-child {
   margin-top: auto;
+}
+
+@media (max-width: 820px) {
+  .download-elsewhere-grid {
+    grid-template-columns: 1fr;
+    max-width: 520px;
+  }
+}
+
+@media (max-width: 720px) {
+  .download-stage + .download-note {
+    margin-bottom: 56px;
+  }
 }

@@ -42,7 +42,7 @@ export function PlatformCards({ webHref }: { webHref: string }) {
         <span className="lp-bento-icon"><i className="ri-global-line" aria-hidden /></span>
         <h3 className="lp-bento-title">In your browser</h3>
         <p className="lp-bento-text">
-          Nothing to install. Chat your sources into a deck, edit cards and review from any computer.
+          Nothing to install.
         </p>
         <div className="lp-apps-actions">
           <Link href={webHref} className="btn btn-secondary">Open Dekki</Link>
@@ -53,7 +53,7 @@ export function PlatformCards({ webHref }: { webHref: string }) {
         <span className="lp-bento-icon"><i className="ri-macbook-line" aria-hidden /></span>
         <h3 className="lp-bento-title">Mac, Windows and Linux</h3>
         <p className="lp-bento-text">
-          Study offline and see what&apos;s due in your dock.
+          Study offline.
         </p>
         <div className="lp-apps-actions">
           {desktop ? (
@@ -73,7 +73,7 @@ export function PlatformCards({ webHref }: { webHref: string }) {
         <span className="lp-bento-icon"><i className="ri-smartphone-line" aria-hidden /></span>
         <h3 className="lp-bento-title">iPhone and iPad</h3>
         <p className="lp-bento-text">
-          Review between classes, even offline. Grades sync back to your other devices in seconds.
+          Review between classes, even offline.
         </p>
         <div className="lp-apps-actions">
           <IosAppAction />
@@ -84,7 +84,7 @@ export function PlatformCards({ webHref }: { webHref: string }) {
         <span className="lp-bento-icon"><i className="ri-chat-smile-2-line" aria-hidden /></span>
         <h3 className="lp-bento-title">ChatGPT, Claude and Cursor</h3>
         <p className="lp-bento-text">
-          Save cards from a conversation and get quizzed on what&apos;s due without leaving your assistant. Pro plan.
+          Save cards and get quizzed from a conversation. Pro plan.
         </p>
         <div className="lp-apps-actions">
           <Link href={INTEGRATIONS_PAGE} className="btn btn-secondary">Connect an assistant</Link>

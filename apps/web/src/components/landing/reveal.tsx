@@ -17,22 +17,18 @@ export function Reveal({
 }) {
   const reducedMotion = useReducedMotion();
 
-  if (reducedMotion) {
-    return (
-      <div className={className} style={style}>
-        {children}
-      </div>
-    );
-  }
-
+  // The same element with or without reduced motion: the server cannot know
+  // the visitor's setting, and a different element here would leave the
+  // server's hidden starting style in place. With reduced motion the section
+  // is shown at once (landing.css) and nothing animates.
   return (
     <m.div
-      className={className}
+      className={className ? `lp-reveal ${className}` : "lp-reveal"}
       style={style}
       initial={{ opacity: 0, y: 18 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: "0px 0px -60px 0px" }}
-      transition={{ duration: 0.5, ease: [...motionTokens.easeOut], delay }}
+      transition={reducedMotion ? { duration: 0 } : { duration: 0.5, ease: [...motionTokens.easeOut], delay }}
     >
       {children}
     </m.div>

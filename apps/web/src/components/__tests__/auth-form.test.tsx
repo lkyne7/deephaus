@@ -13,6 +13,8 @@ vi.mock("@/lib/analytics/client", () => ({ analytics: { capture: vi.fn() } }));
 vi.mock("@/lib/auth-actions", () => actions);
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 vi.mock("@/components/theme-provider", () => ({ ThemeToggle: () => null }));
+// The animated card stack beside the form is decoration and needs IntersectionObserver.
+vi.mock("@/components/landing/study-deck", () => ({ StudyDeck: () => null }));
 
 import { AuthForm } from "@/components/auth-form";
 

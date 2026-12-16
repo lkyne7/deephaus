@@ -160,6 +160,20 @@
 }
 
 /* Card stack illustration (welcome and done) */
+/* The welcome picture: the card stack in front of a morning landscape. */
+.onboarding-scene {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  margin-bottom: 28px;
+  padding: 34px 0 28px;
+  border-radius: 28px;
+  overflow: clip;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+}
+
 .onboarding-card-stack {
   position: relative;
   width: 280px;
