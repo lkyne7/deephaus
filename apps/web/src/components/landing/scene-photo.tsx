@@ -20,6 +20,9 @@ const PHOTOS = {
 
 export function ScenePhoto({ name, priority = false }: { name: keyof typeof PHOTOS; priority?: boolean }) {
   const photo = PHOTOS[name];
+  // Next's build gives each imported photo a tiny blurred preview; tests and
+  // other bundlers may not, and asking for "blur" without one throws.
+  const hasPreview = typeof photo.src === "object" && Boolean(photo.src.blurDataURL);
   return (
     <div className={`lp-scene lp-scene--${name}`} aria-hidden>
       <Image
@@ -28,7 +31,7 @@ export function ScenePhoto({ name, priority = false }: { name: keyof typeof PHOT
         alt=""
         fill
         sizes={photo.sizes}
-        placeholder="blur"
+        placeholder={hasPreview ? "blur" : "empty"}
         priority={priority}
       />
     </div>
