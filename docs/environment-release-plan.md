@@ -3313,3 +3313,24 @@ Rollback reference: web `dpl_7REZXscL1whaGRncceFZtM382DxU` (source `034d468b`, #
 - After publishing, all `releases/latest/download/` files used by `/download` return 200, and `latest-mac.yml` reports 1.0.5.
 
 **Not checked:** Windows and Linux installers were not run. Windows is still unsigned, as 1.0.3 was.
+
+## December 16, 2026 marketing site redesign release (#216, 738445c7)
+
+**Change (web only, no migration, workers and PowerSync not redeployed):**
+- Home page: animated card-stack hero, Create demo, a "What is spaced repetition?" section with a forgetting-curve chart, more feature cells and beginner FAQs.
+- New pages, all in the sitemap: `/spaced-repetition` (guide with cited sources), `/anki-alternative`, `/quizlet-alternative`, `/pdf-to-flashcards`, `/ai-flashcard-maker`.
+- Pricing and Download rebuilt in the same style, each with its own FAQs and structured data.
+- Soft-focus Unsplash landscapes on the marketing, sign-in and onboarding screens (credits in `apps/web/src/components/landing/photos/CREDITS.md`).
+- Also ships the code merged since `17177da3` (#214 comment cleanup in shared code; #215 is desktop-only; #213's migration was already applied).
+
+**Validation:** GitHub `checks` passed on #216 (after `051fbbd9` fixed two auth-form tests). Locally: web vitest (254 files, 1,798 tests), `pnpm test:launch` (97 files, 818 tests), web typecheck, lint and `typecheck:e2e`.
+
+**Staging:** `dpl_8U49JF2wU88sMzFEgTrAnT9Sc8vR` (`738445c7`) on `deephaus-staging.vercel.app`. Smoke:
+- `/`, `/pricing`, `/download`, `/spaced-repetition` and the four search pages return 200 at 1440 and 390 wide, each with an h1, no horizontal overflow and no page or console errors.
+- `/login` shows the card stack; the staging test account signed in with a password and reached `/dashboard`.
+
+**Production:** `dpl_5Xznr46mTtDQtBMa8uyzNXjDWaBB` (`738445c7`), serving `www.deephaus.ai`. The same eight-page smoke passed at both widths, `/login` shows the card stack, `/api/health` is 200 with the database and both workers ok, and `sitemap.xml` lists the five new pages. No signed-in check on production.
+
+**Not checked:** Safari and Firefox.
+
+Rollback reference: web `dpl_3QDESgztgdrQ7ZYKguARamkECwJk` (source `17177da3`, #212). Don't roll back past `dpl_4qxkr8TFKFeg3nsXhCWD7GvMfPHY`: earlier deployments hold an invalid `RESEND_API_KEY`.
