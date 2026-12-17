@@ -27,9 +27,12 @@ export function ExamCurve({
   onSelect,
   disabled = false,
   dimmed = false,
+  singleDay = false,
 }: {
   choices: CurveChoice[];
   target: number;
+  /** The exam is within the current study day, so a time is not "a day". */
+  singleDay?: boolean;
   onSelect: (minutes: number | null) => void;
   disabled?: boolean;
   dimmed?: boolean;
@@ -55,10 +58,10 @@ export function ExamCurve({
               checked={choice.selected}
               disabled={disabled}
               onChange={() => onSelect(choice.minutes)}
-              aria-label={curveChoiceLabel(choice)}
+              aria-label={curveChoiceLabel(choice, singleDay)}
             />
             <span className="exam-curve__time">
-              {dailyCapLabel(choice.minutes)}
+              {dailyCapLabel(choice.minutes, singleDay)}
               {choice === shortest && choice.minutes !== null ? (
                 <span className="exam-curve__hint">Shortest that reaches {targetText}</span>
               ) : null}
@@ -75,7 +78,8 @@ export function ExamCurve({
         ))}
       </div>
       <p className="exam-field-hint">
-        The score each daily time is on track for. The line marks your {targetText} target.
+        The score each {singleDay ? "amount of" : "daily"} time is on track for. The line marks your{" "}
+        {targetText} target.
       </p>
     </div>
   );

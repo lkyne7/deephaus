@@ -181,6 +181,7 @@
 
 .exam-row__result {
   display: inline-flex;
+  align-items: center;
   gap: 8px;
   color: var(--fg-quaternary);
   font: 400 13px/19px var(--font-sans);
@@ -190,6 +191,12 @@
 .exam-row__action {
   position: relative;
   justify-self: end;
+}
+
+/* Sits above the row's own link, like the study button. */
+.exam-row__unarchive {
+  position: relative;
+  margin-left: 6px;
 }
 
 .exam-row__action .btn {
@@ -450,9 +457,12 @@ button.exam-cal__day {
   margin-bottom: 22px;
 }
 
+.exam-name-field {
+  margin-bottom: 24px;
+}
+
 .exam-form-layout .exam-name-input {
   height: 46px;
-  margin-bottom: 24px;
   font-size: 15px;
 }
 
@@ -1080,6 +1090,15 @@ button.exam-tag-row__toggle:focus-visible {
   border-right: 0;
 }
 
+/* Why an exam's card count can be higher than the decks' own. */
+.exam-stats__note {
+  margin: 0 2px 6px;
+}
+
+.exam-hero__note {
+  margin-top: 16px;
+}
+
 .exam-stats b {
   display: block;
   color: var(--fg-primary);
@@ -1320,6 +1339,47 @@ button.exam-tag-row__toggle:focus-visible {
 }
 
 @media (max-width: 640px) {
+  /* One column on a phone: the name in full, where you stand, then the
+     study button across the row. Side by side, the button's "28 cards · 3 min"
+     squeezed the name down to nothing. */
+  .exam-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .exam-row--finished {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .exam-row__standing,
+  .exam-row__action {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .exam-row__action {
+    justify-self: stretch;
+  }
+
+  .exam-row__action .btn {
+    justify-content: center;
+    width: 100%;
+  }
+
+  .exam-row__done {
+    text-align: left;
+  }
+
+  .exam-row__name,
+  .exam-row__main .exam-row__sub {
+    white-space: normal;
+  }
+
+  .exam-row__result {
+    justify-self: start;
+  }
+
   /* The name takes the whole first row; the stage pills and menu go under it. */
   .exam-detail-head {
     flex-wrap: wrap;

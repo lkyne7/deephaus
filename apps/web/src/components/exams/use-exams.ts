@@ -30,8 +30,9 @@ export function useExamDetail(examId: string) {
   return useSWR<ExamDetailDto>(examDetailKey(examId), { ...FRESH, keepPreviousData: false });
 }
 
+/** Card counts change with every card made or suspended, so each visit to the form asks again. */
 export function useExamOptions() {
-  return useSWR<ExamSelectorOptions>(cacheKeys.examOptions);
+  return useSWR<ExamSelectorOptions>(cacheKeys.examOptions, { ...FRESH, revalidateOnMount: true });
 }
 
 async function send<T>(path: string, init: RequestInit, fallback: string): Promise<T> {

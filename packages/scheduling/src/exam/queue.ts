@@ -93,6 +93,7 @@ export function examSnapshot(
     else atRisk++;
   }
   const total = state.units.length;
+  const cards = new Set(state.units.map((unit) => unit.cardId)).size;
 
   let stage: ExamStage;
   if (nowMs >= state.examMs) stage = "done";
@@ -103,6 +104,7 @@ export function examSnapshot(
   return {
     stage,
     total,
+    cards,
     unseen,
     atRisk,
     lockedIn,

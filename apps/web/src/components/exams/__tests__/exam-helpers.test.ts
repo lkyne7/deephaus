@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ExamPlanDayDto, ExamScorePointDto, ExamStatus, ExamSummaryDto } from "@deephaus/shared";
 import {
   atTargetLabel,
+  blanksNote,
   curveChoiceLabel,
   curveChoices,
   dailyCapLabel,
@@ -11,7 +12,9 @@ import {
   examLocalFields,
   formatExamLong,
   formatExamShort,
+  formatSessionDay,
   formatSessionTime,
+  heavyPlanNote,
   formatStudyWindow,
   getErrorMessage,
   groupExams,
@@ -28,6 +31,7 @@ import {
   recallPercent,
   shortestOnTarget,
   stageLabel,
+  stagePillLabel,
   studyNowLabel,
   studyWindowFromTime,
   timeLeftLabel,
@@ -248,6 +252,41 @@ describe("study session labels", () => {
     );
     expect(nextSessionLabel({ next_session_at: null }, TORONTO)).toBeNull();
   });
+
+  it("names only the day for a session that opens on a later day", () => {
+    // A later day's session opens when that study day starts, which is no time to quote.
+    expect(formatSessionDay("2026-11-05T21:30:00Z", TORONTO)).toBe("at 4:30 PM");
+    expect(formatSessionDay("2026-11-06T09:00:00Z", TORONTO)).toBe("tomorrow");
+    expect(formatSessionDay("2026-11-13T09:00:00Z", TORONTO)).toBe("on Fri, Nov 13");
+    expect(formatSessionDay("2026-11-05T14:00:00Z", TORONTO)).toBe("now");
+    expect(nextSessionLabel({ next_session_at: "2026-11-06T09:00:00Z" }, TORONTO)).toBe(
+      "Next session opens tomorrow",
+    );
+  });
+});
+
+describe("card counts", () => {
+  it("explains a total that counts each cloze blank", () => {
+    expect(blanksNote({ total: 65, cards: 20 })).toBe(
+      "Each blank of a cloze or image occlusion card is reviewed on its own, so your 20 cards count as 65 here.",
+    );
+  });
+
+  it("says nothing when the two agree or the count is unknown", () => {
+    expect(blanksNote({ total: 20, cards: 20 })).toBeNull();
+    expect(blanksNote({ total: 20 })).toBeNull();
+    expect(blanksNote({ total: 0, cards: 0 })).toBeNull();
+  });
+});
+
+describe("stagePillLabel", () => {
+  it("keeps only the stages a student can act on", () => {
+    expect(stagePillLabel("exam-day")).toBe(stageLabel("exam-day"));
+    expect(stagePillLabel("done")).toBe(stageLabel("done"));
+    expect(stagePillLabel("learn")).toBeNull();
+    expect(stagePillLabel("strengthen")).toBeNull();
+    expect(stagePillLabel("lock-in")).toBeNull();
+  });
 });
 
 describe("exam instants", () => {
@@ -355,11 +394,40 @@ describe("trackSummary", () => {
     const summary = trackSummary(base);
     expect(summary.onTrack).toBe(true);
     expect(summary.headline).toBe("On track for 92%");
-    expect(summary.detail).toBe("The plan asks for about 25 minutes a day, 40 min on the busiest day.");
+    expect(summary.detail).toBe("The plan asks for about 25 min a day, 40 min on the busiest day.");
   });
 
-  it("confirms a daily limit that is enough", () => {
-    expect(trackSummary({ ...base, cap: 30 }).detail).toBe("30 min a day is enough for your 90% target.");
+  it("does not repeat the busiest day when every day is the same", () => {
+    expect(trackSummary({ ...base, peakMinutes: 25 }).detail).toBe("The plan asks for about 25 min a day.");
+  });
+
+  it("confirms a daily limit that holds the days down", () => {
+    expect(trackSummary({ ...base, cap: 30 }).detail).toBe("Your limit of 30 min a day is enough.");
+  });
+
+  it("says what the plan asks for when the limit is never reached", () => {
+    // "1 hr a day is enough" over days of 4 to 7 minutes told the student nothing.
+    expect(trackSummary({ ...base, cap: 60, typicalMinutes: 5, peakMinutes: 7 }).detail).toBe(
+      "The plan asks for about 5 min a day, 7 min on the busiest day.",
+    );
+  });
+
+  it("drops \"a day\" from a limit on a same-day exam", () => {
+    expect(
+      trackSummary({ ...base, cap: 30, typicalMinutes: 40, peakMinutes: 40, singleDay: true }).detail,
+    ).toBe("Your limit of 30 min is enough.");
+    expect(
+      trackSummary({ ...base, onTrack: false, projected: 0.5, cap: 10, singleDay: true }).detail,
+    ).toBe("10 min is not enough. Without a limit the plan needs about 25 min and reaches 92%.");
+    expect(dailyCapLabel(30, true)).toBe("30 min");
+    expect(dailyCapLabel(30)).toBe("30 min a day");
+    expect(dailyCapLabel(null, true)).toBe("No limit");
+  });
+
+  it("says nothing more is needed when the cards are already there", () => {
+    expect(trackSummary({ ...base, typicalMinutes: 0, peakMinutes: 0 }).detail).toBe(
+      "Your cards are already there. Nothing more is needed for now.",
+    );
   });
 
   it("says plainly when a limit falls short and what lifting it would do", () => {
@@ -367,29 +435,30 @@ describe("trackSummary", () => {
     expect(summary.onTrack).toBe(false);
     expect(summary.headline).toBe("Heading for 84%, below your 90% target");
     expect(summary.detail).toBe(
-      "20 min a day is not enough. Without a limit the plan needs about 25 minutes a day and reaches 92%.",
+      "20 min a day is not enough. Without a limit the plan needs about 25 min a day and reaches 92%.",
     );
   });
 
   it("adds days or fewer cards when no limit would still fall short", () => {
     const summary = trackSummary({ ...base, onTrack: false, projected: 0.7, cap: 20, uncapped: 0.82 });
     expect(summary.detail).toBe(
-      "20 min a day is not enough. Without a limit the plan needs about 25 minutes a day and reaches 82%. More days or fewer cards would close the rest.",
+      "20 min a day is not enough. Without a limit the plan needs about 25 min a day and reaches 82%. More days or fewer cards would close the rest.",
     );
   });
 
   it("drops \"a day\" and the busiest day when the exam is within one study day", () => {
     expect(trackSummary({ ...base, typicalMinutes: 3, peakMinutes: 3, singleDay: true }).detail).toBe(
-      "The plan asks for about 3 minutes before the exam.",
+      "The plan asks for about 3 min before the exam.",
     );
-    expect(neededMinutesText(1, false)).toBe("1 minute a day");
-    expect(neededMinutesText(3, true)).toBe("3 minutes");
+    expect(neededMinutesText(1, false)).toBe("1 min a day");
+    expect(neededMinutesText(3, true)).toBe("3 min");
+    expect(neededMinutesText(210, false)).toBe("3 hr 30 min a day");
   });
 
   it("does not blame a limit that changes nothing", () => {
     const summary = trackSummary({ ...base, onTrack: false, projected: 0.82, cap: 60, uncapped: 0.82 });
     expect(summary.detail).toBe(
-      "There is not enough time before the exam, even at about 25 minutes a day. More days or fewer cards would close the gap.",
+      "There is not enough time before the exam, even at about 25 min a day. More days or fewer cards would close the gap.",
     );
     expect(trackSummary({ ...base, onTrack: false, projected: 0.82, uncapped: 0.82 }).detail).toBe(
       summary.detail,
@@ -420,6 +489,9 @@ describe("day-by-day plan", () => {
   it("describes a day", () => {
     expect(planDayLabel(days[0])).toBe("30 min · 12 new · 60 reviews");
     expect(planDayLabel(days[1])).toBe("Rest day");
+    // Today's entry is what is left of today; the session may already be done.
+    expect(planDayLabel(days[1], true)).toBe("Nothing more today");
+    expect(planDayLabel(days[0], true)).toBe("30 min · 12 new · 60 reviews");
     expect(planDayLabel(days[2])).toBe("10 min · 20 reviews");
     expect(planDayLabel({ minutes: 0, new_cards: 0, reviews: 1 })).toBe("1 min · 1 review");
   });
@@ -475,5 +547,21 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage({ message: "Nope" }, "Fallback")).toBe("Nope");
     expect(getErrorMessage({ error: "  " }, "Fallback")).toBe("Fallback");
     expect(getErrorMessage(null, "Fallback")).toBe("Fallback");
+  });
+});
+
+describe("heavyPlanNote", () => {
+  it("stays quiet for an ordinary plan", () => {
+    expect(heavyPlanNote({ typicalMinutes: 25, peakMinutes: 40 })).toBeNull();
+    expect(heavyPlanNote({ typicalMinutes: 119, peakMinutes: 179 })).toBeNull();
+  });
+
+  it("says what a plan with no limit really asks for", () => {
+    expect(heavyPlanNote({ typicalMinutes: 181, peakMinutes: 285 })).toBe(
+      "This asks for about 3 hr 1 min a day, and 4 hr 45 min on the busiest day. A later date or fewer cards would lighten it.",
+    );
+    expect(heavyPlanNote({ typicalMinutes: 200, peakMinutes: 200, singleDay: true })).toBe(
+      "This asks for about 3 hr 20 min of study before the exam. Fewer cards would lighten it.",
+    );
   });
 });

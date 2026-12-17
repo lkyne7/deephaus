@@ -210,7 +210,13 @@ export function createSitting<C>() {
 // ---------------------------------------------------------------------------
 // What comes next
 
-export type FinishExam = { id: string; name: string; ready: number };
+export type FinishExam = {
+  id: string;
+  name: string;
+  ready: number;
+  /** The exam's own estimate for its ready cards, at the student's pace. */
+  minutes?: number;
+};
 
 export type FinishSession = {
   kind: "deck" | "exam" | "all";
@@ -255,7 +261,7 @@ export function lookOverAnswers<C>(
 
 export type FinishNext =
   | { kind: "deck"; id: string; title: string; cards: number }
-  | { kind: "exam"; id: string; title: string; cards: number }
+  | { kind: "exam"; id: string; title: string; cards: number; minutes?: number }
   /** Everything left, across decks and exams. */
   | { kind: "all"; cards: number }
   /** The session itself, stopped short. */
@@ -264,7 +270,7 @@ export type FinishNext =
 /** Something left to study today, in the order it is offered. */
 export type FinishLeft =
   | { kind: "deck"; id: string; title: string; cards: number }
-  | { kind: "exam"; id: string; title: string; cards: number };
+  | { kind: "exam"; id: string; title: string; cards: number; minutes?: number };
 
 /** Rows of what's left the page lists before folding the rest into one; fewer under the extras. */
 export const FINISH_LEFT_ROWS = 4;
@@ -335,7 +341,13 @@ export function finishPlan({
   const left: FinishLeft[] = [
     ...exams
       .filter((exam) => exam.ready > 0 && !(session.kind === "exam" && exam.id === session.id))
-      .map((exam) => ({ kind: "exam" as const, id: exam.id, title: exam.name, cards: exam.ready })),
+      .map((exam) => ({
+        kind: "exam" as const,
+        id: exam.id,
+        title: exam.name,
+        cards: exam.ready,
+        ...(exam.minutes != null && exam.minutes > 0 ? { minutes: exam.minutes } : {}),
+      })),
     ...open
       .filter((candidate) => candidate.waiting > 0)
       .sort((a, b) => b.due - a.due || b.new - a.new)
@@ -358,11 +370,11 @@ export function finishPlan({
   if (remaining > 0) {
     next = { kind: "resume", cards: remaining };
   } else if (session.kind === "exam") {
-    // An exam's session leads on to the day's regular cards as one session.
-    const regular = left.filter((entry) => entry.kind === "deck");
-    const cards = regular.reduce((sum, entry) => sum + entry.cards, 0);
-    const otherExam = left.find((entry) => entry.kind === "exam");
-    next = otherExam ?? (regular.length === 1 ? regular[0]! : cards > 0 ? { kind: "all", cards } : null);
+    // Another exam with a session ready leads on. Regular cards do not: they
+    // are often from the very decks the exam covers, and "Done for now" over
+    // a button to study the same deck again reads as a contradiction. They
+    // stay listed in `left` for anyone who wants them.
+    next = left.find((entry) => entry.kind === "exam") ?? null;
   } else {
     next = left[0] ?? null;
   }
@@ -501,6 +513,19 @@ export function finishEstimate(cards: number, short = true): string {
   return minutesText(Math.max(1, Math.round((cards * SECONDS_PER_CARD) / 60)), short);
 }
 
+/**
+ * How long what's next should take. An exam brings its own estimate, worked
+ * out from the student's pace, so this page agrees with the exam's page.
+ */
+export function finishNextEstimate(
+  next: { cards: number; minutes?: number },
+  short = true,
+): string {
+  return next.minutes != null && next.minutes > 0
+    ? minutesText(Math.max(1, Math.round(next.minutes)), short)
+    : finishEstimate(next.cards, short);
+}
+
 /** Time spent, for a sentence: "7 minutes", "under a minute". */
 export function finishDuration(ms: number): string {
   const minutes = Math.round(ms / 60_000);
@@ -551,8 +576,18 @@ export function finishCopy({
   name: string;
   streak?: number;
   formatTime: FormatTime;
-  exam?: { daysLeft: number | null; nextAt: string | null } | null;
+  exam?: {
+    daysLeft: number | null;
+    nextAt: string | null;
+    /** The exam's date has passed, or it is archived: it has no sessions. */
+    over?: "completed" | "archived" | null;
+    /** No cards match what the exam covers. */
+    noCards?: boolean;
+    /** Says when the next session opens ("at 4:30 PM", "tomorrow"); else `formatTime`. */
+    formatSession?: FormatTime;
+  } | null;
 }): FinishCopy {
+  const nextSession = (at: string) => `Your next session opens ${(exam?.formatSession ?? formatTime)(at)}.`;
   const did = didLine(summary);
   switch (plan.state) {
     case "short":
@@ -565,11 +600,26 @@ export function finishCopy({
       };
     case "empty":
       if (session.kind === "exam") {
+        if (exam?.over) {
+          return {
+            title: "No session to study",
+            subtitle:
+              exam.over === "archived"
+                ? "This exam is archived, so it has no sessions."
+                : "This exam's date has passed, so it has no more sessions.",
+          };
+        }
+        if (exam?.noCards) {
+          return {
+            title: "No cards in this exam yet",
+            subtitle: "Cards added to the decks, sources or tags it covers join the exam.",
+          };
+        }
         return {
-          title: "Nothing to study yet",
+          title: "Nothing to study right now",
           subtitle: exam?.nextAt
-            ? `Your next pass is ${formatTime(exam.nextAt)}.`
-            : "Nothing more is worth studying for this exam right now.",
+            ? nextSession(exam.nextAt)
+            : "Your cards are where the plan wants them for now.",
         };
       }
       return {
@@ -597,7 +647,7 @@ export function finishCopy({
           : exam.daysLeft <= 0
             ? `${name} is today.`
             : `${name} is ${exam.daysLeft === 1 ? "tomorrow" : `in ${exam.daysLeft} days`}.`;
-      const nextPass = exam?.nextAt ? `Your next pass is ${formatTime(exam.nextAt)}.` : "";
+      const nextPass = exam?.nextAt ? nextSession(exam.nextAt) : "";
       return {
         title: "Done for now",
         subtitle: [`${cardCount(summary.cards)} in ${finishDuration(summary.ms)}.`, when, nextPass]

@@ -25,6 +25,17 @@ export function cardsLabel(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? "card" : "cards"}`;
 }
 
+/**
+ * An exam counts each blank of a cloze or occlusion card on its own, because
+ * each is reviewed on its own, so its total can be higher than the number of
+ * cards the Decks page shows. One line says so; null when the two agree.
+ */
+export function blanksNote(snapshot: Pick<ExamSnapshotDto, "total" | "cards">): string | null {
+  const cards = snapshot.cards;
+  if (typeof cards !== "number" || cards <= 0 || cards >= snapshot.total) return null;
+  return `Each blank of a cloze or image occlusion card is reviewed on its own, so your ${cardsLabel(cards)} count as ${snapshot.total.toLocaleString()} here.`;
+}
+
 export function minutesLabel(minutes: number): string {
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
@@ -32,8 +43,8 @@ export function minutesLabel(minutes: number): string {
   return rest === 0 ? `${hours} hr` : `${hours} hr ${rest} min`;
 }
 
-export function dailyCapLabel(cap: number | null): string {
-  return cap === null ? "No limit" : `${minutesLabel(cap)} a day`;
+export function dailyCapLabel(cap: number | null, singleDay = false): string {
+  return cap === null ? "No limit" : neededMinutesText(cap, singleDay);
 }
 
 /** A typed daily limit, or null when the field is empty or not a number. */
@@ -60,6 +71,15 @@ export const STAGE_LABELS: Record<ExamStageName, string> = {
 
 export function stageLabel(stage: ExamStageName): string {
   return STAGE_LABELS[stage] ?? "Learn";
+}
+
+/**
+ * The stage worth a pill on the exam's page: only the ones that say something
+ * a student can act on. Learn, Strengthen and Lock in are the planner's own
+ * words for what it is doing and mean nothing without an explanation.
+ */
+export function stagePillLabel(stage: ExamStageName): string | null {
+  return stage === "exam-day" || stage === "done" ? STAGE_LABELS[stage] : null;
 }
 
 /* ----------------------------------------------------------------- grouping */
@@ -265,18 +285,35 @@ export function formatSessionTime(iso: string, format: ClockFormat = {}): string
   return `${day} at ${time}`;
 }
 
+/**
+ * When the next session opens, as a student needs it: a time when it is later
+ * today, only the day otherwise. A session on a later day opens when that
+ * study day starts (4 AM by default), which is not a time to quote at anyone.
+ */
+export function formatSessionDay(iso: string, format: ClockFormat = {}): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = format.now ?? new Date();
+  if (date.getTime() <= now.getTime()) return "now";
+  const zone = format.viewerTimeZone ?? browserTimeZone();
+  const days = zonedDayNumber(date, zone) - zonedDayNumber(now, zone);
+  if (days <= 0) return `at ${safeFormat(date, { hour: "numeric", minute: "2-digit" }, zone, format.locale)}`;
+  if (days === 1) return "tomorrow";
+  return `on ${safeFormat(date, { weekday: "short", month: "short", day: "numeric" }, zone, format.locale)}`;
+}
+
 /** "24 cards · 8 min", the size of the session that is ready now. */
 export function studyNowLabel(exam: Pick<ExamSummaryDto, "ready_now" | "minutes_now">): string {
   return `${cardsLabel(exam.ready_now)} · ${minutesLabel(Math.max(1, exam.minutes_now))}`;
 }
 
-/** "Next session opens at 4:30 PM", or null when nothing more is planned. */
+/** "Next session opens at 4:30 PM" or "…opens tomorrow"; null when nothing more is planned. */
 export function nextSessionLabel(
   exam: Pick<ExamSummaryDto, "next_session_at">,
   format: ClockFormat = {},
 ): string | null {
   if (!exam.next_session_at) return null;
-  const when = formatSessionTime(exam.next_session_at, format);
+  const when = formatSessionDay(exam.next_session_at, format);
   return when ? `Next session opens ${when}` : null;
 }
 
@@ -423,22 +460,25 @@ export function shortestOnTarget(choices: readonly CurveChoice[]): CurveChoice |
 }
 
 /** "20 min a day → 84%". */
-export function curveChoiceLabel(choice: Pick<CurveChoice, "minutes" | "recall">): string {
-  return `${dailyCapLabel(choice.minutes)} → ${percentLabel(choice.recall)}`;
+export function curveChoiceLabel(
+  choice: Pick<CurveChoice, "minutes" | "recall">,
+  singleDay = false,
+): string {
+  return `${dailyCapLabel(choice.minutes, singleDay)} → ${percentLabel(choice.recall)}`;
 }
 
 export type TrackSummary = { onTrack: boolean; headline: string; detail: string };
+
+/** "25 min a day", or "25 min" when the exam is within one study day. */
+export function neededMinutesText(minutes: number, singleDay: boolean): string {
+  const amount = minutesLabel(minutes);
+  return singleDay ? amount : `${amount} a day`;
+}
 
 /**
  * Where the plan is heading in plain words, and what would close the gap
  * when it falls short: more minutes, more days or fewer cards.
  */
-/** "25 minutes a day", or "25 minutes" when the exam is within one study day. */
-export function neededMinutesText(minutes: number, singleDay: boolean): string {
-  const amount = `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
-  return singleDay ? amount : `${amount} a day`;
-}
-
 export function trackSummary(input: {
   onTrack: boolean;
   projected: number;
@@ -454,20 +494,27 @@ export function trackSummary(input: {
   const projected = recallPercent(input.projected) ?? 0;
   const target = recallPercent(input.target) ?? 0;
   const uncapped = recallPercent(input.uncapped);
-  const typical = neededMinutesText(input.typicalMinutes, input.singleDay ?? false);
+  const singleDay = input.singleDay ?? false;
+  const typical = neededMinutesText(input.typicalMinutes, singleDay);
+  const limit = input.cap === null ? "" : `${neededMinutesText(input.cap, singleDay)}`;
 
   if (input.onTrack) {
+    // The time the plan asks for is what a student wants to know. A limit is
+    // only worth mentioning when it is what holds the days down.
+    const limited = input.cap !== null && input.cap < input.peakMinutes;
     return {
       onTrack: true,
       headline: `On track for ${projected}%`,
       detail:
-        input.cap !== null
-          ? `${minutesLabel(input.cap)} a day is enough for your ${target}% target.`
-          : input.typicalMinutes > 0
-            ? input.singleDay
+        input.typicalMinutes <= 0
+          ? "Your cards are already there. Nothing more is needed for now."
+          : limited
+            ? `Your limit of ${limit} is enough.`
+            : singleDay
               ? `The plan asks for about ${typical} before the exam.`
-              : `The plan asks for about ${typical}, ${minutesLabel(input.peakMinutes)} on the busiest day.`
-            : `Your cards are already at your ${target}% target.`,
+              : input.peakMinutes > input.typicalMinutes
+                ? `The plan asks for about ${typical}, ${minutesLabel(input.peakMinutes)} on the busiest day.`
+                : `The plan asks for about ${typical}.`,
     };
   }
 
@@ -479,8 +526,8 @@ export function trackSummary(input: {
       headline,
       detail:
         uncapped >= target
-          ? `${minutesLabel(input.cap)} a day is not enough. ${lifted}`
-          : `${minutesLabel(input.cap)} a day is not enough. ${lifted} More days or fewer cards would close the rest.`,
+          ? `${limit} is not enough. ${lifted}`
+          : `${limit} is not enough. ${lifted} More days or fewer cards would close the rest.`,
     };
   }
   return {
@@ -491,6 +538,23 @@ export function trackSummary(input: {
         ? `There is not enough time before the exam, even at about ${typical}. More days or fewer cards would close the gap.`
         : "There is not enough time before the exam. More days or fewer cards would close the gap.",
   };
+}
+
+/**
+ * A plan that reaches the target but asks for long days. With no daily limit
+ * almost any exam is "on track" on paper, so the cost has to be said out
+ * loud: two hours or more on a typical day, or three on the busiest.
+ */
+export function heavyPlanNote(input: {
+  typicalMinutes: number;
+  peakMinutes: number;
+  singleDay?: boolean;
+}): string | null {
+  if (input.typicalMinutes < 120 && input.peakMinutes < 180) return null;
+  if (input.singleDay) {
+    return `This asks for about ${minutesLabel(input.peakMinutes)} of study before the exam. Fewer cards would lighten it.`;
+  }
+  return `This asks for about ${minutesLabel(input.typicalMinutes)} a day, and ${minutesLabel(input.peakMinutes)} on the busiest day. A later date or fewer cards would lighten it.`;
 }
 
 /* ------------------------------------------------------------ day-by-day */
@@ -517,9 +581,16 @@ export function planTotals(days: readonly ExamPlanDayDto[]): PlanTotals {
   );
 }
 
-/** "25 min · 12 new · 40 reviews", or "Rest day". */
-export function planDayLabel(day: Pick<ExamPlanDayDto, "minutes" | "new_cards" | "reviews">): string {
-  if (day.reviews <= 0 && day.minutes <= 0) return "Rest day";
+/**
+ * "25 min · 12 new · 40 reviews", or "Rest day". Today's entry is what is
+ * left of today, so an empty one is "Nothing more today": the day's session
+ * may already be done.
+ */
+export function planDayLabel(
+  day: Pick<ExamPlanDayDto, "minutes" | "new_cards" | "reviews">,
+  today = false,
+): string {
+  if (day.reviews <= 0 && day.minutes <= 0) return today ? "Nothing more today" : "Rest day";
   return [
     minutesLabel(Math.max(1, day.minutes)),
     day.new_cards > 0 ? `${day.new_cards.toLocaleString()} new` : null,

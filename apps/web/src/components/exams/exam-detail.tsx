@@ -8,14 +8,16 @@ import { AnimatedModal } from "@/components/motion/animated-modal";
 import { ExamCurve } from "./exam-curve";
 import { ExamForm } from "./exam-form";
 import {
+  blanksNote,
   cardsLabel,
   curveChoices,
   formatExamLong,
+  heavyPlanNote,
   isCramExam,
   nextSessionLabel,
   percentLabel,
   recallPercent,
-  stageLabel,
+  stagePillLabel,
   studyNowLabel,
   timeLeftLabel,
   trackSummary,
@@ -28,12 +30,34 @@ import "./exams.css";
 import { deckHref } from "@/lib/decks/deck-link";
 
 type Busy = "archive" | "unarchive" | "suspend_cards" | "delete" | "cap" | "score";
-type Confirm = "archive" | "delete" | "suspend_cards";
+type Confirm = "delete" | "suspend_cards";
 
-export function ExamDetail({ examId }: { examId: string }) {
+export function ExamDetail({
+  examId,
+  editing = false,
+}: {
+  examId: string;
+  /** The page was opened at `?edit=1`: the edit form, with a link of its own. */
+  editing?: boolean;
+}) {
   const router = useRouter();
   const { data, error, isLoading, mutate: reload } = useExamDetail(examId);
-  const [editing, setEditing] = useState(false);
+  // Edit is part of the address, so Back leaves it and a refresh keeps it.
+  // Leaving goes back over our own step when there is one; a form opened
+  // from a link or a refresh has none, so it is replaced instead.
+  const openedEdit = useRef(false);
+  const openEdit = () => {
+    openedEdit.current = true;
+    router.push(`/exams/${examId}?edit=1`);
+  };
+  const closeEdit = () => {
+    if (openedEdit.current) {
+      openedEdit.current = false;
+      router.back();
+    } else {
+      router.replace(`/exams/${examId}`);
+    }
+  };
   const [busy, setBusy] = useState<Busy | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -53,7 +77,14 @@ export function ExamDetail({ examId }: { examId: string }) {
   }
 
   if (editing && data) {
-    return <ExamForm exam={data.exam} onDone={() => setEditing(false)} />;
+    return (
+      <ExamForm
+        exam={data.exam}
+        // The decks' names are already here, so their chips need not wait for the picker's list.
+        deckNames={new Map(data.decks.flatMap((deck) => (deck.name ? [[deck.project_id, deck.name]] : [])))}
+        onDone={closeEdit}
+      />
+    );
   }
 
   return (
@@ -63,7 +94,11 @@ export function ExamDetail({ examId }: { examId: string }) {
       ) : !data ? (
         <div className="dh-empty">
           <h2>Couldn&apos;t load this exam</h2>
-          <p>{error instanceof Error ? error.message : "It may have been deleted."}</p>
+          <p>
+            {error instanceof Error && error.message !== "Exam not found"
+              ? error.message
+              : "This exam doesn't exist. It may have been deleted."}
+          </p>
           <div className="exam-dialog-actions">
             <Link href="/exams" className="btn btn-secondary btn-sm">
               Back to Exams
@@ -83,8 +118,9 @@ export function ExamDetail({ examId }: { examId: string }) {
             exam={data.exam}
             stage={data.snapshot.stage}
             busy={busy}
-            onEdit={() => setEditing(true)}
-            onArchive={() => setConfirm("archive")}
+            onEdit={openEdit}
+            // Archiving is undone with one click on Unarchive, so it does not ask first.
+            onArchive={() => void run("archive", () => runExamAction(examId, "archive"))}
             onUnarchive={() => void run("unarchive", () => runExamAction(examId, "unarchive"))}
             onDelete={() => setConfirm("delete")}
           />
@@ -100,15 +136,6 @@ export function ExamDetail({ examId }: { examId: string }) {
             onSuspend={() => setConfirm("suspend_cards")}
           />
 
-          {confirm === "archive" ? (
-            <ConfirmDialog
-              title="Archive this exam?"
-              body="It moves to Archived on the Exams page and stops asking for study. You can unarchive it at any time."
-              action="Archive"
-              onClose={() => setConfirm(null)}
-              onConfirm={() => void run("archive", () => runExamAction(examId, "archive"))}
-            />
-          ) : null}
           {confirm === "delete" ? (
             <ConfirmDialog
               title="Delete this exam?"
@@ -168,18 +195,19 @@ function ExamHeader({
 }) {
   const archived = exam.status === "archived";
   const active = exam.status === "active";
+  const stagePill = stagePillLabel(stage);
   return (
     <>
       <div className="dh-page-head exam-detail-head">
         <h1 className="dh-title">{exam.name}</h1>
         {archived ? (
           <span className="dh-pill dh-pill--outline">Archived</span>
-        ) : (
+        ) : stagePill ? (
           <span className={active ? "dh-pill dh-pill--accent" : "dh-pill"}>
             {active ? <span className="exam-dot" aria-hidden /> : null}
-            {stageLabel(stage)}
+            {stagePill}
           </span>
-        )}
+        ) : null}
         {active && isCramExam(exam.exam_at) ? <span className="dh-pill exam-pill--cram">Cram</span> : null}
         <span className="dh-spacer" />
         {archived ? (
@@ -193,7 +221,6 @@ function ExamHeader({
           disabled={busy !== null}
           onEdit={onEdit}
           onArchive={onArchive}
-          onUnarchive={onUnarchive}
           onDelete={onDelete}
         />
       </div>
@@ -214,14 +241,12 @@ function ExamMenu({
   disabled,
   onEdit,
   onArchive,
-  onUnarchive,
   onDelete,
 }: {
   archived: boolean;
   disabled: boolean;
   onEdit: () => void;
   onArchive: () => void;
-  onUnarchive: () => void;
   onDelete: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -263,11 +288,10 @@ function ExamMenu({
     };
   }, [open]);
 
+  // An archived exam has its own Unarchive button beside this menu.
   const items: Array<{ label: string; icon: string; danger?: boolean; run: () => void }> = [
     { label: "Edit", icon: "ri-pencil-line", run: onEdit },
-    archived
-      ? { label: "Unarchive", icon: "ri-inbox-unarchive-line", run: onUnarchive }
-      : { label: "Archive", icon: "ri-archive-line", run: onArchive },
+    ...(archived ? [] : [{ label: "Archive", icon: "ri-archive-line", run: onArchive }]),
     { label: "Delete", icon: "ri-delete-bin-line", danger: true, run: onDelete },
   ];
 
@@ -361,11 +385,12 @@ function ExamBody({
             onSuspend={onSuspend}
           />
         ) : null}
-        <DeckStanding decks={decks} target={exam.target_recall} />
+        <DeckStanding decks={decks} target={exam.target_recall} over />
       </>
     );
   }
 
+  const singleDay = plan.days.length <= 1;
   const track = trackSummary({
     onTrack: plan.on_track,
     projected: plan.projected.recall_at_exam,
@@ -374,7 +399,7 @@ function ExamBody({
     typicalMinutes: plan.needed.typical_minutes,
     peakMinutes: plan.needed.peak_minutes,
     uncapped: plan.curve.find((point) => point.minutes_per_day === null)?.recall_at_exam ?? null,
-    singleDay: plan.days.length <= 1,
+    singleDay,
   });
   const empty = snapshot.total === 0;
   const archived = exam.status === "archived";
@@ -400,10 +425,19 @@ function ExamBody({
         ? `On track for your ${target} target`
         : `Below your ${target} target`;
   const detailText = empty
-    ? "Cards added to what it covers join the exam."
+    ? "Cards added to the decks, sources or tags it covers join the exam."
     : archived
       ? "Unarchive it to plan and study for it again."
       : track.detail;
+  const heavy =
+    !empty && !archived && track.onTrack && exam.daily_minutes_cap === null
+      ? heavyPlanNote({
+          typicalMinutes: plan.needed.typical_minutes,
+          peakMinutes: plan.needed.peak_minutes,
+          singleDay,
+        })
+      : null;
+  const blanks = blanksNote(snapshot);
 
   return (
     <>
@@ -425,18 +459,25 @@ function ExamBody({
           <div className="exam-hero__copy">
             <div className="exam-hero__headline">{headline}</div>
             <div className="exam-muted">{detailText}</div>
+            {/* The headline already names the target of a planned exam. */}
             <div className="exam-muted exam-hero__target">
-              Target {target}
               {!archived && !empty ? (
                 <span title="What you would recall if you sat the exam this minute">
-                  {" "}
-                  · {percentLabel(snapshot.recall_now)} if the exam were now
+                  {percentLabel(snapshot.recall_now)} if the exam were now
                 </span>
-              ) : null}
+              ) : (
+                <>Target {target}</>
+              )}
             </div>
           </div>
         </div>
-        {active ? (
+        {heavy ? (
+          <div className="dh-note exam-hero__note" role="status">
+            <i className="ri-time-line" aria-hidden />
+            <span>{heavy}</span>
+          </div>
+        ) : null}
+        {active && !empty ? (
           <div className="exam-hero__today" aria-label="Study session">
             <div className="exam-session__text">
               <div className="exam-session__title">
@@ -462,9 +503,14 @@ function ExamBody({
       <section className="dh-surface exam-stats" aria-label="Where the cards stand">
         <Stat value={snapshot.total.toLocaleString()} label="Cards" />
         <Stat value={snapshot.locked_in.toLocaleString()} label="At target" />
-        <Stat value={snapshot.at_risk.toLocaleString()} label="At risk" />
+        <Stat
+          value={snapshot.at_risk.toLocaleString()}
+          label="Need review"
+          title="Studied cards that would slip below your target without another review before the exam"
+        />
         <Stat value={snapshot.unseen.toLocaleString()} label="Not yet seen" />
       </section>
+      {blanks ? <p className="exam-field-hint exam-stats__note">{blanks}</p> : null}
 
       {active && !empty ? (
         <>
@@ -472,8 +518,8 @@ function ExamBody({
           {flatCurve && !showCurve ? (
             <section className="dh-surface exam-panel exam-curve-flat">
               <p>
-                Any daily time reaches {recallPercent(choices[0].recall)}%, so the plan needs no
-                limit.
+                Any {singleDay ? "time limit" : "daily time"} reaches{" "}
+                {recallPercent(choices[0].recall)}%, so the plan needs no limit.
               </p>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowCurve(true)}>
                 Set a daily limit
@@ -484,6 +530,7 @@ function ExamBody({
               <ExamCurve
                 choices={choices}
                 target={exam.target_recall}
+                singleDay={singleDay}
                 onSelect={onSelectCap}
                 disabled={busy !== null}
                 dimmed={busy === "cap"}
@@ -510,9 +557,9 @@ function HeroNumber({ value, label, title }: { value: string; label: string; tit
   );
 }
 
-function Stat({ value, label }: { value: string; label: string }) {
+function Stat({ value, label, title }: { value: string; label: string; title?: string }) {
   return (
-    <div>
+    <div title={title}>
       <b>{value}</b>
       <span>{label}</span>
     </div>
@@ -520,9 +567,24 @@ function Stat({ value, label }: { value: string; label: string }) {
 }
 
 /** Per-deck standing, weakest deck first (the order the planner returns). */
-function DeckStanding({ decks, target }: { decks: ExamDeckBreakdownDto[]; target: number }) {
+/**
+ * The recall column is where each deck would be on exam day with no more
+ * study, which is far below the plan's own figure at the top of the page
+ * while cards are unseen. It says so, so the two numbers don't read as a
+ * contradiction. Once the exam is over there is only one figure.
+ */
+function DeckStanding({
+  decks,
+  target,
+  over = false,
+}: {
+  decks: ExamDeckBreakdownDto[];
+  target: number;
+  over?: boolean;
+}) {
   const keyId = useId();
   if (decks.length === 0) return null;
+  const recallHeading = over ? "Recall at the exam" : "If you stopped now";
   return (
     <>
       <h2 className="dh-section-label">Where you stand</h2>
@@ -534,9 +596,9 @@ function DeckStanding({ decks, target }: { decks: ExamDeckBreakdownDto[]; target
       >
         <div className="exam-deck exam-deck--head" role="row">
           <span role="columnheader">Deck</span>
-          <span role="columnheader">Recall at the exam</span>
+          <span role="columnheader">{recallHeading}</span>
           <span role="columnheader">Not yet seen</span>
-          <span role="columnheader">At risk</span>
+          <span role="columnheader">Need review</span>
         </div>
         {decks.map((deck) => {
           const recall = recallPercent(deck.recall_at_exam) ?? 0;
@@ -569,9 +631,11 @@ function DeckStanding({ decks, target }: { decks: ExamDeckBreakdownDto[]; target
         })}
       </section>
       <p id={keyId} className="exam-field-hint exam-decks__key">
-        Recall at the exam is the share of a deck you&apos;re expected to remember on the day. At risk
-        counts studied cards heading below your {percentLabel(target)} target; cards not yet seen
-        are counted on their own.
+        {over
+          ? "Recall at the exam is the share of each deck your cards predicted you would remember when the exam began."
+          : "If you stopped now is the share of each deck you would remember on exam day with no more study; following the plan raises it."}{" "}
+        Need review counts studied cards that would slip below your {percentLabel(target)} target
+        without another review. Cards not yet seen are counted on their own.
       </p>
     </>
   );
