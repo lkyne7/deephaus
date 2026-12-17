@@ -1,5 +1,7 @@
 "use client";
 
+import { SettingsSelect } from "@/components/settings/settings-select";
+import { StudyPlaybackSection } from "@/components/settings/study-playback-section";
 import { parseEasyDays, type EasyDays, type ReviewOrderSettings } from "@deephaus/shared";
 import { EasyDaysSettings } from "@/components/easy-days-settings";
 import { ReviewOrderFields } from "@/components/review-order-fields";
@@ -13,6 +15,11 @@ function formatRolloverHour(hour: number): string {
   const h12 = hour % 12 === 0 ? 12 : hour % 12;
   return `${h12}:00 ${hour < 12 ? "AM" : "PM"}`;
 }
+
+const DAY_START_OPTIONS = Array.from({ length: 24 }, (_, hour) => ({
+  value: String(hour),
+  label: hour === 0 ? "Midnight" : formatRolloverHour(hour),
+}));
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString("en-US", {
@@ -152,21 +159,14 @@ export function StudySection({ study, onStudyUpdated }: Props) {
           <label className="dhs-row__main" htmlFor="settings-global-day-start">
             Next day starts at
           </label>
-          <select
+          <SettingsSelect
             id="settings-global-day-start"
-            className="input dhs-select"
-            value={settings.dayStartHour}
+            size="sm"
+            value={String(settings.dayStartHour)}
             disabled={saving}
-            onChange={(e) =>
-              setSettings((current) => ({ ...current!, dayStartHour: Number(e.target.value) }))
-            }
-          >
-            {Array.from({ length: 24 }, (_, hour) => (
-              <option key={hour} value={hour}>
-                {hour === 0 ? "Midnight" : formatRolloverHour(hour)}
-              </option>
-            ))}
-          </select>
+            options={DAY_START_OPTIONS}
+            onChange={(value) => setSettings((current) => ({ ...current!, dayStartHour: Number(value) }))}
+          />
         </div>
         <p className="dhs-help">
           Reviews before this hour count toward the previous day, and new-card limits reset at this
@@ -194,6 +194,8 @@ export function StudySection({ study, onStudyUpdated }: Props) {
         disabled={saving}
         onChange={(easyDays) => setSettings((current) => ({ ...current!, easyDays }))}
       />
+
+      <StudyPlaybackSection />
 
       <section className="dhs-sec">
         <h2>Adaptive learning</h2>

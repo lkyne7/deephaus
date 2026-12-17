@@ -1,5 +1,5 @@
 import type { DashboardStats } from "@deephaus/api-client";
-import type { Project } from "@deephaus/shared";
+import type { Project, TargetExam } from "@deephaus/shared";
 import * as DocumentPicker from "expo-document-picker";
 import { router, useFocusEffect, type Href } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +14,7 @@ import { classifyChatInput } from "@/lib/create-chat";
 import { createInputLabel, truncateTitle } from "@/lib/create-input";
 import {
   DEFAULT_CREATE_OPTIONS,
+  createOptionsFromNewDeckSettings,
   loadCreateOptions,
   saveCreateOptions,
   type CreateOptions,
@@ -51,13 +52,47 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [options, setOptions] = useState<CreateOptions>(DEFAULT_CREATE_OPTIONS);
+  // The exam in Settings, for the Exam menu's "From Settings"; undefined
+  // until it loads (or offline).
+  const [accountExam, setAccountExam] = useState<TargetExam | null | undefined>(undefined);
+  const optionsTouched = useRef(false);
   const [namingDeck, setNamingDeck] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [focused, setFocused] = useState(false);
 
+  // Start from this device's last choice, then the account's new deck
+  // defaults once they first load, if it has some. Offline (or with none)
+  // the device's choice stays. A change made meanwhile wins.
+  const storedOptions = useRef<Promise<CreateOptions> | null>(null);
+  const defaultsApplied = useRef(false);
   useEffect(() => {
-    void loadCreateOptions().then(setOptions);
+    storedOptions.current = loadCreateOptions().then((value) => {
+      if (!optionsTouched.current) setOptions(value);
+      return value;
+    });
   }, []);
+  // Each visit also refreshes the exam in Settings, which the Exam menu
+  // names, in case it was just changed there.
+  const loadPreferences = useCallback(
+    () =>
+      api
+        .getGenerationPreferences()
+        .then(async (preferences) => {
+          setAccountExam(preferences.targetExam);
+          if (defaultsApplied.current) return;
+          defaultsApplied.current = true;
+          const base = (await storedOptions.current) ?? DEFAULT_CREATE_OPTIONS;
+          if (optionsTouched.current || !preferences.newDeckSettings) return;
+          setOptions(createOptionsFromNewDeckSettings(preferences.newDeckSettings, base));
+        })
+        .catch(() => undefined),
+    [],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      void loadPreferences();
+    }, [loadPreferences]),
+  );
 
   // The deck menu follows decks made, renamed or studied elsewhere, on this
   // device or another while the page stays open. A failed load keeps the
@@ -90,6 +125,7 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
   const requireConnection = useRequireConnection("Making a new deck needs a connection.");
 
   const updateOptions = useCallback((next: CreateOptions) => {
+    optionsTouched.current = true;
     setOptions(next);
     saveCreateOptions(next);
   }, []);
@@ -220,7 +256,7 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
     deckLabel: deck?.title ?? "New deck",
     deckEntries,
     onOptions: () => setOptionsOpen(true),
-    cardOptions: { value: options, onChange: updateOptions },
+    cardOptions: { value: options, onChange: updateOptions, accountExam },
     canSend,
   };
 
@@ -243,6 +279,7 @@ export function useCreateComposer({ base }: { base: "/home" | "/create" }) {
         onClose={() => setOptionsOpen(false)}
         options={options}
         onChange={updateOptions}
+        accountExam={accountExam}
       />
     </>
   );

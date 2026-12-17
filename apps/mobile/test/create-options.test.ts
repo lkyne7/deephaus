@@ -63,3 +63,107 @@ describe("parseCreateOptions clozeHints", () => {
     expect(parseCreateOptions(JSON.stringify({ clozeHints: "yes" })).clozeHints).toBe(true);
   });
 });
+
+const {
+  accountExamLabel,
+  createOptionsFromNewDeckSettings,
+  examChoiceLabel,
+  newDeckDefaultsSummary,
+  newDeckSettingsFromOptions,
+} = await import("../lib/create-options");
+const { newDeckSettingsFrom } = await import("@deephaus/shared");
+
+describe("Exam in Create", () => {
+  it("follows Settings by default and is remembered when chosen", () => {
+    expect(DEFAULT_CREATE_OPTIONS.targetExam).toBeNull();
+    expect(parseCreateOptions(JSON.stringify({ targetExam: "nclex" })).targetExam).toBe("nclex");
+    expect(parseCreateOptions(JSON.stringify({ targetExam: "bar_exam" })).targetExam).toBeNull();
+  });
+
+  it("is sent only when chosen, so a deck's own exam is never cleared", () => {
+    expect(generationSettings(DEFAULT_CREATE_OPTIONS)).not.toHaveProperty("targetExam");
+    expect(generationSettings({ ...DEFAULT_CREATE_OPTIONS, targetExam: "ukmla" })).toMatchObject({
+      targetExam: "ukmla",
+    });
+  });
+
+  it("names the exam in Settings, None, or From Settings while unknown", () => {
+    expect(accountExamLabel("usmle_step1")).toBe("USMLE Step 1");
+    expect(accountExamLabel(null)).toBe("None");
+    expect(accountExamLabel(undefined)).toBeUndefined();
+    expect(examChoiceLabel(null, "pance")).toBe("PANCE");
+    expect(examChoiceLabel(null, undefined)).toBe("From Settings");
+    expect(examChoiceLabel("naplex", "pance")).toBe("NAPLEX");
+  });
+});
+
+describe("New deck defaults", () => {
+  const saved = newDeckSettingsFrom({
+    cardTypes: ["basic", "cloze"],
+    detailLevel: "high",
+    extraDetail: true,
+    qualityLevel: "high",
+    focusPreset: "application",
+    autoTags: false,
+    clozeHints: true,
+    clozeOneByOne: true,
+    autoImageOcclusion: true,
+  });
+
+  it("become composer options, keeping the composer's exam", () => {
+    const options = createOptionsFromNewDeckSettings(saved, { ...DEFAULT_CREATE_OPTIONS, targetExam: "mccqe" });
+    expect(options).toEqual({
+      detailLevel: "extra",
+      qualityLevel: "high",
+      cardType: "both",
+      focusPreset: saved.focusPreset,
+      autoTags: false,
+      clozeHints: true,
+      clozeOneByOne: true,
+      targetExam: "mccqe",
+    });
+  });
+
+  it("map single card types and keep the composer's choice when there are no text cards", () => {
+    expect(createOptionsFromNewDeckSettings({ ...saved, cardTypes: ["cloze"] }).cardType).toBe("cloze");
+    expect(createOptionsFromNewDeckSettings({ ...saved, cardTypes: ["basic"] }).cardType).toBe("basic");
+    expect(
+      createOptionsFromNewDeckSettings({ ...saved, cardTypes: [] }, { ...DEFAULT_CREATE_OPTIONS, cardType: "cloze" })
+        .cardType,
+    ).toBe("cloze");
+  });
+
+  it("round-trip through the composer options, keeping image occlusion", () => {
+    const options = createOptionsFromNewDeckSettings(saved);
+    expect(newDeckSettingsFromOptions(options, saved)).toEqual(saved);
+    const changed = newDeckSettingsFromOptions({ ...options, cardType: "basic", detailLevel: "low" }, saved);
+    expect(changed).toMatchObject({
+      cardTypes: ["basic"],
+      detailLevel: "low",
+      extraDetail: false,
+      autoImageOcclusion: true,
+    });
+  });
+
+  it("keep image-occlusion-only card types until the card type changes", () => {
+    const occlusionOnly = { ...saved, cardTypes: [] };
+    const options = createOptionsFromNewDeckSettings(occlusionOnly);
+    expect(newDeckSettingsFromOptions({ ...options, autoTags: true }, occlusionOnly).cardTypes).toEqual([]);
+    expect(newDeckSettingsFromOptions({ ...options, cardType: "cloze" }, occlusionOnly).cardTypes).toEqual(["cloze"]);
+  });
+
+  it("start from nothing with plain card types and no image occlusion", () => {
+    expect(newDeckSettingsFromOptions(DEFAULT_CREATE_OPTIONS, null)).toMatchObject({
+      cardTypes: ["basic"],
+      autoImageOcclusion: false,
+      detailLevel: "medium",
+      extraDetail: false,
+      qualityLevel: "medium",
+    });
+  });
+
+  it("are summed up for the Settings row", () => {
+    expect(newDeckDefaultsSummary(null)).toBe("Not set");
+    expect(newDeckDefaultsSummary(saved)).toBe("High effort, Both");
+  });
+});

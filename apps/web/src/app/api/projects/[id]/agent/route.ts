@@ -15,7 +15,8 @@ import {
   generateCardImage,
   writeCards,
 } from "@deephaus/llm";
-import { detailChoice, parseGenerationSettings, resolveTtsVoice } from "@deephaus/shared";
+import { detailChoice, parseGenerationSettings, resolveTtsVoice, withLearner } from "@deephaus/shared";
+import { loadGenerationPreferences } from "@/lib/generation-preferences/service";
 import { withApiTiming } from "@/lib/perf/with-api-timing";
 import { requireUser } from "@/lib/auth";
 import {
@@ -192,7 +193,8 @@ export const POST = withApiTiming(async function POST(
   let settings: ReturnType<typeof parseGenerationSettings>;
   let snapshot;
   try {
-    settings = parseGenerationSettings(deck.settings ?? {});
+    // The learner's exam and region from Settings, unless the deck names its own exam.
+    settings = withLearner(parseGenerationSettings(deck.settings ?? {}), await loadGenerationPreferences(supabase, userId));
     snapshot = await loadDeckSnapshot(
       supabase,
       {

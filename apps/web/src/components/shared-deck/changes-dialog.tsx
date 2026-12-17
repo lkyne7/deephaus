@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { AnimatedModal } from "@/components/motion/animated-modal";
+import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
 import {
   fetchJson,
   sendSuggestion,
@@ -13,6 +14,8 @@ import {
 } from "@/lib/community/shared-client";
 import { CardChange, cardQuestion } from "./card-change";
 import "./shared-deck.css";
+
+const SUGGESTION_KIND_OPTIONS = Object.entries(SUGGESTION_KIND_LABELS).map(([value, label]) => ({ value, label }));
 
 type Draft = { include: boolean; kind: SuggestionKind; reason: string; source: string };
 
@@ -125,18 +128,15 @@ export function ChangesDialog({
                 />
                 <span className="dh-sd-change__title">{cardQuestion(edit.local)}</span>
                 {draft.include ? (
-                  <select
-                    className="dh-sd-select"
+                  <UntitledMenuSelect
+                    className="dh-sd-menu-select"
                     value={draft.kind}
-                    onChange={(e) => update(edit.source_card_id, { kind: e.target.value as SuggestionKind })}
+                    options={SUGGESTION_KIND_OPTIONS}
+                    onChange={(value) => update(edit.source_card_id, { kind: value as SuggestionKind })}
                     aria-label="Kind of change"
-                  >
-                    {Object.entries(SUGGESTION_KIND_LABELS).map(([value, text]) => (
-                      <option key={value} value={value}>
-                        {text}
-                      </option>
-                    ))}
-                  </select>
+                    align="end"
+                    menuWidth={220}
+                  />
                 ) : (
                   <span className="dh-sd-badge dh-sd-badge--mine">Stays your version</span>
                 )}

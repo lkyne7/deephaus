@@ -1,6 +1,6 @@
 "use server";
 
-import { goalHasDate, newCardsForMinutes, type OnboardingAnswers } from "@deephaus/shared";
+import { goalHasDate, newCardsForMinutes, targetExamSchema, type OnboardingAnswers } from "@deephaus/shared";
 import { formatAuthNetworkError } from "@/lib/auth-errors";
 import type { ProductTourOutcome } from "@/lib/onboarding/product-tour";
 import type { OnboardingPreferences } from "@/lib/onboarding/types";
@@ -35,6 +35,30 @@ async function applyDailyMinutes(
   }
 }
 
+/**
+ * The exam picked for the "An exam" goal becomes the account's exam in
+ * Settings → Card generation. Best effort, like the daily minutes.
+ */
+async function applyTargetExam(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  preferences: OnboardingPreferences,
+): Promise<void> {
+  const exam = preferences.goal === "exam" ? targetExamSchema.safeParse(preferences.targetExam).data : undefined;
+  if (!exam) return;
+  try {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return;
+    const { error } = await supabase
+      .from("user_study_settings")
+      .upsert({ user_id: user.id, target_exam: exam }, { onConflict: "user_id" });
+    if (error) console.error("[onboarding] exam not saved:", error.message);
+  } catch (err) {
+    console.error("[onboarding] exam not saved:", err instanceof Error ? err.message : err);
+  }
+}
+
 /** The answers as saved on the account: the same shape the phone saves. */
 export async function onboardingAnswersFor(preferences: OnboardingPreferences): Promise<OnboardingAnswers> {
   const examDate =
@@ -55,6 +79,7 @@ export async function completeOnboardingAction(
 
   try {
     await applyDailyMinutes(supabase, preferences.minutes);
+    await applyTargetExam(supabase, preferences);
     const answers = await onboardingAnswersFor(preferences);
     const { error } = await supabase.auth.updateUser({
       data: {

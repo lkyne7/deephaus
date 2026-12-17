@@ -477,6 +477,9 @@
   min-height: 58px;
 }
 
+.dh-sd-menu-select { flex-shrink: 0; }
+.dh-sd-menu-select .untitled-menu-select__trigger { height: 36px; min-width: 132px; }
+
 .dh-sd-input:focus,
 .dh-sd-select:focus,
 .dh-sd-textarea:focus {

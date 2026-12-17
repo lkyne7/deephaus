@@ -5,6 +5,7 @@ import { analytics } from "@/lib/analytics/client";
 import { fitDeckName } from "@/lib/projects/deck-name";
 import { consumeAutoSend } from "@/lib/create/auto-send";
 import { clearCreateHandoff, peekCreateHandoff } from "@/lib/create/handoff";
+import { useGenerationPreferences } from "@/lib/generation-preferences/client";
 import {
   choiceFromSettings,
   choiceSettingsPatch,
@@ -1203,6 +1204,26 @@ export function CreateDeckView({
     setAutoTags(choice.autoTags);
   }, []);
 
+  // The learner's exam, region and New deck defaults from Settings.
+  const { preferences: generationPreferences } = useGenerationPreferences();
+  /** Whether the choice was changed by hand since this page opened. */
+  const choiceTouchedRef = useRef(false);
+  // A new deck left untouched starts from the defaults once they arrive (the first visit
+  // in a browser has none cached).
+  const newDeckDefaults = generationPreferences?.newDeckSettings;
+  useEffect(() => {
+    if (!newDeckDefaults || initialDeckId || projectIdRef.current || choiceTouchedRef.current) return;
+    const defaults = choiceFromSettings(newDeckDefaults, DEFAULT_FOCUS_PRESET);
+    applyChoice({
+      ...defaults,
+      detailLevel: initialComposer?.detail ?? defaults.detailLevel,
+      focusPreset: initialComposer?.focus ?? defaults.focusPreset,
+      targetExam: null,
+      region: null,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newDeckDefaults]);
+
   /** The saved card settings are in place, so a message sent from Home can run with them. */
   const [choiceReady, setChoiceReady] = useState(false);
   // Storage is read after mount so the server and first client render agree.
@@ -1453,6 +1474,7 @@ export function CreateDeckView({
    * the next new deck.
    */
   const rememberChoice = useCallback((patch: Partial<GenerationChoice>) => {
+    choiceTouchedRef.current = true;
     const next = { ...currentChoiceRef.current, ...patch };
     const deckId = projectIdRef.current;
     if (!deckId) {
@@ -4118,11 +4140,7 @@ export function CreateDeckView({
       setTargetExam(value);
       rememberChoice({ targetExam: value });
     },
-    region,
-    onRegionChange: (value) => {
-      setRegion(value);
-      rememberChoice({ region: value });
-    },
+    settingsExam: generationPreferences?.targetExam ?? null,
     clozeHints,
     onClozeHintsChange: (value) => {
       setClozeHints(value);

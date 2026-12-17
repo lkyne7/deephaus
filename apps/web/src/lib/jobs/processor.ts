@@ -9,6 +9,7 @@ import {
   isTopicSource,
   detailChoice,
   parseGenerationSettings,
+  withLearner,
   qualityLevelSchema,
   topicQueryFromSource,
   type GeneratedCard,
@@ -41,6 +42,7 @@ import {
 import { drawCardStructures, structureStore } from "@/lib/structures/cards";
 import { createServiceClient } from "@/lib/supabase/server";
 import { loadGenerationStyle } from "@/lib/generation-style/service";
+import { loadGenerationPreferences } from "@/lib/generation-preferences/service";
 import type { SourceOcclusionRun } from "@/lib/jobs/source-occlusion";
 import { firstNewPosition, newCardPlace, type NewCardPlace } from "@/lib/cards/new-card-place";
 import { unfinishedSections } from "@/lib/jobs/continue-run";
@@ -579,8 +581,10 @@ export async function processGenerationJob(
       : null;
     cardLimit = terms?.cardLimit ?? MAX_CARDS_PER_JOB;
     usageLimited = terms?.usageLimited ?? false;
+    // The learner's exam and region from Settings, unless the deck names its own exam.
+    const preferences = await loadGenerationPreferences(supabase, project.user_id as string);
     const settings = {
-      ...storedSettings,
+      ...withLearner(storedSettings, preferences),
       qualityLevel: terms?.qualityLevel ?? storedSettings.qualityLevel,
     };
     chargeLevel = settings.qualityLevel;

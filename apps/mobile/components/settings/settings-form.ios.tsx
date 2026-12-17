@@ -29,7 +29,15 @@ import {
   tag,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { usageLimitReachedMessage, usageResetLabel, weekendWarriorDays } from "@deephaus/shared";
+import {
+  CARD_REGION_OPTIONS,
+  TARGET_EXAM_OPTIONS,
+  usageLimitReachedMessage,
+  usageResetLabel,
+  weekendWarriorDays,
+  type CardRegion,
+  type TargetExam,
+} from "@deephaus/shared";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useMemo, useState } from "react";
@@ -53,11 +61,18 @@ import {
   ADAPTIVE_GENERATION_FOOTNOTE,
   useAdaptiveGeneration,
 } from "@/components/settings/use-adaptive-generation";
+import { NewDeckDefaultsPanel } from "@/components/settings/new-deck-defaults-panel";
+import {
+  GENERATION_PREFERENCES_FOOTNOTE,
+  useGenerationPreferences,
+} from "@/components/settings/use-generation-preferences";
 import { FSRS_TARGET, type SettingsModel } from "@/components/settings/use-settings-model";
 import { Avatar } from "@/components/ui/avatar";
 import { NativeSheet } from "@/components/ui/native-sheet";
 import { UIText } from "@/components/ui/text";
+import { newDeckDefaultsSummary } from "@/lib/create-options";
 import { haptics } from "@/lib/haptics";
+import { useStudyAudioAutoplay } from "@/lib/study/audio-autoplay";
 import { CARD_FONT_OPTIONS, setCardFont } from "@/lib/study/card-font";
 import {
   controllerSupported,
@@ -83,7 +98,18 @@ const LEGAL_LINKS = [
   { label: "Terms of use", url: "https://www.deephaus.ai/terms" },
 ] as const;
 
-type SheetKey = "profile" | "easyDays" | "plans" | "university" | "delete" | "controller";
+type SheetKey =
+  | "profile"
+  | "easyDays"
+  | "plans"
+  | "university"
+  | "delete"
+  | "controller"
+  | "newDeckDefaults";
+
+/** Picker tags for "no exam" and "follow the source", which are null when saved. */
+const NO_EXAM = "none";
+const SAME_AS_SOURCE = "source";
 
 function sentenceCase(value: string) {
   return `${value.slice(0, 1).toUpperCase()}${value.slice(1)}`;
@@ -114,9 +140,9 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
   const controller = useControllerSettings();
   const controllerNames = useConnectedControllers();
   const adaptiveGeneration = useAdaptiveGeneration();
+  const generation = useGenerationPreferences();
+  const [audioAutoplay, setAudioAutoplay] = useStudyAudioAutoplay();
   const {
-    stats,
-    loading,
     name,
     email,
     user,
@@ -138,7 +164,6 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
     studyDefaultsLocked,
     studyDefaultsNotice,
     fsrsSaveError,
-    totalCards,
     fsrsLogCount,
     fsrsProgress,
     optimizerReady,
@@ -223,214 +248,6 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
                   }),
                 )
               : null}
-          </Section>
-
-          {loading ? (
-            <Section modifiers={row}>
-              <ProgressView />
-            </Section>
-          ) : stats ? (
-            <Section title="Overview" modifiers={row}>
-              {labeled("Total cards", totalCards.toLocaleString())}
-              {labeled(
-                "Current streak",
-                `${stats.streak} ${stats.streak === 1 ? "day" : "days"}`,
-              )}
-              {labeled("Reviews today", stats.reviewed_today.toLocaleString())}
-              {labeled(
-                "30-day retention",
-                stats.retention_pct != null
-                  ? `${Math.round(stats.retention_pct * 100)}%`
-                  : "None yet",
-              )}
-            </Section>
-          ) : null}
-
-          <Section title="Appearance" modifiers={row}>
-            <Picker
-              label="Theme"
-              selection={preference}
-              onSelectionChange={(next: ThemePreference) => {
-                haptics.selection();
-                setPreference(next);
-              }}
-              modifiers={[pickerStyle("menu"), tint(colors.fgTertiary)]}
-            >
-              {THEME_OPTIONS.map((option) => (
-                <Text key={option.value} modifiers={[tag(option.value)]}>
-                  {option.label}
-                </Text>
-              ))}
-            </Picker>
-            <Picker
-              label="Card font"
-              selection={cardFont}
-              onSelectionChange={(next: typeof cardFont) => {
-                haptics.selection();
-                setCardFont(next);
-              }}
-              modifiers={[pickerStyle("menu"), tint(colors.fgTertiary)]}
-            >
-              {CARD_FONT_OPTIONS.map((option) => (
-                <Text key={option.value} modifiers={[tag(option.value)]}>
-                  {option.label}
-                </Text>
-              ))}
-            </Picker>
-            <RNHostView matchContents={{ vertical: true }}>
-              <View>
-                <CardFontSample cardFont={cardFont} />
-              </View>
-            </RNHostView>
-          </Section>
-
-          <Section
-            title="Study defaults"
-            modifiers={row}
-            footer={
-              <Text modifiers={footnote}>
-                For new decks and decks that inherit global settings. Reviews before the day start
-                count toward the previous study day.
-              </Text>
-            }
-          >
-            {studyDefaultsNotice ? <Text modifiers={muted}>{studyDefaultsNotice}</Text> : null}
-            <RetentionSliderRow
-              value={retentionPct}
-              onChange={setRetentionPct}
-              locked={studyDefaultsLocked}
-            />
-            <NumberFieldRow
-              label="New cards per day"
-              value={newCardsPerDay}
-              max={NEW_CARDS_PER_DAY_MAX}
-              placeholder="10"
-              locked={studyDefaultsLocked}
-              onChange={(next) => {
-                if (next != null) setNewCardsPerDay(next);
-              }}
-            />
-            <Picker
-              label="Day starts at"
-              selection={dayStartHour}
-              onSelectionChange={(hour: number) => setDayStartHour(hour)}
-              modifiers={[
-                pickerStyle("menu"),
-                tint(colors.fgTertiary),
-                disabled(studyDefaultsLocked),
-              ]}
-            >
-              {HOURS.map((hour) => (
-                <Text key={hour} modifiers={[tag(hour)]}>
-                  {hourLabel(hour)}
-                </Text>
-              ))}
-            </Picker>
-            {navRow("Easy days", easyDaysLabel(easyDays), () => setSheet("easyDays"))}
-          </Section>
-
-          <Section
-            title="Review order"
-            modifiers={row}
-            footer={<Text modifiers={footnote}>{REVIEW_ORDER_FOOTNOTE}</Text>}
-          >
-            <ReviewOrderRows
-              value={reviewOrder}
-              onChange={setReviewOrder}
-              locked={studyDefaultsLocked}
-            />
-            {globalFsrsDirty ? (
-              <Button
-                label={savingFsrs ? "Saving…" : "Save global defaults"}
-                modifiers={[
-                  disabled(savingFsrs || !easyDays.includes("normal")),
-                  tint(colors.accentInk),
-                ]}
-                onPress={() => void model.handleSaveGlobalFsrs()}
-              />
-            ) : null}
-            {fsrsSaveError ? (
-              <Text modifiers={[foregroundStyle(colors.fgError)]}>{fsrsSaveError}</Text>
-            ) : null}
-          </Section>
-
-          {controllerSupported ? (
-            <Section
-              title="Game controller"
-              modifiers={row}
-              footer={<Text modifiers={footnote}>{CONTROLLER_FOOTNOTE}</Text>}
-            >
-              <Toggle
-                label="Study with a controller"
-                isOn={controller.enabled}
-                onIsOnChange={(enabled) => setControllerSettings({ ...controller, enabled })}
-                modifiers={[tint(colors.accent)]}
-              />
-              {controller.enabled
-                ? navRow(
-                    "Buttons",
-                    controllerNames.length > 0 ? controllerNames[0] : "Not connected",
-                    () => setSheet("controller"),
-                  )
-                : null}
-            </Section>
-          ) : null}
-
-          {adaptiveGeneration.enabled !== null ? (
-            <Section
-              title="Card generation"
-              modifiers={row}
-              footer={<Text modifiers={footnote}>{ADAPTIVE_GENERATION_FOOTNOTE}</Text>}
-            >
-              <Toggle
-                label="Learn how I like my cards"
-                isOn={adaptiveGeneration.enabled}
-                onIsOnChange={(next) => void adaptiveGeneration.setAdaptiveGeneration(next)}
-                modifiers={[tint(colors.accent), disabled(adaptiveGeneration.saving)]}
-              />
-              {adaptiveGeneration.error ? (
-                <Text modifiers={[foregroundStyle(colors.fgError)]}>{adaptiveGeneration.error}</Text>
-              ) : null}
-            </Section>
-          ) : null}
-
-          <Section
-            title="Adaptive learning"
-            modifiers={row}
-            footer={
-              <Text modifiers={footnote}>
-                Dekki uses the FSRS-7 algorithm to schedule reviews. Once you've graded enough
-                cards, the scheduler can be tuned to your memory.
-              </Text>
-            }
-          >
-            <VStack alignment="leading" spacing={8}>
-              <ProgressView
-                value={fsrsProgress / FSRS_TARGET}
-                modifiers={[progressViewStyle("linear"), tint(colors.accent)]}
-              />
-              <HStack>
-                <Text modifiers={[font({ size: 13 }), ...muted]}>
-                  {`${fsrsLogCount} / ${FSRS_TARGET} reviews logged`}
-                </Text>
-                <Spacer />
-                <Text modifiers={[font({ size: 13 }), ...muted]}>
-                  {optimizerReady
-                    ? "Ready to optimize"
-                    : `${Math.max(0, FSRS_TARGET - fsrsLogCount)} more to unlock`}
-                </Text>
-              </HStack>
-            </VStack>
-            <Button
-              label={optimizing ? "Optimizing…" : lastOptimizedAt ? "Re-optimize" : "Optimize FSRS"}
-              modifiers={[disabled(!optimizerReady || optimizing), tint(colors.accentInk)]}
-              onPress={() => void model.handleOptimize()}
-            />
-            {optimizeError ? (
-              <Text modifiers={[foregroundStyle(colors.fgError)]}>{optimizeError}</Text>
-            ) : lastOptimizedAt ? (
-              labeled("Last optimized", formatRelative(lastOptimizedAt))
-            ) : null}
           </Section>
 
           <Section
@@ -526,6 +343,257 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
             )}
           </Section>
 
+          <Section
+            title="Study defaults"
+            modifiers={row}
+            footer={
+              <Text modifiers={footnote}>
+                For new decks and decks that inherit global settings. Reviews before the day start
+                count toward the previous study day.
+              </Text>
+            }
+          >
+            {studyDefaultsNotice ? <Text modifiers={muted}>{studyDefaultsNotice}</Text> : null}
+            <RetentionSliderRow
+              value={retentionPct}
+              onChange={setRetentionPct}
+              locked={studyDefaultsLocked}
+            />
+            <NumberFieldRow
+              label="New cards per day"
+              value={newCardsPerDay}
+              max={NEW_CARDS_PER_DAY_MAX}
+              placeholder="10"
+              locked={studyDefaultsLocked}
+              onChange={(next) => {
+                if (next != null) setNewCardsPerDay(next);
+              }}
+            />
+            <Picker
+              label="Day starts at"
+              selection={dayStartHour}
+              onSelectionChange={(hour: number) => setDayStartHour(hour)}
+              modifiers={[
+                pickerStyle("menu"),
+                tint(colors.fgTertiary),
+                disabled(studyDefaultsLocked),
+              ]}
+            >
+              {HOURS.map((hour) => (
+                <Text key={hour} modifiers={[tag(hour)]}>
+                  {hourLabel(hour)}
+                </Text>
+              ))}
+            </Picker>
+            {navRow("Easy days", easyDaysLabel(easyDays), () => setSheet("easyDays"))}
+          </Section>
+
+          <Section
+            title="Review order"
+            modifiers={row}
+            footer={<Text modifiers={footnote}>{REVIEW_ORDER_FOOTNOTE}</Text>}
+          >
+            <ReviewOrderRows
+              value={reviewOrder}
+              onChange={setReviewOrder}
+              locked={studyDefaultsLocked}
+            />
+            {globalFsrsDirty ? (
+              <Button
+                label={savingFsrs ? "Saving…" : "Save global defaults"}
+                modifiers={[
+                  disabled(savingFsrs || !easyDays.includes("normal")),
+                  tint(colors.accentInk),
+                ]}
+                onPress={() => void model.handleSaveGlobalFsrs()}
+              />
+            ) : null}
+            {fsrsSaveError ? (
+              <Text modifiers={[foregroundStyle(colors.fgError)]}>{fsrsSaveError}</Text>
+            ) : null}
+          </Section>
+
+          {audioAutoplay !== null ? (
+            <Section
+              title="Study playback"
+              modifiers={row}
+              footer={<Text modifiers={footnote}>On this device.</Text>}
+            >
+              <Toggle
+                label="Play audio automatically"
+                isOn={audioAutoplay}
+                onIsOnChange={setAudioAutoplay}
+                modifiers={[tint(colors.accent)]}
+              />
+            </Section>
+          ) : null}
+
+          <Section
+            title="Adaptive learning"
+            modifiers={row}
+            footer={
+              <Text modifiers={footnote}>
+                Dekki uses the FSRS-7 algorithm to schedule reviews. Once you've graded enough
+                cards, the scheduler can be tuned to your memory.
+              </Text>
+            }
+          >
+            <VStack alignment="leading" spacing={8}>
+              <ProgressView
+                value={fsrsProgress / FSRS_TARGET}
+                modifiers={[progressViewStyle("linear"), tint(colors.accent)]}
+              />
+              <HStack>
+                <Text modifiers={[font({ size: 13 }), ...muted]}>
+                  {`${fsrsLogCount} / ${FSRS_TARGET} reviews logged`}
+                </Text>
+                <Spacer />
+                <Text modifiers={[font({ size: 13 }), ...muted]}>
+                  {optimizerReady
+                    ? "Ready to optimize"
+                    : `${Math.max(0, FSRS_TARGET - fsrsLogCount)} more to unlock`}
+                </Text>
+              </HStack>
+            </VStack>
+            <Button
+              label={optimizing ? "Optimizing…" : lastOptimizedAt ? "Re-optimize" : "Optimize FSRS"}
+              modifiers={[disabled(!optimizerReady || optimizing), tint(colors.accentInk)]}
+              onPress={() => void model.handleOptimize()}
+            />
+            {optimizeError ? (
+              <Text modifiers={[foregroundStyle(colors.fgError)]}>{optimizeError}</Text>
+            ) : lastOptimizedAt ? (
+              labeled("Last optimized", formatRelative(lastOptimizedAt))
+            ) : null}
+          </Section>
+
+          {controllerSupported ? (
+            <Section
+              title="Game controller"
+              modifiers={row}
+              footer={<Text modifiers={footnote}>{CONTROLLER_FOOTNOTE}</Text>}
+            >
+              <Toggle
+                label="Study with a controller"
+                isOn={controller.enabled}
+                onIsOnChange={(enabled) => setControllerSettings({ ...controller, enabled })}
+                modifiers={[tint(colors.accent)]}
+              />
+              {controller.enabled
+                ? navRow(
+                    "Buttons",
+                    controllerNames.length > 0 ? controllerNames[0] : "Not connected",
+                    () => setSheet("controller"),
+                  )
+                : null}
+            </Section>
+          ) : null}
+
+          {generation.preferences ? (
+            <Section
+              title="Card generation"
+              modifiers={row}
+              footer={<Text modifiers={footnote}>{GENERATION_PREFERENCES_FOOTNOTE}</Text>}
+            >
+              <Picker
+                label="Exam"
+                selection={generation.preferences.targetExam ?? NO_EXAM}
+                onSelectionChange={(next: string) => {
+                  haptics.selection();
+                  void generation.setTargetExam(next === NO_EXAM ? null : (next as TargetExam));
+                }}
+                modifiers={[pickerStyle("menu"), tint(colors.fgTertiary)]}
+              >
+                <Text modifiers={[tag(NO_EXAM)]}>None</Text>
+                {TARGET_EXAM_OPTIONS.map((option) => (
+                  <Text key={option.value} modifiers={[tag(option.value)]}>
+                    {option.label}
+                  </Text>
+                ))}
+              </Picker>
+              <Picker
+                label="Region"
+                selection={generation.preferences.region ?? SAME_AS_SOURCE}
+                onSelectionChange={(next: string) => {
+                  haptics.selection();
+                  void generation.setRegion(next === SAME_AS_SOURCE ? null : (next as CardRegion));
+                }}
+                modifiers={[pickerStyle("menu"), tint(colors.fgTertiary)]}
+              >
+                <Text modifiers={[tag(SAME_AS_SOURCE)]}>Same as source</Text>
+                {CARD_REGION_OPTIONS.map((option) => (
+                  <Text key={option.value} modifiers={[tag(option.value)]}>
+                    {option.label}
+                  </Text>
+                ))}
+              </Picker>
+              {navRow(
+                "New deck defaults",
+                newDeckDefaultsSummary(generation.preferences.newDeckSettings),
+                () => setSheet("newDeckDefaults"),
+              )}
+              {generation.error ? (
+                <Text modifiers={[foregroundStyle(colors.fgError)]}>{generation.error}</Text>
+              ) : null}
+            </Section>
+          ) : null}
+
+          {adaptiveGeneration.enabled !== null ? (
+            <Section
+              title={generation.preferences ? undefined : "Card generation"}
+              modifiers={row}
+              footer={<Text modifiers={footnote}>{ADAPTIVE_GENERATION_FOOTNOTE}</Text>}
+            >
+              <Toggle
+                label="Learn how I like my cards"
+                isOn={adaptiveGeneration.enabled}
+                onIsOnChange={(next) => void adaptiveGeneration.setAdaptiveGeneration(next)}
+                modifiers={[tint(colors.accent), disabled(adaptiveGeneration.saving)]}
+              />
+              {adaptiveGeneration.error ? (
+                <Text modifiers={[foregroundStyle(colors.fgError)]}>{adaptiveGeneration.error}</Text>
+              ) : null}
+            </Section>
+          ) : null}
+
+          <Section title="Appearance" modifiers={row}>
+            <Picker
+              label="Theme"
+              selection={preference}
+              onSelectionChange={(next: ThemePreference) => {
+                haptics.selection();
+                setPreference(next);
+              }}
+              modifiers={[pickerStyle("menu"), tint(colors.fgTertiary)]}
+            >
+              {THEME_OPTIONS.map((option) => (
+                <Text key={option.value} modifiers={[tag(option.value)]}>
+                  {option.label}
+                </Text>
+              ))}
+            </Picker>
+            <Picker
+              label="Card font"
+              selection={cardFont}
+              onSelectionChange={(next: typeof cardFont) => {
+                haptics.selection();
+                setCardFont(next);
+              }}
+              modifiers={[pickerStyle("menu"), tint(colors.fgTertiary)]}
+            >
+              {CARD_FONT_OPTIONS.map((option) => (
+                <Text key={option.value} modifiers={[tag(option.value)]}>
+                  {option.label}
+                </Text>
+              ))}
+            </Picker>
+            <RNHostView matchContents={{ vertical: true }}>
+              <View>
+                <CardFontSample cardFont={cardFont} />
+              </View>
+            </RNHostView>
+          </Section>
+
           <OfflineSection row={row} muted={muted} value={value} footnote={footnote} />
 
           <Section
@@ -557,7 +625,6 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
               }}
             />
           </Section>
-
         </Form>
       </Host>
 
@@ -593,6 +660,20 @@ export function SettingsForm({ model }: { model: SettingsModel }) {
       >
         <SheetBody>
           <ControllerPanel />
+        </SheetBody>
+      </NativeSheet>
+      <NativeSheet
+        visible={sheet === "newDeckDefaults"}
+        onClose={() => setSheet(null)}
+        title="New deck defaults"
+        detents={["large"]}
+      >
+        <SheetBody>
+          <NewDeckDefaultsPanel
+            value={generation.preferences?.newDeckSettings ?? null}
+            onChange={(next) => void generation.setNewDeckSettings(next)}
+            error={generation.error}
+          />
         </SheetBody>
       </NativeSheet>
       <NativeSheet

@@ -2,10 +2,15 @@
 .dhs-rail { position: sticky; top: 44px; align-self: start; }
 .dhs-rail .dh-title { margin-bottom: 18px; }
 .dhs-nav { display: flex; flex-direction: column; gap: 1px; }
-.dhs-nav a { display: flex; align-items: center; height: 34px; padding: 0 10px; border-radius: 9px; color: var(--fg-tertiary); font: 400 14px/21px var(--font-sans); text-decoration: none; }
+.dhs-nav a { display: flex; align-items: center; height: 34px; padding: 0 10px; border-radius: 9px; color: var(--fg-secondary); font: 400 14px/21px var(--font-sans); text-decoration: none; }
 .dhs-nav a:hover { background: var(--hover); }
 .dhs-nav a[aria-current="page"] { background: var(--active); color: var(--fg-primary); font-weight: 500; }
 .dhs-nav a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.dhs-nav__group { display: flex; flex-direction: column; gap: 1px; }
+/* Headings like the sidebar's Pinned and Recents: small and quiet, with room above, so the
+   links read as the content and the headings only as labels. */
+.dhs-nav__group + .dhs-nav__group { margin-top: 20px; }
+.dhs-nav__heading { display: flex; align-items: flex-end; height: 24px; padding: 0 10px 6px; font: 400 12px/16px var(--font-sans); color: var(--fg-quaternary); }
 .dhs-content { min-width: 0; padding-top: 60px; font: 400 14px/21px var(--font-sans); color: var(--fg-primary); }
 
 .dhs-sec { padding-bottom: 28px; margin-bottom: 28px; border-bottom: 1px solid var(--border-secondary); }
@@ -35,16 +40,18 @@
 .dhs-pad-chip button { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 999px; background: none; color: var(--fg-tertiary); cursor: pointer; }
 .dhs-pad-chip button:hover { background: var(--action-secondary-bg-hover); color: var(--fg-primary); }
 .dhs-pad-chip--listening { padding-right: 10px; border-style: dashed; color: var(--fg-secondary); }
-.dhs-pad-buttons .dhs-select { width: 104px; }
+.dhs-pad-buttons .dhs-menu-select { width: 116px; }
+.dhs-pad-buttons .untitled-menu-select__trigger { height: 30px; min-width: 0; }
 .dhs-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .dhs-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dhs-inline__grow { flex: 1; min-width: 200px; width: auto; }
 .dhs-form-foot { margin-top: 14px; }
 .dhs-select { width: 120px; height: 34px; padding: 0 10px; border-radius: 9px; }
-.dhs-select--wide { width: 150px; height: 40px; }
-.dhs-select--engine { flex: none; width: 190px; height: 40px; }
-/* Long option labels ("Most likely forgotten first") need the room. */
-.dhs-select--order { flex: none; width: 216px; }
+/* The app's menu select at the end of a row (SettingsSelect). */
+.dhs-menu-select { flex: none; }
+.dhs-menu-select--sm { width: 128px; }
+.dhs-menu-select--md { width: 190px; }
+.dhs-menu-select--lg { width: 220px; }
 .dhs-field-action { display: flex; align-items: flex-end; gap: 10px; margin-top: 10px; }
 .dhs-field-action .field { flex: 1; min-width: 0; }
 .dhs-field-action .btn { height: 42px; box-sizing: border-box; }
@@ -153,6 +160,9 @@
   .dhs-page { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 28px 20px 64px; }
   .dhs-rail { position: static; }
   .dhs-nav { flex-direction: row; overflow-x: auto; }
+  .dhs-nav__group { flex-direction: row; flex-shrink: 0; }
+  .dhs-nav__group + .dhs-nav__group { margin-top: 0; margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--border-secondary); }
+  .dhs-nav__heading { display: none; }
   .dhs-nav a { flex-shrink: 0; }
   .dhs-content { padding-top: 0; }
   .dhs-grid2, .dhs-plans { grid-template-columns: minmax(0, 1fr); }

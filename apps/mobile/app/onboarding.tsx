@@ -5,11 +5,13 @@ import {
   ONBOARDING_GOALS,
   ONBOARDING_MINUTE_OPTIONS,
   ONBOARDING_SAMPLES,
+  TARGET_EXAM_OPTIONS,
   goalHasDate,
   newCardsForMinutes,
   onboardingExamBody,
   workloadRamp,
   type OnboardingGoal,
+  type TargetExam,
 } from "@deephaus/shared";
 import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import * as DocumentPicker from "expo-document-picker";
@@ -94,6 +96,8 @@ export default function OnboardingScreen() {
   const [goal, setGoal] = useState<OnboardingGoal | null>(null);
   const [examDay, setExamDay] = useState(() => defaultExamDate());
   const [dateUnknown, setDateUnknown] = useState(false);
+  // Which exam, for "An exam"; null is "Something else" and saves nothing.
+  const [targetExam, setTargetExam] = useState<TargetExam | null>(null);
   const [minutes, setMinutes] = useState(DEFAULT_ONBOARDING_MINUTES);
   const [saving, setSaving] = useState(false);
   const [starting, setStarting] = useState<SourceKind | null>(null);
@@ -104,10 +108,14 @@ export default function OnboardingScreen() {
   const [taskId, setTaskId] = useState<string | null>(null);
   // The answers last saved, so going back to change one saves again.
   const savedAnswers = useRef<string | null>(null);
+  // The exam saved to Settings during setup, so changing back to "Something
+  // else" clears it rather than leaving it behind.
+  const savedExam = useRef<TargetExam | null>(null);
 
   const chosenGoal = goal ?? "curious";
   const withDate = goal != null && goalHasDate(goal);
   const examDate = withDate && !dateUnknown ? localDateKey(examDay) : null;
+  const chosenExam = goal === "exam" ? targetExam : null;
   const sample = ONBOARDING_SAMPLES[chosenGoal];
   const task = background.tasks.find((candidate) => candidate.id === taskId) ?? null;
 
@@ -157,7 +165,7 @@ export default function OnboardingScreen() {
    * Settings can change the limit later.
    */
   async function saveAnswers(skipped: boolean, minutes: number) {
-    const answers = JSON.stringify([chosenGoal, minutes, examDate]);
+    const answers = JSON.stringify([chosenGoal, minutes, examDate, chosenExam]);
     if (savedAnswers.current === answers) return;
     const first = savedAnswers.current === null;
     setSaving(true);
@@ -167,6 +175,7 @@ export default function OnboardingScreen() {
           data: onboardingMetadata({ goal: chosenGoal, minutes, examDate, platform: PLATFORM }),
         }),
         api.updateFsrsSettings({ newCardsPerDay: newCardsForMinutes(minutes) }),
+        saveExam(chosenExam),
       ]);
       savedAnswers.current = answers;
       if (!first) return;
@@ -180,6 +189,16 @@ export default function OnboardingScreen() {
     } finally {
       setSaving(false);
     }
+  }
+
+  /**
+   * The exam goes to Settings → Card generation, where every deck's medical
+   * cards follow it. Best effort, like the rest of setup.
+   */
+  async function saveExam(exam: TargetExam | null) {
+    if (exam === savedExam.current) return;
+    await api.updateGenerationPreferences({ targetExam: exam });
+    savedExam.current = exam;
   }
 
   function answerGoal() {
@@ -594,6 +613,44 @@ export default function OnboardingScreen() {
             <Text style={styles.note}>Dekki plans each day so you peak on the day.</Text>
           </>
         ) : null}
+        {goal === "exam" ? (
+          <>
+            <Text style={styles.question}>Which exam is it?</Text>
+            <Text style={styles.questionHelper}>
+              Dekki writes medical and health-sciences cards the way your exam asks them.
+            </Text>
+            <View style={styles.group}>
+              {[
+                ...TARGET_EXAM_OPTIONS.map((option) => ({
+                  value: option.value as TargetExam | null,
+                  label: option.label,
+                  hint: option.description,
+                })),
+                { value: null, label: "Something else", hint: undefined },
+              ].map((option, index) => {
+                const selected = targetExam === option.value;
+                return (
+                  <Pressable
+                    key={option.value ?? "other"}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      haptics.selection();
+                      setTargetExam(option.value);
+                    }}
+                    style={({ pressed }) => [styles.row, index > 0 && styles.rowDivider, pressed && styles.pressed]}
+                  >
+                    <View style={styles.rowText}>
+                      <Text style={styles.rowLabel}>{option.label}</Text>
+                      {option.hint ? <Text style={styles.rowHint}>{option.hint}</Text> : null}
+                    </View>
+                    {selected ? <Icon name="check" size={20} color={colors.fgBrand} /> : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </>
+        ) : null}
       </ScrollView>
       <View style={styles.footer}>
         <Button
@@ -753,6 +810,15 @@ function createStyles(colors: ThemeColors) {
     dimmed: { color: colors.fgTertiary },
     pressed: { backgroundColor: colors.bgActive },
     note: { fontSize: 13, lineHeight: 18, color: colors.fgTertiary, paddingHorizontal: 16, marginTop: -6 },
+    question: {
+      fontSize: 20,
+      lineHeight: 25,
+      fontWeight: "600",
+      color: colors.fgPrimary,
+      paddingHorizontal: 4,
+      marginTop: 12,
+    },
+    questionHelper: { fontSize: 15, lineHeight: 20, color: colors.fgSecondary, paddingHorizontal: 4, marginTop: -8 },
     footer: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 8, gap: 6 },
     rampRow: { minHeight: 48, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 12 },
     rampLabel: { width: 128 },

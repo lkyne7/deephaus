@@ -5,6 +5,7 @@ import { DEFAULT_FOCUS_PRESET, type GenerationCardType } from "@deephaus/shared"
 import type { GenerationControls } from "@/components/create/card-settings-menu";
 import { apiFetch } from "@/lib/api/fetch";
 import { readJson } from "@/lib/background-tasks/api";
+import { useGenerationPreferences } from "@/lib/generation-preferences/client";
 import {
   DEFAULT_GENERATION_CHOICE,
   choiceFromSettings,
@@ -25,6 +26,10 @@ export function useGenerationChoice(deckId: string | null) {
   choiceRef.current = choice;
   const saveRef = useRef<Promise<unknown>>(Promise.resolve());
 
+  const { preferences } = useGenerationPreferences();
+  const touchedRef = useRef(false);
+  const newDeckDefaults = preferences?.newDeckSettings;
+
   useEffect(() => {
     if (!deckId) {
       setChoice(readNewDeckChoice(DEFAULT_FOCUS_PRESET) ?? DEFAULT_GENERATION_CHOICE);
@@ -44,8 +49,15 @@ export function useGenerationChoice(deckId: string | null) {
     };
   }, [deckId]);
 
+  // The New deck defaults arrived after the first read (nothing cached in this browser yet).
+  useEffect(() => {
+    if (deckId || !newDeckDefaults || touchedRef.current) return;
+    setChoice({ ...choiceFromSettings(newDeckDefaults, DEFAULT_FOCUS_PRESET), targetExam: null, region: null });
+  }, [deckId, newDeckDefaults]);
+
   const update = useCallback(
     (patch: Partial<GenerationChoice>) => {
+      touchedRef.current = true;
       const next = { ...choiceRef.current, ...patch };
       choiceRef.current = next;
       setChoice(next);
@@ -88,8 +100,7 @@ export function useGenerationChoice(deckId: string | null) {
     onFocusPresetChange: (focusPreset) => update({ focusPreset }),
     targetExam: choice.targetExam,
     onTargetExamChange: (targetExam) => update({ targetExam }),
-    region: choice.region,
-    onRegionChange: (region) => update({ region }),
+    settingsExam: preferences?.targetExam ?? null,
     clozeHints: choice.clozeHints,
     onClozeHintsChange: (clozeHints) => update({ clozeHints }),
     clozeOneByOne: choice.clozeOneByOne,
