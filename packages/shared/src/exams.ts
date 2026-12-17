@@ -121,7 +121,10 @@ export type ExamStageName = "learn" | "strengthen" | "lock-in" | "exam-day" | "d
 
 export type ExamSnapshotDto = {
   stage: ExamStageName;
+  /** Things to review: a card, or each blank of a cloze or occlusion card. */
   total: number;
+  /** Different cards behind `total`. Absent from older servers and builds. */
+  cards?: number;
   unseen: number;
   /** Seen, but predicted below target at exam time. */
   at_risk: number;
@@ -303,7 +306,13 @@ export type ExamQueueResponse = {
   next_ready_at: string | null;
 };
 
-export type ExamSelectorDeck = { id: string; name: string; card_count: number };
+export type ExamSelectorDeck = {
+  id: string;
+  name: string;
+  card_count: number;
+  /** When it was made, to tell apart decks that share a name. */
+  created_at?: string | null;
+};
 export type ExamSelectorSource = {
   id: string;
   name: string;
@@ -311,6 +320,8 @@ export type ExamSelectorSource = {
   deck_name: string | null;
   type: string;
   card_count: number;
+  /** When it was added, to tell apart sources that share a name. */
+  created_at?: string | null;
 };
 export type ExamSelectorTag = { tag: string; count: number };
 

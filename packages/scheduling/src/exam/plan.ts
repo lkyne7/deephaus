@@ -3,6 +3,7 @@ import {
   MINUTE_MS,
   clonePlannerState,
   createPlannerState,
+  studyDayStartMs,
   type PlannerState,
 } from "./planner.js";
 import {
@@ -77,6 +78,24 @@ function averageRuns(runs: SimulationResult[]): SimulationResult {
   };
 }
 
+/** The forecast starts on a five-minute mark. */
+const PLAN_CLOCK_STEP_MS = 5 * MINUTE_MS;
+
+/**
+ * When the simulated student starts: the next five-minute mark rather than
+ * this very second. A forecast is sensitive to its start time, so the same
+ * exam asked about twice in a row (a form recalculating as an option is
+ * changed, a page refreshing) would otherwise show slightly different days
+ * each time. The real time is kept when the mark would fall in another study
+ * day or too close to the exam.
+ */
+function planClockMs(state: PlannerState, nowMs: number): number {
+  const mark = Math.ceil(nowMs / PLAN_CLOCK_STEP_MS) * PLAN_CLOCK_STEP_MS;
+  if (state.examMs - mark < 2 * PLAN_CLOCK_STEP_MS) return nowMs;
+  if (studyDayStartMs(state, mark) !== studyDayStartMs(state, nowMs)) return nowMs;
+  return mark;
+}
+
 export interface PlanExamOptions {
   /** Skip the time-versus-score curve, which costs five extra forecasts. */
   curve?: boolean;
@@ -95,7 +114,7 @@ export function planExam(
   options: PlanExamOptions = {},
 ): ExamPlan {
   const base = createPlannerState(units, exam, context);
-  const nowMs = context.now.getTime();
+  const nowMs = planClockMs(base, context.now.getTime());
   const seed = options.seed ?? 1337;
   const runs = Math.max(
     1,
@@ -122,7 +141,6 @@ export function planExam(
   };
 
   const uncapped = forecast(null);
-  const main = exam.dailyMinutesCap == null ? uncapped : forecast(exam.dailyMinutesCap);
 
   // Every figure rounds up the same way, so a day, the typical day and the
   // busiest day agree, and a day with any work never reads as 0 minutes.
@@ -134,6 +152,13 @@ export function planExam(
     .sort((a, b) => a - b);
   const peakMinutes = neededMinutes[neededMinutes.length - 1] ?? 0;
   const typicalMinutes = neededMinutes[Math.floor(neededMinutes.length / 2)] ?? 0;
+
+  // A limit above the heaviest day never bites, so the plan is the uncapped
+  // one; the curve below uses the same rule, so the two always agree.
+  const main =
+    exam.dailyMinutesCap == null || exam.dailyMinutesCap >= peakMinutes
+      ? uncapped
+      : forecast(exam.dailyMinutesCap);
 
   const curve: ExamScorePoint[] = [];
   if (options.curve !== false) {

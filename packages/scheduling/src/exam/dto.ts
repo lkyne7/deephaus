@@ -53,6 +53,7 @@ export function examSnapshotDto(snapshot: ExamSnapshot): ExamSnapshotDto {
   return {
     stage: snapshot.stage,
     total: snapshot.total,
+    cards: snapshot.cards,
     unseen: snapshot.unseen,
     at_risk: snapshot.atRisk,
     locked_in: snapshot.lockedIn,

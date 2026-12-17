@@ -31,8 +31,11 @@ export function ExamPlanCalendar({
   const byDate = useMemo(() => new Map(days.map((day) => [day.date, day])), [days]);
   const totals = useMemo(() => planTotals(days), [days]);
   const examKey = dateKeyInZone(new Date(examAt), timezone);
-  const todayKey = localDateKey(new Date());
-  const firstKey = days[0]?.date ?? todayKey;
+  // The plan's first day is today as the student's study day has it (their
+  // own timezone, and a day that starts at 4 AM by default). The browser's
+  // date can be a day off from that late at night or in another timezone.
+  const todayKey = days[0]?.date ?? localDateKey(new Date());
+  const firstKey = todayKey;
   const firstMonth = monthIndex(firstKey);
   const lastMonth = Math.max(firstMonth, monthIndex(examKey));
 
@@ -110,7 +113,7 @@ export function ExamPlanCalendar({
                 </span>
               );
             }
-            const summary = `${dateText}: ${isExam ? "exam day, " : ""}${planDayLabel(day)}`;
+            const summary = `${dateText}: ${isExam ? "exam day, " : ""}${planDayLabel(day, cell.key === todayKey)}`;
             return (
               <button
                 key={cell.key}
@@ -151,7 +154,13 @@ export function ExamPlanCalendar({
             <dl className="exam-kv-list">
               <div className="exam-kv">
                 <dt>Time</dt>
-                <dd>{dayMinutes(selected) > 0 ? minutesLabel(dayMinutes(selected)) : "Rest day"}</dd>
+                <dd>
+                  {dayMinutes(selected) > 0
+                    ? minutesLabel(dayMinutes(selected))
+                    : selected.date === todayKey
+                      ? "Nothing more today"
+                      : "Rest day"}
+                </dd>
               </div>
               <div className="exam-kv">
                 <dt>New cards</dt>
@@ -162,7 +171,9 @@ export function ExamPlanCalendar({
                 <dd>{selected.reviews.toLocaleString()}</dd>
               </div>
               <div className="exam-kv">
-                <dt>On track for, after this day</dt>
+                <dt title="Your expected score on exam day if you studied up to the end of this day and then stopped">
+                  If you stopped after this day
+                </dt>
                 <dd>{percentLabel(selected.recall_at_exam)}</dd>
               </div>
             </dl>

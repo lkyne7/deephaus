@@ -2,12 +2,14 @@
 
 import { deckStudyHref } from "@/lib/study/study-href";
 import Link from "next/link";
+import { formatSessionDay } from "@/components/exams/exam-helpers";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   cardCount,
   finishCopy,
   finishEstimate,
+  finishNextEstimate,
   finishPlan,
   foldLeft,
   learnMoreChoices,
@@ -107,6 +109,10 @@ export type FinishExamInfo = {
   recallNow: number;
   nextAt: string | null;
   skipped: number;
+  /** Set when the exam has no sessions: its date has passed, or it is archived. */
+  over?: "completed" | "archived" | null;
+  /** How many cards the exam covers; none means there is nothing to plan. */
+  total?: number;
 };
 
 export function StudyFinish({
@@ -178,6 +184,7 @@ export function StudyFinish({
               id: entry.id,
               name: entry.name.trim() || "Your exam",
               ready: entry.ready_now,
+              minutes: entry.minutes_now,
             })),
           })
         : null,
@@ -234,7 +241,7 @@ export function StudyFinish({
       const next = current.next;
       primary = {
         label: `Study for ${next.title}`,
-        detail: `${cardCount(next.cards)}, ${finishEstimate(next.cards)}`,
+        detail: `${cardCount(next.cards)}, ${finishNextEstimate(next)}`,
         run: () => go(`/exams/${next.id}/study`),
       };
     } else if (current.next) {
@@ -343,7 +350,15 @@ export function StudyFinish({
     name,
     streak: data?.streak,
     formatTime: formatFinishTime,
-    exam: exam ? { daysLeft: daysUntil(exam.examAt), nextAt: exam.nextAt } : null,
+    exam: exam
+      ? {
+          daysLeft: daysUntil(exam.examAt),
+          nextAt: exam.nextAt,
+          over: exam.over ?? null,
+          noCards: exam.total === 0,
+          formatSession: formatSessionDay,
+        }
+      : null,
   });
   // An exam has its own rows; more of a deck isn't more of the exam.
   const showExtras =
@@ -656,7 +671,7 @@ function LeftRow({ entry, href }: { entry: FinishLeft; href: string }) {
     <FinishRow
       mark="open"
       title={entry.title}
-      detail={entry.kind === "exam" ? "Exam" : `About ${finishEstimate(entry.cards)}`}
+      detail={entry.kind === "exam" ? `Exam, about ${finishNextEstimate(entry)}` : `About ${finishEstimate(entry.cards)}`}
       end={cardCount(entry.cards)}
       due
       href={href}
@@ -808,23 +823,36 @@ function ExamRows({
 }) {
   const percent = (value: number) => `${Math.round(value * 100)}%`;
   const rose = Math.round(exam.recallNow * 100) > Math.round(exam.recallStart * 100);
+  // A finished, archived or empty exam has no standing worth a row here.
+  const standing = !exam.over && exam.total !== 0;
   return (
-    <FinishSection label={name}>
-      <FinishRow
-        icon="ri-line-chart-line"
-        title="If the exam were now"
-        detail={`${rose ? `Up from ${percent(exam.recallStart)}. ` : ""}Target ${percent(exam.target)}.`}
-        end={percent(exam.recallNow)}
-      />
-      {exam.skipped > 0 ? (
-        <FinishRow
-          icon="ri-time-line"
-          title={`${cardCount(exam.skipped)} left out`}
-          detail="Today's study time for this exam is used up. Change it in exam settings."
-          href={backHref}
-        />
+    <>
+      {standing || exam.skipped > 0 ? (
+        <FinishSection label={name}>
+          {standing ? (
+            <FinishRow
+              icon="ri-line-chart-line"
+              title="If the exam were now"
+              detail={`${rose ? `Up from ${percent(exam.recallStart)}. ` : ""}Target ${percent(exam.target)}.`}
+              end={percent(exam.recallNow)}
+            />
+          ) : null}
+          {exam.skipped > 0 ? (
+            <FinishRow
+              icon="ri-time-line"
+              title={`${cardCount(exam.skipped)} left out`}
+              detail="Today's study time for this exam is used up. Change it in exam settings."
+              href={backHref}
+            />
+          ) : null}
+        </FinishSection>
       ) : null}
-      <LeftRows left={left} />
-    </FinishSection>
+      {/* Regular study and other exams, under their own heading: they are not part of this exam. */}
+      {left.length > 0 ? (
+        <FinishSection label="Also due today">
+          <LeftRows left={left} />
+        </FinishSection>
+      ) : null}
+    </>
   );
 }

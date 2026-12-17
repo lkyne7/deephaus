@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { analytics } from "@/lib/analytics/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  EXAM_DAILY_MINUTES_MAX,
   EXAM_DEFAULT_TARGET,
   EXAM_TARGET_MAX,
   EXAM_TARGET_MIN,
@@ -24,6 +23,7 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { UntitledSearchInput } from "@/components/ui/untitled-controls";
 import { CardPickerSkeleton } from "@/components/ui/skeleton-patterns";
 import { addDays, localDateKey } from "@/lib/calendar-month";
+import { settingsPath } from "@/lib/settings/tabs";
 import { ExamCurve } from "./exam-curve";
 import {
   browserTimeZone,
@@ -33,10 +33,12 @@ import {
   examDateProblem,
   examLocalFields,
   formatStudyWindow,
+  heavyPlanNote,
   MAX_STUDY_WINDOWS,
   minutesLabel,
   parseDailyCap,
   percentLabel,
+  recallPercent,
   STUDY_WINDOW_PRESETS,
   studyWindowFromTime,
   toggleStudyWindow,
@@ -61,22 +63,55 @@ const TARGET_MIN = Math.round(EXAM_TARGET_MIN * 100);
 const TARGET_MAX = Math.round(EXAM_TARGET_MAX * 100);
 const DEFAULT_CAP = 30;
 
+/** "Added Dec 3", with the year once it is not this one. */
+function addedLabel(iso: string | null | undefined): string | null {
+  const date = iso ? new Date(iso) : null;
+  if (!date || Number.isNaN(date.getTime())) return null;
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return `Added ${date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: sameYear ? undefined : "numeric",
+  })}`;
+}
+
+/** The keys that more than one item shares, so only those get a date to tell them apart. */
+function repeated(keys: readonly string[]): Set<string> {
+  const seen = new Set<string>();
+  const twice = new Set<string>();
+  for (const key of keys) (seen.has(key) ? twice : seen).add(key);
+  return twice;
+}
+
 function pickerItems(payload: ExamSelectorOptions | undefined): PickerItems {
   const options = payload?.options;
   if (!options) return NO_ITEMS;
+  const deckKey = (deck: { name: string }) => (deck.name || "Untitled deck").trim().toLowerCase();
+  const sourceKey = (source: { name: string; deck_id: string }) =>
+    `${source.deck_id}\n${(source.name || "Untitled source").trim().toLowerCase()}`;
+  // Only what the picker lists counts: an empty twin is hidden, so it needs no telling apart.
+  const sameNameDecks = repeated(options.decks.filter((deck) => deck.card_count > 0).map(deckKey));
+  const sameNameSources = repeated(
+    options.sources.filter((source) => source.card_count > 0).map(sourceKey),
+  );
   return {
     decks: options.decks.map((deck) => ({
       id: deck.id,
       title: deck.name || "Untitled deck",
-      sub: null,
+      // Two decks with one name are told apart by when they were made.
+      sub: sameNameDecks.has(deckKey(deck)) ? addedLabel(deck.created_at) : null,
       count: deck.card_count,
     })),
-    sources: options.sources.map((source) => ({
-      id: source.id,
-      title: source.name || "Untitled source",
-      sub: source.deck_name || (source.type ? source.type.replaceAll("-", " ") : null),
-      count: source.card_count,
-    })),
+    sources: options.sources.map((source) => {
+      const where = source.deck_name || (source.type ? source.type.replaceAll("-", " ") : null);
+      const added = sameNameSources.has(sourceKey(source)) ? addedLabel(source.created_at) : null;
+      return {
+        id: source.id,
+        title: source.name || "Untitled source",
+        sub: [where, added].filter(Boolean).join(" · ") || null,
+        count: source.card_count,
+      };
+    }),
     tags: options.tags.map((tag) => ({ id: tag.tag, title: tag.tag, sub: null, count: tag.count })),
   };
 }
@@ -111,9 +146,12 @@ export function ExamForm({
   onDone,
   deckId,
   date,
+  deckNames,
 }: {
   exam?: ExamSummaryDto;
   onDone?: () => void;
+  /** Names of decks already known, shown on their chips while the full list loads. */
+  deckNames?: ReadonlyMap<string, string>;
   /** For a new exam: a deck to start with, from "Add an exam" on that deck. */
   deckId?: string;
   /** For a new exam: the date to start with (YYYY-MM-DD), in place of a week from now. */
@@ -138,7 +176,7 @@ export function ExamForm({
   );
   const [name, setName] = useState(exam?.name ?? "");
   const [examDate, setExamDate] = useState<string | null>(null);
-  const [hasTime, setHasTime] = useState(exam?.has_time ?? false);
+  // The start time is one optional field: empty means the exam has a date only.
   const [examTime, setExamTime] = useState<string | null>(null);
   const [selected, setSelected] = useState<SelectedOptions>(() => selectionOf(exam, deckId));
   const [target, setTarget] = useState(
@@ -154,9 +192,9 @@ export function ExamForm({
   // Until the student touches a field it follows the exam (or the default).
   const [defaultDate] = useState(() => date ?? inAWeek());
   const dateValue = examDate ?? initial?.date ?? defaultDate;
-  const timeValue = examTime ?? (exam?.has_time ? initial?.time : null) ?? "09:00";
-  const whenChanged =
-    !exam || examDate !== null || examTime !== null || hasTime !== exam.has_time;
+  const timeValue = examTime ?? (exam?.has_time ? initial?.time : null) ?? "";
+  const hasTime = timeValue !== "";
+  const whenChanged = !exam || examDate !== null || examTime !== null;
 
   const selection = useMemo(
     () => ({
@@ -304,15 +342,20 @@ export function ExamForm({
           ) : null}
         </div>
         <h1 className="dh-title exam-form-title">{editing ? "Edit exam" : "Add an exam"}</h1>
-        <input
-          className="input exam-name-input"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          maxLength={120}
-          placeholder="Biology midterm"
-          aria-label="Exam name"
-          autoFocus={!editing}
-        />
+        <div className="field exam-name-field">
+          <label className="field-label" htmlFor="exam-name">
+            Name
+          </label>
+          <input
+            id="exam-name"
+            className="input exam-name-input"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={120}
+            placeholder="Biology midterm"
+            autoFocus={!editing}
+          />
+        </div>
 
         <section className="exam-fgroup" aria-label="What it covers">
           <h2>What it covers</h2>
@@ -320,6 +363,7 @@ export function ExamForm({
             items={items}
             selected={selected}
             selectedCount={selectedCount}
+            deckNames={deckNames}
             loading={optionsLoading}
             error={optionsError ? "Your decks, sources and tags did not load." : null}
             onRetry={() => void reloadOptions()}
@@ -342,34 +386,29 @@ export function ExamForm({
               />
             </div>
             <div className="field">
-              <span className="field-label">Time (optional)</span>
+              <label className="field-label" htmlFor="exam-time">
+                Start time <span className="exam-optional">Optional</span>
+              </label>
               <div className="exam-time-row exam-time-row--field">
-                <button
-                  type="button"
-                  className="dh-toggle"
-                  role="switch"
-                  aria-checked={hasTime}
-                  aria-label="Set a start time"
-                  onClick={() => setHasTime((value) => !value)}
+                <input
+                  id="exam-time"
+                  className="input exam-time-input"
+                  type="time"
+                  value={timeValue}
+                  onChange={(event) => setExamTime(event.target.value)}
                 />
                 {hasTime ? (
-                  <input
-                    className="input exam-time-input"
-                    type="time"
-                    aria-label="Exam start time"
-                    value={timeValue}
-                    onChange={(event) => setExamTime(event.target.value)}
-                  />
-                ) : (
-                  <span>No time set</span>
-                )}
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExamTime("")}>
+                    Clear
+                  </button>
+                ) : null}
               </div>
             </div>
           </div>
           <p className="exam-field-hint">
             {hasTime
               ? "The plan runs up to this time."
-              : "Without a time the plan finishes by 9:00 AM that day, in time for a morning exam."}
+              : "With no start time the plan finishes by 9:00 AM that day, in time for a morning exam."}
             {timezone !== browserTimeZone() && timezone !== "UTC"
               ? ` Times are in ${timezone.replaceAll("_", " ")}.`
               : ""}
@@ -442,13 +481,13 @@ export function ExamForm({
           <p className="exam-field-hint">
             {cap === null
               ? "Each day takes as long as the plan asks for."
-              : `Sessions stop at this limit (up to ${EXAM_DAILY_MINUTES_MAX} minutes). The preview shows what it costs.`}
+              : "Each day's study stops at this limit. The preview shows what that costs."}
           </p>
         </section>
 
-        <section className="exam-fgroup" aria-label="Preferred study times">
+        <section className="exam-fgroup" aria-label="Reminder times">
           <h2>
-            Preferred study times <span className="exam-optional">Optional</span>
+            Remind me at <span className="exam-optional">Optional</span>
           </h2>
           <div className="exam-cover">
             {STUDY_WINDOW_PRESETS.map((preset) => {
@@ -503,7 +542,11 @@ export function ExamForm({
               </button>
             </div>
           )}
-          <p className="exam-field-hint">Up to three times of day you plan to study.</p>
+          <p className="exam-field-hint">
+            Up to three times of day for this exam&apos;s study reminders. They don&apos;t change
+            the plan, and with none picked reminders arrive at your usual time. Reminders are
+            turned on in <Link href={settingsPath("reminders")}>Settings</Link>.
+          </p>
         </section>
       </div>
 
@@ -533,6 +576,7 @@ function ContentPicker({
   items,
   selected,
   selectedCount,
+  deckNames,
   loading,
   error,
   onRetry,
@@ -542,6 +586,7 @@ function ContentPicker({
   items: PickerItems;
   selected: SelectedOptions;
   selectedCount: number;
+  deckNames?: ReadonlyMap<string, string>;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -586,18 +631,24 @@ function ContentPicker({
 
   const visibleItems = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
-    const values = items[activeGroup];
+    // A deck or source with no cards adds nothing to an exam, so it is left
+    // out unless it was already picked (and can then be unpicked).
+    const values = items[activeGroup].filter(
+      (item) => item.count > 0 || selected[activeGroup].has(item.id),
+    );
     if (!normalizedQuery) return values;
     return values.filter((item) =>
       [item.title, item.sub].some((value) => value?.toLowerCase().includes(normalizedQuery)),
     );
-  }, [activeGroup, items, query]);
+  }, [activeGroup, items, query, selected]);
 
   const chips = GROUPS.flatMap((group) =>
     [...selected[group.id]].map((id) => {
       const item = items[group.id].find((candidate) => candidate.id === id);
       // Tags are their own names; a deck or source that has gone has none to show.
-      const title = item?.title ?? (group.id === "tags" ? id : loading ? "Loading…" : "No longer available");
+      const known = group.id === "decks" ? deckNames?.get(id) : undefined;
+      const title =
+        item?.title ?? known ?? (group.id === "tags" ? id : loading ? "Loading…" : "No longer available");
       return { group, id, title };
     }),
   );
@@ -619,7 +670,12 @@ function ContentPicker({
         className="dh-filter exam-add"
         aria-expanded={open}
         onClick={() => {
-          if (!open) setPickerTop(rootRef.current ? rootRef.current.offsetHeight + 6 : null);
+          if (!open) {
+            setPickerTop(rootRef.current ? rootRef.current.offsetHeight + 6 : null);
+            // Each opening starts clean: an old search would hide most of the list.
+            setQuery("");
+            setActiveGroup("decks");
+          }
           setOpen(!open);
         }}
       >
@@ -861,6 +917,23 @@ function PlanPreview({
         })
       : null;
   const dim = updating ? " is-updating" : "";
+  // Every daily time reaching the same score leaves nothing to choose
+  // between, so the list stays away until it has something to say: a plan
+  // below target, a limit already set, or times that really differ.
+  const flatCurve =
+    cap === null &&
+    choices.length > 1 &&
+    new Set(choices.map((choice) => recallPercent(choice.recall))).size === 1;
+  const showCurve = choices.length > 0 && !empty && !(flatCurve && track?.onTrack);
+  const heavy =
+    plan && !empty && track?.onTrack && cap === null
+      ? heavyPlanNote({
+          typicalMinutes: plan.needed.typical_minutes,
+          peakMinutes: plan.needed.peak_minutes,
+          singleDay,
+        })
+      : null;
+  const ready = Boolean(plan && !empty && !passed && hasSelection);
 
   return (
     <section
@@ -868,9 +941,9 @@ function PlanPreview({
       aria-label="Plan preview"
       aria-busy={updating}
     >
-      <div className="exam-muted">On track for</div>
+      <div className="exam-muted">Expected at the exam</div>
       <div className={`exam-hero-num${dim}`} aria-live="polite">
-        {plan && !empty ? percentLabel(plan.projected.recall_at_exam) : "—"}
+        {ready && plan ? percentLabel(plan.projected.recall_at_exam) : "—"}
       </div>
       <div className="exam-muted exam-preview__by">
         {passed
@@ -879,9 +952,13 @@ function PlanPreview({
             : "This exam has passed, so there is no plan to preview"
           : !hasSelection
             ? "Pick what it covers to see a plan"
-            : preview
-              ? `against your ${percentLabel(target)} target`
-              : updating
+            : empty
+              ? "No cards match yet"
+              : preview && track
+                ? track.onTrack
+                  ? `On track for your ${percentLabel(target)} target`
+                  : `Below your ${percentLabel(target)} target`
+                : updating
                 ? "Working it out..."
                 : "No plan yet"}
       </div>
@@ -915,10 +992,16 @@ function PlanPreview({
           <span>No cards match yet. Cards added to what you picked join the exam.</span>
         </div>
       ) : null}
-      {choices.length > 0 && !empty ? (
+      {showCurve ? (
         <>
           <div className="exam-preview__label">Daily time and score</div>
-          <ExamCurve choices={choices} target={target} onSelect={onSelectCap} dimmed={updating} />
+          <ExamCurve
+            choices={choices}
+            target={target}
+            singleDay={singleDay}
+            onSelect={onSelectCap}
+            dimmed={updating}
+          />
         </>
       ) : null}
       {track && !track.onTrack ? (
@@ -927,6 +1010,11 @@ function PlanPreview({
           <span>
             {track.headline}. {track.detail}
           </span>
+        </div>
+      ) : heavy ? (
+        <div className="dh-note exam-preview__note" role="status">
+          <i className="ri-time-line" aria-hidden />
+          <span>{heavy}</span>
         </div>
       ) : null}
       {error ? (

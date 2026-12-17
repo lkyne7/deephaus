@@ -119,13 +119,19 @@ describe("finishPlan", () => {
     expect(plan.left.map((entry) => entry.kind === "deck" && entry.id)).toEqual(["c", "b"]);
   });
 
-  it("puts an exam before other decks, and follows an exam with the day's cards", () => {
+  it("puts an exam before other decks, and lists the day's cards after an exam without leading on to them", () => {
     const decks = [deck("b", { due: 8, waiting: 8 }), deck("c", { due: 4, waiting: 4 })];
     const exams = [{ id: "e", name: "Midterm", ready: 12 }];
     expect(finishPlan({ ...base, session: session(), decks, exams }).next).toMatchObject({ kind: "exam", id: "e" });
     const after = finishPlan({ ...base, session: { kind: "exam", id: "e", options: {} }, decks, exams });
     expect(after.state).toBe("exam");
-    expect(after.next).toEqual({ kind: "all", cards: 12 });
+    // The decks are often the exam's own, so the main button doesn't send the student back to them.
+    expect(after.next).toBeNull();
+    expect(after.left.map((entry) => entry.id)).toEqual(["b", "c"]);
+    // Another exam with a session ready does lead on.
+    const two = [...exams, { id: "f", name: "Final", ready: 5, minutes: 2 }];
+    const next = finishPlan({ ...base, session: { kind: "exam", id: "e", options: {} }, decks, exams: two }).next;
+    expect(next).toEqual({ kind: "exam", id: "f", title: "Final", cards: 5, minutes: 2 });
   });
 
   it("offers no next when nothing is left, and the extras that have cards", () => {

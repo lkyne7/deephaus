@@ -44,6 +44,14 @@ export interface PlannerState {
   weekdayWeights: number[];
   secondsPerReview: number;
   capReviewsPerDay: number | null;
+  /**
+   * The load weights of the remaining study days, kept for the study day they
+   * were worked out in. Copies of a state share it: it depends only on the
+   * exam, the timezone and the easy days, which a simulation never changes.
+   * Working it out means a timezone lookup per day, far too slow to repeat
+   * for every batch of a forecast.
+   */
+  dayWeightsCache?: { current: { fromMs: number; untilMs: number; weights: number[] } | null };
 }
 
 export function createPlannerState(
@@ -104,6 +112,7 @@ export function createPlannerState(
       exam.dailyMinutesCap == null
         ? null
         : Math.max(1, Math.floor((exam.dailyMinutesCap * 60) / secondsPerReview)),
+    dayWeightsCache: { current: null },
   };
 }
 
@@ -143,13 +152,23 @@ function weekdayWeight(state: PlannerState, dayStartMs: number): number {
 }
 
 /** Load weights of the study days from the one containing `nowMs` up to the exam. */
-function remainingDayWeights(state: PlannerState, nowMs: number): number[] {
+function remainingDayWeights(state: PlannerState, nowMs: number): readonly number[] {
+  const cached = state.dayWeightsCache?.current;
+  if (cached && nowMs >= cached.fromMs && nowMs < cached.untilMs) return cached.weights;
   const weights: number[] = [];
-  let dayStart = studyDayStartMs(state, nowMs);
+  const todayStart = studyDayStartMs(state, nowMs);
+  let dayStart = todayStart;
   // An exam years away needs no more precision than this.
   while (dayStart < state.examMs && weights.length < 400) {
     weights.push(weekdayWeight(state, dayStart));
     dayStart = nextStudyDayStartMs(state, dayStart);
+  }
+  if (state.dayWeightsCache) {
+    state.dayWeightsCache.current = {
+      fromMs: todayStart,
+      untilMs: nextStudyDayStartMs(state, todayStart),
+      weights,
+    };
   }
   return weights;
 }

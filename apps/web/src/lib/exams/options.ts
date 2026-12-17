@@ -9,7 +9,7 @@ export async function loadExamSelectorOptions(
   const [projectsResult, sourcesResult, suspendedCardIds, cardRows] = await Promise.all([
     supabase
       .from("projects")
-      .select("id, name, deck_name")
+      .select("id, name, deck_name, created_at")
       .eq("user_id", userId)
       .order("updated_at", { ascending: false }),
     supabase
@@ -27,6 +27,7 @@ export async function loadExamSelectorOptions(
   const projects = (projectsResult.data ?? []).map((project) => ({
     id: project.id,
     name: project.deck_name || project.name,
+    created_at: (project.created_at as string | null) ?? null,
   }));
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
   // Counts match what an exam will cover: suspended cards are never selected.
@@ -48,6 +49,7 @@ export async function loadExamSelectorOptions(
     deck_name: projectNames.get(source.project_id) ?? null,
     type: source.type,
     card_count: sourceCounts.get(source.id) ?? 0,
+    created_at: (source.created_at as string | null) ?? null,
   }));
 
   return {

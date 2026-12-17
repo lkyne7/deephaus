@@ -3,6 +3,7 @@ import {
   cardCount,
   finishCopy,
   finishEstimate,
+  finishNextEstimate,
   finishPlan,
   foldLeft,
   learnMoreChoices,
@@ -167,6 +168,7 @@ export function SessionFinish({
               id: entry.id,
               name: entry.name.trim() || "Your exam",
               ready: entry.ready_now,
+              minutes: entry.minutes_now,
             })),
           })
         : null,
@@ -258,7 +260,11 @@ export function SessionFinish({
       return { label: "Study today's cards", detail, run: () => go(allHref()) };
     }
     if (next.kind === "exam") {
-      return { label: `Study for ${next.title}`, detail, run: () => go(examHref(next.id)) };
+      return {
+        label: `Study for ${next.title}`,
+        detail: finishNextEstimate(next),
+        run: () => go(examHref(next.id)),
+      };
     }
     return {
       label: next.id === session.id ? "Keep going" : `Study ${next.title}`,

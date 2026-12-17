@@ -536,6 +536,8 @@ export function StudyMode({
         recallStart: previous?.recallStart ?? exam.snapshot.recall_now,
         recallNow: exam.snapshot.recall_now,
         skipped: page.skipped ?? 0,
+        over: exam.status === "active" ? null : exam.status,
+        total: exam.snapshot.total,
         // The exam's next session, as its page names it; the queue's next
         // ready card is only a fallback, since one card is not a session.
         nextAt: exam.next_session_at ?? page.next_ready_at ?? null,
@@ -1552,7 +1554,10 @@ function StudyCardView({
             revealed={revealed}
             onReveal={oneByOne.revealNext}
             onGrade={grade}
-            intervals={card.intervals}
+            // An exam brings a card back when its own plan wants it, which is
+            // sooner than the long-term gap ("Good 5d" six hours before the
+            // exam), so its grade buttons show no gap at all.
+            intervals={card.exam_id ? null : card.intervals}
             disabled={submitting}
             steps={
               oneByOne.stepping

@@ -17,7 +17,7 @@ import {
   timeLeftLabel,
 } from "./exam-helpers";
 import { ExamListSkeleton } from "./exam-skeletons";
-import { useExamList } from "./use-exams";
+import { runExamAction, useExamList } from "./use-exams";
 import "./exams.css";
 
 export function ExamsView() {
@@ -138,10 +138,17 @@ function ActiveRow({ exam }: { exam: ExamSummaryDto }) {
         <div className="dh-meter">
           <span style={{ width: `${recall ?? 0}%` }} />
         </div>
-        <div className="exam-row__sub">{empty ? "No cards yet" : atTargetLabel(exam.snapshot)}</div>
+        <div className="exam-row__sub">
+          {empty ? "No cards match what it covers" : atTargetLabel(exam.snapshot)}
+        </div>
       </div>
       <span className="exam-row__action">
-        {exam.ready_now > 0 ? (
+        {empty ? (
+          // Nothing has been studied, so "Done for now" would be wrong.
+          <span className="exam-row__done">
+            <b>Nothing to study yet</b>
+          </span>
+        ) : exam.ready_now > 0 ? (
           <Link href={`/exams/${exam.id}/study`} className="btn btn-primary btn-sm">
             Study · {studyNowLabel(exam)}
           </Link>
@@ -157,6 +164,18 @@ function ActiveRow({ exam }: { exam: ExamSummaryDto }) {
 }
 
 function FinishedRow({ exam }: { exam: ExamSummaryDto }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const unarchive = async () => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await runExamAction(exam.id, "unarchive");
+    } catch {
+      setFailed(true);
+      setBusy(false);
+    }
+  };
   return (
     <div className="exam-row exam-row--finished">
       <div className="exam-row__main">
@@ -178,6 +197,17 @@ function FinishedRow({ exam }: { exam: ExamSummaryDto }) {
           </>
         ) : exam.status === "completed" ? (
           <span>How did it go?</span>
+        ) : null}
+        {exam.status === "archived" ? (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm exam-row__unarchive"
+            disabled={busy}
+            onClick={() => void unarchive()}
+          >
+            {busy ? <i className="ri-loader-4-line icon-spin" aria-hidden /> : null}
+            {failed ? "Try again" : "Unarchive"}
+          </button>
         ) : null}
       </span>
     </div>

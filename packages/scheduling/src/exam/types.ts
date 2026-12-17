@@ -88,7 +88,10 @@ export interface ExamQueue {
 
 export interface ExamSnapshot {
   stage: ExamStage;
+  /** Things to review: a card, or each blank of a cloze or occlusion card. */
   total: number;
+  /** Different cards behind `total`; lower when cards have several blanks. */
+  cards: number;
   unseen: number;
   /** Seen, but predicted below target at exam time. */
   atRisk: number;
