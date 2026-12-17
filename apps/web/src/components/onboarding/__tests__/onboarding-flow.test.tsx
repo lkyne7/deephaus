@@ -90,7 +90,25 @@ it("saves the exam date picked from the calendar", async () => {
   await act(async () => day.click());
   await click("Continue");
   await click("Continue");
-  expect(actions.completeOnboardingAction).toHaveBeenCalledWith({ goal: "exam", minutes: 20, examDate: picked });
+  expect(actions.completeOnboardingAction).toHaveBeenCalledWith({ goal: "exam", minutes: 20, examDate: picked, targetExam: null });
+});
+
+it("asks which exam for the exam goal and saves the one picked", async () => {
+  await open("goal");
+  const trigger = host.querySelector<HTMLButtonElement>("#onboarding-target-exam")!;
+  expect(trigger.textContent).toContain("Something else");
+  await act(async () => trigger.click());
+  const option = [...host.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find(
+    (item) => item.querySelector(".dh-menu-item__label")?.textContent === "USMLE Step 1",
+  )!;
+  await act(async () => option.click());
+  expect(trigger.textContent).toContain("USMLE Step 1");
+  await act(async () => host.querySelector<HTMLInputElement>(".onboarding-date-unsure input")!.click());
+  await click("Continue");
+  await click("Continue");
+  expect(actions.completeOnboardingAction).toHaveBeenCalledWith(
+    expect.objectContaining({ goal: "exam", targetExam: "usmle_step1" }),
+  );
 });
 
 it("shows what a daily time budget becomes, then saves it and opens Home", async () => {
@@ -100,7 +118,7 @@ it("shows what a daily time budget becomes, then saves it and opens Home", async
   expect(host.textContent).toContain("~30 min");
 
   await click("Continue");
-  expect(actions.completeOnboardingAction).toHaveBeenCalledWith({ goal: "exam", minutes: 30, examDate: null });
+  expect(actions.completeOnboardingAction).toHaveBeenCalledWith({ goal: "exam", minutes: 30, examDate: null, targetExam: null });
   expect(assign).toHaveBeenCalledWith("/dashboard");
   expect(capture).toHaveBeenCalledWith("onboarding_completed", expect.objectContaining({ minutes: 30 }));
 });

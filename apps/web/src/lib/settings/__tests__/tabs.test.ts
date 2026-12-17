@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  SETTINGS_GROUPS,
   SETTINGS_TABS,
   isSettingsTab,
   settingsPath,
@@ -9,6 +10,10 @@ import {
 const redirect = (query: string) => settingsRedirectFromQuery(new URLSearchParams(query));
 
 describe("settings tabs", () => {
+  it("lists every tab under exactly one nav heading, in tab order", () => {
+    expect(SETTINGS_GROUPS.flatMap((group) => group.tabs)).toEqual([...SETTINGS_TABS]);
+  });
+
   it("recognises only the known slugs", () => {
     for (const tab of SETTINGS_TABS) expect(isSettingsTab(tab)).toBe(true);
     expect(isSettingsTab("usage")).toBe(false);

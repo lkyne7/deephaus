@@ -3,6 +3,8 @@ import {
   DETAIL_LEVEL_OPTIONS,
   FOCUS_PRESET_OPTIONS,
   QUALITY_LEVEL_OPTIONS,
+  TARGET_EXAM_OPTIONS,
+  type TargetExam,
 } from "@deephaus/shared";
 import { Divider, Image, Menu, Text, Toggle } from "@expo/ui/swift-ui";
 import type { ComponentProps } from "react";
@@ -14,7 +16,12 @@ import {
   menuOrder,
 } from "@expo/ui/swift-ui/modifiers";
 import { CircleLabel } from "@/components/create/composer-buttons.ios";
-import type { CardTypeChoice, CreateOptions } from "@/lib/create-options";
+import {
+  accountExamLabel,
+  examChoiceLabel,
+  type CardTypeChoice,
+  type CreateOptions,
+} from "@/lib/create-options";
 import { useTheme } from "@/lib/theme-context";
 
 type SymbolName = NonNullable<ComponentProps<typeof Image>["systemName"]>;
@@ -76,16 +83,55 @@ function choiceMenu<T extends string>(
 }
 
 /**
- * The web's card settings menu as a native pull-down: Effort, Detail, Focus
- * and Card types each show their value and open their choices, then Auto
+ * The exam submenu: "From Settings" first, its subtitle naming the exam in
+ * Settings, then each exam with what it covers. A ticked choice is picked
+ * again to stay ticked, as in choiceMenu.
+ */
+function examMenu(
+  options: CreateOptions,
+  accountExam: TargetExam | null | undefined,
+  onChange: (options: CreateOptions) => void,
+) {
+  const fromSettings = options.targetExam == null;
+  return (
+    <Menu key="Exam" label={settingLabel("graduationcap", "Exam", examChoiceLabel(options.targetExam, accountExam))}>
+      <Toggle
+        key={`settings-${fromSettings}`}
+        isOn={fromSettings}
+        onIsOnChange={() => onChange({ ...options, targetExam: null })}
+      >
+        <Text>From Settings</Text>
+        {accountExam === undefined ? null : <Text>{accountExamLabel(accountExam)}</Text>}
+      </Toggle>
+      <Divider />
+      {TARGET_EXAM_OPTIONS.map((exam) => (
+        <Toggle
+          key={`${exam.value}-${options.targetExam === exam.value}`}
+          isOn={options.targetExam === exam.value}
+          onIsOnChange={() => onChange({ ...options, targetExam: exam.value })}
+        >
+          <Text>{exam.label}</Text>
+          <Text>{exam.description}</Text>
+        </Toggle>
+      ))}
+    </Menu>
+  );
+}
+
+/**
+ * The web's card settings menu as a native pull-down: Effort, Detail, Focus,
+ * Card types and Exam each show their value and open their choices, then Auto
  * tags and Hints on blanks switch on and off. Must sit inside a SwiftUI Host.
  */
 export function CardOptionsMenu({
   options,
   onChange,
+  accountExam,
 }: {
   options: CreateOptions;
   onChange: (options: CreateOptions) => void;
+  /** The exam in Settings: null for none, undefined while unknown. */
+  accountExam?: TargetExam | null;
 }) {
   const { colors } = useTheme();
   const blanks = options.cardType !== "basic";
@@ -115,6 +161,7 @@ export function CardOptionsMenu({
       {choiceMenu("rectangle.grid.1x2", "Card types", CARD_TYPE_CHOICES, options.cardType, (cardType) =>
         onChange({ ...options, cardType }),
       )}
+      {examMenu(options, accountExam, onChange)}
       <Divider />
       <Toggle
         label="Auto tags"

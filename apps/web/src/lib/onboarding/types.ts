@@ -1,4 +1,4 @@
-import type { OnboardingGoal } from "@deephaus/shared";
+import type { OnboardingGoal, TargetExam } from "@deephaus/shared";
 
 export type { OnboardingGoal };
 
@@ -11,6 +11,8 @@ export type OnboardingPreferences = {
   minutes: number;
   /** The exam's date (YYYY-MM-DD) for goals that have one, when known. */
   examDate: string | null;
+  /** Which exam, for the "An exam" goal, when it is one Dekki writes medical cards for. */
+  targetExam?: TargetExam | null;
 };
 
 export const ONBOARDING_STEPS: OnboardingStepId[] = ["welcome", "goal", "minutes"];

@@ -93,7 +93,6 @@ export function useSettingsModel() {
   const online = useOnline();
   const [savingFsrs, setSavingFsrs] = useState(false);
   const [fsrsSaveError, setFsrsSaveError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [deleteConfirming, setDeleteConfirming] = useState(false);
   const [deleteText, setDeleteText] = useState("");
@@ -111,9 +110,9 @@ export function useSettingsModel() {
   const [billingUnavailableReason, setBillingUnavailableReason] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    // Settle each request independently: stats resolve from the local replica
-    // offline, so an unreachable API for FSRS/profile must not blank the whole
-    // screen.
+    // Settle each request independently: stats (the FSRS review count) resolve
+    // from the local replica offline, so an unreachable API for FSRS/profile
+    // must not blank the whole screen.
     const [statsResult, fsrsResult, profileResult] = await Promise.allSettled([
       offlineData.getDashboardStats(),
       api.getFsrsSettings(),
@@ -166,7 +165,6 @@ export function useSettingsModel() {
       setFullName(nextProfile.full_name);
       setUsername(nextProfile.username);
     }
-    setLoading(false);
   }, []);
 
   const loadBilling = useCallback(async (showSpinner = true) => {
@@ -372,8 +370,6 @@ export function useSettingsModel() {
       ? `${nameParts[0]?.[0] ?? ""}${nameParts[nameParts.length - 1]?.[0] ?? ""}`
       : nameParts[0]?.slice(0, 2))?.toUpperCase() || "DH";
 
-  const totalCards = stats?.total_cards ?? 0;
-
   const fsrsLogCount = stats?.fsrs_log_count ?? 0;
   const fsrsProgress = Math.min(fsrsLogCount, FSRS_TARGET);
   const optimizerReady = fsrsLogCount >= FSRS_TARGET;
@@ -418,8 +414,6 @@ export function useSettingsModel() {
     setSavingFsrs,
     fsrsSaveError,
     setFsrsSaveError,
-    loading,
-    setLoading,
     refreshing,
     setRefreshing,
     deleteConfirming,
@@ -471,7 +465,6 @@ export function useSettingsModel() {
     name,
     nameParts,
     initials,
-    totalCards,
     fsrsLogCount,
     fsrsProgress,
     optimizerReady,

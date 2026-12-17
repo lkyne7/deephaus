@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
 import { AnimatedModal } from "@/components/motion/animated-modal";
+import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
 import {
   deckLink,
   fetchJson,
@@ -19,6 +20,11 @@ import {
 import { UNIVERSITY_REQUIRED_MESSAGE } from "@/lib/community/types";
 import { settingsPath } from "@/lib/settings/tabs";
 import "./shared-deck.css";
+
+const INVITE_ROLE_OPTIONS = [
+  { value: "maintainer", label: "Maintainer" },
+  { value: "learner", label: "Learner" },
+];
 
 const ACCESS: Array<{ value: Visibility; label: string; hint: string }> = [
   { value: "public", label: "Public in Community", hint: "Anyone can find it, add it and suggest changes" },
@@ -110,16 +116,15 @@ export function ShareDialog({
               aria-label="Username"
               maxLength={60}
             />
-            <select
-              className="dh-sd-select"
-              style={{ height: 38 }}
+            <UntitledMenuSelect
+              className="dh-sd-menu-select"
               value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value as "maintainer" | "learner")}
+              options={INVITE_ROLE_OPTIONS}
+              onChange={(value) => setInviteRole(value as "maintainer" | "learner")}
               aria-label="Role"
-            >
-              <option value="maintainer">Maintainer</option>
-              <option value="learner">Learner</option>
-            </select>
+              align="end"
+              menuWidth={200}
+            />
             <button type="button" className="btn btn-primary" disabled={busy || !username.trim()} onClick={invite}>
               Invite
             </button>

@@ -13,6 +13,7 @@ import {
   formatRelative,
 } from "@/components/settings/settings-panels";
 import { AdaptiveGenerationRow } from "@/components/settings/adaptive-generation-row";
+import { GenerationPreferencesRows } from "@/components/settings/generation-preferences-rows";
 import { SettingsForm } from "@/components/settings/settings-form";
 import {
   FSRS_TARGET,
@@ -27,6 +28,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from "react-native";
@@ -42,6 +44,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { UIText } from "@/components/ui/text";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { haptics } from "@/lib/haptics";
+import { useStudyAudioAutoplay } from "@/lib/study/audio-autoplay";
 import { CARD_FONT_OPTIONS, setCardFont } from "@/lib/study/card-font";
 import { NEW_CARDS_PER_DAY_MAX } from "@/lib/study/retention";
 import { darkColors, lightColors, midnightColors, radius } from "@/lib/theme";
@@ -63,15 +66,13 @@ export default function ProfileScreen() {
   const model = useSettingsModel();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const [audioAutoplay, setAudioAutoplay] = useStudyAudioAutoplay();
   const {
     user,
     signOut,
     name,
     email,
     initials,
-    loading,
-    stats,
-    totalCards,
     preference,
     setPreference,
     cardFont,
@@ -192,176 +193,8 @@ export default function ProfileScreen() {
           />
         </View>
 
-        {loading ? (
-          <SkeletonGroup label="Loading your stats" style={styles.statGrid}>
-            {[0, 1, 2, 3].map((tile) => (
-              <View key={tile} style={styles.statTile}>
-                <SkeletonLine width={tile % 2 === 0 ? 48 : 64} fontSize={22} lineHeight={28} />
-                <SkeletonLine width={tile % 2 === 0 ? 76 : 88} fontSize={12} lineHeight={16} />
-              </View>
-            ))}
-          </SkeletonGroup>
-        ) : (
-          stats && (
-            <View style={styles.statGrid}>
-              <StatTile value={String(totalCards)} label="Total cards" />
-              <StatTile
-                value={`${stats.streak} ${stats.streak === 1 ? "day" : "days"}`}
-                label="Current streak"
-              />
-              <StatTile value={String(stats.reviewed_today)} label="Reviews today" />
-              <StatTile
-                value={
-                  stats.retention_pct != null
-                    ? `${Math.round(stats.retention_pct * 100)}%`
-                    : "None yet"
-                }
-                label="30-day retention"
-              />
-            </View>
-          )
-        )}
-
         <Section title="Profile">
           <ProfilePanel model={model} />
-        </Section>
-
-        <Section title="Appearance">
-          <UIText variant="muted">
-            Choose how Dekki looks. Match your system or pick a fixed theme.
-          </UIText>
-          <View style={styles.themeGrid}>
-            {THEME_OPTIONS.map((option) => {
-              const active = preference === option.value;
-              return (
-                <Pressable
-                  key={option.value}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  accessibilityLabel={option.label}
-                  onPress={() => {
-                    haptics.selection();
-                    setPreference(option.value);
-                  }}
-                  style={styles.themeCell}
-                >
-                  <View style={[styles.themeThumb, active && styles.themeThumbActive]}>
-                    {option.palettes.map((palette, index) => (
-                      <ThemeThumbPane key={index} palette={palette} rail={index === 0} />
-                    ))}
-                  </View>
-                  <Text style={[styles.themeLabel, active && styles.themeLabelActive]}>
-                    {option.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Text style={styles.groupLabel}>Card font</Text>
-          <SegmentedControl
-            options={CARD_FONT_OPTIONS}
-            value={cardFont}
-            onChange={setCardFont}
-            accessibilityLabel="Card font"
-          />
-          <CardFontSample cardFont={cardFont} />
-        </Section>
-
-        <Section title="Study defaults">
-          <UIText variant="muted">
-            Default retention and new-card limits for new decks and decks that inherit global settings.
-          </UIText>
-          {studyDefaultsNotice ? <UIText variant="muted">{studyDefaultsNotice}</UIText> : null}
-          {/* Shown but not editable until the saved settings have loaded. */}
-          <View
-            style={[styles.studyDefaults, studyDefaultsLocked && styles.studyDefaultsLocked]}
-            pointerEvents={studyDefaultsLocked ? "none" : "auto"}
-          >
-          <View style={styles.rowGroup}>
-            <RetentionSlider value={retentionPct} onChange={setRetentionPct} />
-            <NumberRow
-              label="New cards per day"
-              value={String(newCardsPerDay)}
-              onChangeText={(text) => {
-                const n = Number(text.replace(/[^\d]/g, ""));
-                if (!Number.isFinite(n)) return;
-                setNewCardsPerDay(Math.max(0, Math.min(NEW_CARDS_PER_DAY_MAX, n)));
-              }}
-              placeholder="10"
-            />
-            <NumberRow
-              label={`Day starts at ${dayStartHour === 0 ? "midnight" : `${dayStartHour}:00`}`}
-              hint="Reviews before this hour count toward the previous study day (0–23)."
-              value={String(dayStartHour)}
-              onChangeText={(text) => {
-                const n = Number(text.replace(/[^\d]/g, ""));
-                if (!Number.isFinite(n)) return;
-                setDayStartHour(Math.max(0, Math.min(23, n)));
-              }}
-              placeholder="4"
-            />
-          </View>
-          <EasyDaysSettings
-            value={easyDays}
-            onChange={setEasyDays}
-            disabled={savingFsrs || studyDefaultsLocked}
-          />
-          <Text style={styles.groupLabel}>Review order</Text>
-          <View style={styles.rowGroup}>
-            <ReviewOrderControls value={reviewOrder} onChange={setReviewOrder} />
-          </View>
-          </View>
-          {globalFsrsDirty ? (
-            <Button
-              variant="primary"
-              size="md"
-              label={savingFsrs ? "Saving…" : "Save global defaults"}
-              loading={savingFsrs}
-              disabled={savingFsrs || !easyDays.includes("normal")}
-              onPress={() => void model.handleSaveGlobalFsrs()}
-              fullWidth
-            />
-          ) : null}
-          {fsrsSaveError ? <Text style={styles.errorText}>{fsrsSaveError}</Text> : null}
-        </Section>
-
-        <Section title="Card generation">
-          <AdaptiveGenerationRow />
-        </Section>
-
-        <Section title="Adaptive learning">
-          <UIText variant="muted">
-            Dekki uses the FSRS-7 algorithm to schedule reviews. Once you've
-            graded enough cards, the scheduler can be tuned to your memory.
-          </UIText>
-          <ProgressBar value={fsrsProgress / FSRS_TARGET} />
-          <View style={styles.fsrsRow}>
-            <Text style={styles.fsrsCount}>
-              <Text style={styles.fsrsCountStrong}>{fsrsLogCount}</Text>
-              <Text> / {FSRS_TARGET} reviews logged</Text>
-            </Text>
-            <Text style={styles.fsrsRemaining}>
-              {optimizerReady
-                ? "Ready to optimize"
-                : `${Math.max(0, FSRS_TARGET - fsrsLogCount)} more to unlock`}
-            </Text>
-          </View>
-          <Button
-            variant="secondary"
-            size="md"
-            label={optimizing ? "Optimizing…" : lastOptimizedAt ? "Re-optimize" : "Optimize FSRS"}
-            leadingIcon="equalizer"
-            loading={optimizing}
-            disabled={!optimizerReady || optimizing}
-            onPress={() => void model.handleOptimize()}
-            style={{ opacity: optimizerReady ? 1 : 0.7 }}
-            fullWidth
-          />
-          {optimizeError ? (
-            <Text style={styles.errorText}>{optimizeError}</Text>
-          ) : lastOptimizedAt ? (
-            <Text style={styles.fsrsRemaining}>Last optimized {formatRelative(lastOptimizedAt)}</Text>
-          ) : null}
         </Section>
 
         <Section title="Usage & billing">
@@ -443,6 +276,165 @@ export default function ProfileScreen() {
           }
         >
           <UniversityPanel model={model} />
+        </Section>
+
+        <Section title="Study defaults">
+          <UIText variant="muted">
+            Default retention and new-card limits for new decks and decks that inherit global settings.
+          </UIText>
+          {studyDefaultsNotice ? <UIText variant="muted">{studyDefaultsNotice}</UIText> : null}
+          {/* Shown but not editable until the saved settings have loaded. */}
+          <View
+            style={[styles.studyDefaults, studyDefaultsLocked && styles.studyDefaultsLocked]}
+            pointerEvents={studyDefaultsLocked ? "none" : "auto"}
+          >
+          <View style={styles.rowGroup}>
+            <RetentionSlider value={retentionPct} onChange={setRetentionPct} />
+            <NumberRow
+              label="New cards per day"
+              value={String(newCardsPerDay)}
+              onChangeText={(text) => {
+                const n = Number(text.replace(/[^\d]/g, ""));
+                if (!Number.isFinite(n)) return;
+                setNewCardsPerDay(Math.max(0, Math.min(NEW_CARDS_PER_DAY_MAX, n)));
+              }}
+              placeholder="10"
+            />
+            <NumberRow
+              label={`Day starts at ${dayStartHour === 0 ? "midnight" : `${dayStartHour}:00`}`}
+              hint="Reviews before this hour count toward the previous study day (0–23)."
+              value={String(dayStartHour)}
+              onChangeText={(text) => {
+                const n = Number(text.replace(/[^\d]/g, ""));
+                if (!Number.isFinite(n)) return;
+                setDayStartHour(Math.max(0, Math.min(23, n)));
+              }}
+              placeholder="4"
+            />
+          </View>
+          <EasyDaysSettings
+            value={easyDays}
+            onChange={setEasyDays}
+            disabled={savingFsrs || studyDefaultsLocked}
+          />
+          <Text style={styles.groupLabel}>Review order</Text>
+          <View style={styles.rowGroup}>
+            <ReviewOrderControls value={reviewOrder} onChange={setReviewOrder} />
+          </View>
+          </View>
+          {globalFsrsDirty ? (
+            <Button
+              variant="primary"
+              size="md"
+              label={savingFsrs ? "Saving…" : "Save global defaults"}
+              loading={savingFsrs}
+              disabled={savingFsrs || !easyDays.includes("normal")}
+              onPress={() => void model.handleSaveGlobalFsrs()}
+              fullWidth
+            />
+          ) : null}
+          {fsrsSaveError ? <Text style={styles.errorText}>{fsrsSaveError}</Text> : null}
+        </Section>
+
+        {audioAutoplay !== null ? (
+          <Section title="Study playback">
+            <View style={styles.row}>
+              <View style={styles.rowCopy}>
+                <Text style={styles.rowTitle}>Play audio automatically</Text>
+                <Text style={styles.rowHint}>On this device.</Text>
+              </View>
+              <Switch
+                value={audioAutoplay}
+                onValueChange={(next) => {
+                  haptics.selection();
+                  setAudioAutoplay(next);
+                }}
+                trackColor={{ true: colors.accent }}
+                accessibilityLabel="Play audio automatically"
+              />
+            </View>
+          </Section>
+        ) : null}
+
+        <Section title="Adaptive learning">
+          <UIText variant="muted">
+            Dekki uses the FSRS-7 algorithm to schedule reviews. Once you've
+            graded enough cards, the scheduler can be tuned to your memory.
+          </UIText>
+          <ProgressBar value={fsrsProgress / FSRS_TARGET} />
+          <View style={styles.fsrsRow}>
+            <Text style={styles.fsrsCount}>
+              <Text style={styles.fsrsCountStrong}>{fsrsLogCount}</Text>
+              <Text> / {FSRS_TARGET} reviews logged</Text>
+            </Text>
+            <Text style={styles.fsrsRemaining}>
+              {optimizerReady
+                ? "Ready to optimize"
+                : `${Math.max(0, FSRS_TARGET - fsrsLogCount)} more to unlock`}
+            </Text>
+          </View>
+          <Button
+            variant="secondary"
+            size="md"
+            label={optimizing ? "Optimizing…" : lastOptimizedAt ? "Re-optimize" : "Optimize FSRS"}
+            leadingIcon="equalizer"
+            loading={optimizing}
+            disabled={!optimizerReady || optimizing}
+            onPress={() => void model.handleOptimize()}
+            style={{ opacity: optimizerReady ? 1 : 0.7 }}
+            fullWidth
+          />
+          {optimizeError ? (
+            <Text style={styles.errorText}>{optimizeError}</Text>
+          ) : lastOptimizedAt ? (
+            <Text style={styles.fsrsRemaining}>Last optimized {formatRelative(lastOptimizedAt)}</Text>
+          ) : null}
+        </Section>
+
+        <Section title="Card generation">
+          <GenerationPreferencesRows />
+          <AdaptiveGenerationRow />
+        </Section>
+
+        <Section title="Appearance">
+          <UIText variant="muted">
+            Choose how Dekki looks. Match your system or pick a fixed theme.
+          </UIText>
+          <View style={styles.themeGrid}>
+            {THEME_OPTIONS.map((option) => {
+              const active = preference === option.value;
+              return (
+                <Pressable
+                  key={option.value}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={option.label}
+                  onPress={() => {
+                    haptics.selection();
+                    setPreference(option.value);
+                  }}
+                  style={styles.themeCell}
+                >
+                  <View style={[styles.themeThumb, active && styles.themeThumbActive]}>
+                    {option.palettes.map((palette, index) => (
+                      <ThemeThumbPane key={index} palette={palette} rail={index === 0} />
+                    ))}
+                  </View>
+                  <Text style={[styles.themeLabel, active && styles.themeLabelActive]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.groupLabel}>Card font</Text>
+          <SegmentedControl
+            options={CARD_FONT_OPTIONS}
+            value={cardFont}
+            onChange={setCardFont}
+            accessibilityLabel="Card font"
+          />
+          <CardFontSample cardFont={cardFont} />
         </Section>
 
         <OfflineLibrarySettings />
@@ -577,21 +569,6 @@ function ThemeThumbPane({ palette, rail }: { palette: ThemeColors; rail: boolean
   );
 }
 
-function StatTile({ value, label }: { value: string; label: string }) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  return (
-    <View style={styles.statTile}>
-      <Text style={styles.statValue} numberOfLines={1}>
-        {value}
-      </Text>
-      <Text style={styles.statLabel} numberOfLines={1}>
-        {label}
-      </Text>
-    </View>
-  );
-}
-
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.bgCanvas },
@@ -647,29 +624,6 @@ function createStyles(colors: ThemeColors) {
       fontWeight: "500",
       color: colors.fgPrimary,
       marginTop: 8,
-    },
-    statGrid: {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      paddingVertical: 10,
-      borderTopWidth: 1,
-      borderTopColor: colors.line,
-    },
-    statTile: {
-      width: "50%",
-      paddingVertical: 8,
-    },
-    statValue: {
-      fontSize: 22,
-      lineHeight: 28,
-      fontWeight: "600",
-      letterSpacing: -0.3,
-      color: colors.fgPrimary,
-    },
-    statLabel: {
-      fontSize: 13,
-      lineHeight: 18,
-      color: colors.fgTertiary,
     },
     headerRow: {
       flexDirection: "row",

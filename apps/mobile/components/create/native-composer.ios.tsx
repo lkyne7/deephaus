@@ -412,7 +412,11 @@ export const NativeComposer = forwardRef<ComposerHandle, ComposerProps>(function
                       </Menu>
                       <Spacer />
                       {cardOptions ? (
-                        <CardOptionsMenu options={cardOptions.value} onChange={cardOptions.onChange} />
+                        <CardOptionsMenu
+                          options={cardOptions.value}
+                          onChange={cardOptions.onChange}
+                          accountExam={cardOptions.accountExam}
+                        />
                       ) : (
                         <Button
                           onPress={onOptions}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { SettingsSelect } from "@/components/settings/settings-select";
 import {
   CONTROLLER_ACTIONS,
   CONTROLLER_ACTION_LABELS,
@@ -125,25 +126,23 @@ export function ControllerSection() {
                         >
                           Assign
                         </button>
-                        <select
-                          className="input dhs-select"
+                        <SettingsSelect
+                          size="sm"
                           aria-label={`Choose a button for ${CONTROLLER_ACTION_LABELS[action]}`}
                           value=""
-                          onChange={(event) => {
-                            if (event.target.value) assign(event.target.value as ControllerButton, action);
-                          }}
-                        >
-                          <option value="">Choose…</option>
-                          {CONTROLLER_BUTTONS.filter((button) => settings.bindings[button] !== action).map((button) => {
-                            const current = settings.bindings[button];
-                            return (
-                              <option key={button} value={button}>
-                                {CONTROLLER_BUTTON_LABELS[button]}
-                                {current ? ` (now ${CONTROLLER_ACTION_LABELS[current]})` : ""}
-                              </option>
-                            );
-                          })}
-                        </select>
+                          placeholder="Choose…"
+                          options={CONTROLLER_BUTTONS.filter((button) => settings.bindings[button] !== action).map(
+                            (button) => {
+                              const current = settings.bindings[button];
+                              return {
+                                value: button,
+                                label: CONTROLLER_BUTTON_LABELS[button],
+                                description: current ? `Now ${CONTROLLER_ACTION_LABELS[current]}` : undefined,
+                              };
+                            },
+                          )}
+                          onChange={(value) => assign(value as ControllerButton, action)}
+                        />
                       </>
                     )}
                   </div>

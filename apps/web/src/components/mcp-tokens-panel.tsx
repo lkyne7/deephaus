@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
+import { SettingsSelect } from "@/components/settings/settings-select";
 
 type ApiTokenSummary = {
   id: string;
@@ -358,18 +359,13 @@ export function McpTokensPanel() {
               aria-label="Token name"
               maxLength={80}
             />
-            <select
-              className="input dhs-select dhs-select--wide"
+            <SettingsSelect
+              size="md"
               value={expiryDays}
-              onChange={(e) => setExpiryDays(e.target.value)}
+              options={EXPIRY_CHOICES}
+              onChange={setExpiryDays}
               aria-label="Token expiry"
-            >
-              {EXPIRY_CHOICES.map((choice) => (
-                <option key={choice.value} value={choice.value}>
-                  {choice.label}
-                </option>
-              ))}
-            </select>
+            />
             <button type="submit" className="btn btn-primary" disabled={creating || !name.trim()}>
               {creating ? "Creating…" : "Create token"}
             </button>

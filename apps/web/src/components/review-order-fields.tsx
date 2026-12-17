@@ -14,6 +14,8 @@ import {
   type ReviewOrderSettings,
   type ReviewSortOrder,
 } from "@deephaus/shared";
+import { SettingsSelect } from "@/components/settings/settings-select";
+import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
 
 type Props = {
   value: ReviewOrderSettings;
@@ -60,50 +62,53 @@ export function ReviewOrderFields({ value, onChange, disabled = false, idPrefix,
       onClick={() => set({ spaceOutSiblings: !value.spaceOutSiblings })}
     />
   );
-  const positionSelect = (
-    <select
-      id={`${idPrefix}-new-position`}
-      className={variant === "settings" ? "input dhs-select dhs-select--order" : "input"}
-      value={value.newCardPosition}
-      disabled={disabled}
-      onChange={(e) => set({ newCardPosition: e.target.value as NewCardPosition })}
-    >
-      {NEW_CARD_POSITIONS.map((position) => (
-        <option key={position} value={position}>
-          {NEW_CARD_POSITION_LABELS[position]}
-        </option>
-      ))}
-    </select>
+  const menuSelect = <T extends string>(
+    id: string,
+    current: T,
+    values: readonly T[],
+    labels: Record<T, string>,
+    onPick: (next: T) => void,
+  ) =>
+    variant === "settings" ? (
+      <SettingsSelect
+        id={id}
+        size="lg"
+        value={current}
+        disabled={disabled}
+        options={values.map((v) => ({ value: v, label: labels[v] }))}
+        onChange={(next) => onPick(next as T)}
+      />
+    ) : (
+      <UntitledMenuSelect
+        id={id}
+        className="dh-menu-select--block"
+        menuWidth="trigger"
+        value={current}
+        disabled={disabled}
+        options={values.map((v) => ({ value: v, label: labels[v] }))}
+        onChange={(next) => onPick(next as T)}
+      />
+    );
+  const positionSelect = menuSelect(
+    `${idPrefix}-new-position`,
+    value.newCardPosition,
+    NEW_CARD_POSITIONS,
+    NEW_CARD_POSITION_LABELS,
+    (newCardPosition: NewCardPosition) => set({ newCardPosition }),
   );
-  const placementSelect = (
-    <select
-      id={`${idPrefix}-new-placement`}
-      className={variant === "settings" ? "input dhs-select dhs-select--order" : "input"}
-      value={value.newCardPlacement}
-      disabled={disabled}
-      onChange={(e) => set({ newCardPlacement: e.target.value as NewCardPlacement })}
-    >
-      {NEW_CARD_PLACEMENTS.map((placement) => (
-        <option key={placement} value={placement}>
-          {NEW_CARD_PLACEMENT_LABELS[placement]}
-        </option>
-      ))}
-    </select>
+  const placementSelect = menuSelect(
+    `${idPrefix}-new-placement`,
+    value.newCardPlacement,
+    NEW_CARD_PLACEMENTS,
+    NEW_CARD_PLACEMENT_LABELS,
+    (newCardPlacement: NewCardPlacement) => set({ newCardPlacement }),
   );
-  const orderSelect = (
-    <select
-      id={`${idPrefix}-review-order`}
-      className={variant === "settings" ? "input dhs-select dhs-select--order" : "input"}
-      value={value.reviewSortOrder}
-      disabled={disabled}
-      onChange={(e) => set({ reviewSortOrder: e.target.value as ReviewSortOrder })}
-    >
-      {REVIEW_SORT_ORDERS.map((order) => (
-        <option key={order} value={order}>
-          {REVIEW_SORT_ORDER_LABELS[order]}
-        </option>
-      ))}
-    </select>
+  const orderSelect = menuSelect(
+    `${idPrefix}-review-order`,
+    value.reviewSortOrder,
+    REVIEW_SORT_ORDERS,
+    REVIEW_SORT_ORDER_LABELS,
+    (reviewSortOrder: ReviewSortOrder) => set({ reviewSortOrder }),
   );
   const capField = (
     <input

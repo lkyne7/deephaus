@@ -53,6 +53,8 @@
 .untitled-menu-select__menu.is-above { top: auto; bottom: calc(100% + 6px); }
 .untitled-menu-select__menu.is-end { left: auto; right: 0; }
 .untitled-menu-select__copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+/* Fills its field, for forms and panels; pair with menuWidth="trigger". */
+.untitled-menu-select.dh-menu-select--block { display: flex; width: 100%; }
 .untitled-menu-select__copy > small { font: 400 12px/16px var(--font-sans); color: var(--fg-quaternary); white-space: normal; }
 
 /* Toasts */

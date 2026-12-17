@@ -3,18 +3,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   CARD_MODEL_NAME,
-  CARD_REGION_OPTIONS,
   DETAIL_LEVEL_OPTIONS,
   FOCUS_PRESET_OPTIONS,
   GENERATION_CARD_TYPE_OPTIONS,
   IMAGE_OCCLUSION_GENERATION_OPTION,
   QUALITY_LEVEL_OPTIONS,
   TARGET_EXAM_OPTIONS,
-  cardRegionOption,
   detailLevelLabel,
   focusPresetOption,
   targetExamOption,
-  type CardRegion,
   type DetailChoice,
   type FocusPreset,
   type GenerationCardType,
@@ -36,12 +33,11 @@ export type GenerationControls = {
   onImageOcclusionChange: (next: boolean) => void;
   focusPreset: FocusPreset;
   onFocusPresetChange: (preset: FocusPreset) => void;
-  /** The exam the deck is for; null for none. */
+  /** This deck's own exam; null follows the exam chosen in Settings. */
   targetExam: TargetExam | null;
   onTargetExamChange: (exam: TargetExam | null) => void;
-  /** Units, drug names and spelling; null follows the source. */
-  region: CardRegion | null;
-  onRegionChange: (region: CardRegion | null) => void;
+  /** The exam chosen in Settings → Card generation, shown on the "From Settings" choice. */
+  settingsExam?: TargetExam | null;
   clozeHints: boolean;
   onClozeHintsChange: (next: boolean) => void;
   clozeOneByOne: boolean;
@@ -59,8 +55,15 @@ const DETAIL_DESCRIPTIONS: Record<DetailChoice, string> = {
   extra: "Nearly every point, in many more cards. Best for a chapter.",
 };
 
-type SubmenuView = "quality" | "detail" | "focus" | "types" | "exam" | "region";
+type SubmenuView = "quality" | "detail" | "focus" | "types" | "exam";
 type SettingsView = "root" | SubmenuView;
+
+/** The Exam row: this deck's own exam, else the one from Settings. */
+export function examRowValue(controls: Pick<GenerationControls, "targetExam" | "settingsExam">): string {
+  const own = targetExamOption(controls.targetExam);
+  if (own) return own.label;
+  return targetExamOption(controls.settingsExam)?.label ?? "None";
+}
 
 const SUBMENU_TITLES: Record<SubmenuView, string> = {
   quality: "Effort",
@@ -68,7 +71,6 @@ const SUBMENU_TITLES: Record<SubmenuView, string> = {
   focus: "Focus",
   types: "Card types",
   exam: "Exam",
-  region: "Region",
 };
 
 /** A setting's choices opened beside the menu, positioned inside the menu root. */
@@ -261,10 +263,14 @@ export function CardSettingsMenu({
     if (view === "exam") {
       return [
         <OptionItem
-          key="none"
+          key="settings"
           role="menuitemradio"
-          label="None"
-          description="No exam in mind"
+          label="From Settings"
+          description={
+            controls.settingsExam
+              ? `${targetExamOption(controls.settingsExam)?.label}, as in Settings`
+              : "None chosen in Settings"
+          }
           checked={!controls.targetExam}
           onClick={() => {
             controls.onTargetExamChange(null);
@@ -280,34 +286,6 @@ export function CardSettingsMenu({
             checked={controls.targetExam === option.value}
             onClick={() => {
               controls.onTargetExamChange(option.value);
-              done();
-            }}
-          />
-        )),
-      ];
-    }
-    if (view === "region") {
-      return [
-        <OptionItem
-          key="source"
-          role="menuitemradio"
-          label="Same as source"
-          description="Units, drug names and spelling as the source has them"
-          checked={!controls.region}
-          onClick={() => {
-            controls.onRegionChange(null);
-            done();
-          }}
-        />,
-        ...CARD_REGION_OPTIONS.map((option) => (
-          <OptionItem
-            key={option.value}
-            role="menuitemradio"
-            label={option.label}
-            description={option.description}
-            checked={controls.region === option.value}
-            onClick={() => {
-              controls.onRegionChange(option.value);
               done();
             }}
           />
@@ -355,9 +333,8 @@ export function CardSettingsMenu({
     { view: "detail", icon: "ri-stack-line", value: detailLevelLabel(controls.detailLevel) },
     { view: "focus", icon: "ri-focus-3-line", value: focusPresetOption(controls.focusPreset).label },
     { view: "types", icon: "ri-layout-grid-line", value: typeSummary },
-    // For medical and health-sciences decks; other subjects ignore them.
-    { view: "exam", icon: "ri-graduation-cap-line", value: targetExamOption(controls.targetExam)?.label ?? "None" },
-    { view: "region", icon: "ri-earth-line", value: cardRegionOption(controls.region)?.label ?? "Same as source" },
+    // For medical and health-sciences decks; other subjects ignore it. Region lives in Settings only.
+    { view: "exam", icon: "ri-graduation-cap-line", value: examRowValue(controls) },
   ];
 
   return (

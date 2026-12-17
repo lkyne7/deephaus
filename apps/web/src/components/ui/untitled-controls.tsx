@@ -74,14 +74,20 @@ type UntitledMenuSelectProps = {
   /** Accessible name for the trigger / menu. */
   "aria-label"?: string;
   wrapperStyle?: CSSProperties;
-  /** Menu panel width in px (default 320). */
-  menuWidth?: number;
+  /** Menu panel width in px (default 320), or "trigger" to match the trigger. */
+  menuWidth?: number | "trigger";
   /** Open the menu above the trigger, for controls at the bottom of a view. */
   placement?: "below" | "above";
   /** Line the menu up with the trigger's left or right edge. */
   align?: "start" | "end";
   /** Hover text for the trigger. */
   title?: string;
+  /** Id for the trigger, so a <label htmlFor> can name it. */
+  id?: string;
+  /** Extra class on the wrapper, for sizing. */
+  className?: string;
+  /** Trigger text when no option matches the value, e.g. "Choose…". */
+  placeholder?: string;
 };
 
 /** Custom dropdown matching the Create page deck switcher (with grey item hover). */
@@ -97,12 +103,15 @@ export function UntitledMenuSelect({
   placement = "below",
   align = "start",
   title,
+  id,
+  className,
+  placeholder,
 }: UntitledMenuSelectProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const [open, setOpen] = useState(false);
 
-  const selected = options.find((opt) => opt.value === value) ?? options[0];
+  const selected = options.find((opt) => opt.value === value) ?? (placeholder === undefined ? options[0] : undefined);
   const close = useCallback(() => setOpen(false), []);
 
   useEffect(() => {
@@ -125,8 +134,9 @@ export function UntitledMenuSelect({
   }, [open]);
 
   return (
-    <div ref={rootRef} className="untitled-menu-select" style={wrapperStyle}>
+    <div ref={rootRef} className={className ? `untitled-menu-select ${className}` : "untitled-menu-select"} style={wrapperStyle}>
       <button
+        id={id}
         type="button"
         className={`untitled-menu-select__trigger${open ? " is-open" : ""}`}
         disabled={disabled}
@@ -138,7 +148,7 @@ export function UntitledMenuSelect({
         onClick={() => setOpen((v) => !v)}
       >
         {icon ? <i className={icon} aria-hidden /> : null}
-        <span className="untitled-menu-select__label">{selected?.triggerLabel ?? selected?.label ?? ""}</span>
+        <span className="untitled-menu-select__label">{selected?.triggerLabel ?? selected?.label ?? placeholder ?? ""}</span>
         <i
           className={`${open ? "ri-arrow-up-s-line" : "ri-arrow-down-s-line"} untitled-menu-select__caret`}
           aria-hidden
@@ -151,7 +161,11 @@ export function UntitledMenuSelect({
           role="menu"
           aria-label={ariaLabel}
           className={`untitled-menu-select__menu${placement === "above" ? " is-above" : ""}${align === "end" ? " is-end" : ""}`}
-          style={{ width: menuWidth, maxWidth: `min(${menuWidth}px, 90vw)` }}
+          style={
+            menuWidth === "trigger"
+              ? { right: 0, width: "auto", maxWidth: "none" }
+              : { width: menuWidth, maxWidth: `min(${menuWidth}px, 90vw)` }
+          }
         >
           {options.map((opt) => {
             const active = opt.value === value;

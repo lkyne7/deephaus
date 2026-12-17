@@ -93,6 +93,8 @@ import type {
 import type {
   DraftCard,
   GenerationJob,
+  GenerationPreferences,
+  GenerationPreferencesPatch,
   GenerationSettings,
   NewCardMoveResult,
   Project,
@@ -870,6 +872,14 @@ export function createDeepHausClient(options: DeepHausClientOptions) {
       apiRequest<GenerationStyleResponse>(c, "/api/generation-style"),
     updateGenerationStyle: (body: { enabled: boolean }) =>
       apiRequest<GenerationStyleResponse>(c, "/api/generation-style", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    /** The learner's exam, region and new-deck options, shared by every device. */
+    getGenerationPreferences: () =>
+      apiRequest<GenerationPreferences>(c, "/api/generation-preferences"),
+    updateGenerationPreferences: (body: GenerationPreferencesPatch) =>
+      apiRequest<GenerationPreferences>(c, "/api/generation-preferences", {
         method: "PATCH",
         body: JSON.stringify(body),
       }),

@@ -1,14 +1,14 @@
 export const SETTINGS_TABS = [
   "account",
-  "appearance",
-  "study",
-  "controller",
-  "generation",
-  "reminders",
   "billing",
   "university",
-  "downloads",
+  "study",
+  "reminders",
+  "controller",
+  "generation",
   "connections",
+  "appearance",
+  "downloads",
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
@@ -25,6 +25,14 @@ export const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
   downloads: "Offline downloads",
   connections: "Connections",
 };
+
+/** The side nav's headings, in order; the phone's Settings list follows the same order. */
+export const SETTINGS_GROUPS: ReadonlyArray<{ label: string; tabs: readonly SettingsTab[] }> = [
+  { label: "Account", tabs: ["account", "billing", "university"] },
+  { label: "Studying", tabs: ["study", "reminders", "controller"] },
+  { label: "Creating", tabs: ["generation", "connections"] },
+  { label: "App", tabs: ["appearance", "downloads"] },
+];
 
 export function isSettingsTab(value: string | null | undefined): value is SettingsTab {
   return (SETTINGS_TABS as readonly (string | null | undefined)[]).includes(value);

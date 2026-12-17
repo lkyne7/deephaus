@@ -9,6 +9,8 @@ import {
   ONBOARDING_GOALS,
   ONBOARDING_MINUTE_OPTIONS,
   goalHasDate,
+  targetExamSchema,
+  TARGET_EXAM_OPTIONS,
   newCardsForMinutes,
   workloadRamp,
 } from "@deephaus/shared";
@@ -17,6 +19,7 @@ import { CardStackIllustration } from "@/components/onboarding/card-stack-illust
 import { ScenePhoto } from "@/components/landing/scene-photo";
 import { ThemeToggle } from "@/components/theme-provider";
 import { DatePicker } from "@/components/ui/date-picker";
+import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
 import { addDays, localDateKey } from "@/lib/calendar-month";
 import { clearAccountCaches } from "@/lib/auth/sign-out-cleanup";
 import { releaseThisDeviceBeforeSignOut } from "@/lib/notifications/client";
@@ -48,6 +51,7 @@ const DEFAULT_PREFERENCES: OnboardingPreferences = {
   goal: "exam",
   minutes: DEFAULT_ONBOARDING_MINUTES,
   examDate: null,
+  targetExam: null,
 };
 
 function progressFor(step: OnboardingStepId) {
@@ -317,6 +321,25 @@ export function OnboardingFlow({ initialStep = 0, previewMode = false }: Onboard
                     />
                     Not sure yet
                   </label>
+                </div>
+              ) : null}
+              {prefs.goal === "exam" ? (
+                <div className="onboarding-date-row">
+                  <label className="onboarding-date-label" htmlFor="onboarding-target-exam">
+                    Which exam is it?
+                    <span>Dekki writes medical and health-sciences cards the way your exam asks them.</span>
+                  </label>
+                  <UntitledMenuSelect
+                    id="onboarding-target-exam"
+                    className="onboarding-exam-select"
+                    aria-label="Which exam"
+                    value={prefs.targetExam ?? ""}
+                    options={[...TARGET_EXAM_OPTIONS, { value: "", label: "Something else" }]}
+                    onChange={(value) =>
+                      setPrefs((p) => ({ ...p, targetExam: targetExamSchema.safeParse(value).data ?? null }))
+                    }
+                    align="end"
+                  />
                 </div>
               ) : null}
               <button

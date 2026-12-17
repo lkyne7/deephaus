@@ -10,6 +10,7 @@ import {
   type QualityLevel,
   type TargetExam,
 } from "@deephaus/shared";
+import { cachedGenerationPreferences } from "@/lib/generation-preferences/client";
 
 /** The generation controls in Create: what a deck remembers between runs. */
 export type GenerationChoice = {
@@ -62,8 +63,14 @@ export function choiceFromSettings(raw: unknown, fallbackFocus: FocusPreset): Ge
   };
 }
 
-/** The last choice made while starting a new deck, in this browser. */
+/**
+ * What a new deck starts with: the New deck defaults from Settings when the
+ * learner saved some, else the last choice made for a new deck in this
+ * browser. The exam starts at "from Settings" either way.
+ */
 export function readNewDeckChoice(fallbackFocus: FocusPreset): GenerationChoice | null {
+  const account = cachedGenerationPreferences()?.newDeckSettings;
+  if (account) return { ...choiceFromSettings(account, fallbackFocus), targetExam: null, region: null };
   try {
     const stored = window.localStorage.getItem(NEW_DECK_KEY);
     return stored ? choiceFromSettings(JSON.parse(stored), fallbackFocus) : null;

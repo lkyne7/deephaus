@@ -2,6 +2,9 @@
 
 import { DEFAULT_TTS_VOICE, MAX_TTS_CHARS, TTS_VOICES, cardTextForSpeech, resolveTtsVoice, usageLimitReachedMessage } from "@deephaus/shared";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { UntitledMenuSelect } from "@/components/ui/untitled-controls";
+
+const VOICE_OPTIONS = TTS_VOICES.map((option) => ({ value: option.id, label: option.label }));
 
 type Props = {
   open: boolean;
@@ -109,13 +112,15 @@ export function GenerateSpeechDialog({ open, onClose, cardId, fieldLabel, initia
         <div style={s.row}>
           <label style={{ ...s.label, flex: 1 }}>
             Voice
-            <select className="input" value={voice} onChange={(event) => setVoice(event.target.value)} disabled={busy}>
-              {TTS_VOICES.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+            <UntitledMenuSelect
+              className="dh-menu-select--block"
+              menuWidth="trigger"
+              aria-label="Voice"
+              value={voice}
+              disabled={busy}
+              options={VOICE_OPTIONS}
+              onChange={setVoice}
+            />
           </label>
           <label style={{ ...s.label, flex: 1 }}>
             Language (optional)

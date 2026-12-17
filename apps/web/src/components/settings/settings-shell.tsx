@@ -22,7 +22,7 @@ import { getLocalStudySettings } from "@deephaus/local-db";
 import { useOfflineLibrary } from "@/components/offline-library";
 import { ensurePowerSyncAccountReady, getPowerSync, offlineEnabled } from "@/lib/offline/db";
 import { SkeletonBar } from "@/components/ui/skeleton-bars";
-import { SETTINGS_TABS, SETTINGS_TAB_LABELS, settingsPath } from "@/lib/settings/tabs";
+import { SETTINGS_GROUPS, SETTINGS_TAB_LABELS, settingsPath } from "@/lib/settings/tabs";
 
 export type SettingsProfile = {
   user_id: string;
@@ -160,7 +160,10 @@ export function SettingsShell({ children }: { children: ReactNode }) {
     [profile, study, offlineAvailable],
   );
 
-  const tabs = SETTINGS_TABS.filter((tab) => tab !== "downloads" || offlineAvailable);
+  const groups = SETTINGS_GROUPS.map((group) => ({
+    ...group,
+    tabs: group.tabs.filter((tab) => tab !== "downloads" || offlineAvailable),
+  }));
 
   return (
     <SettingsDataContext.Provider value={data}>
@@ -168,14 +171,21 @@ export function SettingsShell({ children }: { children: ReactNode }) {
         <div className="dhs-rail">
           <h1 className="dh-title">Settings</h1>
           <nav className="dhs-nav" aria-label="Settings sections">
-            {tabs.map((tab) => {
-              const href = settingsPath(tab);
-              return (
-                <Link key={tab} href={href} aria-current={pathname === href ? "page" : undefined}>
-                  {SETTINGS_TAB_LABELS[tab]}
-                </Link>
-              );
-            })}
+            {groups.map((group) => (
+              <div key={group.label} className="dhs-nav__group" role="group" aria-label={group.label}>
+                <div className="dhs-nav__heading" aria-hidden="true">
+                  {group.label}
+                </div>
+                {group.tabs.map((tab) => {
+                  const href = settingsPath(tab);
+                  return (
+                    <Link key={tab} href={href} aria-current={pathname === href ? "page" : undefined}>
+                      {SETTINGS_TAB_LABELS[tab]}
+                    </Link>
+                  );
+                })}
+              </div>
+            ))}
           </nav>
         </div>
         <div className="dhs-content">

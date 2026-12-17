@@ -1,4 +1,5 @@
 import type { NativeMenuEntry } from "@/components/ui/menu-sheet";
+import type { TargetExam } from "@deephaus/shared";
 import type { CreateOptions } from "@/lib/create-options";
 
 /** What callers can do to the composer, whichever text field draws it. */
@@ -22,8 +23,15 @@ export type ComposerProps = {
   deckEntries: NativeMenuEntry[];
   /** Opens the card options sheet (the RN composer). */
   onOptions: () => void;
-  /** The card options, for the native composer's pull-down menu. */
-  cardOptions?: { value: CreateOptions; onChange: (options: CreateOptions) => void };
+  /**
+   * The card options, for the native composer's pull-down menu. accountExam is
+   * the exam in Settings (null for none), undefined until it has loaded.
+   */
+  cardOptions?: {
+    value: CreateOptions;
+    onChange: (options: CreateOptions) => void;
+    accountExam?: TargetExam | null;
+  };
   onSend: () => void;
   canSend: boolean;
   sending?: boolean;

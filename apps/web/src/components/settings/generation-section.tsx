@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import useSWR from "swr";
 import { apiFetch } from "@/lib/api/fetch";
 import { SettingsLoadingState } from "@/components/settings/settings-shell";
+import { GenerationPreferencesSections } from "@/components/settings/generation-preferences-sections";
 
 export const GENERATION_STYLE_KEY = "/api/generation-style";
 
@@ -34,7 +35,7 @@ async function send(method: "PATCH" | "DELETE", body?: unknown): Promise<Learned
   return payload;
 }
 
-/** Settings → Card generation: the adaptive generation switch and what it has learned. */
+/** Settings → Card generation: exam and region, new deck defaults, and adaptive generation. */
 export function GenerationSection() {
   const { data, error, mutate } = useSWR<LearnedStyleDto>(GENERATION_STYLE_KEY);
   const [busy, setBusy] = useState(false);
@@ -54,9 +55,21 @@ export function GenerationSection() {
   }, []);
 
   if (error && !data) {
-    return <p className="dhs-muted">Card generation settings could not be loaded. Reload to try again.</p>;
+    return (
+      <>
+        <GenerationPreferencesSections />
+        <p className="dhs-muted">Adaptive generation could not be loaded. Reload to try again.</p>
+      </>
+    );
   }
-  if (!data) return <SettingsLoadingState label="Loading card generation…" />;
+  if (!data) {
+    return (
+      <>
+        <GenerationPreferencesSections />
+        <SettingsLoadingState label="Loading adaptive generation…" />
+      </>
+    );
+  }
 
   const toggle = () =>
     run(async () => {
@@ -79,6 +92,7 @@ export function GenerationSection() {
 
   return (
     <>
+      <GenerationPreferencesSections />
       <section className="dhs-sec">
         <h2>Adaptive generation</h2>
         <div className="dhs-row">
